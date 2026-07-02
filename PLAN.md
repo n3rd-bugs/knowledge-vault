@@ -93,7 +93,7 @@ KB_EXTRACT_MODEL=qwen2.5:14b-instruct-q4_K_M
 KB_INBOX=~/kb/inbox
 KB_RAW=~/kb/raw
 KB_BACKUPS=~/kb/backups
-KB_GIT_REPOS=                              # colon-separated repo paths for docs scanner, e.g. ~/work/motor-ctl:~/work/docx-tools
+KB_GIT_REPOS=                              # colon-separated ACTIVE repo paths for the daily docs scan (§7.6), e.g. ~/work/motor-ctl:~/work/docx-tools — stale/backup repos are one-time `kb ingest-repo` runs instead
 KB_ARCHIVE_AFTER_DAYS=180
 KB_DUP_THRESHOLD=0.97
 ```
@@ -320,6 +320,10 @@ Take `pg_advisory_lock(42)` (ARCH-5), then:
 ### 7.5 Repo docs scanner (`kbworker/reposcan.py`) — Invariant 9 boundary
 `kb ingest-repo <path>` + daily worker pass over `KB_GIT_REPOS`: for each repo, scan **git-tracked** files matching `README*`, `CHANGELOG*`, `docs/**/*.md`, `adr/**`, `design/**/*.md`, root `*.md` — **never** source files. Ingest kind=`git`, uri=`<repo-name>:<relpath>`, trust=`verified`, project = registry mapping via `projects.repos` (fallback: repo dir name), `meta.code_ref={repo, path, commit}`. Content-hash dedupe makes daily re-runs no-ops (DATA-1); changed docs ingest as new items (old remain, consolidation dedupes/timeline shows evolution).
 
+### 7.6 First filling of the KB
+
+(Specific to the owner's machine; left out.)
+
 ## 8. Eval harness — DATA-5
 
 `eval/golden.yaml` — development-centric, seeded with 12 in Phase 1 (≥2 code/identifier queries, ≥2 cross-project gotcha phrasings, ≥1 Urdu to hold the multilingual guarantee), grown continuously:
@@ -368,6 +372,10 @@ Default: loopback + Tailscale only, bearer token. Clients: Claude Code (server +
 **Tasks:** watcher (§7.1) incl. PDF/DOCX/source parse + zstd archival; `sessions.py` with grounded extraction, checkpoints, git-context stamping (§7.2); `session_hook.sh` opt-in installer; `reposcan.py` + `kb ingest-repo` + daily worker pass over `KB_GIT_REPOS` (§7.5); `kb-worker.service`; tests: drop→searchable, re-drop→no dupes, hallucinated-quote rejected (mock LLM), checkpoint resumes mid-file, **reposcan on a fixture repo ingests README/docs and zero `.c/.py` source files** (Invariant 9), reposcan re-run adds 0 items.
 **AC:** drop a real PDF into `inbox/<project>/` → searchable < 60 s, original in `~/kb/raw`; second drop adds 0 items; `kb ingest-session` on one real transcript → items appear `unverified` with valid quotes and stamped `code_ref`; `kb ingest-repo` on the current firmware repo ingests only doc files (show the ingested-path list as proof); hook installed in one test project fires on session Stop.
 
+### Phase 3.5 First filling of the KB
+
+(Specific to the owner's machine; left out.)
+
 ### Phase 4 — Refinement (~2 h)
 **Tasks:** `consolidate.py` steps 1–6 (§7.3) with advisory lock; `kb review` + `kb reembed`; `backup.sh`; `kb-consolidate.{service,timer}` enabled; tests: synthetic near-dupes collapse to one canonical, summaries link `derived_from` to all sources, raw bodies byte-identical before/after run, second consolidate run is a no-op.
 **AC:** seeded dupes → exactly one `active`; report item written with correct counts; contradiction pair lands in queue and `kb review` promotes/rejects it; `systemctl --user list-timers` shows next run; backup file exists, `600`, non-empty.
@@ -393,7 +401,10 @@ claude   # then paste the Phase 0 prompt from §11
 
 - [ ] Phase 0–5 AC all green, committed per phase
 - [ ] KB registered in Claude Code on server and laptop
-- [ ] Two real projects from **different domains** fully seeded (e.g., the current firmware job + the Node.js docx tooling): past decisions saved via `kb adr`, docs via inbox/reposcan, hook installed
+- [ ] Corpus bootstrap (§7.6/Phase 3.5) done: ≥15 real client projects registered and seeded
+      from the local roots (live UpWork + backups + gdrive real files), zero source files and
+      zero excluded/secret paths ingested; session hook installed in the active projects
+      (initech, acme, cyberdyne, globex)
 - [ ] One cross-project query answered correctly in live use ("have we handled X anywhere?")
 - [ ] One week of daily use → first consolidation report reviewed → golden set at 25+ → eval ≥ 0.8
 - [ ] Restore drill passed once manually

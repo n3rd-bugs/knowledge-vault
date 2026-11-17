@@ -210,9 +210,12 @@ def deep_search(
     conflicts = _contradiction_edges(kept_ids)
     report = synthesize(question, docs, conflicts)
     if not report.strip():
-        # A blank synthesis (an Ollama token-repeat abort reads back as "", kbcore.llm)
-        # must fail the run, never be saved as a sources-only "report" marked done.
-        raise ExtractionFailed("deep-search synthesis came back empty; nothing saved")
+        # A blank synthesis (a token-repeat abort, or an answer cut at a length limit, reads
+        # back as "": kbcore.llm, kbcore.llm_caps) must fail the run, never be saved as a
+        # sources-only "report" marked done.
+        raise ExtractionFailed(
+            "deep-search synthesis came back empty or was cut at a length limit; nothing saved"
+        )
 
     footer = "\n\nSources:\n" + "\n".join(
         f"- [item {d['id']}] {d['title']} ({d['project']}, {d['trust']})" for d in docs

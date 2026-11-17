@@ -474,7 +474,11 @@ def test_extract_items_pins_deterministic_options(monkeypatch):
     # decoding, forbidden on qwen3 thinking mode) was dropped (review finding).
     # num_ctx rides along since 2026-07-18: the runtime default (4K) silently
     # truncated transcripts and cut JSON mid-object (see test_llm_num_ctx).
-    assert captured["options"] == {"seed": llm.EXTRACT_SEED, "num_ctx": settings.kb_llm_num_ctx}
+    assert captured["options"] == {
+        "seed": llm.EXTRACT_SEED,
+        "num_ctx": settings.kb_llm_num_ctx,
+        "num_predict": settings.llm_num_predict,  # the output cap (KB 68363)
+    }
     assert "temperature" not in captured["options"], "no greedy decoding; seed pins the retry"
 
 

@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from kbcore import judge_fit
+from kbcore import judge_fit, llm_caps
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 
@@ -146,9 +146,9 @@ def extract_items(
         "keep_alive": _keep_alive() if keep_alive is None else keep_alive,
         "stream": False,
         # num_ctx MUST be explicit: Ollama's runtime default (4K) silently
-        # truncates the transcript and caps output mid-JSON (done_reason=
-        # length) — measured grounding collapse, bench 2026-07-18.
-        "options": {"seed": EXTRACT_SEED, "num_ctx": settings.kb_llm_num_ctx},
+        # truncates the transcript and caps output mid-JSON (done_reason=length) —
+        # bench 2026-07-18. The output cap rides along (llm_caps, KB 68363).
+        "options": llm_caps.options(seed=EXTRACT_SEED),
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": transcript_text},
@@ -183,7 +183,7 @@ def _extract_call(payload: dict[str, Any]) -> str:
             return ""
         raise _classify_extractor_error(e) from e
     try:
-        content = resp.json()["message"]["content"]
+        content = llm_caps.reply(payload, resp.json(), "extractor")  # window cut: salvage
         if not isinstance(content, str):  # null/number/list: never a raw TypeError
             raise TypeError(f"message.content is {type(content).__name__}")
         return clean(content)  # resp.json() is a json.loads too (kbcore.unicode_safe)
@@ -202,7 +202,7 @@ def _chat(
     seed: int | None = None,
     think: bool | None = None,
 ) -> str:
-    """POST /api/chat; return the message content.
+    """POST /api/chat; return the message content ('' for some length cuts: llm_caps).
 
     ``keep_alive`` defaults to ``settings.kb_llm_keep_alive`` (None sentinel →
     resolved at call time; a FINITE residency, Invariant 8). Callers may override
@@ -228,13 +228,13 @@ def _chat(
         payload["think"] = think
     # Same explicit-num_ctx rule as extract_items: the runtime default truncates
     # long judge/summary inputs and cuts output mid-JSON (bench 2026-07-18).
-    payload["options"] = {"num_ctx": settings.kb_llm_num_ctx}
+    payload["options"] = llm_caps.options()  # + the output cap (KB 68363)
     if seed is not None:
         payload["options"]["seed"] = seed
     try:
         resp = httpx.post(f"{settings.ollama_url}/api/chat", json=payload, timeout=_TIMEOUT)
         resp.raise_for_status()
-        return clean_obj(resp.json()["message"]["content"])  # see _extract_call
+        return clean_obj(llm_caps.reply(payload, resp.json(), "chat"))  # see _extract_call
     except httpx.HTTPError as e:
         if _repeat_aborted(e):
             logger.warning("chat %s: token-repeat abort, read as empty", payload["model"])

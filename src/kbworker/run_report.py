@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kbcore import consolidation, report_meta
+from kbcore import consolidation, judge_fit, llm_caps, report_meta
 from kbcore.config import settings
 from kbcore.db import check_lock, lock_retaken
 from kbcore.ingest import ingest
@@ -89,6 +89,15 @@ def _rerank_probe_step(counts: dict[str, Any]) -> None:
         counts["rerank_probe_ms"] = None
 
 
+def reset_run_stats() -> None:
+    """Zero the per-run LLM telemetry in place, at the start of a run (consolidate.main):
+    the judge fitter's trims (judge_fit.FIT_STATS) and the length cuts (llm_caps, KB 68363).
+    kb-worker is long-lived — its deep-search jobs and a run that died before its report
+    leave counts behind, and a report must carry only its own run's."""
+    judge_fit.FIT_STATS.update(dict.fromkeys(judge_fit.FIT_STATS, 0))
+    llm_caps.take_counts()
+
+
 def _run_step(counts: dict[str, Any], key: str, fn) -> None:
     """Run one step, isolating failure: log and leave the count at 0.
 
@@ -119,6 +128,8 @@ def _run_step(counts: dict[str, Any], key: str, fn) -> None:
 def _write_report(counts: dict[str, Any]) -> int:
     if retaken := lock_retaken():  # a re-take after the last step still reaches the report
         counts["advisory_lock_retaken"] = retaken
+    if cut := llm_caps.take_counts():  # KB 68363: this run's replies a length limit stopped
+        counts["llm_reply_cut"] = cut
     ts = datetime.now(UTC)
     # BODY = scalar counts ONLY (review #9a follow-up, 2026-09-09). The body is
     # chunked + embedded like any item; nested telemetry (per-case ranks keyed by

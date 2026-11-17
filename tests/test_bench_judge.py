@@ -228,6 +228,7 @@ def test_same_fact_payload_carries_model_think_seed_num_ctx_and_the_unmodified_p
     assert p["model"] == "granite4.2:8b" and p["think"] is False and p["format"] == "json"
     assert p["options"] == {
         "num_ctx": settings.kb_llm_num_ctx,
+        "num_predict": settings.llm_num_predict,
         "seed": llm._draw_seed("A title", "A body", "B title", "B body"),
     }
     assert p["messages"][0]["content"] == twin_judge.SAME_FACT_SYSTEM

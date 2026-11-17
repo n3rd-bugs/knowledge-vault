@@ -83,8 +83,17 @@ def test_malformed_first_reply_is_re_asked_once_with_seed_plus_one(monkeypatch):
     assert items == [_item(1), _item(2), _item(3)]
     assert len(store["payloads"]) == 2, "exactly one re-ask"
     first, retry = store["payloads"]
-    assert first["options"] == {"seed": llm.EXTRACT_SEED, "num_ctx": settings.kb_llm_num_ctx}
-    assert retry["options"] == {"seed": llm.EXTRACT_SEED + 1, "num_ctx": settings.kb_llm_num_ctx}
+    cap = settings.llm_num_predict  # the output cap rides on the re-ask too (KB 68363)
+    assert first["options"] == {
+        "seed": llm.EXTRACT_SEED,
+        "num_ctx": settings.kb_llm_num_ctx,
+        "num_predict": cap,
+    }
+    assert retry["options"] == {
+        "seed": llm.EXTRACT_SEED + 1,
+        "num_ctx": settings.kb_llm_num_ctx,
+        "num_predict": cap,
+    }
     assert retry["options"]["seed"] == 43
     assert retry["model"] == first["model"] == "qwen3:14b"
     assert retry["keep_alive"] == first["keep_alive"] == 600

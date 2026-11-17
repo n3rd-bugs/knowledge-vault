@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from kbcore import db, embed
+from kbcore import db, embed, llm_caps
 from kbcore.config import settings
 from kbcore.migrate import migrate
 
@@ -196,6 +196,12 @@ def _neutral_feature_flags(monkeypatch):
     monkeypatch.setattr(settings, "kb_contradiction_judge_model", "")
     monkeypatch.setattr(settings, "kb_contradiction_judge_think", None)
     monkeypatch.setattr(settings, "kb_auto_resolve_judge_gate", False)
+    # KB 68363: the output cap at its CODE default (0 = the window; a test pins the default
+    # itself), and no length-cut count leaking from one test into the next.
+    monkeypatch.setattr(
+        settings, "kb_llm_num_predict", type(settings).model_fields["kb_llm_num_predict"].default
+    )
+    llm_caps.CUT_COUNTERS.clear()
 
 
 @pytest.fixture(autouse=True)

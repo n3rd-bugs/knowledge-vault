@@ -48,9 +48,8 @@ from kbworker import (
 # globals (patching `consolidate._summaries` rebinds the name main() looks up),
 # and the shared dicts (_COHORT_STATS/_CONTRA_STATS/_STOP_LOG) are one object
 # mutated in place on both sides, never rebound. `sessions` and `llm` above are
-# likewise part of the patch surface (tests patch attributes ON those modules
-# via `consolidate.sessions` / `consolidate.llm`) even where this file no
-# longer calls them directly.
+# likewise part of the patch surface (tests patch attributes ON those modules via
+# `consolidate.sessions` / `consolidate.llm`) even where this file no longer calls them directly.
 from kbworker.cohort import (  # noqa: F401
     _COHORT_STATS,
     _cohort_prepare,
@@ -113,6 +112,7 @@ from kbworker.run_report import (  # noqa: F401
     _rerank_probe_step,
     _run_step,
     _write_report,
+    reset_run_stats,
 )
 from kbworker.tail_ops import (  # noqa: F401
     _CONTRA_BLANK,
@@ -272,7 +272,7 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
             return {"skipped": True}
 
         _STOP_LOG.clear()
-        judge_fit.FIT_STATS.update(dict.fromkeys(judge_fit.FIT_STATS, 0))  # per run, in place
+        reset_run_stats()  # FIT_STATS + the length-cut counts (KB 68363): per run, in place
         reset_stop_cache()
         run_t0 = time.monotonic()  # wall clock for the digest run line (review #8 H7)
         since = consolidation.last_consolidation_at()

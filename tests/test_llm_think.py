@@ -145,7 +145,11 @@ def test_items_contradict_request_is_byte_identical_with_the_knob_empty(capture,
             {"role": "user", "content": "Item A: a\nx\n\nItem B: b\ny"},
         ],
         "format": "json",
-        "options": {"num_ctx": settings.kb_llm_num_ctx, "seed": llm._draw_seed("a", "x", "b", "y")},
+        "options": {  # + the output cap since KB 68363
+            "num_ctx": settings.kb_llm_num_ctx,
+            "num_predict": settings.llm_num_predict,
+            "seed": llm._draw_seed("a", "x", "b", "y"),
+        },
     }
     assert json.dumps(capture["payload"]) == json.dumps(expected)
 

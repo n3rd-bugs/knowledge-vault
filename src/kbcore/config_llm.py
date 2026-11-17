@@ -51,6 +51,18 @@ class LLMSettings(BaseSettings):
     # thinking, KB 55589). KV cost at 16K ≈ +2-3GB (fits beside the resident 14B). Raise
     # only after checking VRAM headroom.
     kb_llm_num_ctx: int = 16384
+    # Output-token cap (Ollama options.num_predict) on EVERY generation request (KB 68363).
+    # Without one, a reply that never emits EOS runs to the 600 s read timeout on a model that
+    # context-shifts: granite4.1:8b on 2026-11-15, ~30k tokens, booked as an OUTAGE that
+    # abandoned 70 judgements. 0 = the context window (kb_llm_num_ctx): it never cuts a reply
+    # the window can hold (thinking replies measured to 14,681 tokens 11-03..11-17, gemma4:12b
+    # evidence judge), and at 16384 a runaway ends inside the read timeout (chat seats: bonsai-2
+    # :27b, the slowest, 39-43 tok/s ≈ 400 s; the qwen3:14b extractor, 29-38 tok/s, can near
+    # 560 s, and an extractor's timeout is a content failure anyway). Raise kb_llm_num_ctx past
+    # ~20k and this needs an explicit value, or a runaway outlasts the timeout again. >0 caps
+    # lower, but a reply stopped AT the cap reads as empty, so leave thinking seats room; <0
+    # sends no cap (the request as it was). Cuts are CONTENT failures (kbcore.llm_caps).
+    kb_llm_num_predict: int = 0
     # Malformed-JSON re-ask (incident 2026-09-12): ONE ~900 KB window came back with an unescaped
     # quote inside a string, extract_items raised, the per-job fallback failed identically and
     # 151 rows flipped to failed — and the fixed EXTRACT_SEED guaranteed the next two nightlies
@@ -133,6 +145,14 @@ class LLMSettings(BaseSettings):
     kb_contradiction_judge_model: str = ""
     # Ollama `think` for that seat, read ONLY while its model is set (the rule above).
     kb_contradiction_judge_think: bool | None = None
+
+    @property
+    def llm_num_predict(self) -> int | None:
+        """The output cap every generation request carries: the knob, 0 meaning the context
+        window (``kb_llm_num_ctx``); None — no ``num_predict`` key at all — when it is < 0."""
+        if self.kb_llm_num_predict < 0:
+            return None
+        return self.kb_llm_num_predict or self.kb_llm_num_ctx
 
     @property
     def pair_judge_model(self) -> str:

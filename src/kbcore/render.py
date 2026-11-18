@@ -9,8 +9,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from kbcore import triage_rest
 from kbcore.config import settings
 from kbcore.models import ItemDetail, ProjectInfo, ReviewEntry, SearchHit, SimilarHit
+from kbcore.triage_sql import TRIAGE_FAILED_KEY
 
 
 def _valid_span(valid_from: datetime | None, valid_to: datetime | None) -> str | None:
@@ -183,9 +185,10 @@ def render_review(entries: list[ReviewEntry]) -> str:
         if "in_favor_a" in d:
             # Corroboration counts for contradictions: raw + trust-weighted
             # (verified=2, unverified=1), refreshed by the nightly pass.
+            unjudged = f", {d['no_verdict']} no verdict" if d.get("no_verdict") else ""
             lines.append(
                 f"    evidence: A {d['in_favor_a']} (w{d.get('weighted_a', 0)}) "
-                f"vs B {d['in_favor_b']} (w{d.get('weighted_b', 0)})"
+                f"vs B {d['in_favor_b']} (w{d.get('weighted_b', 0)}){unjudged}"
             )
         sugg = d.get("suggested_resolution")
         if sugg:
@@ -205,6 +208,13 @@ def render_review(entries: list[ReviewEntry]) -> str:
             lines.append(
                 f"    triage: {tri.get('action', '?')}{dup} — {why} "
                 f"(apply: kb review apply-triage / kb_review_bulk)"
+            )
+        failed = d.get(TRIAGE_FAILED_KEY)  # kbcore.triage_rest (KB 68379): why it waits
+        if isinstance(failed, dict) and not isinstance(tri, dict):
+            lines.append(
+                f"    triage: no verdict after {failed.get('count', '?')} attempt(s) "
+                f"({failed.get('model', '?')}, last {str(failed.get('at', '?'))[:16]}); "
+                f"{triage_rest.rest_status(failed)}"
             )
     return "\n".join(lines)
 

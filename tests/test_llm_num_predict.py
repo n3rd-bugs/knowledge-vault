@@ -148,16 +148,16 @@ def test_cut_contradiction_and_evidence_replies_degrade_like_unparseable_ones(sc
     assert llm.items_contradict("a", "ab", "b", "bb") is None  # no verdict, after one re-ask
     first, second = script["payloads"][:2]
     assert second["options"]["seed"] == first["options"]["seed"] + 1
-    assert llm.evidence_side("a", "ab", "b", "bb", "c", "cb") == "neither"
+    assert llm.evidence_side("a", "ab", "b", "bb", "c", "cb") is None  # no verdict (KB 68380)
     assert llm_caps.take_counts() == {"chat_cap": 3}
 
 
 def test_a_capped_triage_reply_skips_the_row_even_with_a_whole_verdict_first(script):
     whole = '{"action": "reject_noise", "dup_of": null, "rationale": "chit-chat"}'
-    script["queue"] = [_capped(whole + " \n" * 40)]
-    with pytest.raises(ExtractionFailed):  # run_triage skips the row: content, never an outage
+    script["queue"] = [_capped(whole + " \n" * 40), _capped(whole + " \n" * 40)]
+    with pytest.raises(ExtractionFailed):  # run_triage rests the row: content, never an outage
         llm.triage_extraction({"title": "t", "body": "b"}, _SIMILAR, 0)
-    assert llm_caps.take_counts() == {"chat_cap": 1}
+    assert llm_caps.take_counts() == {"chat_cap": 2}  # the production seed and the next one
 
 
 _WHOLE_THEN_CUT = json.dumps({"items": [_item(1), _item(2)]})[:-2] + ', {"type": "note", "ti'
@@ -305,7 +305,7 @@ def test_a_length_cut_without_eval_count_reads_as_a_cap_cut(script):
     # Ollama omits eval_count only when it is 0; while a cap was sent, an unknown count is
     # treated as the cap (the safe side: nothing of it is trusted).
     script["queue"] = [_Resp({"message": {"content": '{"side": "a"}'}, "done_reason": "length"})]
-    assert llm.evidence_side("a", "ab", "b", "bb", "c", "cb") == "neither"
+    assert llm.evidence_side("a", "ab", "b", "bb", "c", "cb") is None
     assert llm_caps.take_counts() == {"chat_cap": 1}
 
 

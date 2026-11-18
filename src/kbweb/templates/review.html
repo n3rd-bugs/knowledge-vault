@@ -39,7 +39,7 @@
   <ul style="margin:.2rem 0 .4rem; font-size:.88rem">
     {% for ev in e.detail.evidence %}
     <li><a href="/item/{{ ev.item_id }}">{{ ev.title or ('item ' ~ ev.item_id) }}</a>
-      → {{ ev.side }} <span class="prov">({{ ev.trust }})</span></li>
+      → {{ ev.side }}{% if ev.no_verdict %} (no verdict){% endif %} <span class="prov">({{ ev.trust }})</span></li>
     {% endfor %}
   </ul>
   {% endif %}

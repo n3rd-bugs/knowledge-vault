@@ -13,7 +13,7 @@ import sys
 
 import pytest
 
-from kbcore import db, embed, llm_caps
+from kbcore import db, embed, llm_caps, triage_rest
 from kbcore.config import settings
 from kbcore.migrate import migrate
 
@@ -202,6 +202,7 @@ def _neutral_feature_flags(monkeypatch):
         settings, "kb_llm_num_predict", type(settings).model_fields["kb_llm_num_predict"].default
     )
     llm_caps.CUT_COUNTERS.clear()
+    triage_rest.take_counts()  # KB 68379: nor a rested-row count
 
 
 @pytest.fixture(autouse=True)

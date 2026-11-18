@@ -353,6 +353,7 @@ PHASE1_WRITE_EXPANSION = {
     "reprocess": "kbcore.reprocess",
     "archive_item": "kbcore.items",
     "set_project": "kbcore.items",
+    "rest_failed_triage": "kbcore.triage_rest",
 }
 
 

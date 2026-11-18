@@ -15,6 +15,8 @@ were right; it is shipped verbatim as benched — reword it only with a new benc
 
 CONTRADICT (moved 2026-10-27, KB 55589) so :mod:`kbcore.judge_fit` can measure the
 contradiction request without importing :mod:`kbcore.llm`; the text is unchanged.
+
+TRIAGE (moved 2026-11-18, KB 68379, for llm.py's ratchet room); the text is unchanged.
 """
 
 from __future__ import annotations
@@ -35,4 +37,20 @@ EVIDENCE_SYSTEM = (
     "component or time; if it only repeats what A and B both say; if it is ambiguous; or "
     'if it supports both. When unsure, answer "neither". Answer STRICT JSON only: {"side": '
     '"a"} or {"side": "b"} or {"side": "neither"}.'
+)
+
+TRIAGE_SYSTEM = (
+    "You triage ONE machine-extracted knowledge item that awaits human review. "
+    "Answer STRICT JSON only, shaped exactly like:\n"
+    '{"action": "keep", "dup_of": null, "rationale": "<one sentence>"}\n'
+    "Rules:\n"
+    '- action is one of: "keep", "reject_noise", "reject_duplicate".\n'
+    "- keep: durable, self-contained engineering knowledge (a decision, gotcha, "
+    "bug/fix pair, config, reusable snippet).\n"
+    "- reject_noise: chit-chat, transient status, tool output, or content that is "
+    "meaningless outside its original session.\n"
+    "- reject_duplicate: the SAME knowledge already exists in one of the listed "
+    "similar items; set dup_of to that item's integer id. dup_of MUST be one of "
+    "the listed ids — if none matches, use keep.\n"
+    "- If unsure, answer keep. rationale is one short sentence."
 )

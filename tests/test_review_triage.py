@@ -344,7 +344,7 @@ def test_run_triage_shared_loop_taxonomy(kb, monkeypatch):
     rows = [_unverified("p", f"loop{i}") for i in range(4)]
     calls: list[int] = []
 
-    def fake_triage(item, similar, usage_count):
+    def fake_triage(item, similar, usage_count, attempt=0):
         calls.append(item["id"])
         if len(calls) == 1:
             return {"action": "keep", "dup_of": None, "rationale": "good"}
@@ -357,11 +357,13 @@ def test_run_triage_shared_loop_taxonomy(kb, monkeypatch):
     assert calls == [rows[0][0], rows[1][0], rows[2][0]]  # 4th row never attempted
 
     assert "triage" in _row(rows[0][1])[1]
-    for _item, q in rows[1:]:  # failed/stopped rows: open + untriaged, no penalty
+    for _item, q in rows[1:]:  # failed/stopped rows: open + untriaged
         resolved, detail = _row(q)
         assert resolved is False and "triage" not in detail
-    # all three stay pending for the next night
-    assert [r["queue_id"] for r in review_triage.pending_triage(10)] == [q for _, q in rows[1:]]
+    # the CONTENT failure rests (KB 68379); the outage-stopped rows carry no penalty
+    assert _row(rows[1][1])[1]["triage_failed"]["count"] == 1
+    assert all("triage_failed" not in _row(q)[1] for _, q in rows[2:])
+    assert [r["queue_id"] for r in review_triage.pending_triage(10)] == [q for _, q in rows[2:]]
 
     assert review_triage.run_triage(0) == 0  # kill switch (batch knob = 0)
 
@@ -390,7 +392,7 @@ def test_run_triage_never_offers_a_summary_or_report_as_a_dup_candidate(kb, monk
     monkeypatch.setattr(review_triage.graph, "similar", lambda item_id, k=5: hits)
     seen: list[list[dict]] = []
 
-    def fake_triage(item, similar, usage_count):
+    def fake_triage(item, similar, usage_count, attempt=0):
         seen.append(similar)
         return {"action": "keep", "dup_of": None, "rationale": "r"}
 
@@ -412,7 +414,7 @@ def test_cli_triage_and_apply(kb, monkeypatch):
     monkeypatch.setattr(
         llm,
         "triage_extraction",
-        lambda item, similar, usage_count: {"action": "keep", "dup_of": None, "rationale": "r"},
+        lambda *_a, **_k: {"action": "keep", "dup_of": None, "rationale": "r"},
     )
     res = runner.invoke(app, ["review", "triage", "--batch", "10"])
     assert res.exit_code == 0 and "stored 1 triage suggestion" in res.stdout

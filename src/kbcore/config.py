@@ -321,14 +321,14 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     # kb_review_bulk). The LLM never archives anything itself. This caps rows triaged per nightly
     # run. Kill switch: 0 disables the nightly step. COUPLED TO kb_review_expire_days ABOVE — the
     # pair is what decides whether a bad extraction is ever looked at. Triage is oldest-first
-    # (review_triage.py ORDER BY rq.id), which is also expiry order, so each night it examines the
-    # rows closest to aging out. But a row that expires before triage reaches it closes having
-    # NEVER been examined, and its item stays live and searchable forever. So this batch must be >=
-    # the nightly MINT rate, or the gap silently becomes permanently-unexamined knowledge. Measured
-    # 2026-07-30: 8.35 review rows per session extracted (pipeline v2 raised this ~8x from ~1.0),
-    # and at batch=50 coverage was 227/4560 = 5% — i.e. ~95% of rows were on track to expire
-    # unread. 500 covers a normal night and lets the backlog drain instead of grow. Cost is ~500
-    # LLM calls, which is minutes now that model-major cohorting landed. Kill switch: 0.
+    # (triage_rest.pending_triage; a retry after a failed attempt comes last, KB 68379), which is
+    # also expiry order, so each night it examines the rows closest to aging out. But a row that
+    # expires before triage reaches it closes having NEVER been examined, and its item stays live
+    # and searchable forever. So this batch must be >= the nightly MINT rate, or the gap silently
+    # becomes permanently-unexamined knowledge. Measured 2026-07-30: 8.35 review rows per session
+    # extracted (pipeline v2 raised this ~8x from ~1.0), and at batch=50 coverage was 227/4560 =
+    # 5% — i.e. ~95% of rows were on track to expire unread. 500 covers a normal night and lets
+    # the backlog drain instead of grow. Cost ~500 LLM calls (+1 per no-verdict row). Kill: 0.
     kb_review_triage_batch: int = 500
     # Day-aware weekday batch (review #6): deadline days triage min(batch, this) — see
     # kbcore.drainsched.triage_batch for the reasoning and the kill-switch semantics.

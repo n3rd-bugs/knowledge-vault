@@ -92,7 +92,7 @@ def test_contradiction_and_evidence_judges_degrade_like_an_unparseable_reply(scr
     assert llm.items_contradict("a", "a body", "b", "b body") is None  # no verdict (KB 55589)
     first, second = script["payloads"]  # ...after its ONE re-ask at seed+1
     assert second["options"]["seed"] == first["options"]["seed"] + 1
-    assert llm.evidence_side("a", "ab", "b", "bb", "c", "cb") == "neither"
+    assert llm.evidence_side("a", "ab", "b", "bb", "c", "cb") is None  # no side (KB 68380)
 
 
 def test_a_contradiction_abort_then_an_answer_is_a_verdict(script):

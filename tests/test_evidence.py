@@ -37,10 +37,13 @@ def _force_lead(item_id: int, vec: str) -> None:
         ('{"side": "a"}', "a"),
         ('{"side": "B"}', "b"),
         ('{"side": " b "}', "b"),
-        ('{"side": "both"}', "neither"),
+        ('{"side": "both"}', "neither"),  # a side word, just not a or b: considered
         ('{"side": "neither"}', "neither"),
-        ("not json at all", "neither"),
-        ("[1, 2]", "neither"),
+        ("not json at all", None),  # no side named: no verdict (KB 68380)
+        ("[1, 2]", None),
+        ("", None),  # a window cut mid-think reads ''
+        ('{"side": null}', None),
+        ('{"verdict": "a"}', None),
         ('<think>hmm</think>{"side": "a"}', "a"),  # think-wrapper path
     ],
 )
@@ -690,3 +693,136 @@ def test_web_review_shows_suggestion_block(kb, monkeypatch):
     r = client.get("/review")
     assert r.status_code == 200
     assert "Suggested:" in r.text and f"kb review apply {qid}" in r.text
+
+
+# --- KB 68380: a reply that names no side is UNKNOWN, never a considered 'neither' ------
+
+
+def test_a_no_verdict_entry_is_kept_apart_and_weighs_against_the_margin(
+    contradiction_pair, monkeypatch, caplog
+):
+    ids = contradiction_pair
+
+    def judge(a_title, a_body, b_title, b_body, c_title, c_body):
+        return {"datasheet says mode 0": "a"}.get(c_title)  # everything else: no side
+
+    monkeypatch.setattr(llm, "evidence_side", judge)
+    evidence.take_counts()
+    caplog.set_level("WARNING", logger="kbcore.evidence")
+    d = evidence.gather_evidence(ids["a"], ids["b"])
+    by_id = {e["item_id"]: e for e in d["evidence"]}
+    assert by_id[ids["c_unv"]] == {
+        "item_id": ids["c_unv"],
+        "side": "neither",  # every reader of 'side' still sees a known word
+        "no_verdict": True,
+        "trust": "unverified",
+        "title": "session said mode 1",
+    }
+    assert "no_verdict" not in by_id[ids["c_ver"]]
+    assert (d["in_favor_a"], d["in_favor_b"], d["weighted_b"]) == (1, 0, 0)  # never counted
+    assert d["no_verdict"] == sum(1 for e in d["evidence"] if e.get("no_verdict"))
+    assert f"item {ids['c_unv']} gave no verdict" in caplog.text
+    counts = evidence.take_counts()
+    assert counts["entries"] == d["no_verdict"] and counts["pairs"] == 1
+
+
+def test_a_cut_vote_on_the_losing_side_can_no_longer_create_a_suggestion(
+    contradiction_pair, monkeypatch
+):
+    """The hazard: A has two verified supporters (w4); B's only supporter's reply was cut.
+    Read as 'neither', the tally was w4 vs w0 — a suggestion, stable night after night (the
+    seed is fixed), so an auto-resolution two nights later. Counted as unknown, it holds."""
+    ids = contradiction_pair
+    extra = ingest("evx", "note", "second datasheet also mode 0", "confirmed mode 0", uri="x2")
+    _force_lead(extra, _vec(0.93, 0.3676955))
+    loser = ingest("evx", "note", "lab note: mode 1 works", "verified mode 1", uri="x3")
+    _force_lead(loser, _vec(0.7, 0.714))
+    sides = {"datasheet says mode 0": "a", "second datasheet also mode 0": "a"}
+    sides_cut = {**sides, "lab note: mode 1 works": None}
+    monkeypatch.setattr(llm, "evidence_side", lambda *a: sides_cut.get(a[4], "neither"))
+    evidence.take_counts()
+    d = evidence.gather_evidence(ids["a"], ids["b"])
+    assert (d["weighted_a"], d["weighted_b"]) == (4, 0)
+    assert d["suggested_resolution"] is None  # 4 < 3 x (0 + 2 unjudged)
+    assert evidence.take_counts()["suggestions_held"] == 1
+    # the same pair with that vote actually cast as 'neither' suggests as before
+    monkeypatch.setattr(llm, "evidence_side", lambda *a: sides.get(a[4], "neither"))
+    assert evidence.gather_evidence(ids["a"], ids["b"])["suggested_resolution"]["keep"] == ids["a"]
+    assert evidence.take_counts() == {}
+
+
+def test_suggestion_thresholds_with_unjudged_weight():
+    from kbcore.evidence import suggestion_for
+
+    # unchanged at unjudged=0 (the settled thresholds)
+    assert suggestion_for(1, 2, {"a": 2, "b": 0}, {"a": 4, "b": 0}, 0)["keep"] == 1
+    # an unknown verified vote could have been B's: w4 vs w0+2 is under 3x
+    assert suggestion_for(1, 2, {"a": 2, "b": 0}, {"a": 4, "b": 0}, 2) is None
+    # robust to the unknown: w6 >= 3 x (0 + 1); the rule says so
+    s = suggestion_for(1, 2, {"a": 3, "b": 0}, {"a": 6, "b": 0}, 1)
+    assert s["keep"] == 1 and s["rule"] == "evidence: 3 supporters, w6 vs w0 (+w1 unjudged)"
+    # never a boost: two supporters at w3 miss the w4 floor, and an unknown w2 must not
+    # lift them over it (it would, were it ever added to the would-be winner)
+    assert suggestion_for(1, 2, {"a": 2, "b": 0}, {"a": 3, "b": 0}, 2) is None
+    assert suggestion_for(1, 2, {"a": 0, "b": 2}, {"a": 0, "b": 3}, 2) is None
+
+
+def test_the_evidence_judge_asks_once(monkeypatch):
+    """KB 68380 deliberately adds NO re-ask: on the six cut triples the next seed answered
+    'neither' four times and ran out again twice, and the seeds are fixed, so a re-ask
+    would pay again on every refresh for no counted vote."""
+    calls = []
+
+    def chat(messages, **kw):
+        calls.append(kw)
+        return ""
+
+    monkeypatch.setattr(llm, "_chat", chat)
+    assert llm.evidence_side("at", "ab", "bt", "bb", "ct", "cb") is None
+    assert len(calls) == 1
+
+
+def test_owner_views_mark_a_no_verdict(kb, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from kbcore.config import settings as cfg
+    from kbcore.models import ReviewEntry
+    from kbcore.render import render_review
+    from kbweb.server import build_app
+
+    detail = {
+        "in_favor_a": 2,
+        "weighted_a": 4,
+        "in_favor_b": 0,
+        "weighted_b": 0,
+        "no_verdict": 1,
+        "evidence": [
+            {"item_id": 5, "side": "neither", "no_verdict": True, "trust": "v", "title": "cut ev"}
+        ],
+    }
+    text = render_review([ReviewEntry(queue_id=1, reason="contradiction", detail=detail)])
+    assert "evidence: A 2 (w4) vs B 0 (w0), 1 no verdict" in text
+
+    token = "kbtest-" + "0" * 32
+    monkeypatch.setattr(cfg, "kb_token", token)
+    monkeypatch.setattr(cfg, "kb_bind", "127.0.0.1")
+    item = ingest("evweb", "note", "web pair a", "b", uri="w", trust="unverified")
+    qid = queue_review(item, "contradiction", {"a_id": item, "b_id": item})
+    detail["evidence"][0]["item_id"] = item
+    evidence.update_review_detail(qid, detail)
+    client = TestClient(build_app(), base_url="https://testserver")
+    client.post("/login", data={"token": token})
+    page = client.get("/review").text
+    assert "cut ev" in page and "neither (no verdict)" in page
+
+
+def test_the_run_report_carries_the_no_verdicts_in_meta_only(kb):
+    from kbworker import run_report
+
+    evidence.NO_VERDICT.update(entries=3, pairs=2, suggestions_held=1)
+    rid = run_report._write_report({"queued_drained": 1})
+    with db.connect() as conn:
+        body, meta = conn.execute("SELECT body, meta FROM items WHERE id = %s", (rid,)).fetchone()
+    assert meta["evidence_no_verdict"] == {"entries": 3, "pairs": 2, "suggestions_held": 1}
+    assert "no_verdict" not in body and "suggestions_held" not in body
+    assert evidence.NO_VERDICT == {"entries": 0, "pairs": 0, "suggestions_held": 0}

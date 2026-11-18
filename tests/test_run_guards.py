@@ -137,7 +137,7 @@ def test_triage_stands_down_and_leaves_its_rows_open(kb, monkeypatch):
     rows = [_unverified("p", f"guard{i}") for i in range(4)]
     calls: list[int] = []
 
-    def fake_triage(item, similar, usage_count):
+    def fake_triage(item, similar, usage_count, attempt=0):
         calls.append(item["id"])
         return {"action": "keep", "dup_of": None, "rationale": "ok"}
 
@@ -160,7 +160,7 @@ def test_triage_without_a_guard_is_never_stopped(kb, monkeypatch):
     monkeypatch.setattr(
         llm,
         "triage_extraction",
-        lambda item, similar, usage_count: {"action": "keep", "dup_of": None, "rationale": "r"},
+        lambda *_a, **_k: {"action": "keep", "dup_of": None, "rationale": "r"},
     )
     assert review_triage.run_triage(50) == 3
 

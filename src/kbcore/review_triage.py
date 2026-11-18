@@ -22,7 +22,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from kbcore import cluster_util, consolidation, graph, llm, review
+from kbcore import cluster_util, consolidation, graph, llm, review, triage_rest
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import (
@@ -32,8 +32,17 @@ from kbcore.errors import (
     InvalidOperation,
 )
 
+# Selection moved to kbcore.triage_rest beside the rest it applies (KB 68379); the
+# established public face stays here.
+from kbcore.triage_rest import pending_triage
+
 # Triage JSON-path SQL is SINGLE-OWNED by kbcore.triage_sql (review #4, KB 21332).
-from kbcore.triage_sql import TRIAGE_KEY, sql_has_triage, sql_not_triaged
+from kbcore.triage_sql import (
+    TRIAGE_KEY,
+    sql_has_triage,
+    sql_not_triaged,  # noqa: F401 — re-exported (tests/test_wave_e_hygiene.py pins it)
+    sql_retire_failure_stamp,
+)
 
 logger = logging.getLogger("kbcore.review_triage")
 
@@ -45,61 +54,9 @@ TRIAGE_SIMILAR_K = 5  # neighbor candidates offered to the judge as dup targets
 # (review wfulfrf33). Filtered at the CALL SITE, never inside graph.similar: kb_similar's other
 # callers legitimately want summaries back.
 DUP_TARGET_EXCLUDED_TYPES = ("summary", "report")
-# Rows between stand-down checks — the bound is the OVERSHOOT (at most this many more 14B calls
-# after the deadline passes or the grid drops), not the cost: the guard memoizes for a few seconds.
+# Rows between stand-down checks — the bound is the OVERSHOOT (at most this many more rows, two
+# 14B draws each, after the deadline passes or the grid drops), not the cost: the guard memoizes.
 STOP_CHECK_EVERY = 5
-
-
-def pending_triage(limit: int) -> list[dict[str, Any]]:
-    """Open ``unverified_extraction`` rows with NO stored triage — priority-stamped
-    rows first (``yield_hygiene.prioritize_judge_failed``; existence check, the stamp
-    is an object), then oldest first.
-
-    Each row joins its item (id/project/type/title/body/tags) plus the item's
-    access_log count — the judge weighs whether the knowledge was ever recalled.
-    One parameterized query; ``limit`` bounds the nightly GPU spend (``<= 0``
-    returns nothing — the kill switch rides the batch knob).
-
-    ``unresolved_refs`` (audit 2026-07-26 FIX 2) rides along so the judge sees the
-    identifiers the item cites that resolve to NOTHING — the single strongest
-    machine-checkable signal that an otherwise-plausible extraction is confabulated.
-    """
-    if limit <= 0:
-        return []
-    with connect() as conn:
-        rows = conn.execute(
-            f"""
-            SELECT rq.id, i.id, i.project, i.type, i.title, i.body, i.tags,
-                   (SELECT count(*) FROM access_log al WHERE al.item_id = i.id),
-                   COALESCE(i.meta, '{{}}'::jsonb)
-            FROM review_queue rq
-            JOIN items i ON i.id = rq.item_id
-            WHERE rq.resolved = false
-              AND rq.reason = 'unverified_extraction'
-              AND {sql_not_triaged()}
-            ORDER BY (COALESCE(rq.detail, '{{}}'::jsonb) ? 'priority') DESC, rq.id
-            LIMIT %s
-            """,  # noqa: S608 — constant fragments only; every value rides a parameter
-            (limit,),
-        ).fetchall()
-    return [
-        {
-            "queue_id": r[0],
-            "item": {
-                "id": r[1],
-                "project": r[2],
-                "type": r[3],
-                "title": r[4],
-                "body": r[5],
-                "tags": list(r[6] or []),
-                "unresolved_refs": list(
-                    (r[8] or {}).get("unresolved_refs") or [] if isinstance(r[8], dict) else []
-                ),
-            },
-            "usage_count": int(r[7]),
-        }
-        for r in rows
-    ]
 
 
 def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
@@ -108,7 +65,9 @@ def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
     Stamps the extractor model + UTC time for audit. Only ``detail`` changes —
     the row stays open and the item is untouched (the LLM suggests, a human
     applies). A row resolved since the batch was selected is left alone
-    (returns False); sibling detail keys are never clobbered (jsonb merge).
+    (returns False); sibling detail keys are never clobbered (jsonb merge). A failure
+    stamp (kbcore.triage_rest) is moved aside to ``triage_failed_prior`` — kept for
+    audit, but a later re-queue (a dead dup target) must not read as resting.
     """
     stamp = {
         TRIAGE_KEY: {
@@ -119,8 +78,7 @@ def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
     }
     with transaction() as conn:
         row = conn.execute(
-            "UPDATE review_queue "
-            "SET detail = COALESCE(detail, '{}'::jsonb) || %s "
+            f"UPDATE review_queue SET detail = ({sql_retire_failure_stamp()}) || %s "
             "WHERE id = %s AND resolved = false "
             "RETURNING id",
             (Jsonb(stamp), queue_id),
@@ -131,26 +89,26 @@ def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
 def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) -> int:
     """Drain up to ``batch`` pending rows through the 14B judge; store suggestions.
 
-    The SHARED loop behind the nightly ``review_triaged`` step and the explicit
-    user-invoked ``kb review triage`` — the two Invariant-8-sanctioned GPU call
-    sites. Dup candidates come from the existing :func:`kbcore.graph.similar`
-    helper (the ``kb_similar`` primitive; active neighbors only, which is what a
-    dup target must be). Per-row taxonomy mirrors the ingest-queue drain:
-    ExtractorUnavailable / EmbedderUnavailable stop the batch early (rows stay
-    pending for the next night, no penalty); ExtractionFailed skips just that
-    row (retried next night — acceptable, no penalty mechanism by design); a
-    validation-rejected verdict stores nothing. Returns suggestions stored.
+    The SHARED loop behind the nightly ``review_triaged`` step and the explicit user-invoked
+    ``kb review triage`` — the two Invariant-8-sanctioned GPU call sites. Dup candidates
+    come from :func:`kbcore.graph.similar` (the ``kb_similar`` primitive; active neighbors
+    only, which is what a dup target must be). Per-row taxonomy mirrors the ingest-queue
+    drain: ExtractorUnavailable / EmbedderUnavailable stop the batch early (rows stay
+    pending for the next night, no penalty); a row that stores nothing — the judge's two
+    draws unparseable (ExtractionFailed) or a validation-rejected verdict — RESTS
+    (:mod:`kbcore.triage_rest`, KB 68379). Returns suggestions stored.
 
     ``should_stop`` is the caller's stand-down guard (the nightly passes
     :func:`kbworker.consolidate.should_stop`, which answers 'lock lost' /
     'deadline' / 'battery' / None). It is asked every :data:`STOP_CHECK_EVERY` rows — this is
-    a 14B call per row and it used to run unbounded past the drain's deadline —
+    up to two 14B draws per row and it used to run unbounded past the drain's deadline —
     and a stop leaves the remaining rows exactly as an outage does: open,
     untriaged, no penalty, re-selected by :func:`pending_triage` next run. The
     default (None) never stops, so an explicitly requested ``kb review triage``
     is not wall-clock-bounded.
     """
-    if batch <= 0:
+    guard = triage_rest.NoVerdictGuard()
+    if batch <= 0 or guard.tripped():  # a breaker trip holds for the rest of the run
         return 0
     stored = 0
     rows = pending_triage(batch)
@@ -170,7 +128,7 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
                 for h in graph.similar(item["id"], k=TRIAGE_SIMILAR_K)
                 if h.type not in DUP_TARGET_EXCLUDED_TYPES
             ]
-            verdict = llm.triage_extraction(item, similar, row["usage_count"])
+            verdict = llm.triage_extraction(item, similar, row["usage_count"], row["attempt"])
         except (ExtractorUnavailable, EmbedderUnavailable) as e:
             logger.warning(
                 "triage stopped early at row %s (model unavailable): %s", row["queue_id"], e
@@ -178,12 +136,17 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
             break
         except ExtractionFailed as e:
             logger.warning("triage of row %s failed (content): %s", row["queue_id"], e)
-            continue
+            verdict = None
         except Exception:  # noqa: BLE001 — one bad row must not abort the batch
             logger.exception("triage of row %s failed", row["queue_id"])
             continue
-        if verdict is not None and store_triage(row["queue_id"], verdict):
+        if verdict is None:  # the same draws would fail the same way: rest it (KB 68379)
+            triage_rest.rest_failed_triage(row["queue_id"])
+        elif store_triage(row["queue_id"], verdict):
             stored += 1
+            triage_rest.STATS["later_draw_verdicts"] += bool(verdict.get("draw"))
+        if guard.record(fresh=row["attempt"] == 0, ok=verdict is not None):
+            break
     return stored
 
 

@@ -12,7 +12,7 @@
   "src/kbcore/principals.py": 356,
   "src/kbcore/reprocess.py": 309,
   "src/kbcore/review.py": 514,
-  "src/kbcore/review_triage.py": 322,
+  "src/kbcore/review_triage.py": 310,
   "src/kbcore/scope.py": 378,
   "src/kbcore/search.py": 368,
   "src/kbcore/search_legs.py": 381,

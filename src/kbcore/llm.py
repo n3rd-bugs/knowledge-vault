@@ -23,6 +23,7 @@ from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 from kbcore.llm_json import JSON_COUNTERS, parse_model_json, recover_items  # noqa: F401
 from kbcore.llm_prompts import CONTRADICT_SYSTEM as _CONTRADICT_SYSTEM  # noqa: F401
 from kbcore.llm_prompts import EVIDENCE_SYSTEM as _EVIDENCE_SYSTEM  # noqa: F401
+from kbcore.llm_prompts import TRIAGE_SYSTEM as _TRIAGE_SYSTEM
 from kbcore.unicode_safe import clean, clean_obj
 
 logger = logging.getLogger("kbcore.llm")
@@ -296,11 +297,14 @@ def summarize_items(topic: str, items: list[dict[str, Any]]) -> str:
 
 def evidence_side(
     a_title: str, a_body: str, b_title: str, b_body: str, c_title: str, c_body: str
-) -> str:
-    """Which side of a contradiction the candidate item supports: 'a'|'b'|'neither'.
-    An unparseable/unexpected answer degrades to 'neither' (never raises); network
-    failures surface as :class:`ExtractorUnavailable`. The request is fitted to the
-    window (:func:`kbcore.judge_fit.evidence_messages`); the seed is the original texts'."""
+) -> str | None:
+    """Which side of a contradiction the candidate item supports: 'a'|'b'|'neither', or
+    None when the reply names NO side (KB 68380: a window cut mid-think reads '', or the
+    reply is unparseable, not an object, or has no ``side``) — a judgement nobody made,
+    which :mod:`kbcore.evidence` keeps apart from a considered 'neither'. Any other side
+    word is 'neither'. Never raises on content; network failures surface as
+    :class:`ExtractorUnavailable`. The request is fitted to the window
+    (:func:`kbcore.judge_fit.evidence_messages`); the seed is the original texts'."""
     content = _chat(
         judge_fit.evidence_messages(a_title, a_body, b_title, b_body, c_title, c_body),
         json_format=True,
@@ -309,11 +313,9 @@ def evidence_side(
     try:
         data = parse_model_json(content)
     except (ValueError, TypeError):
-        return "neither"
-    if not isinstance(data, dict):
-        return "neither"
-    side = str(data.get("side", "")).strip().lower()
-    return side if side in ("a", "b") else "neither"
+        return None
+    side = str(data.get("side") or "").strip().lower() if isinstance(data, dict) else ""
+    return (side if side in ("a", "b") else "neither") if side else None
 
 
 def _pair_judge_kwargs() -> dict[str, Any]:
@@ -449,22 +451,6 @@ TRIAGE_ACTIONS = ("keep", "reject_noise", "reject_duplicate")
 
 _TRIAGE_BODY_CAP = 2000  # chars of item body shown to the judge (short prompt)
 
-_TRIAGE_SYSTEM = (
-    "You triage ONE machine-extracted knowledge item that awaits human review. "
-    "Answer STRICT JSON only, shaped exactly like:\n"
-    '{"action": "keep", "dup_of": null, "rationale": "<one sentence>"}\n'
-    "Rules:\n"
-    '- action is one of: "keep", "reject_noise", "reject_duplicate".\n'
-    "- keep: durable, self-contained engineering knowledge (a decision, gotcha, "
-    "bug/fix pair, config, reusable snippet).\n"
-    "- reject_noise: chit-chat, transient status, tool output, or content that is "
-    "meaningless outside its original session.\n"
-    "- reject_duplicate: the SAME knowledge already exists in one of the listed "
-    "similar items; set dup_of to that item's integer id. dup_of MUST be one of "
-    "the listed ids — if none matches, use keep.\n"
-    "- If unsure, answer keep. rationale is one short sentence."
-)
-
 
 def _validate_triage(parsed: Any, similar_ids: set[int]) -> dict[str, Any] | None:
     """Hard-validate a parsed triage verdict; ``None`` = no usable suggestion.
@@ -497,7 +483,7 @@ def _validate_triage(parsed: Any, similar_ids: set[int]) -> dict[str, Any] | Non
 
 
 def triage_extraction(
-    item: dict[str, Any], similar: list[dict[str, Any]], usage_count: int
+    item: dict[str, Any], similar: list[dict[str, Any]], usage_count: int, attempt: int = 0
 ) -> dict[str, Any] | None:
     """One triage SUGGESTION for a pending unverified extraction, or ``None``.
 
@@ -506,10 +492,12 @@ def triage_extraction(
     (validated by :func:`_validate_triage`) instead of ever driving an archive.
     ``similar`` entries are ``{id, title, similarity, status}`` dicts — the dup
     candidates offered to the judge. Deterministic per-content seed via
-    :func:`_draw_seed`, so re-triaging the same row reproduces the same draw.
-    Unparseable output raises :class:`ExtractionFailed` (content-deterministic,
-    caller skips the row); connectivity failures surface as
-    :class:`ExtractorUnavailable` via ``_chat``.
+    :func:`_draw_seed`, so re-triaging the same row reproduces the same draw; a draw
+    with no usable verdict is asked ONCE more at the next seed, and a row rested after
+    ``attempt`` failed attempts (:mod:`kbcore.triage_rest`) gets two fresh draws, seed
+    +2*attempt and +1 (KB 68379). No draw parseable raises :class:`ExtractionFailed`;
+    connectivity failures surface as :class:`ExtractorUnavailable` via ``_chat``. A
+    verdict from any draw but the production seed carries ``draw`` (its offset).
     """
     title = str(item.get("title") or "")
     body = str(item.get("body") or "")[:_TRIAGE_BODY_CAP]
@@ -542,15 +530,18 @@ def triage_extraction(
         f"Similar existing items:\n{sim_lines}\n\n"
         f"Answer with the JSON verdict."
     )
-    content = _chat(
-        [{"role": "system", "content": _TRIAGE_SYSTEM}, {"role": "user", "content": user}],
-        json_format=True,
-        seed=_draw_seed(title, body, ",".join(str(s["id"]) for s in similar)),
-    )
-    try:
-        parsed = parse_model_json(content)
-    except (ValueError, TypeError) as e:
-        raise ExtractionFailed(
-            f"triage returned unparseable output: {e.__class__.__name__}: {e}"
-        ) from e
-    return _validate_triage(parsed, {s["id"] for s in similar})
+    messages = [{"role": "system", "content": _TRIAGE_SYSTEM}, {"role": "user", "content": user}]
+    seed = _draw_seed(title, body, ",".join(str(s["id"]) for s in similar))
+    ids, unparseable = {s["id"] for s in similar}, []
+    for draw in (2 * attempt, 2 * attempt + 1):
+        content = _chat(messages, json_format=True, seed=seed + draw)
+        try:
+            verdict = _validate_triage(parse_model_json(content), ids)
+        except (ValueError, TypeError) as e:
+            unparseable.append(f"{e.__class__.__name__}: {e}")
+            continue
+        if verdict is not None:
+            return {**verdict, "draw": draw} if draw else verdict
+    if len(unparseable) == 2:  # no draw gave JSON at all: content, never an outage
+        raise ExtractionFailed(f"triage returned unparseable output: {unparseable[-1]}")
+    return None

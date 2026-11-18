@@ -13,7 +13,7 @@ import typer
 
 from kbcli import bulk_cmds, expire_cmds, promote_cmds
 from kbcli.repair_shared import _locked_apply
-from kbcore import render, review_apply, review_recency, review_restore, review_triage
+from kbcore import render, review_apply, review_recency, review_restore, review_triage, triage_rest
 from kbcore import review as review_mod
 from kbcore.config import settings
 from kbcore.errors import KBError
@@ -106,7 +106,8 @@ def review_triage_run(
     Explicit user-invoked GPU run — the Invariant-8 carve-out, sharing
     review_triage.run_triage with the nightly ``review_triaged`` step. Stores
     SUGGESTIONS only (owner decision 2026-07-18): nothing is archived until a
-    human runs ``kb review apply-triage``.
+    human runs ``kb review apply-triage``. A row whose triage stored nothing rests a
+    week (KB 68379, kbcore.triage_rest), here as in the nightly.
     """
     try:
         stored = review_triage.run_triage(
@@ -114,7 +115,8 @@ def review_triage_run(
         )
     except KBError as e:
         _fail(e)
-    typer.echo(f"stored {stored} triage suggestion(s)")
+    rest = triage_rest.take_counts()  # rows rested, later-draw verdicts, a breaker trip
+    typer.echo(f"stored {stored} triage suggestion(s)" + (f" ({rest})" if rest else ""))
 
 
 @review_app.command("apply-triage")

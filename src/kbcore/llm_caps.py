@@ -18,8 +18,8 @@ unparseable path (the precedent is the token-repeat abort, :func:`kbcore.llm._re
 
 - stopped at the CAP, it reads as EMPTY. It ran away, and at the default cap it ran past
   a context shift, so its tail was written without the prompt and nothing in it can be
-  trusted: the extractor re-asks at seed+1, a judge fails that item, evidence says
-  'neither', contradiction has no verdict, triage skips the row;
+  trusted: the extractor re-asks at seed+1, a judge fails that item, evidence records
+  no verdict, contradiction has none, triage asks the next seed and then rests the row;
 - stopped at the context WINDOW (a model that does not shift), a JSON reply reaches its
   caller as cut — the whole of it was written with the prompt in view, so the parser
   decides (the extractor salvages its complete items; a judge's verdict counts only if

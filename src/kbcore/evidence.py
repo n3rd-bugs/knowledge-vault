@@ -9,10 +9,19 @@ these counts until the row is resolved. Updating ``detail`` on an open row is
 additive enrichment (JSONB merge — existing keys preserved, nothing deleted).
 All SQL lives here (Invariant 2); the GPU-bound judging is invoked only from
 the nightly consolidation worker (Invariant 8).
+
+UNJUDGED ENTRIES (KB 68380). A judge reply that names no side — 16% of the gemma4
+calls on ~9.5k-token fitted prompts think until the context window cuts them — is
+not a considered 'neither': it is kept in the list as ``no_verdict`` and its trust
+weight is counted AGAINST a suggestion's margin (as if it had backed the losing
+side), so a vote nobody cast can never tip a pair into an auto-resolution. Seeds
+are fixed, so the same cut recurs on every refresh: without this, a cut on the
+losing side's only supporter would have created a stable suggestion.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -24,6 +33,7 @@ from kbcore.consolidation import item_pair_texts
 from kbcore.db import connect, transaction
 from kbcore.graph import similar
 
+logger = logging.getLogger("kbcore.evidence")
 # Verified sources (curated docs, human-approved items) outweigh unverified
 # session extractions when tallying which side the corpus supports.
 TRUST_WEIGHTS = {"verified": 2, "unverified": 1}
@@ -44,6 +54,9 @@ AUTO_RESOLVE_STREAK = 2
 # catch-up passes resolved rows 10 h after their first refresh.)
 STREAK_MIN_GAP = timedelta(hours=23)
 STREAK_STAMP = "streak_pass_at"  # detail key: START (UTC ISO) of the pass that took the step
+#: Since the last :func:`take_counts` (the run report's ``evidence_no_verdict`` meta): judge
+#: replies that named no side, the pairs they hit, and suggestions they held back.
+NO_VERDICT: dict[str, int] = {"entries": 0, "pairs": 0, "suggestions_held": 0}
 
 
 def open_contradiction_rows() -> list[tuple[int, int, int, dict[str, Any]]]:
@@ -73,14 +86,16 @@ def open_contradiction_rows() -> list[tuple[int, int, int, dict[str, Any]]]:
 
 
 def suggestion_for(
-    a_id: int, b_id: int, in_favor: dict[str, int], weighted: dict[str, int]
+    a_id: int, b_id: int, in_favor: dict[str, int], weighted: dict[str, int], unjudged: int = 0
 ) -> dict[str, Any] | None:
-    """The suggested resolution when one side's evidence is decisively lopsided."""
+    """The suggested resolution when one side's evidence is decisively lopsided — and stays
+    so even if every ``unjudged`` vote (trust weight of no-verdict entries) had gone to the
+    other side: an unknown is never read as support (KB 68380)."""
     for winner, loser in (("a", "b"), ("b", "a")):
         if (
             in_favor[winner] >= SUGGEST_MIN_SUPPORTERS
             and weighted[winner] >= SUGGEST_MIN_WEIGHT
-            and weighted[winner] >= SUGGEST_MARGIN * weighted[loser]
+            and weighted[winner] >= SUGGEST_MARGIN * (weighted[loser] + unjudged)
         ):
             keep = a_id if winner == "a" else b_id
             retire = b_id if winner == "a" else a_id
@@ -91,6 +106,7 @@ def suggestion_for(
                 "rule": (
                     f"evidence: {in_favor[winner]} supporters, "
                     f"w{weighted[winner]} vs w{weighted[loser]}"
+                    + (f" (+w{unjudged} unjudged)" if unjudged else "")
                 ),
             }
     return None
@@ -156,7 +172,8 @@ def gather_evidence(a_id: int, b_id: int) -> dict[str, Any]:
     both sides (dedup keeping the best score, minus the pair itself, minus
     summary/report items — a summary derived from one side would trivially echo
     it), capped at :data:`MAX_CANDIDATES`. 'neither' judgements are kept in the
-    evidence list for audit but excluded from the counts.
+    evidence list for audit but excluded from the counts; a reply that named no side
+    is kept as ``no_verdict`` and weighs against the margin (module docstring).
     """
     fans: dict[int, tuple[float, str]] = {}  # id -> (best score, type)
     for anchor in (a_id, b_id):
@@ -172,16 +189,30 @@ def gather_evidence(a_id: int, b_id: int) -> dict[str, Any]:
     texts = candidate_texts(ranked)
     in_favor = {"a": 0, "b": 0}
     weighted = {"a": 0, "b": 0}
+    unjudged = no_verdict = 0
     evidence: list[dict[str, Any]] = []
     for cid in ranked:
         if cid not in texts:
             continue
         c_title, c_body, trust = texts[cid]
         side = llm.evidence_side(a_title, a_body, b_title, b_body, c_title, c_body)
-        evidence.append({"item_id": cid, "side": side, "trust": trust, "title": c_title})
+        entry = {"item_id": cid, "side": side or "neither", "trust": trust, "title": c_title}
+        if side is None:  # the reply named no side: unknown, not 'neither' (KB 68380)
+            entry["no_verdict"] = True
+            no_verdict += 1
+            unjudged += TRUST_WEIGHTS.get(trust, 1)
+            logger.warning("evidence for pair %s/%s: item %s gave no verdict", a_id, b_id, cid)
+        evidence.append(entry)
         if side in in_favor:
             in_favor[side] += 1
             weighted[side] += TRUST_WEIGHTS.get(trust, 1)
+    sugg = suggestion_for(a_id, b_id, in_favor, weighted, unjudged)
+    if no_verdict:
+        NO_VERDICT["entries"] += no_verdict
+        NO_VERDICT["pairs"] += 1
+        NO_VERDICT["suggestions_held"] += sugg is None and bool(
+            suggestion_for(a_id, b_id, in_favor, weighted)
+        )
     return {
         "a_id": a_id,
         "b_id": b_id,
@@ -190,11 +221,12 @@ def gather_evidence(a_id: int, b_id: int) -> dict[str, Any]:
         "weighted_a": weighted["a"],
         "weighted_b": weighted["b"],
         "evidence": evidence,
+        "no_verdict": no_verdict,  # always written: the merge must overwrite a stale count
         "evidence_updated": datetime.now(UTC).isoformat(),
         # None (not absent) when no side dominates: the JSONB merge must
         # OVERWRITE a stale suggestion from a previous night, or a later flip
         # back could wrongly extend its streak.
-        "suggested_resolution": suggestion_for(a_id, b_id, in_favor, weighted),
+        "suggested_resolution": sugg,
     }
 
 
@@ -212,3 +244,10 @@ def update_review_detail(queue_id: int, detail: dict[str, Any]) -> bool:
             (Jsonb(detail), queue_id),
         ).fetchone()
     return row is not None
+
+
+def take_counts() -> dict[str, int]:
+    """The no-verdict counts since the last call (non-zero only), then reset them."""
+    out = {k: v for k, v in NO_VERDICT.items() if v}
+    NO_VERDICT.update(dict.fromkeys(NO_VERDICT, 0))
+    return out

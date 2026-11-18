@@ -52,6 +52,33 @@ def test_the_owned_predicates_render_byte_identical_to_the_old_literals():
     assert review_triage.sql_not_triaged is triage_sql.sql_not_triaged
 
 
+def test_the_rest_stamp_fragments_are_owned_null_safe_and_cast_guarded():
+    """KB 68379: the rest stamp's SQL is spelled once, here pinned byte for byte. Every
+    cast sits inside a CASE whose WHEN checked the JSON type first, every predicate is
+    COALESCEd to false (a NULL inside NOT would silently empty the selection), and
+    every value is a NAMED parameter (pending_triage binds its LIMIT by name too)."""
+    stamp = "rq.detail->'triage_failed'"
+    ours = f"COALESCE({stamp}->>'scope' = %(rest_scope)s, false)"
+    at = f"({stamp}->>'at_epoch')::numeric"
+    assert triage_sql.TRIAGE_FAILED_KEY_SQL == "'triage_failed'"
+    assert triage_sql.sql_triage_ours() == ours
+    assert triage_sql.sql_triage_resting() == (
+        f"COALESCE(CASE WHEN jsonb_typeof({stamp}->'at_epoch') = 'number' "
+        f"THEN {ours} AND {at} > %(rest_since)s AND {at} <= %(rest_ceil)s END, false)"
+    )
+    assert triage_sql.sql_triage_attempts() == (
+        f"COALESCE(CASE WHEN jsonb_typeof({stamp}->'count') = 'number' AND {ours} "
+        f"THEN floor(({stamp}->>'count')::numeric) END, 0)"
+    )
+    assert triage_sql.sql_triage_stamped() == "COALESCE(rq.detail, '{}'::jsonb) ? 'triage_failed'"
+    base = "COALESCE(detail, '{}'::jsonb)"
+    assert triage_sql.sql_retire_failure_stamp() == (
+        f"({base} - 'triage_failed') || CASE WHEN {base} ? 'triage_failed' "
+        "THEN jsonb_build_object('triage_failed_prior', detail->'triage_failed') "
+        "ELSE '{}'::jsonb END"
+    )
+
+
 def test_the_shared_expiry_predicates_kept_their_bytes():
     """QUIET_ELIGIBLE / EXPIRY_GATE are consumed by the sweep AND the report;
     the refactor must not have moved a byte of their rendered SQL."""
@@ -71,7 +98,14 @@ def test_the_shared_expiry_predicates_kept_their_bytes():
 def test_no_src_module_outside_the_owner_spells_the_literal():
     """The copy-paste can never quietly come back (mechanical, like the size
     ratchet). Docstrings mentioning the key are fine; the SQL spellings are not."""
-    forbidden = ("? 'triage'", "->'triage'", "-> 'triage'", "'triage_prior'")
+    forbidden = (
+        "? 'triage'",
+        "->'triage'",
+        "-> 'triage'",
+        "'triage_prior'",
+        "'triage_failed'",
+        "'triage_failed_prior'",
+    )
     offenders: dict[str, list[str]] = {}
     for path in sorted(SRC_ROOT.rglob("*.py")):
         if path == OWNER or "__pycache__" in path.parts:

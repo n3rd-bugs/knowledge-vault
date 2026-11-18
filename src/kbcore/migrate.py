@@ -30,6 +30,18 @@ def _applied_versions(conn: psycopg.Connection) -> set[str]:
     return {r[0] for r in rows}
 
 
+def pending() -> list[str]:
+    """Migration versions on disk that the database has not applied, in order. READ-ONLY
+    (no registry DDL): the deploy preflight refuses on any (kbcore.deploy_check). A
+    database without the registry has applied nothing."""
+    files = [path.stem for path in sorted(MIGRATIONS_DIR.glob("*.sql"))]
+    with connect() as conn:
+        if conn.execute("SELECT to_regclass('schema_migrations')").fetchone()[0] is None:
+            return files
+        done = _applied_versions(conn)
+    return [v for v in files if v not in done]
+
+
 def migrate() -> list[str]:
     """Apply any pending migrations. Returns the list of versions applied this run."""
     files = sorted(MIGRATIONS_DIR.glob("*.sql"))

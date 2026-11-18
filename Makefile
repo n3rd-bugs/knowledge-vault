@@ -21,27 +21,20 @@ migrate:
 test:
 	uv run pytest
 
+# Roll a LANDED commit out (runbook KB 68364 steps 2-5), all in scripts/deploy.sh:
+# read-only refusals first (not the live tree, not master or dirty, the nightly
+# running, the venv out of sync, a worker job in flight, a pending migration);
+# then build kb-app with BuildKit and no `docker pull` (one legacy-builder retry on
+# the AdGuard/BuildKit registry-DNS failure, KB 1189); re-check; then try-restart
+# kb-worker and `up -d --no-deps` all four app containers; then verify the worker,
+# the images, the startups, the DB path and the endpoints.
+# `make deploy DEPLOY_FLAGS=--dry-run` runs only the read-only checks.
+deploy:
+	bash scripts/deploy.sh $(DEPLOY_FLAGS)
+
 # Hermetic containerised rig for the Claude Code session hooks (tests/hookrig).
 # Talks only to a stub it starts on an --internal docker network; never touches
 # the live KB, the live DB, or the host's ~/.claude. No `uv`/DB needed.
-# Build + restart the KB services. Uses the LEGACY builder deliberately.
-#
-# This host runs AdGuard Home on *:53, so /etc/resolv.conf is `nameserver
-# 127.0.0.1` (KB item 859, sungrow). BuildKit copies that verbatim into the
-# build container's network namespace, where nothing is listening, and every
-# image pull dies with `lookup ghcr.io on 127.0.0.1: i/o timeout`. The legacy
-# builder works because Docker substitutes a public resolver for a loopback
-# nameserver — the same fallback KB 859 documents for normal containers.
-#
-# The permanent fix is an explicit `"dns"` in /etc/docker/daemon.json (point it
-# at the LAN address AdGuard listens on, so builds keep ad-blocking), but that
-# needs a dockerd restart, which bounces every container on this box.
-deploy:
-	docker pull ghcr.io/astral-sh/uv:latest
-	DOCKER_BUILDKIT=0 docker compose build kb-mcp kb-rest
-	docker compose up -d kb-mcp kb-mcp-public kb-rest
-	@echo "deployed — verify: curl -o /dev/null -w '%{http_code}\\n' https://api.<host>/api/stats  (expect 401)"
-
 hooktest:
 	bash tests/hookrig/run.sh
 

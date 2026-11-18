@@ -70,7 +70,10 @@ new_or_old() {  # the new image once $1 happened, unless a knob keeps the old on
 case "$*" in
   "inspect -f $L\"}} kb-mcp") echo "${STUB_PROJECT-data-server}" ;;
   "inspect -f $L.working_dir\"}} kb-mcp") echo "${STUB_LABEL_DIR}" ;;
-  "image inspect -f {{.Id}} kb-app:latest") new_or_old built ;;
+  "image inspect -f {{.Id}} kb-app:latest")
+    # STUB_TAG_BEFORE: the tag already moved before this deploy (an earlier refused build)
+    if [ ! -f "$STUB_DIR/built" ] && [ -n "${STUB_TAG_BEFORE-}" ]; then echo "$STUB_TAG_BEFORE"
+    else new_or_old built; fi ;;
   "$C build kb-mcp kb-rest")
     if [ -n "${STUB_BUILD_FAIL-}" ]; then
       if [ "${DOCKER_BUILDKIT-}" != 0 ] || [ "$STUB_BUILD_FAIL" = always ]; then
@@ -467,6 +470,16 @@ def test_a_container_failure_exits_one_with_the_way_back(rig, knobs, why):
     assert why in proc.stderr
     # the way back is the image the containers ran, read from them before the build
     assert f"docker tag {OLD} kb-app:latest && docker compose -p data-server" in proc.stderr
+
+
+def test_the_way_back_is_the_image_the_containers_ran_not_the_tag(rig):
+    """An earlier refused build can leave kb-app:latest ahead of the containers: the way
+    back must name what they RAN (read from kb-mcp), never what the tag said."""
+    moved = "sha256:" + "c" * 64
+    proc, _calls = _run(rig, STUB_TAG_BEFORE=moved, STUB_TRACE_kb_web="1")
+    assert proc.returncode == 1
+    assert f"docker tag {OLD} kb-app:latest" in proc.stderr
+    assert moved not in proc.stderr
 
 
 def test_every_failure_is_reported_not_just_the_first(rig):

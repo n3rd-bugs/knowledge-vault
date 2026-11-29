@@ -8,6 +8,17 @@
 # is age-ENCRYPTED locally and only the ciphertext is pushed via rclone — see
 # scripts/offsite.sh. Unset/false keeps this script purely local (no new deps).
 #
+# Archive tier (owner decision 2026-11-29, opt-in via KB_ARCHIVE_DIR): the nightly
+# run and the --local-only boot run copy the new dump and raw archive to a local
+# backup disk with long retention (scripts/archive.sh), because Google Drive now
+# keeps only the newest KB_OFFSITE_KEEP. An archive failure never touches the
+# local backup. It fails the run at the end, after the offsite push has still run.
+#
+# --no-archive: skip the archive tier. kb-consolidate.service's post-drain backup
+# passes it. That run's UTC stamp is the same as the next 00:30 run's, which
+# archives the night anyway, and a failure there must not fail the drain's unit
+# (OnFailure page, ac_restore.sh standing down).
+#
 # --local-only (review #8 H10a): do everything above EXCEPT the offsite push.
 # This is the boot path's switch (systemd/kb-backup-local.service): on
 # 2026-09-01 the boot catch-up drain waited 2h59m behind the offsite push on
@@ -55,10 +66,12 @@ fi
 # Flags are parsed HERE, after both config sources, so nothing sourced above can
 # clobber the decision (see the --local-only header note).
 LOCAL_ONLY=0
+NO_ARCHIVE=0
 for arg in "$@"; do
   case "${arg}" in
     --local-only) LOCAL_ONLY=1 ;;
-    *) echo "backup.sh: unknown argument '${arg}' (usage: backup.sh [--local-only])" >&2; exit 2 ;;
+    --no-archive) NO_ARCHIVE=1 ;;
+    *) echo "backup.sh: unknown argument '${arg}' (usage: backup.sh [--local-only] [--no-archive])" >&2; exit 2 ;;
   esac
 done
 
@@ -212,6 +225,46 @@ else
   RAW_OUT=""
 fi
 
+# --- archive tier: long-term history on a local backup disk ------------------
+# Owner decision 2026-11-29: Google Drive keeps only the newest KB_OFFSITE_KEEP
+# (2); the older checkpoints live on a server backup disk. archive.sh copies
+# tonight's artifacts there (plus any newer night a failed run missed), verifies
+# each copy against the disk, and prunes to 30 daily + 52 weekly + monthly
+# forever. It refuses to write when the backup disk is not mounted.
+# BOUNDED, because a hung disk must not hold this lock, park the boot drain, or
+# block the offsite push:
+#   - timeout -k ends the call after KB_ARCHIVE_TIMEOUT seconds (default 900;
+#     one night is about 1.7 GB);
+#   - archive.sh waits at most 60 s for its own lock;
+#   - 9>&- keeps this script's lock fd out of the children, so a writer stuck in
+#     the kernel cannot keep the lock after we give up on it.
+# It runs while we still hold the lock, so OUT cannot be replaced mid-copy. It is
+# off when KB_ARCHIVE_DIR is empty or with --no-archive.
+archive_fail=0
+if [[ -n "${KB_ARCHIVE_DIR:-}" ]] && (( NO_ARCHIVE == 0 )); then
+  ARCHIVE_TIMEOUT="${KB_ARCHIVE_TIMEOUT:-900}"
+  if [[ ! "${ARCHIVE_TIMEOUT}" =~ ^[0-9]{1,6}$ ]] || (( 10#${ARCHIVE_TIMEOUT} < 1 )); then
+    # 0 would mean "no limit" to timeout(1): never let a typo remove the bound.
+    echo "backup.sh: KB_ARCHIVE_TIMEOUT='${ARCHIVE_TIMEOUT}' is not a whole number >= 1; using 900" >&2
+    ARCHIVE_TIMEOUT=900
+  fi
+  leg_start=${SECONDS}
+  KB_ARCHIVE_LOCK_WAIT=60 timeout -k 60 "$((10#${ARCHIVE_TIMEOUT}))" \
+    bash "${REPO_DIR}/scripts/archive.sh" store "${OUT}" ${RAW_OUT:+"${RAW_OUT}"} 9>&- &
+  archive_pid=$!
+  if wait "${archive_pid}"; then
+    echo "backup.sh: archive tier OK in $((SECONDS - leg_start))s"
+  else
+    echo "backup.sh: local backup OK but the ARCHIVE COPY FAILED after $((SECONDS - leg_start))s;" \
+      "the next run catches the missed night up" >&2
+    archive_fail=1
+  fi
+  # timeout(1) leads its own process group (pgid = its pid). On this host its -k
+  # KILL reaches only its direct child, so sweep the whole group: nothing of the
+  # archive call may outlive it holding the archive lock.
+  kill -KILL -- "-${archive_pid}" 2>/dev/null || true
+fi
+
 # The local leg is complete: release the lock BEFORE the offsite push so a
 # concurrent boot-path dump never waits behind the WAN (see the lock note).
 flock -u 9
@@ -219,7 +272,7 @@ exec 9>&-
 
 if (( LOCAL_ONLY == 1 )); then
   echo "backup.sh: --local-only: offsite push skipped (boot-path dump; kb-backup.timer's nightly run pushes offsite)"
-  exit 0
+  exit "${archive_fail}"
 fi
 
 # --- offsite push (PLAN.md §6d) ----------------------------------------------
@@ -253,3 +306,6 @@ if [[ "${KB_OFFSITE_ENABLED,,}" =~ ^(true|1|yes)$ ]]; then
   echo "backup.sh: offsite leg took $((SECONDS - offsite_start))s in total"
   (( offsite_fail == 0 )) || exit 1
 fi
+# An archive failure fails the run (OnFailure pages) only now, so the offsite
+# push above still happened.
+(( archive_fail == 0 )) || exit 1

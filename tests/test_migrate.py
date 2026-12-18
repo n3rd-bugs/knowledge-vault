@@ -12,16 +12,11 @@ import pytest
 
 from kbcore import db
 from kbcore.migrate import migrate
+from tests.conftest import DB_UP
 
-
-def _db_up() -> bool:
-    try:
-        return db.ping()
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _db_up(), reason="compose Postgres not reachable")
+# conftest's probe: a plain db.ping() here is refused by the live-data guard, and these
+# tests then skipped themselves on every run.
+pytestmark = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
 
 
 def test_migrate_persists_and_is_idempotent(kb_schema):

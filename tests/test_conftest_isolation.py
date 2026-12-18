@@ -12,23 +12,11 @@ import pytest
 
 from kbcore import db
 from kbcore.config import settings
+from tests.conftest import DB_UP
 
 
 def test_schema_is_kb_test_without_any_db_fixture():
     assert settings.kb_db_schema == "kb_test"
-
-
-def _db_reachable() -> bool:
-    """True if the compose Postgres answers on the PUBLIC schema (the public path
-    never trips the missing-schema guard, so this probes reachability cleanly)."""
-    original = settings.kb_db_schema
-    settings.kb_db_schema = "public"
-    try:
-        return db.ping()
-    except Exception:
-        return False
-    finally:
-        settings.kb_db_schema = original
 
 
 def test_connect_refuses_a_missing_non_public_schema(monkeypatch):
@@ -36,7 +24,9 @@ def test_connect_refuses_a_missing_non_public_schema(monkeypatch):
     through to public) when the configured non-public schema does not resolve —
     not merely leave settings.kb_db_schema flipped (which Postgres would silently
     ignore via the search_path public fallback)."""
-    if not _db_reachable():
+    # conftest's probe: an own one is refused by the live-data guard, and this test then
+    # skipped itself on every run.
+    if not DB_UP:
         pytest.skip("compose Postgres not reachable")
     monkeypatch.setattr(settings, "kb_db_schema", "kb_test_absent_schema_xyz")
     with pytest.raises(RuntimeError, match="does not resolve"):

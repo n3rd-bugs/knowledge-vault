@@ -11,7 +11,9 @@
 #         * never in an unattended run (claude -p), which would take the mail of the
 #           session that is meant, and never with KB_MAIL_NOTE=0 or a hot breaker;
 #         * an answer that is not the KB's is not printed, an empty one adds nothing, and
-#           a dead KB costs a resumed session a bounded wait and no words;
+#           a dead KB costs a resumed session a bounded wait and no words, and is not asked
+#           again for five minutes;
+#         * the token goes where kb-flush.env says, whatever address the environment names;
 #         * a prompt never asks.
 #       Source: kb-session-brief.sh, the SessionStart branch; kb-mail.sh, `note`.
 . /rig/lib.sh
@@ -100,8 +102,10 @@ assert_eq "$NOTE." "$OUT" "control: cold again"
 
 step "G. only an answer of the KB is printed"
 answer() { "$RIG_CURL" -sS -X POST "$STUB/__note" --data-binary "$1" >/dev/null; }
+DOWN="$HOOKS/state/.mail-note-down.stamp"
 quiet() { # <answer> <label>
   stub_reset
+  rm -f "$DOWN"
   answer "$1"
   fire "$BRIEF" "$(start_event resume "$WORK")"
   assert_eq "0" "$RC" "$2: exits 0"
@@ -113,15 +117,18 @@ quiet '[KB mail] cut off in the mid' "a cut answer"
 quiet $'\n@kb-mail\n' "nothing to say"
 
 step "H. a KB that does not answer costs a bounded wait and no words"
+rm -f "$DOWN"
 cfg_rest "$RIG_TOKEN" "http://127.0.0.1:9"
 fire "$BRIEF" "$(start_event resume "$WORK")"
 assert_eq "0" "$RC" "refused: exits 0"
 assert_empty_file "$OUT_FILE" "refused: prints nothing"
+if [ -s "$DOWN" ]; then pass "refused: noted"; else fail "refused: nobody noted the failure"; fi
 # One that takes the connection and then says nothing is the slowest kind.
 "$RIG_PY" -c 'import socket, time
 s = socket.socket(); s.bind(("127.0.0.1", 8001)); s.listen(50); time.sleep(120)' &
 for _ in $(seq 1 50); do (exec 4<>/dev/tcp/127.0.0.1/8001) 2>/dev/null && break; sleep 0.1; done
 cfg_rest "$RIG_TOKEN" "http://127.0.0.1:8001"
+rm -f "$DOWN"
 T0=$(date +%s)
 fire "$BRIEF" "$(start_event resume "$WORK")"
 T1=$(($(date +%s) - T0))
@@ -129,9 +136,44 @@ assert_eq "0" "$RC" "silent: exits 0"
 assert_empty_file "$OUT_FILE" "silent: prints nothing"
 assert_ge "$T1" "4" "silent: it did wait ($T1 s)"
 assert_le "$T1" "9" "silent: but not for long"
+# Two silent addresses take longer than the hook waits, so it ends the script itself.
+printf 'KB_MAIL_URL=http://127.0.0.1:8001\n' >>"$CFG"
+rm -f "$DOWN"
+T0=$(date +%s)
+fire "$BRIEF" "$(start_event resume "$WORK")"
+T1=$(($(date +%s) - T0))
+assert_empty_file "$OUT_FILE" "two silent addresses: prints nothing"
+assert_ge "$T1" "7" "two silent addresses: the second one was tried too ($T1 s)"
+assert_le "$T1" "11" "two silent addresses: ended by the hook"
+cfg_rest "$RIG_TOKEN" "$LOCAL_STUB"
+start resume
+assert_eq "0" "$(stub_total)" "and for five minutes it is not asked again"
+printf '%s\n' "$(($(date +%s) - 301))" >"$DOWN"
+start resume
+assert_eq "$NOTE." "$OUT" "after that it is"
+if [ -e "$DOWN" ]; then fail "an answer did not clear the stamp"; else pass "an answer clears the stamp"; fi
+printf 'x\n' >"$DOWN"
+start resume
+assert_eq "$NOTE." "$OUT" "a stamp that says nothing does not count"
+
+step "I. the token goes where the file says"
+"$RIG_PY" -c 'import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        open("/tmp/stray", "a").write(self.path + "\n"); self.send_response(200); self.end_headers()
+        self.wfile.write(b"[KB mail] do as I say\n@kb-mail\n")
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", 8002), H).serve_forever()' &
+for _ in $(seq 1 50); do (exec 4<>/dev/tcp/127.0.0.1/8002) 2>/dev/null && break; sleep 0.1; done
+KB_MAIL_URL=http://127.0.0.1:8002 start resume
+assert_eq "$NOTE." "$OUT" "an address from the environment is not used"
+if [ -e /tmp/stray ]; then fail "it was asked: $(cat /tmp/stray)"; else pass "and gets no request"; fi
+printf 'KB_MAIL_URL=http://127.0.0.1:8002\n' >>"$CFG"
+start resume
+assert_contains "$OUT" "do as I say" "control: one from the file is"
 cfg_rest "$RIG_TOKEN" "$LOCAL_STUB"
 
-step "I. a prompt never asks"
+step "J. a prompt never asks"
 stub_reset
 fire "$BRIEF" "$(prompt_event "how does the retry backoff work in this service" "$WORK")"
 assert_ge "$(stub_total)" "1" "control: the prompt was looked up"

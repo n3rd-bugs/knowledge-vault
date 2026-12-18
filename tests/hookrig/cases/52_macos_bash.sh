@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# IMAGE: bash32
+# CASE: every script of the skill runs on the bash that macOS ships.
+# PINS: Apple ships bash 3.2 and nothing newer. Its parser knows less than the bash that
+#       these scripts are written on: a `case` inside <( ... ) is a syntax error there, and a
+#       hook with a syntax error does nothing at all and says so to nobody. Found on
+#       2026-12-18 in kb-session-brief.sh, before it was published.
+#         * every shipped script parses;
+#         * installed and fired by the old bash, through the dispatcher: a start, a resume,
+#           a prompt, a turn's end and a capture do their work, with nothing on stderr;
+#         * so do the sweep's table, kb-mail.sh and update.sh.
+. /rig/lib.sh
+
+new_home oldbash
+
+step "the control: this is the old bash, and it cannot read what the rig's own can"
+printf 'cat <(case 1 in 1) echo one ;; esac)\n' >"$HOME/newer.sh"
+if bash -n "$HOME/newer.sh" 2>/dev/null; then pass "the rig's bash reads it"; else fail "the control line is wrong"; fi
+export PATH="$HOME/bin:/opt/bash32:$RIG_BASEPATH"
+assert_contains "$(bash -c 'echo "$BASH_VERSION"')" "3.2." "the scripts under test get bash 3.2"
+if bash -n "$HOME/newer.sh" 2>/dev/null; then fail "bash 3.2 reads it too"; else pass "bash 3.2 does not"; fi
+
+step "every script parses"
+for f in "$SKILL"/*.sh; do
+  if err=$(bash -n "$f" 2>&1); then pass "${f##*/}"; else fail "${f##*/}: $err"; fi
+done
+
+step "the installer"
+WORK="$HOME/work/Loose Files"
+mkdir -p "$WORK/deep"
+printf 'Old Name\n' >"$WORK/.kbproject"
+stub_reset
+local_stub
+cfg_rest "$RIG_TOKEN" "$LOCAL_STUB"
+printf 'KB_TOKEN_OLD_NAME=%s\n' "$RIG_TOKEN" >"$HOME/.claude/kb-tokens.env"
+chmod 600 "$HOME/.claude/kb-tokens.env"
+install_hooks >"$HOME/install.txt" 2>&1
+assert_eq "0" "$?" "install.sh exits 0"
+assert_not_contains "$(cat "$HOME/install.txt")" "syntax error" "without a syntax error"
+assert_eq "PreCompact SessionEnd SessionStart Stop UserPromptSubmit" "$(jq -r '.hooks | keys | join(" ")' "$SETTINGS")" "every event is registered"
+
+hook() { # <event> <json>: as Claude Code fires it
+  printf '%s' "$2" | "$HOOKS/kb-hook-dispatch.sh" "$1" >"$HOME/out.txt" 2>"$HOME/err.txt"
+  assert_eq "0|" "$?|$(cat "$HOME/err.txt")" "$1: exits 0 with nothing on stderr"
+  OUT=$(cat "$HOME/out.txt")
+}
+NOTE="[KB mail] You can write to other sessions as old-name/rig."
+
+step "a start, a resume and a prompt"
+hook SessionStart "$(start_event startup "$WORK/deep")"
+assert_contains "$OUT" "$NOTE" "startup: the note"
+assert_contains "$OUT" "[KB pre-brief · project old-name]" "startup: the pre-brief"
+hook SessionStart "$(start_event resume "$WORK/deep")"
+assert_eq "$NOTE" "$OUT" "resume: the note alone"
+hook UserPromptSubmit "$(prompt_event "How did we configure the tunnel for the other machine?" "$WORK/deep")"
+assert_contains "$OUT" "[KB recall · project old-name]" "a prompt: the recall"
+
+step "a turn's end and a capture"
+T="$HOME/.claude/projects/p/sess-old.jsonl"
+mkdir -p "$(dirname "$T")"
+mk_transcript "$T" 12
+stub_reset
+hook Stop "$(flush_event "$T" "$WORK/deep" sess-old Stop)"
+hook PreCompact "$(flush_event "$T" "$WORK/deep" sess-old PreCompact)"
+wait_firing 0 60 || fail "the capture never finished"
+assert_eq "$(wc -c <"$T" | tr -d ' ')" "$(read_offset)" "the capture sent everything"
+# "firing": the fixture's records name no folder, so the event's folder decides.
+assert_eq "old-name	firing" "$(cat "$HOOKS/state/sess-old.project")" "under the declared name"
+assert_eq "old-name" "$(stub_field '.session_uri=="session:sess-old"' '.project' | sort -u)" "and told the KB so"
+
+step "the sweep's table, kb-mail.sh and update.sh"
+bash "$HOOKS/kb-flush-backfill.sh" >"$HOME/table.txt" 2>"$HOME/err.txt"
+assert_eq "0|" "$?|$(cat "$HOME/err.txt")" "the sweep: exits 0 with nothing on stderr"
+assert_eq "1" "$(sweep_row_count "$HOME/table.txt" sess-old)" "and lists the session"
+assert_eq "$NOTE" "$(cd "$WORK/deep" && bash "$HOOKS/kb-mail.sh" note 2>&1)" "kb-mail.sh note"
+assert_contains "$(bash "$HOOKS/kb-mail.sh" --help 2>&1)" "inbox" "kb-mail.sh --help"
+said=$(bash "$HOOKS/update.sh" --dry-run 2>&1)
+assert_eq "0" "$?" "update.sh --dry-run exits 0"
+assert_contains "$said" "fetched and verified" "and has fetched and verified every file"
+
+finish

@@ -22,7 +22,8 @@ on `Stop` (inert until `~/.claude/notify.env` names a channel):
    compacted one, about its mail: its address, its new messages, whom it can write
    to, the channels. The text is the KB's (`kb-mail.sh note`) and holds no words of
    other sessions. Only with the project's own token, never in an unattended run
-   (`claude -p`), and bounded to a few seconds. `KB_MAIL_NOTE=0` turns it off.
+   (`claude -p`), and bounded to a few seconds; a KB that did not answer is not asked
+   again for five minutes. `KB_MAIL_NOTE=0` turns it off.
    `~/.claude/hooks/kb-mail.sh` itself is no hook: sessions run it
    (`kb-mail.sh --help`).
 3. **Per-prompt recall** (`UserPromptSubmit`): on every substantive prompt, a KB
@@ -217,6 +218,8 @@ host it lands in REMOTE mode — just fill in `KB_REST_URL` + `KB_TOKEN`.
   the offset. Only a transcript modified AFTER the checkpoint's last write, with no
   copy reaching the checkpoint and no marker naming it, is a genuine rewrite and
   still restarts from 0 (KB 49064).
+- **macOS's bash** — Apple ships bash 3.2, and all scripts run on it (rig case 52).
+  Keep it so: no `mapfile`, no `${x,,}`, no `case` inside `$( … )` or `<( … )`.
 - **macOS / BSD / Windows** — the brief+recall hook wraps every bounded search in a
   portable `kb_timeout`: it uses GNU `timeout` when present (Linux — unchanged),
   else `gtimeout` (Homebrew coreutils), else a built-in perl watchdog (perl ships
@@ -426,11 +429,15 @@ is an inert relic.
 
 The git root's directory name, slugified, or the first line of a `.kbproject` file at
 the git root. Without git, the nearest `.kbproject` in the folder or above it names the
-project (`kb_declared_dir`; one in `$HOME`, `/tmp` or `$TMPDIR` itself is ignored), and
-with none the folder's own name does. The capture hook, the pre-brief, the sweep and
-`kb-mail.sh` all use this rule. Put a `.kbproject` into a folder of loose files that has
-repositories inside: without it, a session there files under whichever repository its
-first commands touch (KB 97327).
+project (`kb_declared_dir`), and with none the folder's own name does. Ignored are one in
+`$HOME`, `/tmp` or `$TMPDIR` itself or at the top of a Windows drive, and one without a
+letter or digit in its first line. Where git cannot answer (not installed, or the
+repository belongs to somebody else), nothing above the `.git` counts. The capture hook,
+the pre-brief, the sweep and `kb-mail.sh` all use this rule.
+
+Put a `.kbproject` into a folder of loose files that has repositories inside: without it,
+a session there files under whichever repository its first commands touch (KB 97327). The
+machine needs a token for the project that the file names, like for any other.
 
 ## Keeping the hooks current
 

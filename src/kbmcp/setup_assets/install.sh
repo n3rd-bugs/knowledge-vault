@@ -256,19 +256,33 @@ kb_nojson_warn() { # <tag: flush|brief|mcp-call>
   printf '%s %s NOT CONFIGURED: no JSON tool (jq or python3) on this box -- the KB hooks cannot parse Claude Code events, so this session was NOT captured. Fix without sudo: drop a static jq in ~/.local/bin or in %s, or set KB_JQ=/path/to/jq.\n' \
     "$(date -Is 2>/dev/null || date)" "${1:-hook}" "$_kbh" >>"$_kbh/flush-session.log" 2>/dev/null || true
 }
-# A folder that is not in a git repository may name its project too: the nearest
-# .kbproject in it or above it counts for everything below. Never one in $HOME, /,
-# /tmp or $TMPDIR itself, which would name every stray folder on the machine. Inside a
-# git repository only the one at its root counts, so callers ask git first.
+# .kbproject: its first line is the name of the folder's project. A line of which nothing
+# is left in a project's name (the rule of kb_slugify) names nothing.
+kb_declared_name() { # <dir> -> that line; 1 = the folder has no usable one
+  [ -n "$1" ] && [ -f "$1/.kbproject" ] || return 1
+  _kbdn=$(head -n1 "$1/.kbproject" 2>/dev/null | tr -d '\r' | cut -c1-64)
+  [ -n "$(printf '%s' "$_kbdn" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | tr -d '-')" ] || return 1
+  printf '%s' "$_kbdn"
+}
+# Without git, the nearest .kbproject in a folder or above it counts for everything
+# below. Never one in $HOME, /tmp or $TMPDIR itself or at the top of a Windows drive: it
+# would name every stray folder there. Inside a git repository only the one at its root
+# counts, so callers ask git first. Where git cannot answer (it is not installed, or the
+# repository belongs to somebody else), the search ends at the .git, and a folder that is
+# gone is not searched: neither may be filed under the tree above it.
 kb_declared_dir() { # <dir> -> the folder whose .kbproject applies; 1 = there is none
+  [ -d "$1" ] || return 1
   _kbdd="${1%/}"
-  _kbdt="${TMPDIR:-/tmp}"
   while [ -n "$_kbdd" ]; do
-    case "$_kbdd" in "${HOME%/}" | /tmp | "${_kbdt%/}") return 1 ;; esac
-    if [ -r "$_kbdd/.kbproject" ] && [ -n "$(head -n1 "$_kbdd/.kbproject" | tr -d '\r')" ]; then
+    case "$_kbdd" in /[A-Za-z]) return 1 ;; esac
+    for _kbds in "${HOME:-/}" /tmp "${TMPDIR:-/tmp}"; do
+      [ ! "$_kbdd" -ef "$_kbds" ] || return 1
+    done
+    if kb_declared_name "$_kbdd" >/dev/null; then
       printf '%s' "$_kbdd"
       return 0
     fi
+    [ ! -e "$_kbdd/.git" ] || return 1
     case "$_kbdd" in */*) _kbdd="${_kbdd%/*}" ;; *) return 1 ;; esac
   done
   return 1

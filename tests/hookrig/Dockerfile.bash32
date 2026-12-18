@@ -1,0 +1,33 @@
+# Variant image: the bash of macOS. Apple ships bash 3.2.57 and nothing newer, and
+# `#!/usr/bin/env bash` finds that one.
+#
+# The binary is the one of Docker's official image for that version. It was built for
+# Alpine, so its C library (musl) and libncursesw come along: the loader at its usual path,
+# and a .path file that points it to a directory of its own.
+#
+# /opt/bash32 is deliberately NOT on any PATH: the rig runs on the base image's bash, and a
+# case puts the old one in front for the scripts under test.
+ARG BASE=kb-hookrig:1
+FROM bash:3.2 AS old
+RUN set -e; \
+    mkdir -p /out/lib /out/etc /out/opt/bash32/lib; \
+    cp -L /usr/local/bin/bash /out/opt/bash32/bash; \
+    cp -L /usr/lib/libncursesw.so.6 /out/opt/bash32/lib/; \
+    for l in /lib/ld-musl-*.so.1; do \
+      cp -L "$l" /out/lib/; n="${l##*/}"; echo /opt/bash32/lib >"/out/etc/${n%.so.1}.path"; \
+    done
+
+FROM ${BASE}
+USER root
+COPY --from=old /out/opt/ /opt/
+COPY --from=old /out/etc/ /etc/
+COPY --from=old /out/lib/ /usr/lib/
+RUN v="$(/opt/bash32/bash -c 'echo "$BASH_VERSION"')"; \
+    case "$v" in \
+      3.2.*) ;; \
+      *) echo "BUILD ABORTED: /opt/bash32/bash is '$v', not 3.2; the variant proves nothing"; exit 1 ;; \
+    esac
+
+USER tester
+WORKDIR /home/tester
+CMD ["bash"]

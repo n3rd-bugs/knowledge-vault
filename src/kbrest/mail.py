@@ -71,7 +71,8 @@ def elsewhere(project: str, label: str, most: int = MAX_LINES) -> list[str]:
     more = f" and {len(boxes) - most} more" if len(boxes) > most else ""
     return [
         f"Unread mail at other addresses of this machine: {', '.join(boxes[:most])}{more}. "
-        "If one of them is yours, give its name with --as."
+        "If one of them is yours, say so on every command: --as NAME, or --as - for the one "
+        "without a name."
     ]
 
 

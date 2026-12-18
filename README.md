@@ -203,6 +203,8 @@ whole tree of loose files; a repository inside it still files under its own name
 `$HOME` or `/tmp` itself is ignored, because it would name every stray folder. With no such file, a
 non-git directory files under its own name.
 
+Either way, the machine needs a token for the project that the file names (`kb_setup`).
+
 **Verifying it works.** Every outcome is a line in `~/.claude/hooks/flush-session.log` — the hooks
 always exit 0, so the log is the only signal. Look for `local … ok bytes=` (LOCAL),
 `flush … ok bytes=` (MCP **and** REMOTE — they share a branch) or `connector … ok bytes=`

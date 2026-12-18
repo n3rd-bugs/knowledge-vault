@@ -24,8 +24,9 @@ OFFF="$HOME/.claude/hooks/state/sess-delta.offset"
 step "first flush submits everything"
 mk_transcript "$T" 20 alpha
 SIZE1=$(wc -c <"$T")
+before=$(log_count ' (ok|partial) bytes=')
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$T" "$WORK" sess-delta PreCompact)"
-wait_stub 3 25 || fail "first flush never reached the stub"
+wait_firing "$before" 60 || fail "first flush never reached the stub"
 assert_eq "1" "$(stub_count '.tool=="kb_ingest_session"')" "one submission"
 assert_eq "$SIZE1" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_bytes')" "sent the whole transcript"
 assert_eq "$SIZE1" "$(cat "$OFFF" 2>/dev/null)" "checkpoint == bytes accepted"
@@ -36,8 +37,9 @@ mk_transcript "$HOME/append.jsonl" 7 beta
 cat "$HOME/append.jsonl" >>"$T"
 SIZE2=$(wc -c <"$T")
 DELTA=$((SIZE2 - SIZE1))
+before=$(log_count ' (ok|partial) bytes=')
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$T" "$WORK" sess-delta PreCompact)"
-wait_stub 3 25 || fail "second flush never reached the stub"
+wait_firing "$before" 60 || fail "second flush never reached the stub"
 assert_eq "1" "$(stub_count '.tool=="kb_ingest_session"')" "one submission"
 assert_eq "$DELTA" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_bytes')" "sent only the appended $DELTA bytes"
 stub_requests | jq -j 'select(.tool=="kb_ingest_session") | .transcript' >"$HOME/second"
@@ -61,8 +63,9 @@ assert_eq "$SIZE2" "$(cat "$OFFF")" "checkpoint unchanged"
 
 step "a DIFFERENT session checkpoints independently"
 stub_reset
+before=$(log_count ' (ok|partial) bytes=')
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$T" "$WORK" sess-other PreCompact)"
-wait_stub 3 25 || fail "the second session never flushed"
+wait_firing "$before" 60 || fail "the second session never flushed"
 assert_eq "$SIZE2" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_bytes')" "a new session_id starts from offset 0"
 assert_eq "$SIZE2" "$(cat "$HOME/.claude/hooks/state/sess-other.offset")" "its own checkpoint file"
 

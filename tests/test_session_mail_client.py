@@ -850,6 +850,20 @@ def test_another_program_at_the_first_address_is_not_taken_for_the_kb(
 # ---------------------------------------------------------------- endpoints
 
 
+@pytest.mark.parametrize(
+    "line", ["{}='{}'", 'export {}="{}"', "  export  {}={} # the KB", "{}={}\t# x"]
+)
+def test_the_config_files_are_read_as_the_hooks_read_them(srv, server, line):
+    """The hooks run these files, so every form that works there works here."""
+    old, new = "http://127.0.0.1:9", line.format("KB_REST_URL", server)
+    (srv.home / ".claude" / "kb-flush.env").write_text(
+        f"KB_REST_URL={old}\n{new}\n#KB_REST_URL={old}\n"
+    )
+    token = line.format("KB_TOKEN_TRADER", srv.token)
+    (srv.home / ".claude" / "kb-tokens.env").write_text(f"{token}\nKB_TOKEN_TRADER_OLD=kbg_no\n")
+    assert "Address: trader/server" in _ok(srv.run("whoami"))
+
+
 def test_every_endpoint_needs_a_project_token(app):
     client = TestClient(app)
     paths = "unread inbox show/1 raw/1 sent whoami peers note client.sh".split()

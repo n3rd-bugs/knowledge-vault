@@ -24,7 +24,7 @@ MAX_ELSEWHERE = 5
 MAX_MEMBERS = 5
 # If a hook prints more than 10,000 characters, Claude Code shows the first 2,000 only, and the
 # pre-brief with its notices is in the same output. So the longest note stays below 6,000.
-CHANNEL_BYTES = 2_000
+CHANNEL_BYTES = 1_600
 
 router = new_router()
 
@@ -91,17 +91,10 @@ def api_note(project: str = "", label: str = "") -> PlainTextResponse:
         aside = elsewhere(project, label, MAX_ELSEWHERE)
         if not (msgs or others or channels or aside):
             return ""
-        taken = []
-        if mail_identity.is_waiting(me):
-            taken = [
-                f"Somebody is waiting for mail at {me} now. If that is not you, take a name of "
-                "your own and give it on every command: --as NAME."
-            ]
         return "\n".join(
             [
                 f"[KB mail] You can write to other Claude sessions. Your address: {me}.",
                 *_mail_lines(msgs),
-                *taken,
                 *aside,
                 *_peer_lines(others),
                 *_channel_lines(channels, str(me)),

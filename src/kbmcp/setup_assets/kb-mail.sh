@@ -129,25 +129,29 @@ CMD="${POS[0]:-}"
 
 setting() { # setting FILE NAME: read one value without running the file
   [ -f "$1" ] || return 0
-  sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d '\r"' | tr -d "'"
+  # The hooks run the file, so "export NAME=..." and a comment behind the value are fine too.
+  tr -d '\r' <"$1" | sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=//p" |
+    tail -n 1 | sed 's/[[:space:]].*$//' | tr -d "\"'"
 }
 if [ -n "$PROJECT" ]; then
   PROJECT=$(printf '%s' "$PROJECT" | tr '[:upper:]' '[:lower:]')
-else # named exactly as the KB session hooks name it (kb_declared_dir in those)
-  declared() { [ ! -r "$1/.kbproject" ] || head -n 1 "$1/.kbproject" | tr -d '\r' | cut -c1-64; }
+else # named as the KB session hooks name it: kb_declared_name and kb_declared_dir there say why
+  slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed 's/-\{2,\}/-/g;s/^-//;s/-$//'; }
+  declared() { [ ! -f "$1/.kbproject" ] || slug "$(head -n 1 "$1/.kbproject" 2>/dev/null | tr -d '\r' | cut -c1-64)"; }
   if root=$(git rev-parse --show-toplevel 2>/dev/null); then
-    named=$(declared "$root")
+    PROJECT=$(declared "$root")
   else
-    root=$(pwd) named="" tmp=${TMPDIR:-/tmp}
+    root=$(pwd -P)
     dir=${root%/}
-    while [ -n "$dir" ] && [ -z "$named" ]; do
-      case "$dir" in "${HOME%/}" | /tmp | "${tmp%/}") break ;; esac
-      named=$(declared "$dir")
+    while [ -n "$dir" ]; do
+      case "$dir" in /[A-Za-z]) break ;; esac
+      for top in "${HOME:-/}" /tmp "${TMPDIR:-/tmp}"; do [ ! "$dir" -ef "$top" ] || break 2; done
+      PROJECT=$(declared "$dir")
+      [ -z "$PROJECT" ] && [ ! -e "$dir/.git" ] || break
       dir=${dir%/*}
     done
   fi
-  PROJECT=${named:-$(basename "$root")}
-  PROJECT=$(printf '%s' "$PROJECT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed 's/-\{2,\}/-/g;s/^-//;s/-$//')
+  [ -n "$PROJECT" ] || PROJECT=$(slug "$(basename "$root")")
 fi
 # A session that has a name needs it on every command: without it, the command would be about
 # another address, and "wait" would listen at the wrong one for hours.
@@ -311,19 +315,27 @@ program() { # program PID: the name of the program that runs under this number
 mailbox=$(printf '%s' "$PROJECT@$LABEL" | tr -c 'A-Za-z0-9._@-' '_')
 turn="$HOME/.claude/.kb-mail-wait-$mailbox" # which "wait" listens at this address
 user="$HOME/.claude/.kb-mail-user-$mailbox" # which Claude Code process used it last
-warn_shared() {
+shared() { # did another session that is still open use this address last?
   local other=""
-  [ -n "${CLAUDE_PID:-}" ] || return 0
-  [ -r "$user" ] && read -r other <"$user"
-  printf '%s\n' "$CLAUDE_PID" 2>/dev/null >"$user"
-  [ -n "$other" ] && [ "$other" != "$CLAUDE_PID" ] && alive "$other" || return 0
-  # The number of a session that has ended may belong to some other program by now.
-  [ "$(program "$other")" = "$(program "$CLAUDE_PID")" ] || return 0
-  say "another session that is still open on this machine uses this same address. Give each session its own name with --as: every message reaches only one of you."
+  [ -n "${CLAUDE_PID:-}" ] && [ -r "$user" ] && read -r other <"$user"
+  [ -n "$other" ] && [ "$other" != "$CLAUDE_PID" ] && alive "$other" &&
+    # The number of a session that has ended may belong to some other program by now.
+    [ "$(program "$other")" = "$(program "$CLAUDE_PID")" ]
+}
+warn_shared() {
+  ! shared || say "another session that is still open on this machine uses this same address. Give each session its own name with --as: every message reaches only one of you."
+  [ -z "${CLAUDE_PID:-}" ] || printf '%s\n' "$CLAUDE_PID" 2>/dev/null >"$user"
 }
 
 case "$CMD" in
-  note | whoami | peers | sent) call GET "/$CMD" "${me[@]}"; finish ;;
+  whoami | peers | sent) call GET "/$CMD" "${me[@]}"; finish ;;
+  note)
+    call GET /note "${me[@]}"
+    [ "$CODE" = 200 ] || fail
+    [ -n "$RESP" ] || exit 0
+    printf '%s\n' "$RESP"
+    ! shared || echo "Another session that is open on this machine already uses this address. Take a name of your own, and give it on every command: --as NAME."
+    ;;
   inbox)
     warn_shared
     call GET /inbox "${me[@]}"

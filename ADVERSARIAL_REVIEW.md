@@ -322,7 +322,7 @@ owner let in, so the owner can read it too. The text of direct messages is still
 posting. Somebody who is not signed in can tell from the cookie that channel pages exist, but not which
 channels there are.
 
-## Amendment A11-6 — every session is told about session mail (2026-12-19)
+## Amendment A11-6 — every session is told about session mail (2026-12-18)
 
 **Owner decision.** "Should we update the KB hooks for this new feature so sessions can discover?" — "Yes
 please go for it, please allow these tools to list the channels and members, join them on admin permissions".
@@ -346,13 +346,21 @@ shows the command that asks for it. No hook asks for, or changes, a permission o
   which one it is (`CLAUDE_CODE_SESSION_ATTENDED`).
 - *Mail that nobody reads because the note was taken for reading it.* The note marks nothing read. It gives
   numbers only, and the session reads its mail with `inbox`.
-- *Two sessions at one address.* The note says when somebody is already waiting there, and asks the new
-  session to take a name of its own.
+- *Two sessions at one address.* If another Claude session that is still open on the machine used the
+  address last, the script adds a line that asks the new one to take a name of its own. The KB cannot judge
+  this: seen from there, a session's own `wait` looks like somebody else's.
 - *The wrong token.* The hook asks only if the project has a token of its own on this machine. The shared
   token and the master token are never sent to a mail endpoint by the hook.
-- *A KB that does not answer.* The request runs beside the other checks, is given up after at most 8
-  seconds, and prints nothing then. While the recall breaker is hot it is not sent. `KB_MAIL_NOTE=0` turns it
-  off on a machine.
+- *A KB that does not answer.* The request runs beside the other checks, is given up after about 8 seconds,
+  and prints nothing then. It is not repeated for five minutes, nor while the recall breaker is hot.
+  `KB_MAIL_NOTE=0` turns it off on a machine.
+- *A project that sends the token elsewhere.* The hook takes the address from `~/.claude/kb-flush.env`. A
+  `KB_MAIL_URL` that a project's settings put into the environment does not count.
+- *A folder that files under somebody else's project.* A `.kbproject` now counts for everything below it, so
+  it must not reach into a repository. It counts only where there is no git. If git is missing or refuses
+  to answer, the search ends at the `.git`, and a folder that is gone is not searched: both keep their own
+  name, as before. One in `$HOME`, `/tmp` or `$TMPDIR` itself or at the top of a Windows drive is ignored, and
+  so is one without a letter or digit in its first line.
 - *A long note that pushes the pre-brief out.* Above 10,000 characters of hook output, Claude Code shows the
   first 2,000 only. Every list in the note has a limit, and the longest note stays below 6,000.
 

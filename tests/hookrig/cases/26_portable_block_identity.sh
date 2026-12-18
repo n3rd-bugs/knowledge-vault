@@ -50,7 +50,8 @@ step "the block is self-contained (sourceable on its own)"
 # shellcheck disable=SC1090
 if . "$REF"; then pass "sourced without error"; else fail "the block cannot be sourced standalone"; fi
 for fn in kb_is_windows kb_winpath kb_nativepath kb_detach_cmd kb_timeout kb_json_probe \
-  kb_json_get kb_json_valid kb_json_build kb_urlencode kb_nojson_hint kb_nojson_warn kb_declared_dir; do
+  kb_json_get kb_json_valid kb_json_build kb_urlencode kb_nojson_hint kb_nojson_warn \
+  kb_declared_name kb_declared_dir; do
   if command -v "$fn" >/dev/null 2>&1; then pass "defines $fn"; else fail "missing $fn"; fi
 done
 

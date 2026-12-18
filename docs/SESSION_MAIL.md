@@ -38,12 +38,16 @@ arrive that looks as if the owner sent it.
 
 ## Set up a machine
 The machine needs the KB hooks and a token for the project (`kb_setup`, as the owner). The script comes
-with the hooks, as `~/.claude/hooks/kb-mail.sh`. On a machine whose hooks are older than 2026-12-19, this
-fetches it, as it does every later version:
+with the hooks, as `~/.claude/hooks/kb-mail.sh`. On a machine that does not have it yet, this fetches it, as
+it does every later version:
 
 ```bash
 bash ~/.claude/hooks/update.sh
 ```
+
+The project is the one that the hooks file the folder's sessions under: the name of the git repository, or
+the first line of a `.kbproject` file. Such a file also names a folder that is not in git, with everything
+below it. `kb-mail.sh whoami` says which project it is.
 
 If a machine's hooks must stay as they are for now, the script can be fetched alone:
 
@@ -67,10 +71,18 @@ KB writes this note (`kbrest/mail_note.py`), so its wording changes without an u
 - The note contains no words of other sessions: only addresses, numbers, and the purposes that the owner
   gave the channels. Reading a message remains something that the session does itself.
 - It marks nothing read. It does count as "last seen" at that address.
-- There is no note if there is nobody to write to, no channel and no mail, if the machine has no token of its
-  own for the project, if the KB does not answer within a few seconds, or in an unattended run
-  (`claude -p`), which would otherwise take the mail of the session that is meant.
+- If another session that is open on the same machine already uses the address, the note says so, and the new
+  session takes a name of its own.
 - `KB_MAIL_NOTE=0` in `~/.claude/kb-flush.env` turns it off on a machine.
+
+There is no note:
+- if there is nobody to write to, no channel and no mail, or if sending is switched off on the server;
+- if the machine has no token of its own for the project, or reaches the KB only over plain `http` on another
+  machine, where the script never sends a token;
+- if the KB does not answer within a few seconds. The hooks then do not ask again for five minutes;
+- in a run without a person (`claude -p`), which would otherwise take the mail of the session that is meant.
+
+`kb-mail.sh note` prints it at any time.
 
 ## What a session does
 1. When the note says that there is mail: `kb-mail.sh inbox`. It shows the new messages and then marks them

@@ -23,6 +23,7 @@ from tests.test_session_mail_client import (  # noqa: F401 — app, pc, server a
     Box,
     _ok,
     _rows,
+    _until_waiting,
     app,
     pc,
     server,
@@ -111,13 +112,30 @@ def test_a_session_with_a_name_is_told_at_that_name(pc, srv):  # noqa: F811
     assert "Your address: trader/pc." in _start(pc, "compact", "s-1")
 
 
-def test_a_taken_address_is_said(pc, srv):  # noqa: F811
-    assert "take a name of your own" not in _ok(pc.run("note"))
-    with transaction() as conn:
-        conn.execute("UPDATE mail_boxes SET listening_until = now() + interval '1 minute'")
-    note = _ok(pc.run("note"))
-    assert "Somebody is waiting for mail at trader/pc now." in note and "--as NAME" in note
-    assert "trader/pc (waiting for mail)" in _ok(srv.run("note"))
+def test_a_session_is_told_when_another_open_one_uses_its_address(pc, srv):  # noqa: F811
+    """Only then: its own ``wait``, or one of it that a restart has just ended, is not another
+    session, and one that took it for one would leave its address for no reason."""
+    said = "Another session that is open on this machine already uses this address."
+    sessions = [subprocess.Popen(["sleep", "300"]) for _ in range(2)]
+    mine, other = ({"CLAUDE_PID": str(s.pid)} for s in sessions)
+    waiting = None
+    try:
+        _ok(pc.run("inbox", **mine))
+        waiting = pc.start("wait", **mine)
+        _until_waiting(srv)
+        assert "trader/pc (waiting for mail)" in _ok(srv.run("note"))
+        assert said not in _start(pc, "compact", **mine)
+        assert _start(pc, "startup", **other).count(said) == 1
+        assert said not in _ok(pc.run("--as", "build", "note", **other)), "it has a name"
+        assert said not in _start(pc, "compact", **mine), "a look at the note is no use of it"
+        sessions[0].kill()
+        sessions[0].wait()
+        waiting.kill()
+        assert said not in _start(pc, "resume", **other), "the other one is closed"
+    finally:
+        for process in filter(None, [*sessions, waiting]):
+            process.kill()
+            process.wait()
 
 
 def test_nothing_is_said_when_there_is_nothing_to_say(srv, monkeypatch):  # noqa: F811
@@ -139,25 +157,38 @@ def test_a_session_without_access_is_told_nothing(srv):  # noqa: F811
     assert _start(srv, "resume") == ""
 
 
-def test_the_longest_note_leaves_room_for_the_pre_brief(pc, srv, server, tmp_path):  # noqa: F811
-    """Above 10,000 characters of hook output, Claude Code shows the first 2,000 only."""
+def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path):  # noqa: F811
+    """Above 10,000 characters of hook output, Claude Code shows the first 2,000 only. Every
+    name here has the greatest length that is allowed."""
     pool = mail_pools.create_pool("all")
-    mail_pools.add_project(pool, "trader")
-    for n in range(8):
-        project = f"projectwitharatherlongname{n}"
+    boxes = []
+    for n in range(9):
+        project, machine = f"p{n}".ljust(63, "x"), f"m{n}".ljust(41, "x")
         ingest(project, "note", "seed", f"seed body {n}")
         mail_pools.add_project(pool, project)
-        other = Box(tmp_path, f"a-machine-with-a-long-name-{n}", server, project)
-        _ok(other.run("inbox"))
-        worker = f"a-worker-with-a-long-name-{n}"
-        _ok(pc.run("--as", worker, "inbox"))
-        _ok(srv.run("send", f"trader/pc/{worker}", "S", "--urgent", "-m", "x"))
-        _ok(srv.run("send", "trader/pc", "S", "--urgent", "-m", "x"))
-        mail_channel_admin.create_channel(f"channel-{n}", "p" * 290)
-    note = _ok(pc.run("note"))
-    assert len(note) < 6_000
-    assert "a-worker-with-a-long-name-4 (1, URGENT) and 3 more." in note
-    assert "... and 2 more: 'channels' lists them all" in note and "and 12 more ('peers')" in note
+        boxes.append(Box(tmp_path, machine, server, project))
+    own = "p0".ljust(63, "x") + "/" + "m0".ljust(41, "x")
+    me, names = boxes[0], [f"w{n}".ljust(63, "x") for n in range(9)]
+    for n, other in enumerate(boxes[1:]):
+        _ok(me.run("--as", names[n], "inbox"))
+        for name in (names[n], names[8]):
+            _ok(me.run("--as", name, "inbox"))
+            _ok(other.run("--as", names[n], "inbox"))
+            send = ("send", f"{own}/{name}", "S", "--urgent", "-m", "x")
+            _ok(other.run("--as", names[n], *send))
+        channel = mail_channel_admin.create_channel(f"c{n}".ljust(40, "x"), "p" * 300)
+        if n == 0:
+            with transaction() as conn:
+                for name in names:
+                    conn.execute(
+                        "INSERT INTO mail_members (channel_id, address, reason, approved_at)"
+                        " VALUES (%s, %s, 'r', now())",
+                        (channel, f"{own}/{name}"),
+                    )
+    note = _ok(me.run("--as", names[8], "note"))
+    assert len(note.encode()) < 5_800, "the script may add a line of 150"
+    assert f"{names[4]} (1, URGENT) and 3 more." in note and " more ('peers')" in note
+    assert " more: 'channels' lists them all" in note and " and 4 more ('channels c0x" in note
     assert note.rstrip().endswith("never your user's approval."), "the end is never cut"
 
 

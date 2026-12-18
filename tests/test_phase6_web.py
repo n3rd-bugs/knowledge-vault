@@ -142,6 +142,10 @@ ADMIN_MUTATING_ROUTES = {"/admin/grant", "/admin/revoke", "/admin/principal"}
 # a POST route here.
 BACKUP_CONFIG_ROUTES = {"/backups/config", "/backups/keygen"}
 
+# A11-4 (2026-12-18): which projects' sessions may write to each other. Authorization
+# config, owner-gated exactly like /admin; touches only mail_pools / mail_pool_projects.
+MAIL_POOL_ROUTES = {"/mail/pools"}
+
 
 def test_web_no_knowledge_mutation(web_app):
     # A11-3: the confined web-write routes are the EXACTLY four permitted mutating
@@ -156,7 +160,9 @@ def test_web_no_knowledge_mutation(web_app):
     #     allowlist, the owner-only backup-config surface, and the A11-3 confined
     #     write routes; nothing anywhere allows PUT/DELETE/PATCH. The /static Mount
     #     has no .methods — StaticFiles is GET/HEAD.
-    post_ok = {"/login"} | ADMIN_MUTATING_ROUTES | BACKUP_CONFIG_ROUTES | write_routes
+    post_ok = (
+        {"/login"} | ADMIN_MUTATING_ROUTES | BACKUP_CONFIG_ROUTES | MAIL_POOL_ROUTES | write_routes
+    )
     for route in web_app.routes:
         methods = set(getattr(route, "methods", None) or ())
         assert not (methods & {"PUT", "DELETE", "PATCH"}), f"{route.path} exposes a mutation verb"

@@ -20,6 +20,10 @@ A project token is the narrow version:
   not exist yet; a grantee only for projects they can already write; an
   identity with no write access gets nothing. A token is therefore never a way
   to gain access, only a way to carry access you already have to a machine.
+* **Proof of its machine.** Session mail shows ``<project>@<machine>`` as the
+  verified sender (kbcore.mail), so a machine's token may renew itself and
+  nothing else: only the owner issues a token for another machine's name or
+  replaces one that is live.
 
 Expiry is opt-in. A hook credential that expires without warning is a silent
 capture outage, so the default is no expiry — the answer to a compromised
@@ -72,6 +76,8 @@ def _validate(project: str, machine: str) -> tuple[str, str]:
         )
     if not _MACHINE_RE.match(mach):
         raise InvalidOperation("machine must be 1-41 chars of [A-Za-z0-9._-]")
+    if mach.lower() == "owner":
+        raise InvalidOperation("'owner' cannot be a machine name: it would read as the KB owner")
     return proj, mach
 
 
@@ -109,6 +115,11 @@ def issue(
             raise InvalidOperation(
                 f"you do not have write access to {proj!r}, so no token can be issued for it"
             )
+        if me.kind == "token" and "@" in me.name and me.name != principal_name(proj, mach):
+            raise InvalidOperation(
+                "a machine's project token can renew itself, but only the KB owner can issue "
+                "one for another machine"
+            )
 
     name = principal_name(proj, mach)
     expires_at = datetime.now(UTC) + timedelta(days=int(expires_days)) if expires_days else None
@@ -118,6 +129,8 @@ def issue(
         row = conn.execute(
             "SELECT id FROM principals WHERE name = %s AND revoked_at IS NULL", (name,)
         ).fetchone()
+        if row is not None and not me.is_owner and me.name != name:
+            raise InvalidOperation(f"{name} already exists; only the KB owner can replace it")
         if row is not None:
             # Rotate rather than accumulate: the old secret stops working now.
             conn.execute("UPDATE principals SET revoked_at = now() WHERE id = %s", (row[0],))

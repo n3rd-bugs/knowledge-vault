@@ -48,3 +48,8 @@ class FleetSettings(BaseSettings):
     # Median MB the nightly extracts per night (measured 2026-09: 6-86, median ~28); the
     # repair prints "GPU-nights reclaimed" with it. Reporting only.
     kb_repair_mb_per_gpu_night: int = 28
+    # Session mail (kbcore.mail, owner decision 2026-12-18). Messages one ADDRESS may send
+    # in an hour: it stops two sessions waking each other endlessly. 0 switches sending off.
+    kb_mail_hourly_limit: int = 20
+    # Urgent messages are counted on their own, so ordinary mail can never block one.
+    kb_mail_urgent_hourly_limit: int = 60

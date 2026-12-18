@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Session mail · Knowledge Vault{% endblock %}
+{% block content %}
+<h2>Session mail</h2>
+<p class="prov">Claude sessions of the same project can always write to each other, on any machine that has
+  the project's KB token. Sessions of different projects can do so only if you put both projects in the same
+  pool here. Pools don't chain: sharing a pool with B does not give A access to B's other pools.</p>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<div class="card">
+  <h3 style="margin-top:.2rem">New pool</h3>
+  <form method="post" action="/mail/pools" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="create">
+    <input type="text" name="name" placeholder="name, e.g. trading" maxlength="63" required>
+    <button type="submit">Create pool</button>
+  </form>
+</div>
+
+{% for pool in pools %}
+<div class="card">
+  <h3 style="margin-top:.2rem">{{ pool.name }}</h3>
+  {% if pool.projects | length < 2 %}
+  <p class="prov">A pool has an effect once it holds two projects or more.</p>
+  {% endif %}
+  {% for proj in pool.projects %}
+  <form method="post" action="/mail/pools" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="remove">
+    <input type="hidden" name="pool" value="{{ pool.id }}">
+    <input type="hidden" name="project" value="{{ proj }}">
+    <span>{{ proj }}</span>
+    <button type="submit" class="secondary">Remove</button>
+  </form>
+  {% endfor %}
+  <form method="post" action="/mail/pools" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="add">
+    <input type="hidden" name="pool" value="{{ pool.id }}">
+    <select name="project" required>
+      {% for proj in projects if proj not in pool.projects %}<option value="{{ proj }}">{{ proj }}</option>{% endfor %}
+    </select>
+    <button type="submit">Add project</button>
+  </form>
+  <form method="post" action="/mail/pools" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="delete">
+    <input type="hidden" name="pool" value="{{ pool.id }}">
+    <button type="submit" class="danger">Delete this pool</button>
+  </form>
+</div>
+{% else %}
+<p class="prov">No pools yet, so only sessions of the same project can write to each other.</p>
+{% endfor %}
+
+<h3>Mailboxes</h3>
+{% if boxes %}
+<div class="md" style="overflow-x:auto">
+<table>
+  <tr><th>Mailbox</th><th>Waiting for mail</th><th>Last seen (UTC)</th><th>Messages not done</th></tr>
+  {% for box in boxes %}
+  <tr>
+    <td>{{ box.address }}</td>
+    <td>{% if box.listening %}yes{% if box.hold_seconds %}, holds ordinary mail up to {{ box.hold_seconds // 60 }} min{% endif %}{% else %}no{% endif %}</td>
+    <td style="white-space:nowrap">{{ box.last_seen_at.strftime("%Y-%m-%d %H:%M") if box.last_seen_at else "never used" }}</td>
+    <td>{{ box.waiting }}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}
+<p class="prov">No session has used its mail yet.</p>
+{% endif %}
+{% endblock %}

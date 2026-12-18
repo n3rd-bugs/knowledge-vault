@@ -46,6 +46,7 @@ from kbweb import (
     views_export,
     views_items,
     views_jobs,
+    views_mail,
     views_meta,
     views_search,
     views_write,
@@ -91,6 +92,7 @@ ROUTE_CAPS: dict[str, str] = {
     # override of the read-only-web posture — writes HOST CONFIG (offsite backups),
     # never knowledge. Same owner-only byte-404 wall as /admin.
     "/backups": OWNER_ONLY,
+    "/mail": OWNER_ONLY,  # A11-4: session-mail pools, authz config like /admin
     # Phase 3 (plan §5): worker jobs run under implicit OWNER scope and their
     # result JSONB carries whole-KB synthesis — owner-cap at launch.
     "/jobs": OWNER_ONLY,
@@ -364,6 +366,7 @@ ROUTES = [
     # Owner-only backup-setup surface (owner decision 2026-07-21) — host config,
     # never knowledge; secrets write-only, age private key shown once, never stored.
     *views_backup.ROUTES,
+    *views_mail.ROUTES,
 ]
 
 

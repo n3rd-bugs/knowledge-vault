@@ -319,6 +319,10 @@ _KB_TEST_TABLES = (
     "principals",
     "enrolment_codes",
     "search_misses",
+    "mail_messages",
+    "mail_boxes",
+    "mail_pool_projects",
+    "mail_pools",
 )
 
 

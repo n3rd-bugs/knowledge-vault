@@ -132,7 +132,9 @@ def register(mcp) -> None:
         does not exist yet — that is how you start one.
 
         You can only get a token for a project you can already write: this
-        carries your access to a machine, it never grants access.
+        carries your access to a machine, it never grants access. A machine's own
+        project token can renew itself; a token for ANOTHER machine, or replacing a
+        live one, needs the KB owner, because the name proves the machine.
 
         Issuing again for the same (project, machine) REVOKES the previous one,
         so a leaked token dies the moment you replace it. Revoke explicitly with

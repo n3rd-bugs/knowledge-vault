@@ -233,6 +233,15 @@ OWNER_CONFIG_ALLOWLIST = {
     "offsite_config.write_config",
     "offsite_config.generate_age_keypair",
     "offsite_config.store_drive_token",
+    # A11-4 (2026-12-18): the owner's session-mail pools (kbweb.views_mail). Authz config,
+    # the parallel of principals.grant; each refuses a non-owner in kbcore as well.
+    "mail_pools.list_pools",
+    "mail_pools.create_pool",
+    "mail_pools.delete_pool",
+    "mail_pools.add_project",
+    "mail_pools.remove_project",
+    # Which mailboxes exist and how many messages wait in each: counts, never contents.
+    "mail_identity.overview",
 }
 
 # The single module allowed to hold WRITE_ALLOWLIST symbols (all others: read-only).

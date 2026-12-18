@@ -213,3 +213,51 @@ middleware regression can now *propose* knowledge, but that knowledge is quarant
 agent session until the owner reviews it — trust escalation remains a deliberate owner act. Scope is
 frozen to the five imports + four routes above; any further mutating web route or write import
 re-opens this review. Review pending.
+
+## Amendment A11-4 — owner-only session-mail pools, and mail itself (2026-12-18)
+
+**Owner decision.** "allow kb to manage auth, if a session has valid kb token it should be able to talk
+to sessions with same KB token/project, in KB web UI I can make pool of KB projects that can talk to each
+other."
+
+**What was added.** (1) Four tables (migration 021) for messages between Claude sessions, with REST
+endpoints under `/api/mail` behind the existing bearer check. (2) One web page, `/mail`, where the owner
+puts projects into pools. Its only mutating route is `POST /mail/pools`.
+
+**Why the web route is in the A11-1 class and not A11-3.** A pool says who may write to whom. It is
+authorization config, like a project share, and touches no item, source, relation or review row. It reuses
+the /admin gate as it is: the ROUTE_CAPS wall (byte-identical 404), the owner check in the view, the
+same-origin check and the owner-bound CSRF token; `kbcore.mail_pools` refuses a non-owner again. The route
+and its five imports are pinned in the two web guard tests. The page shows mailbox names and counts,
+never message text.
+
+**Attacks considered.**
+- *A message that passes as the owner's approval.* The master token and web logins cannot send or read
+  mail, and neither a machine nor a session can be called "owner". The proven part of a sender
+  (project/machine, from the token) is always shown apart from the name the session claims. Each listing
+  says that mail is a teammate's request, never an approval.
+- *A session that makes itself a second proven sender.* Any project token could mint a token for another
+  machine name, or replace a live one. `project_tokens.issue` now lets a machine's token renew itself only;
+  other names, and replacing a live token, need the owner. The hooks and the owner's enrolment codes issue
+  as the owner, so they work as before.
+- *A message that imitates another one, or the script's own output.* Every body line is shown behind
+  `| `, and control and line-separator characters are replaced on display. The stored text is untouched.
+- *Finding out which projects or machines exist.* "Not in your pool" and "no such mailbox" are the same
+  answer.
+- *Mail as a way into recall.* Mail is in its own tables. It is never embedded, searched, summarised or
+  extracted, so it cannot reach another session through the recall hooks.
+- *Two sessions waking each other without end.* 20 messages an hour for each address, with a ceiling for
+  each token so that changing names does not help. Urgent mail is counted apart, so ordinary mail cannot
+  block a safety notice.
+- *Losing a message.* Reading does not mark it read: `inbox` confirms after printing, and `wait`, whose
+  output may go nowhere, never does. Claude Code cuts long output, so one answer holds only what it can
+  display, and only those messages are confirmed. The sender's own message id makes a retry safe, and
+  gap-free numbers for each receiver would show a missing one.
+- *Looking reachable when nobody listens.* An address counts as waiting only while its `wait` keeps
+  asking (two minutes of grace). A newer `wait` replaces an older one, and one that cannot reach the KB
+  says so instead of "no new mail".
+
+**Accepted limits.** A token proves a machine, not a session: any process that can read the token file can
+write as that machine. Messages are kept for good and are in the backups. Invariant 5 is unchanged, as
+nothing sweeps the new tables.
+

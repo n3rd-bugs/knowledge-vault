@@ -19,7 +19,7 @@ from fastmcp.server.dependencies import get_access_token, get_http_headers
 
 from kbcore import enrolment, scope, setup_url
 from kbcore.config import settings
-from kbcore.errors import InvalidOperation, KBError
+from kbcore.errors import KBError
 from kbmcp import ANNOTATIONS_WRITE, ANNOTATIONS_WRITE_IDEMPOTENT
 
 log = logging.getLogger("kbmcp.setup")
@@ -74,9 +74,10 @@ def build_setup_guide(
     token: str | None = None,
     enrol: object | None = None,
     include_scripts: bool = False,
+    no_code: str = "",
 ) -> str:
     """Assemble the install guide + embedded scripts. Pure text, no I/O beyond
-    reading the packaged assets.
+    reading the packaged assets. ``no_code`` says why there is no enrolment code.
 
     The REMOTE config's ``KB_REST_URL`` is filled from (in order) the ``rest_url``
     argument, the server's configured ``kb_public_rest_url``, else a generic
@@ -172,12 +173,12 @@ If the code is refused it was already redeemed or it expired — ask for a new o
 rather than reusing this message.
 """
     else:
-        enrol_block = (
-            "\n## One-command setup\n\n"
-            "Not available here: an enrolment code must name the project this machine "
-            'will capture. Ask again as `kb_setup(project="<project>")` — usually the '
-            "repo you are in — and this section becomes a single copy-paste block.\n"
+        why = no_code or (
+            "an enrolment code must name the project this machine will capture. Ask again as "
+            '`kb_setup(project="<project>")` — usually the repo you are in — and this section '
+            "becomes a single copy-paste block."
         )
+        enrol_block = f"\n## One-command setup\n\nNot available here: {why}\n"
 
     # The four scripts are ~23,000 tokens. Embedding them burned that much of the caller's context
     # on every single kb_setup call — including a passing "how do I set this up?" — for bytes
@@ -446,14 +447,14 @@ def register(mcp) -> None:
             setup_url.rest_url_to_render(rest_url)
         except KBError as e:
             raise ToolError(str(e)) from e
-        # Issue an enrolment code automatically for any caller that HAS authority
-        # to enrol something. It is safe to emit unprompted precisely because it
-        # is not a credential: single use, minutes long, and useless once
-        # redeemed. A caller with no grants gets no code and the manual guide.
-        issued = None
+        # Issue an enrolment code for any caller that HAS authority to enrol something. Emitting
+        # it unprompted is safe because it is not a credential: single use, minutes long, useless
+        # once redeemed. A caller with no grants gets no code and the manual guide.
+        issued, no_code = None, ""
         try:
             issued = enrolment.create_code(note="kb_setup", project=project)
-        except (InvalidOperation, KBError) as exc:
+        except KBError as exc:
+            no_code = str(exc)
             log.info("no enrolment code issued: %s", exc)
         except Exception:  # noqa: BLE001 — enrolment must never break setup
             log.warning("enrolment code issue failed; returning the manual guide", exc_info=True)
@@ -463,6 +464,7 @@ def register(mcp) -> None:
                 token=_presented_bearer_token(),
                 enrol=issued,
                 include_scripts=include_scripts,
+                no_code=no_code,
             )
         except OSError as e:  # packaged assets unreadable — surface cleanly
             log.exception("kb_setup asset read failed")

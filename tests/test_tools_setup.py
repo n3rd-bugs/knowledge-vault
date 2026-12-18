@@ -225,6 +225,30 @@ def test_a_rejected_rest_url_burns_no_enrolment_code(kb, monkeypatch):
     assert codes() == before + 1
 
 
+def test_a_machines_own_session_is_told_why_it_gets_no_code(kb, monkeypatch):
+    """It used to be told to name the project, which it had done (third review, 2026-12-18)."""
+    from fastmcp import Client, FastMCP
+
+    from kbcore import principals, scope
+    from kbcore.ingest import ingest
+
+    ingest("trader", "note", "seed", "seed body")
+    principals.create_principal("trader@pc", kind="token", role="contributor")
+    principals.grant("trader@pc", "trader", rw=True)
+    mcp = FastMCP(name="kb-test")
+    tools_setup.register(mcp)
+
+    async def run(args: dict) -> str:
+        async with Client(mcp) as client:
+            return (await client.call_tool("kb_setup", args)).content[0].text
+
+    with scope.use_principal(principals.resolve_name("trader@pc")):
+        text = asyncio.run(run({"project": "trader"}))
+    assert "only the KB owner can set up another machine" in text
+    assert "must name the project" not in text and "KB_ENROL_CODE=" not in text
+    assert "must name the project" in asyncio.run(run({})), "the owner, without a project"
+
+
 # --- auth-gated token embedding ------------------------------------------------------
 
 

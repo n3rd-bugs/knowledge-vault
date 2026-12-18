@@ -24,7 +24,8 @@ kb-mail.sh — messages between Claude sessions
 
 Options
   --project NAME   your project (default: this folder's name)
-  --as NAME        needed only if several sessions of one project share a machine
+  --as NAME        needed only if several sessions of one project share a machine, and
+                   then on every command ("--as -" is the address without a name)
   --urgent         send, reply: wakes the receiver even if it is holding its mail
   --hold TIME      wait: ordinary mail wakes you only after this long, e.g. 15m (default 0)
   --for TIME       wait: stop waiting after this long (default 12h, or 2h if this
@@ -66,7 +67,7 @@ seconds() { # 90 | 90s | 15m | 8h | 1d
 }
 
 PROJECT="${KB_MAIL_PROJECT:-}"
-LABEL="${KB_MAIL_LABEL:-}"
+LABEL="${KB_MAIL_LABEL:-}" # "-" = said to have no name, empty = not said
 URGENT=false
 HOLD=0
 FOR="" # decided in "wait"
@@ -77,7 +78,10 @@ POS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --project | --as | --hold | --for | --id | -m | --message)
-      [ -n "${2:-}" ] || die "$1 needs a value"
+      case "${2:-}" in # an unset variable must not make the next option the value
+        '' | --project | --as | --hold | --for | --id | -m | --message | --urgent | -h | --help)
+          die "$1 needs a value" ;;
+      esac
       case "$1" in
         --project) PROJECT=$2 ;;
         --as) LABEL=$2 ;;
@@ -118,6 +122,20 @@ else # named exactly as the KB session hooks name it
   fi
   PROJECT=$(printf '%s' "$PROJECT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed 's/-\{2,\}/-/g;s/^-//;s/-$//')
 fi
+# A session that has a name needs it on every command: without it, the command would be about
+# another address, and "wait" would listen at the wrong one for hours.
+names="$HOME/.claude/.kb-mail-names"
+new_name=""
+if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
+  key=$(printf '%s %s' "$CLAUDE_CODE_SESSION_ID" "$PROJECT" | tr -c 'A-Za-z0-9._ -' '_')
+  name=$(awk -v k="$key " 'index($0, k) == 1 { n = substr($0, length(k) + 1) } END { print n }' "$names" 2>/dev/null)
+  case "$LABEL" in
+    "$name") ;;
+    '') [ "$name" = - ] || die "this session has used the name '$name'. Say --as $name on every command, or --as - for the address without a name." ;;
+    *) new_name="$key $LABEL" ;; # kept once the KB has accepted it
+  esac
+fi
+[ "$LABEL" != - ] || LABEL=""
 CFG="$HOME/.claude/kb-flush.env"
 TOKENS="$HOME/.claude/kb-tokens.env"
 token_for() { setting "$TOKENS" "KB_TOKEN_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')"; }
@@ -135,7 +153,9 @@ done
 [ "${#BASES[@]}" -gt 0 ] || die "KB_REST_URL is not set in ~/.claude/kb-flush.env"
 [ -n "$TOKEN" ] || die "this machine has no KB token for project '$PROJECT' in ~/.claude/kb-tokens.env. Use --project if the name is different."
 
-# call METHOD PATH [name value]... -> RESP, CODE (000 = not reached, or the answer was cut off)
+# call METHOD PATH [name value]... -> RESP, CODE (000 = not reached, or the answer was cut off;
+# $ALIEN = something else answered)
+ALIEN="not from the KB"
 call() { # the first address where the KB answers wins
   local base v
   for v in "$@"; do # a line break would add a line to curl's configuration
@@ -161,18 +181,29 @@ call_one() {
         shift 2
       done
     } | curl -K - "${opts[@]}" --connect-timeout 5 --max-time 30 \
-      -w '\n%{http_code}' "$base/api/mail$path" 2>/dev/null
+      -w '\n%{http_code} %{content_type}' "$base/api/mail$path" 2>/dev/null
   ) || out=$'\n000' # any curl failure, a cut answer included, is no answer
   CODE=${out##*$'\n'}
   RESP=${out%$'\n'*}
   RESP=${RESP%$'\n'}
+  case "$CODE" in
+    "200 text/plain"* | 403* | 5??*) CODE=${CODE%% *} ;;
+    # Here the KB answers in plain text, never with a web page or a redirect. This is another
+    # program at that address, or a gateway in front of the KB. It stored nothing.
+    200* | 3??* | *text/html*) CODE=$ALIEN ;;
+    *) CODE=${CODE%% *} ;;
+  esac
+  case "$CODE" in
+    200 | 204) [ -z "$new_name" ] || printf '%s\n' "$new_name" 2>/dev/null >>"$names"; new_name="" ;;
+  esac
 }
 me=(project "$PROJECT" label "$LABEL")
 # The KB itself never answers 403: that is a firewall in front of it.
-unreachable() { case "$CODE" in 000 | 403 | 5??) return 0 ;; *) return 1 ;; esac; }
+unreachable() { case "$CODE" in 000 | 403 | 5?? | "$ALIEN") return 0 ;; *) return 1 ;; esac; }
 fail() { # explain a call that did not succeed, and exit with its code
   case "$CODE" in
     000) die "could not reach the KB at ${BASES[*]}" 3 ;;
+    "$ALIEN") die "something that is not the KB answered at ${BASES[*]}" 3 ;;
     5??) die "${RESP:-the KB answered $CODE}" 3 ;;
     401) die "the KB refused this machine's token for project '$PROJECT'" 5 ;;
     403) die "a firewall in front of the KB blocked this request" 3 ;;
@@ -210,14 +241,25 @@ send() { # send PATH-FIELDS...: retried with the same id, so it is stored once
 need_ids() { [ "${#POS[@]}" -ge 2 ] || die "which message ids?"; }
 text64() { printf '%s' "$1" | encode; }
 
-# Which "wait" listens at this address: its process id and a random part, then its session.
+alive() { # alive PID: is that Claude Code process still running?
+  case "${OSTYPE:-}" in
+    msys* | cygwin*) ps -W 2>/dev/null | awk -v p="$1" '$4 == p { f = 1 } END { exit !f }' ;;
+    *)
+      kill -0 "$1" 2>/dev/null || return 1
+      # One that has ended can stay listed, as state Z, until its parent cleans up.
+      case "$(ps -o stat= -p "$1" 2>/dev/null)" in Z*) return 1 ;; esac
+      ;;
+  esac
+}
+# Which "wait" listens at this address, and (.user) which Claude Code process used it last.
 turn="$HOME/.claude/.kb-mail-wait-$(printf '%s' "$PROJECT@$LABEL" | tr -c 'A-Za-z0-9._@-' '_')"
 warn_shared() {
-  local pid="" session=""
-  [ -r "$turn" ] && read -r pid session <"$turn"
-  [ -n "$session" ] && [ "$session" != "${CLAUDE_CODE_SESSION_ID:-$session}" ] || return 0
-  kill -0 "${pid%%-*}" 2>/dev/null || return 0
-  say "another session on this machine is waiting at this same address. If it is still open, give each session its own name with --as: every message reaches only one of you."
+  local other=""
+  [ -n "${CLAUDE_PID:-}" ] || return 0
+  [ -r "$turn.user" ] && read -r other <"$turn.user"
+  printf '%s\n' "$CLAUDE_PID" 2>/dev/null >"$turn.user"
+  [ -n "$other" ] && [ "$other" != "$CLAUDE_PID" ] && alive "$other" || return 0
+  say "another session that is still open on this machine uses this same address. Give each session its own name with --as: every message reaches only one of you."
 }
 
 case "$CMD" in
@@ -268,14 +310,8 @@ case "$CMD" in
   wait)
     # Claude Code tells every command its own process id. Once that process is gone nobody
     # sees what this says, so it must not go on looking as if somebody were listening.
-    session_alive() {
-      case "${OSTYPE:-}" in
-        msys* | cygwin*) ps -W 2>/dev/null | awk -v p="$CLAUDE_PID" '$4 == p { f = 1 } END { exit !f }' ;;
-        *) kill -0 "$CLAUDE_PID" 2>/dev/null ;;
-      esac
-    }
     watch=0 # 1 = the end of the session can be noticed here
-    [ -n "${CLAUDE_PID:-}" ] && session_alive && watch=1
+    [ -n "${CLAUDE_PID:-}" ] && alive "$CLAUDE_PID" && watch=1
     [ -n "$FOR" ] || FOR=$((watch ? 43200 : 7200))
     stop() { # stop CODE "why": tell the KB, then the session, that nobody waits here now
       call GET /unread "${me[@]}" hold -1
@@ -286,18 +322,16 @@ case "$CMD" in
     # session cannot look as if this session were listening.
     warn_shared
     mine="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \r\n')"
-    printf '%s %s\n' "$mine" "${CLAUDE_CODE_SESSION_ID:-}" >"$turn" || die "cannot write $turn"
+    printf '%s\n' "$mine" >"$turn" || die "cannot write $turn"
     poll=${KB_MAIL_POLL:-20}
     last=$(date +%s)
     waited=0
     down=-1
     while :; do
       # Both are asked before each look, because a look says "somebody listens here".
-      case "$(cat "$turn" 2>/dev/null)" in
-        "$mine "*) ;;
-        *) die "a newer 'wait' took over this address. If it is another session's, give each session its own name with --as." 4 ;;
-      esac
-      if [ "$watch" = 1 ] && ! session_alive && sleep 1 && ! session_alive; then
+      [ "$(cat "$turn" 2>/dev/null)" = "$mine" ] ||
+        die "a newer 'wait' took over this address. If it is another session's, give each session its own name with --as." 4
+      if [ "$watch" = 1 ] && ! alive "$CLAUDE_PID" && sleep 1 && ! alive "$CLAUDE_PID"; then
         stop 4 "the session that started this 'wait' is gone."
       fi
       call GET /unread "${me[@]}" hold "$HOLD"

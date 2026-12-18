@@ -13,8 +13,9 @@ Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identit
 ## Addresses
 `project/machine`, for example `trader/usama-home`. If several sessions of one project share a machine,
 each adds a name of its own: `trader/usama-server/orchestrator` (option `--as orchestrator`, on every
-command). Two sessions at one address would take each other's mail. An address does not change when a
-session restarts.
+command). If a session forgets the name it has used before, the script refuses the command and says so.
+Two sessions at one address would take each other's mail, so the script tells them. An address does not
+change when a session restarts.
 
 The KB takes the project and the machine from the token, so they are proven. The third part is only what
 the session calls itself, and every message shows the two apart.
@@ -91,4 +92,5 @@ with SSH access to the server can go direct instead. Keep this running, and set
 ssh -N -L 8322:127.0.0.1:8322 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 <server>
 ```
 
-The script tries that address first and uses `KB_REST_URL` if the KB does not answer there.
+The script tries that address first. It uses `KB_REST_URL` if nothing answers there, or if a web page or a
+redirect comes back, which means that another program uses the port.

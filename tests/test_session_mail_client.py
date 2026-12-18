@@ -8,10 +8,12 @@ it). A stub in front of curl stands in for the network.
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import subprocess
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -486,6 +488,22 @@ def test_a_wait_left_behind_by_a_dead_session_stops_looking_reachable(pc, srv):
     assert "It is not waiting for mail now" in _ok(srv.run("peers"))
 
 
+def test_a_session_that_ended_but_is_still_listed_counts_as_gone(pc):
+    """A killed process stays listed until its parent asks for its exit code."""
+    session = subprocess.Popen(["sleep", "300"])
+    waiting = pc.start("wait", CLAUDE_PID=str(session.pid))
+    try:
+        time.sleep(1)
+        assert waiting.poll() is None
+        os.kill(session.pid, signal.SIGKILL)  # no session.wait(): it is a zombie now
+        out, err = waiting.communicate(timeout=20)
+        assert waiting.returncode == NO_MAIL and b"is gone" in err
+        os.kill(session.pid, 0)  # it was still listed all the time
+    finally:
+        waiting.kill()
+        session.wait()
+
+
 def test_a_wait_that_cannot_notice_the_end_of_its_session_is_shorter(pc):
     calls = pc.home / "calls"
     stub = pc.bin / "date"  # each call is half an hour after the one before
@@ -515,16 +533,47 @@ def test_a_session_that_forgot_its_name_is_told_where_the_mail_is(pc, srv):
     assert "wrong --as" not in _ok(pc.run("--as", "orchestrator", "inbox"))
 
 
-def test_two_sessions_at_one_address_are_told(pc, srv):
-    waiting = pc.start("wait", CLAUDE_CODE_SESSION_ID="session-a")
+def test_a_session_that_has_a_name_must_keep_giving_it(pc, srv):
+    one, other = {"CLAUDE_CODE_SESSION_ID": "s-1"}, {"CLAUDE_CODE_SESSION_ID": "s-2"}
+    assert pc.run("--as", "owner", "inbox", **one).returncode == REFUSED
+    _ok(pc.run("inbox", **one))  # a name that the KB refused is not remembered
+    _ok(pc.run("--as", "orchestrator", "inbox", **one))
+    for command in (("wait",), ("inbox",), ("send", "trader/server", "S", "-m", "x")):
+        proc = pc.run(*command, timeout=20, **one)
+        assert proc.returncode == REFUSED and proc.stdout == b"", command
+        assert b"--as orchestrator" in proc.stderr
+    assert _rows("SELECT count(*) FROM mail_messages") == [(0,)]
+    _ok(pc.run("inbox", **other))
+    _ok(pc.run("inbox"))  # a machine that does not say which session it is
+    assert "Address: trader/pc/second" in _ok(pc.run("whoami", "--as", "second", **one))
+    assert b"--as second" in pc.run("inbox", **one).stderr
+    # A name used by mistake, or by a helper: the address without one can be chosen again.
+    assert "Address: trader/pc\n" in _ok(pc.run("whoami", "--as", "-", **one))
+    assert "Address: trader/pc\n" in _ok(pc.run("whoami", **one))
+
+
+def test_two_sessions_at_one_address_are_told(pc):
+    sessions = [subprocess.Popen(["sleep", "300"]) for _ in range(2)]
+    a, b = ({"CLAUDE_PID": str(s.pid)} for s in sessions)
+
+    def warned(*args: str, **env: str) -> bool:
+        proc = pc.run(*args, timeout=20, **env)
+        assert proc.returncode in (OK, NO_MAIL), proc.stderr
+        return b"another session that is still open" in proc.stderr
+
     try:
-        _until_waiting(srv)
-        warned = {s: pc.run("inbox", CLAUDE_CODE_SESSION_ID=s).stderr for s in ("session-a", "b")}
+        assert not warned("inbox", **a)
+        # After /clear, it is the same process under a new session id.
+        assert not warned("inbox", CLAUDE_CODE_SESSION_ID="new", **a)
+        assert warned("inbox", **b) and warned("wait", "--for", "0s", **a), "both are told"
+        assert not warned("inbox", "--as", "second", **b)
+        sessions[0].kill()
+        sessions[0].wait()
+        assert not warned("inbox", **b), "the other one is closed"
     finally:
-        waiting.kill()
-        waiting.wait()
-    assert b"another session on this machine" in warned["b"] and warned["session-a"] == b""
-    assert pc.run("inbox", CLAUDE_CODE_SESSION_ID="b").stderr == b"", "that wait is gone"
+        for s in sessions:
+            s.kill()
+            s.wait()
 
 
 # ---------------------------------------------------------------- a dead channel is never quiet
@@ -635,8 +684,10 @@ def test_a_send_that_never_gets_through_says_how_to_retry_it_safely(srv):
 def test_an_empty_option_is_refused_instead_of_ignored(srv, pc):
     """--id "$ID" with a variable that is not set any more would send a second time."""
     for option in ("--id", "--as", "--project", "--hold", "-m"):
-        proc = srv.run("send", "trader/pc", "Sell 100", "-m", "x", option, "")
-        assert proc.returncode == REFUSED and f"{option} needs a value".encode() in proc.stderr
+        # The second form is what $ID without quotes turns into: the urgent mark would be lost.
+        for rest in ([option, ""], [option, "--urgent"], [option]):
+            proc = srv.run("send", "trader/pc", "Sell 100", "-m", "x", *rest)
+            assert proc.returncode == REFUSED and f"{option} needs a value".encode() in proc.stderr
     assert _rows("SELECT count(*) FROM mail_messages") == [(0,)]
 
 
@@ -723,6 +774,51 @@ def test_the_local_address_is_tried_first_and_the_public_one_is_the_fallback(srv
     log.unlink()
     _ok(srv.run("whoami", KB_MAIL_URL=server, KB_REST_URL=dead))
     assert [u.split("/api/")[0] for u in log.read_text().split()] == [server]
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [
+        (200, "text/html"),
+        (200, "application/json"),
+        (200, ""),
+        (302, "text/plain"),
+        (401, "text/html"),
+        (404, "text/html; charset=utf-8"),
+        (502, "text/plain"),
+    ],
+)
+def test_another_program_at_the_first_address_is_not_taken_for_the_kb(
+    srv, pc, server, status, kind
+):
+    class Other(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.rfile.read(int(self.headers.get("content-length", 0)))
+            self.send_response(status)
+            if kind:
+                self.send_header("Content-Type", kind)
+            self.end_headers()
+            self.wfile.write(b"#1 sent to trader/pc. Not really.\n")
+
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    other = HTTPServer(("127.0.0.1", 0), Other)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{other.server_port}"
+    try:
+        send = ("send", "trader/pc", "S", "-m", "x")
+        alone = srv.run(*send, KB_REST_URL=url)
+        assert alone.returncode == UNREACHED and alone.stdout == b"", alone
+        assert _rows("SELECT count(*) FROM mail_messages") == [(0,)]
+        sent = _ok(srv.run(*send, KB_MAIL_URL=url, KB_REST_URL=server))
+        assert "Not really" not in sent
+        assert "| x" in _ok(pc.run("inbox", KB_MAIL_URL=url, KB_REST_URL=server))
+    finally:
+        other.shutdown()
+        other.server_close()
 
 
 # ---------------------------------------------------------------- endpoints

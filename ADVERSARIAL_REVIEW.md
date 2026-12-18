@@ -258,7 +258,11 @@ never message text.
   asking (two minutes of grace). `wait` ends when its Claude Code process is gone, a newer `wait` replaces an
   older one, and one that cannot reach the KB says so instead of "no new mail".
 - *Looking in the wrong mailbox.* `inbox` and `wait` name the address they used and any other address of
-  the same machine that has unread mail, and a second session at one address is told.
+  the same machine that has unread mail. A second open session at one address is told, and a session that
+  has used a name must give it on every command.
+- *Taking another program's answer for the KB's.* Only plain text counts as a success. A web page or a
+  redirect counts as "not reached", so the next address is tried and `send` never reports a success that the
+  KB did not give.
 
 **Accepted limits.** A token proves a machine, not a session: any process that can read the token file can
 write as that machine. A session with the owner's access (the master token, the owner's connector) can issue

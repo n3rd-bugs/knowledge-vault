@@ -9,26 +9,34 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from kbcore import mail, mail_channels, mail_identity, mail_posts
+from kbcore import mail, mail_board, mail_channels, mail_identity
 from kbcore.mail_notice import KB_ADDRESS
 
 # Of a command's output above 30,000 characters, Claude Code shows the first 2 KB only.
 DISPLAY_BYTES = 20_000
-MAX_LINES = 30  # one-line entries in one answer
+MAX_LINES = 30  # one-line entries in an answer that has other things to say as well
+ALL_LINES = 1000  # in an answer that is only a list: what fits into DISPLAY_BYTES
 
 
 def stamp(at: datetime | None) -> str:
     return at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC") if at else "not yet"
 
 
+def left(until: datetime) -> str:
+    """How long it is until then. A time of day that is already over today means tomorrow, and
+    this is where somebody who did not want that notices it."""
+    minutes = max(0, round((until - datetime.now(UTC)).total_seconds() / 60))
+    return f"{minutes // 60} h {minutes % 60:02d} min"
+
+
 def size(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
-def fit(lines: list[str], room: int) -> list[str]:
-    """The first lines that fit into ``room`` bytes, at most MAX_LINES of them."""
+def fit(lines: list[str], room: int, most: int = MAX_LINES) -> list[str]:
+    """The first lines that fit into ``room`` bytes, at most ``most`` of them."""
     out = []
-    for line in lines[:MAX_LINES]:
+    for line in lines[:most]:
         room -= size(line) + 1
         if room < 0:
             break
@@ -48,7 +56,7 @@ def one_line(subject: str) -> str:
     return quoted(subject)[2:]
 
 
-def sender(msg: mail.Message | mail_posts.Post) -> str:
+def sender(msg: mail.Message | mail_board.Post) -> str:
     if msg.from_address == KB_ADDRESS:
         return "the KB itself"
     return mail_identity.parse_address(msg.from_address).shown
@@ -80,11 +88,17 @@ def _place(msg: mail.Message) -> str:
     return f" in the channel {msg.channel}, post {msg.post_no}" if msg.channel else ""
 
 
+def _until(post: mail.Message | mail_board.Post) -> str:
+    if post.taken_down_at:
+        return f" · taken off the board {stamp(post.taken_down_at)}"
+    return f" · on the board until {stamp(post.until_at)}" if post.until_at else ""
+
+
 def _head(msg: mail.Message) -> str:
     head = f"#{msg.id} (no. {msg.seq}) from {sender(msg)}{_place(msg)} · {stamp(msg.created_at)}"
     head += "" if msg.read_at else " · NEW"
     head += " · URGENT" if msg.urgent else ""
-    head += f" · on the board until {stamp(msg.until_at)}" if msg.until_at else ""
+    head += _until(msg)
     head += f" · reply to #{msg.reply_to}" if msg.reply_to else ""
     return f"{head}\nSubject: {one_line(msg.subject)}"
 
@@ -119,7 +133,7 @@ def purpose(text: str) -> str:
 # ---------------------------------------------------------------- channels
 
 
-def post_line(post: mail_posts.Post) -> str:
+def post_line(post: mail_board.Post) -> str:
     mark = " · URGENT" if post.urgent else ""
     return (
         f"post {post.no} from {sender(post)} · until {stamp(post.until_at)}{mark}: "
@@ -128,50 +142,67 @@ def post_line(post: mail_posts.Post) -> str:
 
 
 def posted(
-    post: mail_posts.Post, again: bool, receivers: int, earlier: list[mail_posts.Post]
+    post: mail_board.Post, again: bool, receivers: int, earlier: list[mail_board.Post]
 ) -> str:
     who = "nobody else is in it yet" if not receivers else f"sent to {receivers} other session(s)"
     lines = [f"Post {post.no} in {post.channel}: {who}."]
     if again:
         lines = [f"Post {post.no} in {post.channel} was already sent; nothing was sent twice."]
-    if post.until_at:
-        lines.append(f"It stays on the board until {stamp(post.until_at)}.")
+    if post.on_board:
+        lines.append(
+            f"It stays on the board for {left(post.until_at)}, until {stamp(post.until_at)}."
+        )
+    elif post.taken_down_at:  # a retry is answered, and much may have happened in between
+        lines.append(f"It is NOT on the board: it was taken down {stamp(post.taken_down_at)}.")
+    elif post.until_at:
+        lines.append(f"It is NOT on the board any more: its time ended {stamp(post.until_at)}.")
     if earlier:
-        lines += ["On the board before yours:", *fit([post_line(p) for p in earlier], 8_000)]
+        shown = fit([post_line(p) for p in earlier], 8_000)
+        lines += ["On the board before yours:", *shown]
+        if len(earlier) > len(shown):
+            lines.append(f"... and {len(earlier) - len(shown)} more: 'board {post.channel}'")
     return "\n".join(lines)
 
 
-def channel_text(channel: mail_channels.Channel, me: str) -> str:
+def channel_text(channel: mail_channels.Channel, me: str, most: int) -> str:
+    """What every session may know about a channel, with at most ``most`` of its members."""
     state = {"member": " (you are in it)", "asked": " (you asked to join; the owner decides)"}
-    people = ", ".join(m.address for m in channel.members) or "nobody yet"
+    people = ", ".join(m.address for m in channel.members[:most]) or "nobody yet"
+    if len(channel.members) > most:
+        people += f" and {len(channel.members) - most} more ('channels {channel.name}')"
     return (
         f"{channel.name}{state.get(channel.state(me), '')}\n"
         f"  Purpose: {one_line(channel.purpose)}\n  In it: {people}"
     )
 
 
-def board_text(channel: mail_channels.Channel, posts: list[mail_posts.Post]) -> str:
-    lines = fit([post_line(p) for p in posts], DISPLAY_BYTES // 2)
-    if len(posts) > len(lines):
-        lines.append(f"... and {len(posts) - len(lines)} more")
-    people = [f"  {m.address}: {purpose(m.purpose) or 'no purpose given'}" for m in channel.members]
+def listed(lines: list[str], room: int, how: str = "") -> list[str]:
+    """An answer that is a list: as much as fits, and how many lines are missing."""
+    shown = fit(lines, room, ALL_LINES)
+    missing = len(lines) - len(shown)
+    return [*shown, f"... and {missing} more{how}"] if missing else shown
+
+
+def board_text(channel: mail_channels.Channel, posts: list[mail_board.Post]) -> str:
+    lines = listed([post_line(p) for p in posts], DISPLAY_BYTES // 2)
+    people = [
+        f"  {m.address}: {purpose(m.purpose).strip() or 'no purpose given'}"
+        for m in channel.members
+    ]
     return "\n".join(
         [
             f"{channel.name}: {one_line(channel.purpose)}",
             *(lines or ["Nothing is on the board."]),
             "In the channel:",
-            *fit(people, DISPLAY_BYTES // 3),
+            *listed(people, DISPLAY_BYTES // 3),
         ]
     )
 
 
-def post_text(post: mail_posts.Post, readers: list[tuple[str, datetime | None]]) -> str:
+def post_text(post: mail_board.Post, readers: list[tuple[str, datetime | None]]) -> str:
     """One post in full, and who has read it."""
     head = f"{post.channel}, post {post.no} from {sender(post)} · {stamp(post.created_at)}"
-    if post.taken_down_at:
-        head += f" · taken down {stamp(post.taken_down_at)}"
-    elif post.until_at:
-        head += f" · on the board until {stamp(post.until_at)}"
+    head += _until(post)
     seen = [f"{who} {stamp(at)}" for who, at in readers]
     read = f"Read by: {', '.join(seen[:MAX_LINES]) or 'nobody else was in the channel'}"
     return f"{head}\n{read}\nSubject: {one_line(post.subject)}\n{quoted(post.body)}"

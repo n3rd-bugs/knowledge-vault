@@ -1,20 +1,17 @@
-"""kbcore.mail_posts — what is said in a channel, and the channel's board.
+"""kbcore.mail_posts — what is said in a channel.
 
 * A POST GOES TO EVERYONE in the channel. Each member gets its own copy in its mailbox, so
-  waiting, reading and "done" work as they do for a direct message.
-* THE BOARD shows the posts that were given an end time and have not reached it, for
-  example "I use the CPU until 18:30Z" or "the new prices are ready, for a week". Posts are
-  numbered without gaps in each channel, so everyone sees who was first. The sender, or the
-  owner, can take a post down earlier, and then everyone gets a notice.
+  waiting, reading and "done" work as they do for a direct message. A member whose token is
+  not valid at that moment gets its copy too, and reads it when it is back.
+* With an end time, a post is also on the channel's BOARD (:mod:`kbcore.mail_board`). Its
+  sender, or the owner, can take it down earlier, and then everyone gets a notice.
 
 Only members can post and read; see :mod:`kbcore.mail_channels`.
 """
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 
 import psycopg
 
@@ -22,57 +19,12 @@ from kbcore import mail, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.mail_channels import Channel, by_name
-from kbcore.mail_identity import Address, has_mailbox, parse_address, touch, whoami
+from kbcore.mail_board import ON_BOARD, Post, before, on_the_board, parse_until, select
+from kbcore.mail_channels import Channel, by_name, clean_name
+from kbcore.mail_identity import Address, touch, whoami
 from kbcore.mail_notice import deliver, lock_sending
 
-MAX_BOARD_DAYS = 31
 OWNER_RECENT = 20
-
-_DURATION_RE = re.compile(r"(\d{1,5})([mhd])")
-_CLOCK_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)Z")
-_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
-_COLS = (
-    "p.id, p.channel_id, c.name, p.seq, p.from_address, p.subject, p.body, p.urgent, "
-    "p.created_at, p.until_at, p.taken_down_at"
-)
-_FROM = "FROM mail_posts p JOIN mail_channels c ON c.id = p.channel_id"
-_ON_BOARD = "p.until_at > now() AND p.taken_down_at IS NULL"
-
-
-@dataclass(frozen=True)
-class Post:
-    id: int
-    channel_id: int
-    channel: str
-    no: int  # 1, 2, 3 … in the channel: the lower number was first
-    from_address: str
-    subject: str
-    body: str
-    urgent: bool
-    created_at: datetime
-    until_at: datetime | None
-    taken_down_at: datetime | None
-
-    @property
-    def who(self) -> str:
-        return parse_address(self.from_address).shown
-
-
-def parse_until(text: str, now: datetime | None = None) -> datetime:
-    """``90m``, ``8h``, ``2d``, or a UTC time of day such as ``18:30Z`` (the next one)."""
-    now = now or datetime.now(UTC)
-    text = text.strip()
-    if m := _DURATION_RE.fullmatch(text):
-        until = now + timedelta(**{_UNITS[m[2]]: int(m[1])})
-    elif m := _CLOCK_RE.fullmatch(text):
-        until = now.replace(hour=int(m[1]), minute=int(m[2]), second=0, microsecond=0)
-        until += timedelta(days=until <= now)
-    else:
-        raise InvalidOperation("give the end as 90m, 8h or 2d, or as a UTC time such as 18:30Z")
-    if not now < until <= now + timedelta(days=MAX_BOARD_DAYS):
-        raise InvalidOperation(f"a post can stay on the board for up to {MAX_BOARD_DAYS} days")
-    return until
 
 
 def _member_channel(conn: psycopg.Connection, me: Address, name: str) -> Channel:
@@ -100,14 +52,6 @@ def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:
         raise mail.MailLimit(f"not posted: {me} has used its {limit} {kind} for this hour")
 
 
-def _board(conn: psycopg.Connection, channel_id: int) -> list[Post]:
-    rows = conn.execute(
-        f"SELECT {_COLS} {_FROM} WHERE p.channel_id = %s AND {_ON_BOARD} ORDER BY p.seq",  # noqa: S608 — constant fragments
-        (channel_id,),
-    ).fetchall()
-    return [Post(*r) for r in rows]
-
-
 def post(
     channel_name: str,
     subject: str,
@@ -133,21 +77,21 @@ def post(
     until_at = parse_until(until) if until else None
     with transaction() as conn:
         lock_sending(conn)
-        channel = _member_channel(conn, me, channel_name)
-        prior = conn.execute(
-            f"SELECT {_COLS} {_FROM} WHERE p.from_address = %s AND p.client_id = %s",  # noqa: S608 — constant fragments
-            (str(me), client_id),
-        ).fetchone()
-        if prior is not None:
-            old = Post(*prior)
-            if (old.channel, old.subject, old.body, old.urgent) != (
-                channel.name,
-                subject,
-                body,
-                urgent,
-            ):
+        # Before anything that can refuse: a session that was removed after its first attempt
+        # must still learn that the post was stored.
+        prior = select(conn, "p.from_address = %s AND p.client_id = %s", (str(me), client_id))
+        if prior:
+            old = prior[0]
+            same = (old.channel, old.subject, old.body, old.urgent)
+            if same != (clean_name(channel_name), subject, body, urgent):
                 raise InvalidOperation("that message id was already used for a different message")
-            return old, True, 0, _before(conn, old)
+            if old.channel_closed_at:
+                raise InvalidOperation(
+                    f"nothing sent now: with this id, post {old.no} went to a channel "
+                    f"{old.channel} that has been closed since"
+                )
+            return old, True, 0, before(conn, old)
+        channel = _member_channel(conn, me, channel_name)
         if reply_to and _one(conn, reply_to).channel_id != channel.id:
             raise InvalidOperation("the channel of that message is closed")
         _check_limit(conn, me, urgent)
@@ -173,41 +117,28 @@ def post(
                 until_at,
             ),
         ).fetchone()
-        receivers = [
-            m.address
-            for m in channel.members
-            if m.address != str(me) and has_mailbox(conn, parse_address(m.address))
-        ]
+        receivers = [m.address for m in channel.members if m.address != str(me)]
         copy = {"sender": str(me), "sent_by": scope.current().name, "urgent": urgent}
         for address in receivers:
             deliver(conn, address, subject, body, post_id=row[0], **copy)
         new = _one(conn, row[0])
-        return new, False, len(receivers), _before(conn, new)
-
-
-def _before(conn: psycopg.Connection, mine: Post) -> list[Post]:
-    """What is on the board and was there before this post, if it is on the board itself."""
-    return [p for p in _board(conn, mine.channel_id) if p.no < mine.no] if mine.until_at else []
+        return new, False, len(receivers), before(conn, new)
 
 
 def _one(conn: psycopg.Connection, post_id: int) -> Post:
-    row = conn.execute(f"SELECT {_COLS} {_FROM} WHERE p.id = %s", (post_id,)).fetchone()  # noqa: S608 — constant fragments
-    if row is None:
+    found = select(conn, "p.id = %s", (post_id,))
+    if not found:
         raise NotFound("there is no such post")
-    return Post(*row)
+    return found[0]
 
 
-def post_behind(
-    message_id: int, project: str | None = None, label: str = ""
-) -> tuple[str, int] | None:
-    """``(channel, post id)`` if this message in the caller's mailbox came from a channel."""
+def post_behind(message_id: int, project: str | None = None, label: str = "") -> Post | None:
+    """The post, if this message in the caller's mailbox is its copy of one."""
     me = whoami(project, label)
     with connect() as conn:
-        return conn.execute(
-            "SELECT c.name, p.id FROM mail_messages m JOIN mail_posts p ON p.id = m.post_id "
-            "JOIN mail_channels c ON c.id = p.channel_id WHERE m.id = %s AND m.to_address = %s",
-            (message_id, str(me)),
-        ).fetchone()
+        mine = "p.id = (SELECT post_id FROM mail_messages WHERE id = %s AND to_address = %s)"
+        found = select(conn, mine, (message_id, str(me)))
+    return found[0] if found else None
 
 
 def board(
@@ -217,7 +148,7 @@ def board(
     me = whoami(project, label)
     with connect() as conn:
         channel = _member_channel(conn, me, channel_name)
-        return channel, _board(conn, channel.id)
+        return channel, on_the_board(conn, channel.id)
 
 
 def read_post(
@@ -228,29 +159,22 @@ def read_post(
     me = whoami(project, label)
     with connect() as conn:
         channel = _member_channel(conn, me, channel_name)
-        row = conn.execute(
-            f"SELECT {_COLS} {_FROM} WHERE p.channel_id = %s AND p.seq = %s",  # noqa: S608 — constant fragments
-            (channel.id, no),
-        ).fetchone()
-        if row is None:
+        found = select(conn, "p.channel_id = %s AND p.seq = %s", (channel.id, no))
+        if not found:
             raise NotFound(f"there is no post {no} in {channel.name}")
         readers = conn.execute(
             "SELECT to_address, read_at FROM mail_messages WHERE post_id = %s ORDER BY to_address",
-            (row[0],),
+            (found[0].id,),
         ).fetchall()
-    return Post(*row), readers
+    return found[0], readers
 
 
 def posts_for_owner(channel_id: int) -> tuple[list[Post], list[Post]]:
     """``(what is on the board, the newest of the other posts, newest first)``."""
     scope.require_owner("reading a channel")
     with connect() as conn:
-        rows = conn.execute(
-            f"SELECT {_COLS} {_FROM} WHERE p.channel_id = %s AND ({_ON_BOARD}) IS NOT TRUE "  # noqa: S608 — constant fragments
-            "ORDER BY p.seq DESC LIMIT %s",
-            (channel_id, OWNER_RECENT),
-        ).fetchall()
-        return _board(conn, channel_id), [Post(*r) for r in rows]
+        others = f"p.channel_id = %s AND ({ON_BOARD}) IS NOT TRUE ORDER BY p.seq DESC LIMIT %s"
+        return on_the_board(conn, channel_id), select(conn, others, (channel_id, OWNER_RECENT))
 
 
 def take_down(channel_name: str, no: int, project: str | None = None, label: str = "") -> Post:
@@ -260,38 +184,37 @@ def take_down(channel_name: str, no: int, project: str | None = None, label: str
     with transaction() as conn:
         lock_sending(conn)
         channel = by_name(conn, channel_name)
-        row = conn.execute(
-            "SELECT id FROM mail_posts WHERE channel_id = %s AND seq = %s AND from_address = %s",
-            (channel.id, no, str(me)),
-        ).fetchone()
-        if row is None:  # somebody else's post gets the same answer as none
+        mine = "p.channel_id = %s AND p.seq = %s AND p.from_address = %s"
+        found = select(conn, mine, (channel.id, no, str(me)))
+        if not found:  # somebody else's post gets the same answer as none
             raise NotFound(f"{me} has no post {no} in {channel.name}; only its sender can do this")
-        return _take_down(conn, channel, row[0], str(me))
+        return _take_down(conn, channel, found[0], by_owner=False)
 
 
 def take_down_for_owner(channel_id: int, no: int) -> Post:
     scope.require_owner("taking a post down")
     with transaction() as conn:
         lock_sending(conn)
-        row = conn.execute(
-            f"SELECT c.name, p.id {_FROM} "  # noqa: S608 — constant fragments
-            "WHERE p.channel_id = %s AND p.seq = %s AND c.closed_at IS NULL",
-            (channel_id, no),
-        ).fetchone()
-        if row is None:
+        here = "p.channel_id = %s AND p.seq = %s AND c.closed_at IS NULL"
+        found = select(conn, here, (channel_id, no))
+        if not found:
             raise NotFound(f"there is no post {no} in this channel")
-        return _take_down(conn, by_name(conn, row[0]), row[1], "the owner")
+        return _take_down(conn, by_name(conn, found[0].channel), found[0], by_owner=True)
 
 
-def _take_down(conn: psycopg.Connection, channel: Channel, post_id: int, who: str) -> Post:
+def _take_down(conn: psycopg.Connection, channel: Channel, post: Post, *, by_owner: bool) -> Post:
     changed = conn.execute(
-        f"UPDATE mail_posts p SET taken_down_at = now() WHERE id = %s AND {_ON_BOARD}",  # noqa: S608 — constant fragment
-        (post_id,),
+        f"UPDATE mail_posts p SET taken_down_at = now() WHERE id = %s AND {ON_BOARD}",  # noqa: S608 — constant fragment
+        (post.id,),
     ).rowcount
-    found = _one(conn, post_id)
     if changed:
-        subject = f"Off the board of {channel.name}: no. {found.no}, {found.subject}"
-        for member in channel.members:
-            if member.address != who and has_mailbox(conn, parse_address(member.address)):
-                deliver(conn, member.address, subject[:200], f"{who} took it down.")
-    return found
+        # The notice comes from the KB, so a session's own words never go into its subject.
+        subject = f"Off the board of {channel.name}: post {post.no} from {post.who}"
+        who = "The owner" if by_owner else "Its sender"
+        body = f'{who} took it down. Its subject, in the words of its sender: "{post.subject}"'
+        told = {m.address for m in channel.members} - {post.from_address}
+        if by_owner:
+            told.add(post.from_address)  # also if it has left the channel
+        for address in sorted(told):
+            deliver(conn, address, subject[: mail.MAX_SUBJECT_CHARS], body)
+    return _one(conn, post.id)

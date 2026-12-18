@@ -3,28 +3,42 @@ kbcore.mail_posts). Same client, same form fields and plain-text answers as kbre
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Form
+from fastapi import Form
 from fastapi.responses import PlainTextResponse
 
 from kbcore import mail_channels, mail_posts
 from kbcore.config import settings
-from kbcore.errors import InvalidOperation
-from kbrest.mail_http import b64, guarded
-from kbrest.mail_text import DISPLAY_BYTES, board_text, channel_text, fit, post_text, posted
+from kbcore.errors import InvalidOperation, NotFound
+from kbrest.mail_http import b64, guarded, new_router
+from kbrest.mail_text import (
+    DISPLAY_BYTES,
+    board_text,
+    channel_text,
+    listed,
+    post_text,
+    posted,
+    stamp,
+)
 
-router = APIRouter(prefix="/api/mail", default_response_class=PlainTextResponse)
+router = new_router()
 
 
 @router.get("/channels")
-def api_channels(project: str = "", label: str = "") -> PlainTextResponse:
+def api_channels(name: str = "", project: str = "", label: str = "") -> PlainTextResponse:
+    """Every channel, or those with ``name`` in their name."""
+
     def run() -> str:
-        me, found = mail_channels.channels(project, label)
-        if not found:
+        wanted = mail_channels.clean_name(name)
+        me, every = mail_channels.channels(project, label)
+        found = [c for c in every if wanted in c.name]
+        if not every:
             return "There are no channels yet. The owner creates them on the KB's web page."
-        texts = fit([channel_text(c, str(me)) for c in found], DISPLAY_BYTES)
-        if len(found) > len(texts):
-            texts.append(f"... and {len(found) - len(texts)} more")
-        return "\n".join(texts)
+        if not found:
+            raise NotFound(f"no channel has {wanted!r} in its name; 'channels' lists them all")
+        most = 10 if len(found) > 1 else len(found[0].members)
+        texts = [channel_text(c, str(me), most) for c in found]
+        more = ". 'channels WORD' lists those with WORD in their name"
+        return "\n".join(listed(texts, DISPLAY_BYTES, more))
 
     return guarded(run)
 
@@ -70,7 +84,10 @@ def api_register(
 ) -> PlainTextResponse:
     def run() -> str:
         me = mail_channels.register(b64(purpose_b64, "purpose"), project, label)
-        return f"{me} is registered. Everyone who can write to it sees this purpose."
+        return (
+            f"{me} is registered. Everyone who can write to it sees this purpose, and so does "
+            "everyone in its channels."
+        )
 
     return guarded(run)
 
@@ -80,25 +97,27 @@ def api_post(
     channel: str = Form(),
     client_id: str = Form(),
     subject_b64: str = Form(),
-    body_b64: str = Form(),
+    body_b64: str = Form(""),
     until: str = Form(""),
     urgent: bool = Form(False),
     project: str = Form(""),
     label: str = Form(""),
 ) -> PlainTextResponse:
     def run() -> str:
-        return posted(
-            *mail_posts.post(
-                channel,
-                b64(subject_b64, "subject"),
-                b64(body_b64, "message"),
-                client_id,
-                project=project,
-                label=label,
-                urgent=urgent,
-                until=until,
-            )
+        post, *rest = mail_posts.post(
+            channel,
+            b64(subject_b64, "subject"),
+            b64(body_b64, "message"),
+            client_id,
+            project=project,
+            label=label,
+            urgent=urgent,
+            until=until,
         )
+        text = posted(post, *rest)
+        if not post.until_at:  # the others in the channel look at the board, not at old mail
+            text += "\nIt is not on the board, because it was sent without --until."
+        return text
 
     return guarded(run)
 
@@ -125,6 +144,8 @@ def api_take_down(
         post = mail_posts.take_down(channel, number, project, label)
         if not post.until_at:
             raise InvalidOperation(f"post {number} was never on the board")
-        return f"Post {number} is off the board of {channel}. The others in the channel are told."
+        if not post.taken_down_at:
+            return f"Post {number} is off the board already: its time ended {stamp(post.until_at)}."
+        return f"Post {number} is off the board of {post.channel}. The others in it are told."
 
     return guarded(run)

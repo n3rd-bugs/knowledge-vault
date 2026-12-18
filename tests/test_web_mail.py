@@ -7,11 +7,22 @@ DOES is in test_session_mail.py, and what a channel does in test_mail_channels.p
 from __future__ import annotations
 
 import re
+import threading
+import time
+from html import unescape
 
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import mail, mail_channels, mail_pools, mail_posts, principals, scope
+from kbcore import (
+    mail,
+    mail_channel_admin,
+    mail_channels,
+    mail_pools,
+    mail_posts,
+    principals,
+    scope,
+)
 from kbcore.config import settings
 from kbcore.ingest import ingest
 
@@ -106,11 +117,11 @@ def test_a_change_needs_the_csrf_token_and_the_same_origin(owner, path):
     form["csrf"] = _csrf(owner)
     foreign = {"Origin": "https://evil.example"}
     assert owner.post(path, data=form, headers=foreign).status_code == 403
-    assert (mail_pools.list_pools(), mail_channels.overview()) == ([], [])
+    assert (mail_pools.list_pools(), mail_channel_admin.overview()) == ([], [])
 
 
 def test_everyone_else_sees_the_same_404_as_for_an_unknown_page(app):
-    channel = mail_channels.create_channel("cpu", "Who uses the CPU")
+    channel = mail_channel_admin.create_channel("cpu", "Who uses the CPU")
     _pid, token = principals.create_principal("trader@pc", kind="token", role="reviewer")
     principals.grant("trader@pc", "trader", rw=True)
     grantee = _client(app, token)
@@ -122,7 +133,7 @@ def test_everyone_else_sees_the_same_404_as_for_an_unknown_page(app):
             assert (got.status_code, got.content) == (404, unknown.content), (method, path)
     anonymous = TestClient(app, base_url="https://testserver")
     assert anonymous.get("/mail", follow_redirects=False).status_code == 302
-    assert mail_pools.list_pools() == [] and len(mail_channels.overview()) == 1
+    assert mail_pools.list_pools() == [] and len(mail_channel_admin.overview()) == 1
 
 
 def test_the_page_lists_mailboxes_but_never_what_the_messages_say(owner):
@@ -158,19 +169,32 @@ def test_the_owner_lets_a_session_in_on_the_page_whose_address_it_gives(owner):
     assert "Why it wants to join: The release gate &lt;needs&gt; a quiet server" in text
 
     chosen = {"channel": channel, "address": "trader/pc/main"}
-    let_in = _post(owner, "/mail/channels", action="admit", **chosen)
+    shown = re.search(r'name="shown" value="([^"]*)"', text).group(1)
+    # While the page is open, the session says something else. The click decides nothing,
+    # and the page now shows the new text.
+    with _session("trader@pc"):
+        mail_channels.register("Deletes old data sets", label="main")
+    for seen in (unescape(shown), ""):
+        late = _post(owner, "/mail/channels", action="admit", shown=seen, **chosen)
+        assert late.status_code == 400 and "has changed what it says about itself" in late.text
+        assert "Deletes old data sets" in late.text
+    assert mail_channel_admin.get_channel(channel).members == ()
+    shown = re.search(r'name="shown" value="([^"]*)"', late.text).group(1)
+    let_in = _post(owner, "/mail/channels", action="admit", shown=unescape(shown), **chosen)
     assert (let_in.status_code, let_in.headers["location"]) == (303, page)
-    assert [m.address for m in mail_channels.get_channel(channel).members] == ["trader/pc/main"]
+    assert [m.address for m in mail_channel_admin.get_channel(channel).members] == [
+        "trader/pc/main"
+    ]
     assert "Asking to join" not in owner.get(page).text
     assert "Waiting for your decision" not in owner.get("/mail").text
     _post(owner, "/mail/channels", action="refuse", **chosen)
-    assert mail_channels.get_channel(channel).members == ()
+    assert mail_channel_admin.get_channel(channel).members == ()
 
 
 def test_the_owner_sees_and_changes_what_a_channel_holds(owner):
-    channel = mail_channels.create_channel("cpu", "Old purpose")
+    channel = mail_channel_admin.create_channel("cpu", "Old purpose")
     _ask("trader@pc")
-    mail_channels.decide(channel, "trader/pc", admit=True)
+    mail_channel_admin.decide(channel, "trader/pc", admit=True)
     with _session("trader@pc"):
         mail_posts.post("cpu", "Release gate", "<b>no builds</b>", "abcdefgh", until="2h")
         mail_posts.post("cpu", "Only said", "x", "abcdefgi")
@@ -211,15 +235,55 @@ def test_the_owner_sees_and_changes_what_a_channel_holds(owner):
     ],
 )
 def test_a_bad_request_about_a_channel_changes_nothing_and_says_why(owner, data):
-    channel = str(mail_channels.create_channel("kept", "Its purpose"))
-    before = mail_channels.overview()
+    channel = str(mail_channel_admin.create_channel("kept", "Its purpose"))
+    before = mail_channel_admin.overview()
     r = _post(owner, "/mail/channels", **{k: v.replace("{id}", channel) for k, v in data.items()})
     assert r.status_code == 400 and 'class="error"' in r.text and "<script>alert" not in r.text
-    assert mail_channels.overview() == before
+    assert mail_channel_admin.overview() == before
+
+
+def test_a_decision_that_has_to_wait_does_not_stop_the_other_pages(owner, app, monkeypatch):
+    """A decision waits while a message is being stored. The web server must not."""
+    import anyio
+    import httpx
+
+    held, release = threading.Event(), threading.Event()
+
+    def slow(*args, **kw):
+        held.set()
+        release.wait(6)
+
+    monkeypatch.setattr(mail_channel_admin, "set_purpose", slow)
+    monkeypatch.setattr(mail_pools, "create_pool", slow)
+    cookies, csrf = dict(owner.cookies), _csrf(owner)
+    channel = str(mail_channel_admin.create_channel("cpu", "x"))
+    forms = {
+        "/mail/channels": {"action": "purpose", "channel": channel, "purpose": "y"},
+        "/mail/pools": {"action": "create", "name": "ab"},
+    }
+
+    async def run(path: str, form: dict) -> float:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="https://testserver", cookies=cookies
+        ) as client:
+            started = time.monotonic()  # before the click: a server that stops, stops here
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(lambda: client.post(path, data=form | {"csrf": csrf}))
+                while not held.is_set():
+                    await anyio.sleep(0.01)
+                assert (await client.get("/login")).status_code == 200
+                took = time.monotonic() - started
+                release.set()
+        return took
+
+    for path, form in forms.items():
+        held.clear(), release.clear()
+        assert anyio.run(run, path, form) < 4, path
 
 
 def test_signing_in_leads_back_to_the_channel_page_and_nowhere_else(app, monkeypatch):
-    channel = mail_channels.create_channel("cpu", "Who uses the CPU")
+    channel = mail_channel_admin.create_channel("cpu", "Who uses the CPU")
     page = f"/mail/channel/{channel}"
 
     def sign_in(path: str, token: str = TEST_TOKEN) -> str:

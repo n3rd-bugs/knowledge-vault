@@ -244,12 +244,12 @@ OWNER_CONFIG_ALLOWLIST = {
     "mail_identity.overview",
     # A11-5 (2026-12-18): channels of session mail. Who may join is authz config; taking a
     # post down only ends its time on the board. Each refuses a non-owner in kbcore as well.
-    "mail_channels.overview",
-    "mail_channels.get_channel",
-    "mail_channels.create_channel",
-    "mail_channels.set_purpose",
-    "mail_channels.close_channel",
-    "mail_channels.decide",
+    "mail_channel_admin.overview",
+    "mail_channel_admin.get_channel",
+    "mail_channel_admin.create_channel",
+    "mail_channel_admin.set_purpose",
+    "mail_channel_admin.close_channel",
+    "mail_channel_admin.decide",
     "mail_posts.posts_for_owner",
     "mail_posts.take_down_for_owner",
 }

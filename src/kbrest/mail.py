@@ -5,9 +5,9 @@ are plain form fields and every answer is text a session can read as it is. Chan
 their own endpoints in kbrest.mail_channels.
 
 WHAT IS SHOWN IS WHAT IS MARKED READ. Claude Code cuts long command output, so one answer
-stays near DISPLAY_BYTES, and its last line (``@mail ids=…``, which the script does not
-print) names only the messages it contains. One message that is too long by itself is cut,
-and says so. Urgent messages are named in the first line whether or not they fit.
+stays near DISPLAY_BYTES, and its line ``@mail ids=…``, which the script does not print,
+names only the messages it contains. One message that is too long by itself is cut, and
+says so. Urgent messages are named in the first line whether or not they fit.
 
 How a message looks is in kbrest.mail_text; all rules are in kbcore.mail.
 """
@@ -18,18 +18,19 @@ import base64
 from datetime import UTC
 from pathlib import Path
 
-from fastapi import APIRouter, Form
+from fastapi import Form
 from fastapi.responses import PlainTextResponse
 
 from kbcore import mail, mail_identity, mail_posts
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation, NotFound
-from kbrest.mail_http import b64, guarded
+from kbrest.mail_http import b64, guarded, new_router
 from kbrest.mail_text import (
     DISPLAY_BYTES,
     MAX_LINES,
     brief,
     fit,
+    listed,
     older,
     one_line,
     posted,
@@ -51,7 +52,7 @@ NO_PURPOSE = (
     "The others see it."
 )
 
-router = APIRouter(prefix="/api/mail", default_response_class=PlainTextResponse)
+router = new_router()
 
 
 @router.get("/client.sh")
@@ -75,17 +76,17 @@ def _elsewhere(project: str, label: str) -> list[str]:
 
 @router.get("/unread")
 def api_unread(project: str = "", label: str = "", hold: int = 0) -> PlainTextResponse:
-    """For a session that waits: one line for each unread message, 204 when there is none.
-    Marks nothing read. ``hold`` is how long the session holds ordinary mail; -1 says that
-    it has stopped waiting, and is answered with the address that nobody waits at now."""
+    """For a session that waits: one line for each unread message, ``@mail none`` when there
+    is none. Marks nothing read. ``hold`` is how long the session holds ordinary mail; -1 says
+    that it has stopped waiting, and is answered with the address that nobody waits at now."""
 
-    def run() -> str | None:
+    def run() -> str:
         me, msgs = mail.inbox(project, label, only_unread=True, hold_seconds=hold)
         if hold < 0:
             ended = f"{me} is not waiting for mail any more."
             return "\n".join([ended, *_elsewhere(project, label)])
         if not msgs:
-            return None
+            return "@mail none"
         # If they do not all fit, the urgent ones must be among those named.
         first = sorted(msgs, key=lambda m: not m.urgent)
         shown = first[: len(fit([brief(m) for m in first], DISPLAY_BYTES))]
@@ -155,8 +156,8 @@ def api_raw(message_id: int, project: str = "", label: str = "") -> PlainTextRes
 @router.post("/send")
 def api_send(
     client_id: str = Form(),
-    subject_b64: str = Form(),
-    body_b64: str = Form(),
+    subject_b64: str = Form(""),  # may be left out in a reply
+    body_b64: str = Form(""),
     to: str = Form(""),
     project: str = Form(""),
     label: str = Form(""),
@@ -165,12 +166,17 @@ def api_send(
 ) -> PlainTextResponse:
     def run() -> str:
         me = {"project": project, "label": label}
-        text = b64(subject_b64, "subject"), b64(body_b64, "message"), client_id
-        behind = mail_posts.post_behind(reply_to, **me) if reply_to else None
-        if behind and not to:  # what is said in a channel is answered in the channel
-            channel, post_id = behind
-            return posted(*mail_posts.post(channel, *text, urgent=urgent, reply_to=post_id, **me))
-        msg, again = mail.send(to, *text, urgent=urgent, reply_to=reply_to, **me)
+        subject, body = b64(subject_b64, "subject"), b64(body_b64, "message")
+        post = mail_posts.post_behind(reply_to, **me) if reply_to else None
+        if post and not to:  # what is said in a channel is answered in the channel
+            # Each member's copy has an id of its own; only the post's number means the same
+            # to all of them.
+            text = subject or f"Reply to post {post.no}", body, client_id
+            how = {"urgent": urgent, "reply_to": post.id}
+            return posted(*mail_posts.post(post.channel, *text, **how, **me))
+        if reply_to and not subject:
+            subject = f"Reply to #{reply_to}"
+        msg, again = mail.send(to, subject, body, client_id, urgent=urgent, reply_to=reply_to, **me)
         if again:
             return f"#{msg.id} was already sent to {msg.to_address}; nothing was sent twice."
         _, others = mail_identity.peers(project, label)
@@ -202,14 +208,13 @@ def api_mark(
 @router.get("/sent")
 def api_sent(project: str = "", label: str = "") -> PlainTextResponse:
     def run() -> str:
-        msgs = mail.sent(project, label)
-        if not msgs:
-            return "Nothing sent yet."
-        return "\n".join(
+        lines = [
             f"#{m.id} (no. {m.seq}) to {m.to_address} · sent {stamp(m.created_at)} · "
             f"read {stamp(m.read_at)} · done {stamp(m.done_at)} · {one_line(m.subject)}"
-            for m in msgs
-        )
+            for m in mail.sent(project, label)
+        ]
+        channels = "What you post in a channel is not listed here: see 'board CHANNEL'."
+        return "\n".join([*(lines or ["No message sent to a single session yet."]), channels])
 
     return guarded(run)
 
@@ -237,8 +242,9 @@ def api_whoami(project: str = "", label: str = "") -> PlainTextResponse:
 def api_peers(project: str = "", label: str = "") -> PlainTextResponse:
     def run() -> str:
         me, others = mail_identity.peers(project, label)
-        lines = [f"This session is {me}."]
-        lines += [f"{p.address}: {purpose(p.purpose)}{presence(p)}" for p in others]
-        return "\n".join(lines) if others else f"{lines[0]} It has nobody to write to."
+        if not others:
+            return f"This session is {me}. It has nobody to write to."
+        lines = [f"{p.address}: {purpose(p.purpose)}{presence(p)}" for p in others]
+        return "\n".join([f"This session is {me}.", *listed(lines, DISPLAY_BYTES)])
 
     return guarded(run)

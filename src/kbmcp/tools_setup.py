@@ -447,9 +447,8 @@ def register(mcp) -> None:
             setup_url.rest_url_to_render(rest_url)
         except KBError as e:
             raise ToolError(str(e)) from e
-        # Issue an enrolment code for any caller that HAS authority to enrol something. Emitting
-        # it unprompted is safe because it is not a credential: single use, minutes long, useless
-        # once redeemed. A caller with no grants gets no code and the manual guide.
+        # An enrolment code for any caller that HAS authority to enrol something. Safe to emit
+        # unprompted: single use, minutes long. Without grants: no code, and the manual guide.
         issued, no_code = None, ""
         try:
             issued = enrolment.create_code(note="kb_setup", project=project)
@@ -457,6 +456,7 @@ def register(mcp) -> None:
             no_code = str(exc)
             log.info("no enrolment code issued: %s", exc)
         except Exception:  # noqa: BLE001 — enrolment must never break setup
+            no_code = "the KB could not make a code just now. Try again in a minute."
             log.warning("enrolment code issue failed; returning the manual guide", exc_info=True)
         try:
             return build_setup_guide(

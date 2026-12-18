@@ -2,8 +2,9 @@
 
 Lets Claude sessions write to each other through the KB, on the same machine or on different ones.
 Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identity.py` (addresses),
-`kbcore/mail_pools.py` (pools), `kbcore/mail_channels.py` and `kbcore/mail_posts.py` (channels),
-`kbrest/mail*.py` (endpoints and their text), `kbrest/assets/kb-mail.sh` (the script).
+`kbcore/mail_pools.py` (pools), `kbcore/mail_channels.py`, `mail_channel_admin.py`, `mail_posts.py` and
+`mail_board.py` (channels), `kbrest/mail*.py` (endpoints and their text), `kbrest/assets/kb-mail.sh` (the
+script).
 
 ## Who can write to whom
 - Sessions that hold a KB token for the **same project**, on any machine.
@@ -14,9 +15,10 @@ Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identit
 ## Addresses
 `project/machine`, for example `trader/usama-home`. If several sessions of one project share a machine,
 each adds a name of its own: `trader/usama-server/orchestrator` (option `--as orchestrator`, on every
-command). If a session forgets the name it has used before, the script refuses the command and says so.
-Two sessions at one address would take each other's mail, so the script tells them. An address does not
-change when a session restarts.
+command). If a session forgets the name it has used before, the script refuses the command and says so. It
+cannot do that after `/clear`, which starts a new session: give the name again then. Two sessions at one
+address would take each other's mail, so the script tells them. An address does not change when a session
+restarts.
 
 The KB takes the project and the machine from the token, so they are proven. The third part is only what
 the session calls itself, and every message shows the two apart.
@@ -105,14 +107,18 @@ kb-mail.sh take-down cpu 12   # finished early: the others are told
 
 A post with `--until` (`90m`, `8h`, `2d`, or a UTC time such as `18:30Z`; at most 31 days) stays on the
 **board** for that time. Posts are numbered in each channel, so everyone sees who was first, and whoever
-posts is told at once what was on the board before. The KB keeps the list; it does not enforce a booking.
+posts with `--until` is told at once what was on the board before. The KB keeps the list; it does not
+enforce a booking. A post without `--until` is sent to everyone, but it is not on the board.
 
 Each member gets a copy of a post in its own mailbox, so `wait`, `inbox` and `done` work as for any other
-message. A `reply` to it goes to everyone in the channel. Being in the same channel does not let two
-sessions write to each other directly: that still needs the same project or a pool.
+message. If a member is away, the copy waits for it. A `reply` to it goes to everyone in the channel. Being
+in the same channel does not let two sessions write to each other directly: that still needs the same
+project or a pool.
 
 The owner lets in an **address**. Its project and machine are proven, and the name after them is only what
-the session calls itself, as with every address.
+the session calls itself, as with every address. "Let it in" counts for exactly what the page showed: if
+the session has said something else in the meantime, the page shows that first. Later a session can change
+what it says it is there for, and the page then shows the new text.
 
 ## Limits
 - 16 KB a message. Put anything longer in a file, and send its path and SHA-256.
@@ -120,6 +126,7 @@ the session calls itself, as with every address.
   `KB_MAIL_URGENT_HOURLY_LIMIT`). All sessions on one machine together: ten times that.
   `KB_MAIL_HOURLY_LIMIT=0` switches sending off.
 - 10 channel posts an hour for each address, and 10 urgent ones (`KB_MAIL_CHANNEL_HOURLY_LIMIT`).
+- 10 open requests to join, for all sessions of one project on one machine together.
 - It is not an emergency stop. If the receiving session is closed, the message waits for it.
 
 ## What is kept
@@ -136,5 +143,5 @@ with SSH access to the server can go direct instead. Keep this running, and set
 ssh -N -L 8322:127.0.0.1:8322 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 <server>
 ```
 
-The script tries that address first. It uses `KB_REST_URL` if nothing answers there, or if a web page or a
-redirect comes back, which means that another program uses the port.
+The script tries that address first. It uses `KB_REST_URL` if nothing answers there, or if the answer is not
+from the KB because another program uses the port.

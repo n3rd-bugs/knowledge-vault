@@ -44,7 +44,7 @@
   <b>{{ m.who }}</b>
   <p style="margin:.3rem 0">What it is there for: {{ m.purpose }}<br>Why it wants to join: {{ m.reason }}</p>
   <div class="prov">asked {{ when(m.asked_at) }}</div>
-  {{ act("admit", "Let it in", address=m.address) }}
+  {{ act("admit", "Let it in", address=m.address, shown=m.said) }}
   {{ act("refuse", "Refuse", "secondary", address=m.address) }}
 </div>
 {% endfor %}

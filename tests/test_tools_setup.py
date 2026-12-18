@@ -229,7 +229,7 @@ def test_a_machines_own_session_is_told_why_it_gets_no_code(kb, monkeypatch):
     """It used to be told to name the project, which it had done (third review, 2026-12-18)."""
     from fastmcp import Client, FastMCP
 
-    from kbcore import principals, scope
+    from kbcore import enrolment, principals, scope
     from kbcore.ingest import ingest
 
     ingest("trader", "note", "seed", "seed body")
@@ -247,6 +247,14 @@ def test_a_machines_own_session_is_told_why_it_gets_no_code(kb, monkeypatch):
     assert "only the KB owner can set up another machine" in text
     assert "must name the project" not in text and "KB_ENROL_CODE=" not in text
     assert "must name the project" in asyncio.run(run({})), "the owner, without a project"
+
+    def broken(**kw):
+        raise RuntimeError("a full disk, say")
+
+    monkeypatch.setattr(enrolment, "create_code", broken)
+    text = asyncio.run(run({"project": "trader"}))
+    assert "Try again in a minute" in text and "must name the project" not in text
+    assert "a full disk" not in text
 
 
 # --- auth-gated token embedding ------------------------------------------------------

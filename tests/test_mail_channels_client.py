@@ -9,8 +9,9 @@ import re
 
 import pytest
 
-from kbcore import mail, mail_channels, mail_posts, principals, scope
+from kbcore import mail, mail_channel_admin, mail_posts, principals, scope
 from kbcore.config import settings
+from kbcore.db import connect
 from kbcore.ingest import ingest
 from tests.test_session_mail_client import (  # noqa: F401 — app and server are fixtures
     LIMIT,
@@ -37,12 +38,12 @@ def boxes(server, tmp_path):  # noqa: F811 — the fixture imported above
 @pytest.fixture()
 def cpu(boxes):
     """The channel, with the first two sessions in it."""
-    channel = mail_channels.create_channel("cpu", "Who uses the CPU of the server, and when")
+    channel = mail_channel_admin.create_channel("cpu", "Who uses the CPU of the server, and when")
     for box, purpose in zip(boxes[:2], ("Runs the live trader", "Builds firmware"), strict=True):
         _ok(box.run("register", purpose))
         _ok(box.run("join", "cpu", "I need the CPU at times"))
-    for member in mail_channels.get_channel(channel).asking:
-        mail_channels.decide(channel, member.address, admit=True)
+    for member in mail_channel_admin.get_channel(channel).asking:
+        mail_channel_admin.decide(channel, member.address, admit=True)
     for box in boxes[:2]:
         _ok(box.run("inbox"))  # the notice that it is in
     return channel
@@ -56,7 +57,7 @@ def test_a_session_registers_asks_and_is_let_in(boxes, monkeypatch):
     monkeypatch.setattr(settings, "kb_web_public_url", "https://web.example.com/")
     pc, _, _ = boxes
     assert "There are no channels yet" in _ok(pc.run("channels"))
-    channel = mail_channels.create_channel("cpu", "Who uses the CPU of the server, and when")
+    channel = mail_channel_admin.create_channel("cpu", "Who uses the CPU of the server, and when")
     listed = _ok(pc.run("channels"))
     assert "Purpose: Who uses the CPU of the server, and when" in listed
     assert "In it: nobody yet" in listed
@@ -75,10 +76,10 @@ def test_a_session_registers_asks_and_is_let_in(boxes, monkeypatch):
     not_in = pc.run("post", "cpu", "Gate", "-m", "x")
     assert not_in.returncode == REFUSED and b"not in the channel" in not_in.stderr
 
-    (asking,) = mail_channels.get_channel(channel).asking
+    (asking,) = mail_channel_admin.get_channel(channel).asking
     assert asking.purpose == 'Runs the live trader: "Alpaca"'
     assert asking.reason == "The release gate needs a quiet server"
-    mail_channels.decide(channel, asking.address, admit=True)
+    mail_channel_admin.decide(channel, asking.address, admit=True)
     told = _ok(pc.run("inbox"))
     assert "from the KB itself" in told and "You are now in the channel cpu" in told
     assert "you are in it" in _ok(pc.run("channels"))
@@ -89,7 +90,8 @@ def test_first_come_first_served_on_the_board(boxes, cpu):
     pc, firmware, _ = boxes
     first = _ok(pc.run("post", "cpu", "Release gate", "-m", "Please no builds.", "--until", "9h"))
     assert "Post 1 in cpu: sent to 1 other session(s)." in first
-    assert "It stays on the board until 20" in first and "before yours" not in first
+    assert re.search(r"It stays on the board for [89] h \d\d min, until 20", first), first
+    assert "before yours" not in first
 
     # The second one learns at once who was there first, without waking for it.
     second = _ok(firmware.run("post", "cpu", "Yocto build", "-m", "6 cores", "--until", "2h"))
@@ -107,8 +109,17 @@ def test_first_come_first_served_on_the_board(boxes, cpu):
     down = _ok(pc.run("take-down", "cpu", "1"))
     assert "Post 1 is off the board of cpu" in down
     told = _ok(firmware.run("inbox"))
-    assert "Off the board of cpu: no. 1, Release gate" in told and "from the KB itself" in told
+    assert "Subject: Off the board of cpu: post 1 from trader/pc\n" in told
+    assert 'in the words of its sender: "Release gate"' in told and "from the KB itself" in told
+    assert "taken off the board 20" in _ok(firmware.run("show", _number_of(told, "trader/pc")))
     assert "Release gate" not in _ok(pc.run("board", "cpu"))
+
+
+def _number_of(text: str, sender: str) -> str:
+    """The number of this mailbox's copy of a post by that sender."""
+    found = re.search(rf"#(\d+) \(no\. \d+\) from {sender} in the channel", text)
+    assert found, text
+    return found.group(1)
 
 
 def test_a_post_wakes_the_others_and_a_reply_goes_to_everyone(boxes, cpu):
@@ -124,13 +135,15 @@ def test_a_post_wakes_the_others_and_a_reply_goes_to_everyone(boxes, cpu):
 
     text = _ok(firmware.run("inbox"))
     assert "from trader/pc in the channel cpu, post 1" in text
-    number = re.search(r"#(\d+) \(no\. \d+\) from trader/pc in the channel", text).group(1)
+    number = _number_of(text, "trader/pc")
     answer = _ok(firmware.run("reply", number, "-m", "I do, from 20:00Z."))
     assert "Post 2 in cpu: sent to 1 other session(s)." in answer
     _ok(firmware.run("done", number))
     heard = _ok(pc.run("inbox"))
     assert "from acme/server in the channel cpu, post 2" in heard
     assert "| I do, from 20:00Z." in heard
+    # Not the number of the copy, which nobody else has.
+    assert "Subject: Reply to post 1\n" in heard and f"#{number}" not in heard
     # No pool: the same two sessions cannot write to each other directly.
     direct = pc.run("send", "acme/server", "Hi", "-m", "x")
     assert direct.returncode == REFUSED and b"there is no mailbox" in direct.stderr
@@ -152,6 +165,40 @@ def test_a_post_whose_answer_was_lost_is_not_posted_twice(boxes, cpu):
     with scope.use_principal(principals.resolve_name("trader@pc")):
         assert [p.no for p in mail_posts.board("cpu")[1]] == [1, 2]
         assert mail.sent() == [], "a post is not listed as a message of its own"
+    assert "see 'board CHANNEL'" in _ok(pc.run("sent"))
+
+
+def test_a_repeated_post_never_claims_a_place_it_has_not_got(boxes, cpu):
+    """Otherwise two sessions could both believe that the CPU is theirs."""
+    pc, firmware, _ = boxes
+    gate = ("post", "cpu", "Gate", "-m", "x", "--until", "8h", "--id", "gate-2026-12-18")
+    _ok(pc.run(*gate))
+    mail_posts.take_down_for_owner(cpu, 1)
+    again = _ok(pc.run(*gate))
+    assert "already sent" in again and "It is NOT on the board: it was taken down" in again
+    assert "stays on the board" not in again
+
+    _ok(firmware.run("post", "cpu", "Build", "-m", "x", "--until", "1h"))
+    with connect() as conn, conn.transaction():
+        conn.execute(
+            "UPDATE mail_posts SET taken_down_at = NULL, until_at = now() - interval '1 minute' "
+            "WHERE seq = 1"
+        )
+    late = _ok(pc.run(*gate))
+    assert "It is NOT on the board any more: its time ended" in late
+    assert "before yours" not in late and "stays on the board" not in late
+    assert "off the board already: its time ended" in _ok(pc.run("take-down", "cpu", "1"))
+
+
+def test_a_post_without_an_end_time_says_that_it_is_not_on_the_board(boxes, cpu):
+    pc, firmware, _ = boxes
+    said = _ok(pc.run("post", "cpu", "I use all cores from now", "-m", "About 8 hours."))
+    assert "It is not on the board, because it was sent without --until." in said
+    _ok(firmware.run("inbox"))
+    with connect() as conn:
+        copy = conn.execute("SELECT id FROM mail_messages WHERE post_id IS NOT NULL").fetchone()[0]
+    answer = _ok(firmware.run("reply", str(copy), "-m", "Fine."))
+    assert "--until" not in answer, "nobody expects a reply on the board"
 
 
 def test_leaving_says_what_is_still_on_the_board(boxes, cpu):
@@ -167,7 +214,9 @@ def test_leaving_says_what_is_still_on_the_board(boxes, cpu):
 @pytest.mark.parametrize(
     ("command", "why"),
     [
-        (("post", "cpu", "No text given"), "nothing"),
+        (("post", "cpu", "No text given"), "a message is 1 to 16384 bytes (this one is 0)"),
+        (("post", "", "S", "-m", "x"), "missing or not understood: channel"),
+        (("register", ""), "missing or not understood: purpose"),
         (("post", "cpu", "S", "-m", "x", "--until", "18:30"), "18:30Z"),
         (("post", "cpu", "S", "-m", "x", "--until", ""), "needs a value"),
         (("post", "no-such", "S", "-m", "x"), "there is no channel"),
@@ -178,6 +227,9 @@ def test_leaving_says_what_is_still_on_the_board(boxes, cpu):
         (("board",), "use: board CHANNEL"),
         (("board", "cpu", "two"), "Give its number"),
         (("board", "cpu", "7"), "there is no post 7"),
+        (("board", "cpu", "0"), "Give its number"),
+        (("channels", "no-such"), "no channel has 'no-such' in its name"),
+        (("channels", "cpu", "gpu"), "use: channels"),
         (("take-down", "cpu"), "use: take-down"),
         (("take-down", "cpu", "7"), "has no post 7"),
         (("leave", "cpu load?x=1&y"), "there is no channel"),
@@ -186,8 +238,7 @@ def test_leaving_says_what_is_still_on_the_board(boxes, cpu):
 def test_wrong_use_is_explained(boxes, cpu, command, why):
     proc = boxes[0].run(*command)
     assert proc.returncode == REFUSED
-    if why != "nothing":
-        assert why in proc.stderr.decode(), proc.stderr
+    assert why in proc.stderr.decode(), proc.stderr
     assert mail_posts.posts_for_owner(cpu) == ([], [])
 
 
@@ -214,3 +265,47 @@ def test_a_held_wait_is_not_ended_by_an_ordinary_post_but_by_an_urgent_one(boxes
     finally:
         waiting.kill()
     assert b"urgent=yes subject=The server must be quiet now" in out
+
+
+def test_long_lists_say_what_is_missing_and_where_it_is(boxes, cpu, monkeypatch):
+    """Claude Code shows only the first 2 KB of an answer above 30,000 characters."""
+    pc, firmware, _ = boxes
+    for n in range(80):
+        mail_channel_admin.create_channel(f"topic-{n:02d}", "p" * 290)
+    every = _ok(pc.run("channels"))
+    shown = every.count("Purpose: ")
+    assert 30 < shown < 81 and len(every.encode()) < 25_000
+    assert f"... and {81 - shown} more. 'channels WORD' lists those" in every
+    assert "topic-79" not in every and "topic-79" in _ok(pc.run("channels", "#Topic-79"))
+
+    monkeypatch.setattr(settings, "kb_mail_channel_hourly_limit", 500)
+    with scope.use_principal(principals.resolve_name("acme@server")):
+        for n in range(34):
+            mail_posts.post("cpu", f"Build {n}", "x", f"build-{n:04d}", until="1h")
+    answer = _ok(pc.run("post", "cpu", "Gate", "-m", "x", "--until", "1h"))
+    assert "... and 4 more: 'board cpu'" in answer and "Build 29" in answer
+    board = _ok(pc.run("board", "cpu"))
+    assert "Build 33" in board and "more" not in board
+
+    with connect() as conn, conn.transaction():
+        conn.execute(
+            "INSERT INTO mail_boxes (address, project, machine, label, purpose) "
+            "SELECT 'trader/pc/n' || n, 'trader', 'pc', 'n' || n, repeat('w', 290) "
+            "FROM generate_series(1, 100) n"
+        )
+    peers = _ok(pc.run("peers"))
+    assert len(peers.encode()) < 25_000 and re.search(r"\.\.\. and \d+ more$", peers.strip())
+
+
+def test_the_channel_list_names_ten_members_and_one_channel_all_of_them(boxes, cpu):
+    pc, _, _ = boxes
+    mail_channel_admin.create_channel("other", "Another topic")
+    with connect() as conn, conn.transaction():
+        conn.execute(
+            "INSERT INTO mail_members (channel_id, address, reason, approved_at) "
+            "SELECT %s, 'trader/pc/m' || n, 'x', now() FROM generate_series(10, 25) n",
+            (cpu,),
+        )
+    assert "trader/pc/m25" not in _ok(pc.run("channels"))
+    assert "and 8 more ('channels cpu')" in _ok(pc.run("channels"))
+    assert "trader/pc/m25" in _ok(pc.run("channels", "cpu"))

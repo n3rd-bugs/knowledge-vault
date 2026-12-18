@@ -49,7 +49,8 @@ _COLS = (
     "id, seq, from_address, to_address, subject, body, urgent, reply_to, "
     "created_at, read_at, done_at, "
     f"(SELECT c.name {_POST}) AS channel, (SELECT p.seq {_POST}) AS post_no, "
-    f"(SELECT p.until_at {_POST}) AS until_at"
+    f"(SELECT p.until_at {_POST}) AS until_at, "
+    f"(SELECT p.taken_down_at {_POST}) AS taken_down_at"
 )
 
 
@@ -73,6 +74,7 @@ class Message:
     channel: str | None = None  # set when this is the reader's copy of a channel post
     post_no: int | None = None
     until_at: datetime | None = None
+    taken_down_at: datetime | None = None
 
 
 def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:

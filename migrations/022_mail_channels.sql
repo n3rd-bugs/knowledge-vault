@@ -10,6 +10,10 @@
 -- nothing is deleted. A member that left, a closed channel and a post taken down keep their
 -- rows, with the time it happened.
 
+-- A running backup reads every table. Without this, the ALTERs below would wait for it, and
+-- all mail would wait behind them. If it gives up: run "make migrate" again after the backup.
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE IF NOT EXISTS mail_channels (
   id         BIGSERIAL PRIMARY KEY,
   name       TEXT        NOT NULL,

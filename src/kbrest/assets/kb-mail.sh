@@ -2,7 +2,7 @@
 # kb-mail.sh — messages between Claude sessions, through the Knowledge Vault (KB).
 # Needs bash and curl. The token never appears on a command line.
 set +x # "bash -x" would print the token
-set -uo pipefail
+set -fuo pipefail # -f: no argument is ever a pattern for file names
 
 usage() {
   cat <<'TXT'
@@ -20,11 +20,12 @@ kb-mail.sh — messages between Claude sessions
   done ID...                    you have dealt with these messages
   show ID...                    print messages again
   raw ID                        the exact text, for a file or for checking a signature
-  sent                          what you sent, and when it was read and done
+  sent                          the messages you sent, and when each was read and done
   register "What I do"          say what this session is there for; the others see it
 
 Channels: places for one topic, for sessions of any project
-  channels                      every channel, what it is for, and who is in it
+  channels [WORD]               every channel, what it is for, and who is in it; or
+                                only those with WORD in their name
   join CHANNEL "Why"            ask to be let in. The owner decides, on the web page
                                 whose address this prints: give it to your user
   post CHANNEL "Subject" -m "Text"
@@ -44,8 +45,8 @@ Options
   --hold TIME      wait: ordinary mail wakes you only after this long, e.g. 15m (default 0)
   --for TIME       wait: stop waiting after this long (default 12h, or 2h if this
                    machine cannot tell when your session has ended)
-  --id ID          send, reply, post: your own message id. The same id is never sent
-                   twice.
+  --id ID          send, reply, post: your own message id. Repeating the same command
+                   with the same id sends nothing twice.
 
 TO is project/machine, for example trader/usama-home, or project/machine/name.
 
@@ -172,8 +173,9 @@ done
 [ -n "$TOKEN" ] || die "this machine has no KB token for project '$PROJECT' in ~/.claude/kb-tokens.env. Use --project if the name is different."
 
 # call METHOD PATH [name value]... -> RESP, CODE (000 = not reached, or the answer was cut off;
-# $ALIEN = something else answered)
+# $ALIEN = something else answered) and HTTP, the code as it came
 ALIEN="not from the KB"
+END="@kb-mail" # the last line of every answer of the KB's session mail
 call() { # the first address where the KB answers wins
   local base v
   for v in "$@"; do # a line break would add a line to curl's configuration
@@ -199,21 +201,25 @@ call_one() {
         shift 2
       done
     } | curl -K - "${opts[@]}" --connect-timeout 5 --max-time 30 \
-      -w '\n%{http_code} %{content_type}' "$base/api/mail$path" 2>/dev/null
+      -w '\n%{http_code}' "$base/api/mail$path" 2>/dev/null
   ) || out=$'\n000' # any curl failure, a cut answer included, is no answer
-  CODE=${out##*$'\n'}
+  HTTP=${out##*$'\n'}
+  CODE=$HTTP
   RESP=${out%$'\n'*}
   RESP=${RESP%$'\n'}
-  case "$CODE" in
-    "200 text/plain"* | 403* | 5??*) CODE=${CODE%% *} ;;
-    # Here the KB answers in plain text, never with a web page or a redirect. This is another
-    # program at that address, or a gateway in front of the KB. It stored nothing.
-    200* | 3??* | *text/html*) CODE=$ALIEN ;;
-    *) CODE=${CODE%% *} ;;
+  case "$CODE $RESP" in
+    *$'\n'"$END") RESP=${RESP%$'\n'*} ;;
+    '401 {"error": "unauthorized"}') ;; # how the KB refuses a token, before session mail sees it
+    *) # Another program at that address, or a gateway in front of the KB. Its answer confirms
+      # nothing, whatever it says.
+      RESP=""
+      case "$CODE" in 000 | 403 | 5??) ;; *) CODE=$ALIEN ;; esac
+      ;;
   esac
-  case "$CODE" in
-    200 | 204) [ -z "$new_name" ] || printf '%s\n' "$new_name" 2>/dev/null >>"$names"; new_name="" ;;
-  esac
+  if [ "$CODE" = 200 ] && [ -n "$new_name" ]; then
+    printf '%s\n' "$new_name" 2>/dev/null >>"$names"
+    new_name=""
+  fi
 }
 me=(project "$PROJECT" label "$LABEL")
 # The KB itself never answers 403: that is a firewall in front of it.
@@ -221,7 +227,7 @@ unreachable() { case "$CODE" in 000 | 403 | 5?? | "$ALIEN") return 0 ;; *) retur
 fail() { # explain a call that did not succeed, and exit with its code
   case "$CODE" in
     000) die "could not reach the KB at ${BASES[*]}" 3 ;;
-    "$ALIEN") die "something that is not the KB answered at ${BASES[*]}" 3 ;;
+    "$ALIEN") die "what answered at ${BASES[*]} is not the KB, or a KB that does not know this command yet (HTTP $HTTP)" 3 ;;
     5??) die "${RESP:-the KB answered $CODE}" 3 ;;
     401) die "the KB refused this machine's token for project '$PROJECT'" 5 ;;
     403) die "a firewall in front of the KB blocked this request" 3 ;;
@@ -257,11 +263,19 @@ send() { # send PATH FIELDS...: retried with the same id, so it is stored once
   done
 }
 
-need_ids() { [ "${#POS[@]}" -ge 2 ] || die "which message ids?"; }
+need_ids() { # need_ids TEXT...: the message numbers in it -> IDS; "41 42", "41,42" and "#41" are fine
+  local id
+  IDS=()
+  for id in $(printf '%s ' "$@" | tr ',#' '  '); do
+    case "$id" in 0* | *[!0-9]* | ????????????????*) die "not the number of a message: $id" ;; esac
+    IDS+=("$id")
+  done
+  [ "${#IDS[@]}" -gt 0 ] || die "which message? Give its number"
+}
 words() { [ "${#POS[@]}" -eq "$1" ] || die "use: $2"; } # words COUNT "How to use it"
 post_number() { # a post is named by its number in the channel, also when it is written #3
   POS[2]=${POS[2]#\#}
-  case "${POS[2]}" in '' | *[!0-9]* | ??????????*) die "which post? Give its number in the channel" ;; esac
+  case "${POS[2]}" in '' | 0* | *[!0-9]* | ??????????*) die "which post? Give its number in the channel" ;; esac
 }
 text64() { printf '%s' "$1" | encode; }
 
@@ -275,14 +289,23 @@ alive() { # alive PID: is that Claude Code process still running?
       ;;
   esac
 }
-# Which "wait" listens at this address, and (.user) which Claude Code process used it last.
-turn="$HOME/.claude/.kb-mail-wait-$(printf '%s' "$PROJECT@$LABEL" | tr -c 'A-Za-z0-9._@-' '_')"
+program() { # program PID: the name of the program that runs under this number
+  case "${OSTYPE:-}" in
+    msys* | cygwin*) ps -W 2>/dev/null | awk -v p="$1" '$4 == p { print $NF }' ;;
+    *) ps -o comm= -p "$1" 2>/dev/null ;;
+  esac
+}
+mailbox=$(printf '%s' "$PROJECT@$LABEL" | tr -c 'A-Za-z0-9._@-' '_')
+turn="$HOME/.claude/.kb-mail-wait-$mailbox" # which "wait" listens at this address
+user="$HOME/.claude/.kb-mail-user-$mailbox" # which Claude Code process used it last
 warn_shared() {
   local other=""
   [ -n "${CLAUDE_PID:-}" ] || return 0
-  [ -r "$turn.user" ] && read -r other <"$turn.user"
-  printf '%s\n' "$CLAUDE_PID" 2>/dev/null >"$turn.user"
+  [ -r "$user" ] && read -r other <"$user"
+  printf '%s\n' "$CLAUDE_PID" 2>/dev/null >"$user"
   [ -n "$other" ] && [ "$other" != "$CLAUDE_PID" ] && alive "$other" || return 0
+  # The number of a session that has ended may belong to some other program by now.
+  [ "$(program "$other")" = "$(program "$CLAUDE_PID")" ] || return 0
   say "another session that is still open on this machine uses this same address. Give each session its own name with --as: every message reaches only one of you."
 }
 
@@ -304,23 +327,24 @@ case "$CMD" in
     say "could not tell the KB that you have read these, so 'inbox' will show them again."
     ;;
   show)
-    need_ids
+    need_ids "${POS[@]:1}"
     rc=0
-    for id in "${POS[@]:1}"; do
+    for id in "${IDS[@]}"; do
       call GET "/show/$id" "${me[@]}"
       (finish) || rc=$?
     done
     exit "$rc"
     ;;
   raw)
-    need_ids
-    call GET "/raw/${POS[1]}" "${me[@]}"
+    words 2 'raw ID'
+    need_ids "${POS[1]}"
+    call GET "/raw/${IDS[0]}" "${me[@]}"
     [ "$CODE" = 200 ] || fail
     printf '%s' "$RESP" | base64 -d 2>/dev/null || printf '%s' "$RESP" | base64 -D
     ;;
   done)
-    need_ids
-    call POST /mark "${me[@]}" done true ids "${POS[*]:1}"
+    need_ids "${POS[@]:1}"
+    call POST /mark "${me[@]}" done true ids "${IDS[*]}"
     finish
     ;;
   send)
@@ -328,15 +352,20 @@ case "$CMD" in
     send /send to "${POS[1]}" subject_b64 "$(text64 "${POS[2]}")"
     ;;
   reply)
-    need_ids
-    send /send reply_to "${POS[1]}" subject_b64 "$(text64 "${POS[2]:-Reply to #${POS[1]}}")"
+    [ "${#POS[@]}" -eq 3 ] || words 2 'reply ID ["Subject"] -m "Text"'
+    need_ids "${POS[1]}"
+    send /send reply_to "${IDS[0]}" subject_b64 "$(text64 "${POS[2]:-}")" # the KB has one if it is empty
     ;;
   register)
     words 2 'register "What I do"'
     call POST /register "${me[@]}" purpose_b64 "$(text64 "${POS[1]}")"
     finish
     ;;
-  channels) call GET /channels "${me[@]}"; finish ;;
+  channels)
+    [ "${#POS[@]}" -eq 2 ] || words 1 'channels [WORD]'
+    call GET /channels "${me[@]}" name "${POS[1]:-}"
+    finish
+    ;;
   join)
     words 3 'join CHANNEL "Why"'
     call POST /join "${me[@]}" channel "${POS[1]}" reason_b64 "$(text64 "${POS[2]}")"
@@ -394,8 +423,12 @@ case "$CMD" in
       # A clock that was set back must not lengthen the wait.
       [ "$now" -ge "$last" ] && waited=$((waited + now - last)) || waited=$((waited + 1))
       last=$now
-      case "$CODE" in
-        200)
+      case "$CODE $RESP" in
+        "200 @mail none")
+          down=-1
+          [ "$waited" -lt "$FOR" ] || stop 4 "no new mail."
+          ;;
+        200*)
           down=-1
           case "$RESP" in
             *"@mail urgent=1") ready=1 ;;
@@ -409,11 +442,7 @@ case "$CMD" in
             exit 0
           fi
           ;;
-        204)
-          down=-1
-          [ "$waited" -lt "$FOR" ] || stop 4 "no new mail."
-          ;;
-        400 | 401) # the KB itself says no
+        400* | 401*) # the KB itself says no
           say "this 'wait' has ended: the session is not waiting for mail any more."
           fail
           ;;
@@ -427,5 +456,5 @@ case "$CMD" in
       sleep "$poll"
     done
     ;;
-  *) die "unknown command '$CMD' (see: kb-mail.sh --help)" ;;
+  *) die "unknown command '$CMD' (see: kb-mail.sh --help). If the KB told you to use it, this copy of the script is too old: install it again." ;;
 esac

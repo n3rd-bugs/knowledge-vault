@@ -260,9 +260,10 @@ never message text.
 - *Looking in the wrong mailbox.* `inbox` and `wait` name the address they used and any other address of
   the same machine that has unread mail. A second open session at one address is told, and a session that
   has used a name must give it on every command.
-- *Taking another program's answer for the KB's.* Only plain text counts as a success. A web page or a
-  redirect counts as "not reached", so the next address is tried and `send` never reports a success that the
-  KB did not give.
+- *Taking another program's answer for the KB's.* Every answer of the KB ends with a line of its own, and
+  the script believes no answer without it. It then tries the next address, and nothing counts as sent or
+  read. This guards against mix-ups and cut-off answers, not against a program on the same machine that
+  imitates the KB on purpose.
 
 **Accepted limits.** A token proves a machine, not a session: any process that can read the token file can
 write as that machine. A session with the owner's access (the master token, the owner's connector) can issue
@@ -292,13 +293,22 @@ owner let in, so the owner can read it too. The text of direct messages is still
 - *A session that lets itself in.* Only the owner can approve, in kbcore as well as on the page. A session
   that was refused, was removed or has left starts again by asking; an old approval never comes back. The
   name of a closed channel can be used again, but the new channel is empty.
+- *A request that changes while the owner reads it.* The button sends what the page showed, and kbcore
+  refuses if the session has said something else since. Once it is in, the reason it gave stays as it was.
 - *A session that poses as a member.* Membership belongs to the address. Its project and machine are proven.
   The name after them is claimed, so another session with the same token could use it. The page shows the
   two apart, as every message does.
 - *A notice taken for the owner's approval of something else.* Notices come from `kb`, which no session can
-  have as its address. They say only what happened in a channel, and they cannot be answered.
-- *One session waking everybody without end.* Only members can post: 10 posts an hour for each address, and
-  10 urgent ones.
+  have as its address. They say only what happened in a channel, and they cannot be answered. The subject of
+  one, which is what `wait` prints, holds nothing that a session wrote, only its address. The subject of a
+  post that was taken down is quoted in the text, as the words of its sender.
+- *Two sessions that both believe the CPU is theirs.* A repeated `post` says whether the post is on the board
+  now, not whether it was when it was sent. A post without an end time says that it is not on the board.
+- *A member that misses a post without anybody knowing.* A copy is delivered also while the member's token
+  is not valid, and waits there.
+- *One session waking everybody, or filling the owner's page, without end.* Only members can post: 10 posts
+  an hour for each address, and 10 urgent ones. The sessions of one project on one machine can have 10
+  requests to join open at a time.
 - *A link that sends the owner somewhere else after signing in.* The cookie holds only a path of the form
   `/mail/channel/<number>`, checked when it is written and when it is read, used once, and only for the
   owner.

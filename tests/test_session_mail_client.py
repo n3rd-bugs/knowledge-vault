@@ -199,7 +199,13 @@ def test_several_ids_are_all_handled_and_a_wrong_one_is_named(pc, srv):
     assert "| text 1" in shown and "| text 2" in shown
     partly = pc.run("show", a, "999999")
     assert partly.returncode == REFUSED and b"| text 1" in partly.stdout
-    proc = pc.run("done", a, b, "999999")
+    for command in (("show", "x"), ("done", a, "1/../2"), ("raw", "*"), ("reply", "0", "-m", "x")):
+        proc = pc.run(*command)
+        assert proc.returncode == REFUSED and b"not the number of a message" in proc.stderr
+    for command in (("show",), ("done",), ("done", ",")):
+        proc = pc.run(*command)
+        assert proc.returncode == REFUSED and b"which message?" in proc.stderr
+    proc = pc.run("done", f"{a},#{b}", "999999")  # as people write it
     assert proc.returncode == REFUSED
     assert f"Done: #{a}, #{b}. Not in this mailbox: #999999".encode() in proc.stderr
     assert "no open messages" in _ok(pc.run("inbox"))
@@ -323,6 +329,13 @@ def test_a_cut_off_answer_is_no_answer(pc, srv):
     for command in (("inbox",), ("show", "1"), ("raw", "1")):
         proc = pc.run(*command)
         assert proc.returncode == UNREACHED and proc.stdout == b"", command
+    # The same, cut by something in between that tells curl nothing about it.
+    pc.stub_curl(
+        f'[ -e "{broken}" ] || exec /usr/bin/curl "$@"\n'
+        "/usr/bin/curl \"$@\" | head -c 330; printf '\\n200'"
+    )
+    cut = pc.run("inbox")
+    assert cut.returncode == UNREACHED and cut.stdout == b""
     broken.unlink()
     assert "ONLY IF above 40" in _ok(pc.run("inbox"))
 
@@ -457,14 +470,17 @@ def test_two_projects_on_one_machine_do_not_end_each_others_wait(pc):
     waits = [
         pc.start("wait", "--project", "trader", "--as", "bot-main"),
         pc.start("wait", "--project", "trader-bot", "--as", "main"),
+        pc.start("wait", "--project", "trader-bot", "--as", "main.user"),
     ]
     try:
         deadline = time.monotonic() + 15
-        while _rows("SELECT count(*) FROM mail_boxes") != [(2,)]:
+        while _rows("SELECT count(*) FROM mail_boxes") != [(3,)]:
             assert time.monotonic() < deadline
             time.sleep(0.1)
-        time.sleep(1)  # several more looks of both
-        assert [w.poll() for w in waits] == [None, None]
+        session = {"CLAUDE_PID": str(os.getpid())}
+        _ok(pc.run("inbox", "--project", "trader-bot", "--as", "main", **session))
+        time.sleep(1)  # several more looks of all three
+        assert [w.poll() for w in waits] == [None, None, None]
     finally:
         for w in waits:
             w.kill()
@@ -553,7 +569,8 @@ def test_a_session_that_has_a_name_must_keep_giving_it(pc, srv):
 
 def test_two_sessions_at_one_address_are_told(pc):
     sessions = [subprocess.Popen(["sleep", "300"]) for _ in range(2)]
-    a, b = ({"CLAUDE_PID": str(s.pid)} for s in sessions)
+    sessions.append(subprocess.Popen(["tail", "-f", "/dev/null"]))
+    a, b, other_program = ({"CLAUDE_PID": str(s.pid)} for s in sessions)
 
     def warned(*args: str, **env: str) -> bool:
         proc = pc.run(*args, timeout=20, **env)
@@ -566,6 +583,9 @@ def test_two_sessions_at_one_address_are_told(pc):
         assert not warned("inbox", CLAUDE_CODE_SESSION_ID="new", **a)
         assert warned("inbox", **b) and warned("wait", "--for", "0s", **a), "both are told"
         assert not warned("inbox", "--as", "second", **b)
+        # The number of a closed session can go to another program, above all after a restart.
+        assert not warned("inbox", "--as", "third", **other_program)
+        assert not warned("inbox", "--as", "third", **a)
         sessions[0].kill()
         sessions[0].wait()
         assert not warned("inbox", **b), "the other one is closed"
@@ -776,19 +796,22 @@ def test_the_local_address_is_tried_first_and_the_public_one_is_the_fallback(srv
 
 
 @pytest.mark.parametrize(
-    ("status", "kind"),
+    ("status", "kind", "body"),
     [
-        (200, "text/html"),
-        (200, "application/json"),
-        (200, ""),
-        (302, "text/plain"),
-        (401, "text/html"),
-        (404, "text/html; charset=utf-8"),
-        (502, "text/plain"),
+        (200, "text/html", "<html>Log in first</html>"),
+        (200, "text/plain", "#1 sent to trader/pc. Not really.\n"),
+        (200, "", "@mail none"),
+        (204, "", ""),
+        (302, "text/plain", "moved"),
+        (401, "application/json", '{"error": "please log in"}'),
+        (404, "text/plain", "404 page not found\n"),
+        (404, "application/json", '{"detail":"Not Found"}'),  # a KB older than this script
+        (429, "text/html", "slow down"),
+        (502, "text/plain", "bad gateway"),
     ],
 )
 def test_another_program_at_the_first_address_is_not_taken_for_the_kb(
-    srv, pc, server, status, kind
+    srv, pc, server, status, kind, body
 ):
     class Other(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -797,7 +820,7 @@ def test_another_program_at_the_first_address_is_not_taken_for_the_kb(
             if kind:
                 self.send_header("Content-Type", kind)
             self.end_headers()
-            self.wfile.write(b"#1 sent to trader/pc. Not really.\n")
+            self.wfile.write(body.encode())
 
         do_POST = do_GET
 
@@ -809,9 +832,13 @@ def test_another_program_at_the_first_address_is_not_taken_for_the_kb(
     url = f"http://127.0.0.1:{other.server_port}"
     try:
         send = ("send", "trader/pc", "S", "-m", "x")
-        alone = srv.run(*send, KB_REST_URL=url)
-        assert alone.returncode == UNREACHED and alone.stdout == b"", alone
+        for command in (send, ("inbox",), ("whoami",)):
+            alone = srv.run(*command, KB_REST_URL=url)
+            assert alone.returncode == UNREACHED and alone.stdout == b"", alone
+            assert b"token" not in alone.stderr and b"<html>" not in alone.stderr
         assert _rows("SELECT count(*) FROM mail_messages") == [(0,)]
+        waiting = srv.run("wait", KB_REST_URL=url, KB_MAIL_GIVE_UP="1", timeout=30)
+        assert waiting.returncode == UNREACHED, "never 'no new mail'"
         sent = _ok(srv.run(*send, KB_MAIL_URL=url, KB_REST_URL=server))
         assert "Not really" not in sent
         assert "| x" in _ok(pc.run("inbox", KB_MAIL_URL=url, KB_REST_URL=server))

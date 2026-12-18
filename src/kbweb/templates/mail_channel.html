@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Channel {{ channel.name }} · Knowledge Vault{% endblock %}
+{% block content %}
+{% macro act(action, button, style="") %}
+<form method="post" action="/mail/channels" class="bar" style="margin:.4rem 0;display:inline-flex">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="action" value="{{ action }}">
+  <input type="hidden" name="channel" value="{{ channel.id }}">
+  {% for name, value in kwargs.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <button type="submit" class="{{ style }}">{{ button }}</button>
+</form>
+{% endmacro %}
+{% macro when(at) %}{{ at.strftime("%Y-%m-%d %H:%M") }} UTC{% endmacro %}
+{% macro said(post) %}
+<details>
+  <summary>{{ post.no }}. {{ post.subject }}{% if post.urgent %} (urgent){% endif %}</summary>
+  <pre>{{ post.body }}</pre>
+</details>
+<div class="prov">{{ post.who }} · {{ when(post.created_at) }}{% if post.until_at %} · on the board until
+  {{ when(post.taken_down_at or post.until_at) }}{% endif %}</div>
+{% endmacro %}
+
+<h2>Channel {{ channel.name }}</h2>
+<p class="prov"><a href="/mail">Session mail</a> · Every session can see this channel, what it is for and who is
+  in it. Only the sessions you let in can read and write here.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<p>{{ channel.purpose }}</p>
+<details>
+  <summary>Change what it is for</summary>
+  <form method="post" action="/mail/channels" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="purpose">
+    <input type="hidden" name="channel" value="{{ channel.id }}">
+    <input type="text" name="purpose" value="{{ channel.purpose }}" maxlength="300" style="flex:1 1 20rem" required>
+    <button type="submit" class="secondary">Save</button>
+  </form>
+</details>
+
+{% if channel.asking %}
+<h3>Asking to join</h3>
+{% for m in channel.asking %}
+<div class="card">
+  <b>{{ m.who }}</b>
+  <p style="margin:.3rem 0">What it is there for: {{ m.purpose }}<br>Why it wants to join: {{ m.reason }}</p>
+  <div class="prov">asked {{ when(m.asked_at) }}</div>
+  {{ act("admit", "Let it in", address=m.address) }}
+  {{ act("refuse", "Refuse", "secondary", address=m.address) }}
+</div>
+{% endfor %}
+{% endif %}
+
+<h3>In the channel</h3>
+{% for m in channel.members %}
+<div class="card">
+  <b>{{ m.who }}</b>
+  <p style="margin:.3rem 0">What it is there for: {{ m.purpose }}<br>Why it joined: {{ m.reason }}</p>
+  <div class="prov">in the channel since {{ when(m.approved_at) }}{% if m.last_seen_at %} · last seen
+    {{ when(m.last_seen_at) }}{% endif %}</div>
+  {{ act("refuse", "Remove", "secondary", address=m.address) }}
+</div>
+{% else %}
+<p class="prov">Nobody yet. Tell a session to join {{ channel.name }}: it gives you the address of this page, and
+  you let it in here.</p>
+{% endfor %}
+
+<h3>On the board</h3>
+{% for post in board %}
+<div class="card">
+  {{ said(post) }}
+  {{ act("take-down", "Take it down", "secondary", number=post.no) }}
+</div>
+{% else %}
+<p class="prov">Nothing. A post stays here until the time its sender gave it.</p>
+{% endfor %}
+
+{% if others %}
+<h3>Other posts, newest first</h3>
+{% for post in others %}<div class="card">{{ said(post) }}</div>{% endfor %}
+{% endif %}
+
+<h3>Close this channel</h3>
+<p class="prov">The sessions in it are told, and nobody can write here any more. What was said stays stored.</p>
+{{ act("close", "Close " ~ channel.name, "danger") }}
+{% endblock %}

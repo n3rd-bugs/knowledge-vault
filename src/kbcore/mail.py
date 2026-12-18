@@ -13,7 +13,8 @@ Rules, all enforced here (Invariant 2):
 * The MASTER token cannot send or read mail. A message stamped "owner" could be mistaken
   for the owner's approval, and mail never carries approval.
 * WHO MAY TALK: the same project, or two projects the owner keeps in one pool
-  (:mod:`kbcore.mail_pools`). Anyone else is told the mailbox does not exist.
+  (:mod:`kbcore.mail_pools`). Anyone else is told the mailbox does not exist. Sessions of
+  any project can meet in a channel (:mod:`kbcore.mail_channels`).
 * The body is stored and returned EXACTLY as sent, so a sender can sign it. Text that
   looks like a credential is therefore refused, never silently redacted.
 * AT LEAST ONCE: reading does not mark a message read. The reader's side confirms after
@@ -34,6 +35,7 @@ from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.mail_identity import Address, has_mailbox, parse_address, touch, whoami
+from kbcore.mail_notice import KB_ADDRESS, lock_sending
 from kbcore.scrub import scrub
 
 MAX_SUBJECT_CHARS = 200
@@ -41,10 +43,13 @@ MAX_BODY_BYTES = 16 * 1024
 # Labels are the sender's own claim, so one token also has a ceiling over all its labels.
 TOKEN_LIMIT_FACTOR = 10
 
-_CLIENT_ID_RE = re.compile(r"[A-Za-z0-9._:/-]{8,100}")
+CLIENT_ID_RE = re.compile(r"[A-Za-z0-9._:/-]{8,100}")
+_POST = "FROM mail_posts p JOIN mail_channels c ON c.id = p.channel_id WHERE p.id = post_id"
 _COLS = (
     "id, seq, from_address, to_address, subject, body, urgent, reply_to, "
-    "created_at, read_at, done_at"
+    "created_at, read_at, done_at, "
+    f"(SELECT c.name {_POST}) AS channel, (SELECT p.seq {_POST}) AS post_no, "
+    f"(SELECT p.until_at {_POST}) AS until_at"
 )
 
 
@@ -65,6 +70,9 @@ class Message:
     created_at: datetime
     read_at: datetime | None
     done_at: datetime | None
+    channel: str | None = None  # set when this is the reader's copy of a channel post
+    post_no: int | None = None
+    until_at: datetime | None = None
 
 
 def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:
@@ -78,6 +86,7 @@ def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:
         SELECT count(*) FILTER (WHERE from_address = %s), count(*)
           FROM mail_messages
          WHERE sent_by = %s AND urgent = %s AND created_at > now() - interval '1 hour'
+           AND post_id IS NULL
         """,
         (str(me), scope.current().name, urgent),
     ).fetchone()
@@ -91,7 +100,7 @@ def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:
         )
 
 
-def _check_text(subject: str, body: str) -> str:
+def check_text(subject: str, body: str) -> str:
     subject = " ".join(subject.split())
     if not subject or len(subject) > MAX_SUBJECT_CHARS:
         raise InvalidOperation(f"a subject is 1 to {MAX_SUBJECT_CHARS} characters, on one line")
@@ -127,19 +136,19 @@ def send(
     ``client_id`` returns the first message and stores nothing.
     """
     me = whoami(project, label)
-    if not _CLIENT_ID_RE.fullmatch(client_id):
+    if not CLIENT_ID_RE.fullmatch(client_id):
         raise InvalidOperation("a message id is 8 to 100 letters, digits or . _ : / -")
-    subject = _check_text(subject, body)
+    subject = check_text(subject, body)
     with transaction() as conn:
-        # One send at a time for the whole KB: the hourly count and the receiver's next
-        # number cannot be raced, and messages become visible in the order of their ids.
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('kbcore.mail.send', 21))")
+        lock_sending(conn)
         if reply_to is not None:
             origin = conn.execute(
                 "SELECT from_address, to_address FROM mail_messages WHERE id = %s", (reply_to,)
             ).fetchone()
             if origin is None or str(me) not in origin:
                 raise NotFound(f"message {reply_to} is not in this mailbox")
+            if KB_ADDRESS in origin:
+                raise InvalidOperation("a notice from the KB cannot be answered")
             to = to or (origin[0] if origin[1] == str(me) else origin[1])
         if not to:
             raise InvalidOperation("say who the message is for")
@@ -260,7 +269,8 @@ def sent(project: str | None = None, label: str = "", *, limit: int = 20) -> lis
     me = whoami(project, label)
     with connect() as conn:
         rows = conn.execute(
-            f"SELECT {_COLS} FROM mail_messages WHERE from_address = %s ORDER BY id DESC LIMIT %s",  # noqa: S608 — constant columns
+            f"SELECT {_COLS} FROM mail_messages WHERE from_address = %s AND post_id IS NULL "  # noqa: S608 — constant columns
+            "ORDER BY id DESC LIMIT %s",
             (str(me), limit),
         ).fetchall()
     return [Message(*r) for r in reversed(rows)]
@@ -275,6 +285,7 @@ def usage(project: str | None = None, label: str = "") -> tuple[Address, int, in
             SELECT count(*) FILTER (WHERE NOT urgent), count(*) FILTER (WHERE urgent), now()
               FROM mail_messages
              WHERE from_address = %s AND created_at > now() - interval '1 hour'
+               AND post_id IS NULL
             """,
             (str(me),),
         ).fetchone()

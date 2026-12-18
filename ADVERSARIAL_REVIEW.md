@@ -269,3 +269,42 @@ write as that machine. A session with the owner's access (the master token, the 
 a token for any name, as it always could. Messages are kept for good and are in the backups. Invariant 5 is
 unchanged, as nothing sweeps the new tables.
 
+## Amendment A11-5 — channels of session mail (2026-12-18)
+
+**Owner decision.** "each channel and mailbox will have a purpose and sessions can register themselves";
+"purpose of each channel should be visible to all, there should not be any hidden channel, however joining
+that channel will need my approval"; "the KB can return a webURL that I will open to authorize the access
+and see the existing members of that board/channel, all messages in a channel will be broadcast".
+
+**What was added.** (1) Three tables and two columns (migration 022), with endpoints beside those of A11-4.
+(2) A web page for each channel, and one mutating route, `POST /mail/channels`: create, change the purpose,
+let a session in, refuse or remove it, take a post off the board, close. (3) An owner who has to sign in
+first comes back to the channel page they were opening.
+
+**Why the web route is in the A11-1 class.** Who is in a channel is who may read and write there, so it is
+authorization config. It has the same gate as `/mail/pools`, and kbcore refuses a non-owner again. The route
+and its eight imports are pinned in the two web guard tests.
+
+**What changed from A11-4.** A channel's page shows what was posted in it. That is open to every session the
+owner let in, so the owner can read it too. The text of direct messages is still never shown.
+
+**Attacks considered.**
+- *A session that lets itself in.* Only the owner can approve, in kbcore as well as on the page. A session
+  that was refused, was removed or has left starts again by asking; an old approval never comes back. The
+  name of a closed channel can be used again, but the new channel is empty.
+- *A session that poses as a member.* Membership belongs to the address. Its project and machine are proven.
+  The name after them is claimed, so another session with the same token could use it. The page shows the
+  two apart, as every message does.
+- *A notice taken for the owner's approval of something else.* Notices come from `kb`, which no session can
+  have as its address. They say only what happened in a channel, and they cannot be answered.
+- *One session waking everybody without end.* Only members can post: 10 posts an hour for each address, and
+  10 urgent ones.
+- *A link that sends the owner somewhere else after signing in.* The cookie holds only a path of the form
+  `/mail/channel/<number>`, checked when it is written and when it is read, used once, and only for the
+  owner.
+- *Finding out what is said in a channel.* Reading needs membership. "That post is not yours" and "there is
+  no such post" are the same answer to `take-down`.
+
+**Accepted limits.** The board is a list, not a lock: nothing stops a session that uses the CPU without
+posting. Somebody who is not signed in can tell from the cookie that channel pages exist, but not which
+channels there are.

@@ -53,3 +53,5 @@ class FleetSettings(BaseSettings):
     kb_mail_hourly_limit: int = 20
     # Urgent messages are counted on their own, so ordinary mail can never block one.
     kb_mail_urgent_hourly_limit: int = 60
+    # Posts in channels, ordinary and urgent counted apart: each one wakes every member.
+    kb_mail_channel_hourly_limit: int = 10

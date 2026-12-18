@@ -45,6 +45,12 @@ class Address:
         """The part the KB token proves. The label is only what the session says it is."""
         return f"{self.project}/{self.machine}"
 
+    @property
+    def shown(self) -> str:
+        """For people and sessions: what is proven, apart from what is only claimed."""
+        claim = f' (says it is "{self.label}")' if self.label else ""
+        return f"{self.verified}{claim}"
+
 
 @dataclass(frozen=True)
 class Peer:
@@ -53,6 +59,7 @@ class Peer:
     listening: bool
     hold_seconds: int
     waiting: int = 0  # messages not done yet (owner overview only)
+    purpose: str = ""  # what the session says it is there for
 
 
 def parse_address(text: str) -> Address:
@@ -103,6 +110,13 @@ def has_mailbox(conn: psycopg.Connection, to: Address) -> bool:
     )
 
 
+def purpose_of(me: Address) -> str:
+    """What this address says it is there for, or an empty string."""
+    with connect() as conn:
+        row = conn.execute("SELECT purpose FROM mail_boxes WHERE address = %s", (str(me),))
+        return (row.fetchone() or ("",))[0]
+
+
 def touch(conn: psycopg.Connection, me: Address, hold_seconds: int | None) -> None:
     """Record that this address is in use. ``hold_seconds``: None for a one-off look, 0 or
     more from a session that waits for mail, negative when that session stops waiting."""
@@ -134,7 +148,10 @@ def touch(conn: psycopg.Connection, me: Address, hold_seconds: int | None) -> No
     )
 
 
-_PEER_COLS = "b.address, b.last_seen_at, COALESCE(b.listening_until > now(), false), b.hold_seconds"
+_PEER_COLS = (
+    "b.address, b.last_seen_at, COALESCE(b.listening_until > now(), false), b.hold_seconds, "
+    "0, b.purpose"
+)
 
 
 def peers(project: str | None = None, label: str = "") -> tuple[Address, list[Peer]]:
@@ -178,12 +195,12 @@ def overview() -> list[Peer]:
         rows = conn.execute(
             """
             SELECT a.address, b.last_seen_at, COALESCE(b.listening_until > now(), false),
-                   COALESCE(b.hold_seconds, 0), count(m.id)
+                   COALESCE(b.hold_seconds, 0), count(m.id), COALESCE(b.purpose, '')
               FROM (SELECT address FROM mail_boxes
                     UNION SELECT to_address FROM mail_messages WHERE done_at IS NULL) a
               LEFT JOIN mail_boxes b ON b.address = a.address
               LEFT JOIN mail_messages m ON m.to_address = a.address AND m.done_at IS NULL
-             GROUP BY a.address, b.last_seen_at, b.listening_until, b.hold_seconds
+             GROUP BY a.address, b.last_seen_at, b.listening_until, b.hold_seconds, b.purpose
              ORDER BY a.address
             """
         ).fetchall()

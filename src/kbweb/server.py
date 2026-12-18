@@ -92,7 +92,7 @@ ROUTE_CAPS: dict[str, str] = {
     # override of the read-only-web posture — writes HOST CONFIG (offsite backups),
     # never knowledge. Same owner-only byte-404 wall as /admin.
     "/backups": OWNER_ONLY,
-    "/mail": OWNER_ONLY,  # A11-4: session-mail pools, authz config like /admin
+    "/mail": OWNER_ONLY,  # A11-4/5: session-mail pools and channels, authz like /admin
     # Phase 3 (plan §5): worker jobs run under implicit OWNER scope and their
     # result JSONB carries whole-KB synthesis — owner-cap at launch.
     "/jobs": OWNER_ONLY,
@@ -182,7 +182,10 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
         else:
             principal = _principal_for_identity(identity)
         if principal is None:
-            return RedirectResponse("/login", status_code=302)
+            resp = RedirectResponse("/login", status_code=302)
+            if auth.next_page(path):  # the owner comes back to it after signing in
+                _set_cookie(resp, auth.NEXT_COOKIE, path, auth.STATE_MAX_AGE)
+            return resp
         required = ROUTE_CAPS.get(_zone(path))
         if required is not None and not principal.has_cap(required):
             # A walled feature zone must be INDISTINGUISHABLE from a nonexistent
@@ -210,31 +213,39 @@ async def login(request):  # GET shows form, POST checks token
         form = await request.form()
         supplied = str(form.get("token") or "")
         if auth.token_ok(supplied):
-            return _issue_session("/", auth.OWNER_IDENTITY)  # master → owner
+            return _signed_in(request, auth.OWNER_IDENTITY)  # master → owner
         try:
             grantee = await lookups.off_loop(principals.resolve_token, supplied)  # kbg_ → grantee
         except DatabaseUnavailable:
             return lookups.unavailable()
         if grantee is not None:
-            return _issue_session("/", auth.grantee_identity(grantee.name))
+            return _signed_in(request, auth.grantee_identity(grantee.name))
         error = "Invalid token."
     status = 401 if error else 200
     return templates.TemplateResponse(request, "login.html", {"error": error}, status_code=status)
+
+
+def _set_cookie(resp: Response, name: str, value: str, max_age: int) -> None:
+    # The __Host- prefix requires Secure + Path=/ + no Domain (finding 23).
+    resp.set_cookie(
+        name, value, max_age=max_age, httponly=True, secure=True, samesite="lax", path="/"
+    )
+
+
+def _signed_in(request, identity: str) -> RedirectResponse:
+    """Into the UI after either login; the owner back to the channel page they came for."""
+    owner = identity == auth.OWNER_IDENTITY
+    wanted = auth.next_page(request.cookies.get(auth.NEXT_COOKIE)) if owner else None
+    resp = _issue_session(wanted or "/", identity)
+    resp.delete_cookie(auth.NEXT_COOKIE, path="/", secure=True)
+    return resp
 
 
 def _issue_session(location: str, identity: str) -> RedirectResponse:
     """A redirect that also sets the signed session cookie carrying the principal
     identity (shared by both logins)."""
     resp = RedirectResponse(location, status_code=303)
-    resp.set_cookie(
-        auth.COOKIE,
-        auth.issue_cookie(identity),
-        httponly=True,
-        secure=True,  # __Host- prefix requires Secure + Path=/ + no Domain (finding 23)
-        samesite="lax",
-        max_age=auth.MAX_AGE,
-        path="/",
-    )
+    _set_cookie(resp, auth.COOKIE, auth.issue_cookie(identity), auth.MAX_AGE)
     return resp
 
 
@@ -244,15 +255,7 @@ async def google_login(request):  # GET /auth/google/login
     # Unmarked (sign-in) state — the drive-connect flow marks its own.
     state = auth.new_oauth_state()
     resp = RedirectResponse(auth.google_login_url(state), status_code=302)
-    resp.set_cookie(
-        auth.STATE_COOKIE,
-        auth.issue_state(state),
-        httponly=True,
-        secure=True,  # __Host- prefix (finding 23) — matches the delete_cookie below
-        samesite="lax",
-        max_age=auth.STATE_MAX_AGE,
-        path="/",
-    )
+    _set_cookie(resp, auth.STATE_COOKIE, auth.issue_state(state), auth.STATE_MAX_AGE)
     return resp
 
 
@@ -283,7 +286,7 @@ async def google_callback(request):  # GET /auth/google/callback
             if grantee is not None:
                 identity = auth.grantee_identity(grantee.name)
         if identity is not None:
-            resp = _issue_session("/", identity)
+            resp = _signed_in(request, identity)
             resp.delete_cookie(auth.STATE_COOKIE, path="/", secure=True)
             return resp
         log.warning("google callback rejected: email not allowed or exchange failed: %r", email)

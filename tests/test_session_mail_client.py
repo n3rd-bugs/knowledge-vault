@@ -65,12 +65,11 @@ def server(app):
 class Box:
     """One machine: its own HOME with the hook config, and its own project token."""
 
-    def __init__(self, tmp: Path, machine: str, url: str):
-        self.token = principals.create_principal(
-            f"trader@{machine}", kind="token", role="contributor"
-        )[1]
-        principals.grant(f"trader@{machine}", "trader", rw=True)
-        self.home = tmp / machine
+    def __init__(self, tmp: Path, machine: str, url: str, project: str = "trader"):
+        name = f"{project}@{machine}"
+        self.token = principals.create_principal(name, kind="token", role="contributor")[1]
+        principals.grant(name, project, rw=True)
+        self.home = tmp / name
         self.bin = self.home / "bin"
         self.bin.mkdir(parents=True)
         claude = self.home / ".claude"
@@ -78,9 +77,9 @@ class Box:
         # CRLF and quotes: these files are written on Windows too.
         (claude / "kb-flush.env").write_bytes(f"# cfg\r\nKB_REST_URL='{url}'\r\n".encode())
         (claude / "kb-tokens.env").write_bytes(
-            f"KB_TOKEN_OTHER=kbg_no\r\nKB_TOKEN_TRADER={self.token}\r\n".encode()
+            f"KB_TOKEN_OTHER=kbg_no\r\nKB_TOKEN_{project.upper()}={self.token}\r\n".encode()
         )
-        self.cwd = self.home / "Trader"  # the project comes from the folder, lower-cased
+        self.cwd = self.home / project.title()  # the project is the folder's name, lower-cased
         self.cwd.mkdir()
 
     def stub_curl(self, body: str) -> None:
@@ -848,8 +847,9 @@ def test_a_machine_can_fetch_the_script_with_its_own_token(app):
 def test_the_script_parses_and_documents_every_command():
     assert subprocess.run(["bash", "-n", str(SCRIPT)]).returncode == 0
     usage = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True).stdout
-    commands = "whoami peers send reply inbox wait done show raw sent"
-    for word in f"{commands} --hold --urgent --for --as --project --id".split():
+    commands = "whoami peers send reply inbox wait done show raw sent register"
+    commands += " channels join post board take-down leave"
+    for word in f"{commands} --hold --urgent --for --until --as --project --id".split():
         assert word in usage, word
     assert "never pipe it into" in usage, "what inbox prints counts as read"
 

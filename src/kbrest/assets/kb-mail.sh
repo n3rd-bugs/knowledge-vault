@@ -21,16 +21,31 @@ kb-mail.sh — messages between Claude sessions
   show ID...                    print messages again
   raw ID                        the exact text, for a file or for checking a signature
   sent                          what you sent, and when it was read and done
+  register "What I do"          say what this session is there for; the others see it
+
+Channels: places for one topic, for sessions of any project
+  channels                      every channel, what it is for, and who is in it
+  join CHANNEL "Why"            ask to be let in. The owner decides, on the web page
+                                whose address this prints: give it to your user
+  post CHANNEL "Subject" -m "Text"
+                                tell everyone in the channel; with --until, it also
+                                stays on the channel's board
+  board CHANNEL [NO]            what is on the board now, or one post in full
+  take-down CHANNEL NO          take your post off the board before its time is over
+  leave CHANNEL
+  "reply" to a message from a channel goes to everyone in it.
 
 Options
   --project NAME   your project (default: this folder's name)
   --as NAME        needed only if several sessions of one project share a machine, and
                    then on every command ("--as -" is the address without a name)
-  --urgent         send, reply: wakes the receiver even if it is holding its mail
+  --urgent         send, reply, post: wakes the receiver even if it is holding its mail
+  --until TIME     post: on the board for 90m, 8h or 2d, or until a UTC time like 18:30Z
   --hold TIME      wait: ordinary mail wakes you only after this long, e.g. 15m (default 0)
   --for TIME       wait: stop waiting after this long (default 12h, or 2h if this
                    machine cannot tell when your session has ended)
-  --id ID          send, reply: your own message id. The same id is never sent twice.
+  --id ID          send, reply, post: your own message id. The same id is never sent
+                   twice.
 
 TO is project/machine, for example trader/usama-home, or project/machine/name.
 
@@ -71,15 +86,16 @@ LABEL="${KB_MAIL_LABEL:-}" # "-" = said to have no name, empty = not said
 URGENT=false
 HOLD=0
 FOR="" # decided in "wait"
+UNTIL=""
 TEXT=""
 HAVE_TEXT=0
 CLIENT_ID=""
 POS=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --project | --as | --hold | --for | --id | -m | --message)
+    --project | --as | --hold | --for | --until | --id | -m | --message)
       case "${2:-}" in # an unset variable must not make the next option the value
-        '' | --project | --as | --hold | --for | --id | -m | --message | --urgent | -h | --help)
+        '' | --project | --as | --hold | --for | --until | --id | -m | --message | --urgent | -h | --help)
           die "$1 needs a value" ;;
       esac
       case "$1" in
@@ -87,6 +103,7 @@ while [ $# -gt 0 ]; do
         --as) LABEL=$2 ;;
         --hold) HOLD=$(seconds "$2") || exit 1 ;;
         --for) FOR=$(seconds "$2") || exit 1 ;;
+        --until) UNTIL=$2 ;;
         --id) CLIENT_ID=$2 ;;
         *) TEXT=$2 HAVE_TEXT=1 ;;
       esac
@@ -106,6 +123,7 @@ while [ $# -gt 0 ]; do
 done
 CMD="${POS[0]:-}"
 [ -n "$CMD" ] || { usage; exit 1; }
+[ -z "$UNTIL" ] || [ "$CMD" = post ] || die "--until is for 'post' only"
 
 setting() { # setting FILE NAME: read one value without running the file
   [ -f "$1" ] || return 0
@@ -218,8 +236,9 @@ finish() { # print the answer, or explain the failure
 }
 encode() { base64 | tr -d '\r\n'; }
 
-send() { # send PATH-FIELDS...: retried with the same id, so it is stored once
-  local body try=0
+send() { # send PATH FIELDS...: retried with the same id, so it is stored once
+  local path=$1 body try=0
+  shift
   if [ "$HAVE_TEXT" = 1 ]; then
     body=$(printf '%s' "$TEXT" | encode)
   else
@@ -228,7 +247,7 @@ send() { # send PATH-FIELDS...: retried with the same id, so it is stored once
   fi
   [ -n "$CLIENT_ID" ] || CLIENT_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \r\n')
   while :; do
-    call POST /send "${me[@]}" client_id "$CLIENT_ID" body_b64 "$body" urgent "$URGENT" "$@"
+    call POST "$path" "${me[@]}" client_id "$CLIENT_ID" body_b64 "$body" urgent "$URGENT" "$@"
     unreachable || finish
     try=$((try + 1))
     # Said at the FIRST failure: if this command is cut off, the id is already on screen.
@@ -239,6 +258,11 @@ send() { # send PATH-FIELDS...: retried with the same id, so it is stored once
 }
 
 need_ids() { [ "${#POS[@]}" -ge 2 ] || die "which message ids?"; }
+words() { [ "${#POS[@]}" -eq "$1" ] || die "use: $2"; } # words COUNT "How to use it"
+post_number() { # a post is named by its number in the channel, also when it is written #3
+  POS[2]=${POS[2]#\#}
+  case "${POS[2]}" in '' | *[!0-9]* | ??????????*) die "which post? Give its number in the channel" ;; esac
+}
 text64() { printf '%s' "$1" | encode; }
 
 alive() { # alive PID: is that Claude Code process still running?
@@ -300,12 +324,43 @@ case "$CMD" in
     finish
     ;;
   send)
-    [ "${#POS[@]}" -eq 3 ] || die 'use: send TO "Subject" -m "Text"'
-    send to "${POS[1]}" subject_b64 "$(text64 "${POS[2]}")"
+    words 3 'send TO "Subject" -m "Text"'
+    send /send to "${POS[1]}" subject_b64 "$(text64 "${POS[2]}")"
     ;;
   reply)
     need_ids
-    send reply_to "${POS[1]}" subject_b64 "$(text64 "${POS[2]:-Reply to #${POS[1]}}")"
+    send /send reply_to "${POS[1]}" subject_b64 "$(text64 "${POS[2]:-Reply to #${POS[1]}}")"
+    ;;
+  register)
+    words 2 'register "What I do"'
+    call POST /register "${me[@]}" purpose_b64 "$(text64 "${POS[1]}")"
+    finish
+    ;;
+  channels) call GET /channels "${me[@]}"; finish ;;
+  join)
+    words 3 'join CHANNEL "Why"'
+    call POST /join "${me[@]}" channel "${POS[1]}" reason_b64 "$(text64 "${POS[2]}")"
+    finish
+    ;;
+  leave)
+    words 2 'leave CHANNEL'
+    call POST /leave "${me[@]}" channel "${POS[1]}"
+    finish
+    ;;
+  post)
+    words 3 'post CHANNEL "Subject" -m "Text"'
+    send /post channel "${POS[1]}" until "$UNTIL" subject_b64 "$(text64 "${POS[2]}")"
+    ;;
+  board)
+    if [ "${#POS[@]}" -eq 3 ]; then post_number; else words 2 'board CHANNEL [NO]'; fi
+    call GET /board "${me[@]}" channel "${POS[1]}" number "${POS[2]:-0}"
+    finish
+    ;;
+  take-down)
+    words 3 'take-down CHANNEL NO'
+    post_number
+    call POST /take-down "${me[@]}" channel "${POS[1]}" number "${POS[2]}"
+    finish
     ;;
   wait)
     # Claude Code tells every command its own process id. Once that process is gone nobody

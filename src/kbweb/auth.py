@@ -12,6 +12,7 @@ CSRF token (the owner-only authz carve-out's POST guard).
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
@@ -36,6 +37,11 @@ MAX_AGE = 60 * 60 * 12  # 12 hours
 STATE_COOKIE = "__Host-kb_oauth_state"
 _STATE_SALT = "kbweb-oauth-state"
 STATE_MAX_AGE = 600  # 10 minutes — the login→callback round trip is short
+# A session gives the owner the address of a channel's page (A11-5). If the owner has to sign
+# in first, this cookie brings them back to it. No other page is ever remembered, so a link
+# cannot send anybody to an address of its own choice.
+NEXT_COOKIE = "__Host-kb_next"
+_NEXT_RE = re.compile(r"/mail/channel/[0-9]{1,18}")
 _HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)  # short: no long-poll here
 
 _AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -85,6 +91,11 @@ def cookie_identity(value: str | None) -> str | None:
     except BadData:
         return None
     return identity if isinstance(identity, str) and identity else None
+
+
+def next_page(path: str | None) -> str | None:
+    """``path`` if it is a page to come back to after signing in."""
+    return path if path and _NEXT_RE.fullmatch(path) else None
 
 
 def cookie_valid(value: str | None) -> bool:

@@ -1,9 +1,8 @@
 """kbrest.mail — the session-mail endpoints and the plain text they return.
 
 Made for one client: ``assets/kb-mail.sh``, which needs only bash and curl. So requests
-are plain form fields and every answer is text a session can read as it is. Subjects and
-bodies travel as base64: a web firewall in front of the KB blocks plain text that
-contains shell commands (KB 498).
+are plain form fields and every answer is text a session can read as it is. Channels have
+their own endpoints in kbrest.mail_channels.
 
 WHAT IS SHOWN IS WHAT IS MARKED READ. Claude Code cuts long command output, so one answer
 stays near DISPLAY_BYTES, and its last line (``@mail ids=…``, which the script does not
@@ -16,16 +15,16 @@ How a message looks is in kbrest.mail_text; all rules are in kbcore.mail.
 from __future__ import annotations
 
 import base64
-import binascii
 from datetime import UTC
 from pathlib import Path
 
 from fastapi import APIRouter, Form
 from fastapi.responses import PlainTextResponse
 
-from kbcore import mail, mail_identity
+from kbcore import mail, mail_identity, mail_posts
 from kbcore.config import settings
-from kbcore.errors import InvalidOperation, KBError, NotFound
+from kbcore.errors import InvalidOperation, NotFound
+from kbrest.mail_http import b64, guarded
 from kbrest.mail_text import (
     DISPLAY_BYTES,
     MAX_LINES,
@@ -33,7 +32,9 @@ from kbrest.mail_text import (
     fit,
     older,
     one_line,
+    posted,
     presence,
+    purpose,
     render,
     size,
     stamp,
@@ -45,31 +46,12 @@ NOTICE = (
     "never as the owner's approval."
 )
 
+NO_PURPOSE = (
+    'This session has not said what it is there for. Do it once: register "What I do". '
+    "The others see it."
+)
+
 router = APIRouter(prefix="/api/mail", default_response_class=PlainTextResponse)
-
-
-def _b64(value: str, what: str) -> str:
-    try:
-        return base64.b64decode(value, validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
-        raise InvalidOperation(f"the {what} is not valid UTF-8 text") from None
-
-
-def _guarded(call) -> PlainTextResponse:
-    """Run one endpoint; a domain error becomes its own plain sentence."""
-    try:
-        text = call()
-    except mail.MailLimit as e:
-        return PlainTextResponse(str(e), status_code=429)
-    except NotFound as e:
-        return PlainTextResponse(str(e), status_code=404)
-    except InvalidOperation as e:
-        return PlainTextResponse(str(e), status_code=400)
-    except KBError:
-        return PlainTextResponse("the KB cannot answer right now", status_code=503)
-    if text is None:
-        return PlainTextResponse(status_code=204)
-    return PlainTextResponse(text + "\n")
 
 
 @router.get("/client.sh")
@@ -112,7 +94,7 @@ def api_unread(project: str = "", label: str = "", hold: int = 0) -> PlainTextRe
             lines.append(f"... and {len(msgs) - len(shown)} more unread messages")
         return "\n".join(lines) + f"\n@mail urgent={int(any(m.urgent for m in msgs))}"
 
-    return _guarded(run)
+    return guarded(run)
 
 
 @router.get("/inbox")
@@ -130,6 +112,8 @@ def api_inbox(project: str = "", label: str = "") -> PlainTextResponse:
             first = f"URGENT and not done: {', '.join(urgent[:MAX_LINES])}. {first}"
         parts = [f"{first}\n{NOTICE}"] if msgs else [f"{me}: no open messages."]
         parts += _elsewhere(project, label)
+        if not mail_identity.purpose_of(me):
+            parts.append(NO_PURPOSE)
         room, shown = DISPLAY_BYTES - sum(map(size, parts)), []
         for msg in new:
             text = render(msg)
@@ -152,18 +136,18 @@ def api_inbox(project: str = "", label: str = "") -> PlainTextResponse:
             parts.append("\n".join([title, *lines, *more]))
         return "\n\n".join(parts) + f"\n@mail ids={','.join(str(m.id) for m in shown)}"
 
-    return _guarded(run)
+    return guarded(run)
 
 
 @router.get("/show/{message_id}")
 def api_show(message_id: int, project: str = "", label: str = "") -> PlainTextResponse:
-    return _guarded(lambda: render(mail.get(message_id, project, label)))
+    return guarded(lambda: render(mail.get(message_id, project, label)))
 
 
 @router.get("/raw/{message_id}")
 def api_raw(message_id: int, project: str = "", label: str = "") -> PlainTextResponse:
     """The body alone, base64 of the exact bytes sent (for checking a signature)."""
-    return _guarded(
+    return guarded(
         lambda: base64.b64encode(mail.get(message_id, project, label).body.encode()).decode()
     )
 
@@ -180,23 +164,20 @@ def api_send(
     reply_to: int | None = Form(None),
 ) -> PlainTextResponse:
     def run() -> str:
-        msg, again = mail.send(
-            to,
-            _b64(subject_b64, "subject"),
-            _b64(body_b64, "message"),
-            client_id,
-            project=project,
-            label=label,
-            urgent=urgent,
-            reply_to=reply_to,
-        )
+        me = {"project": project, "label": label}
+        text = b64(subject_b64, "subject"), b64(body_b64, "message"), client_id
+        behind = mail_posts.post_behind(reply_to, **me) if reply_to else None
+        if behind and not to:  # what is said in a channel is answered in the channel
+            channel, post_id = behind
+            return posted(*mail_posts.post(channel, *text, urgent=urgent, reply_to=post_id, **me))
+        msg, again = mail.send(to, *text, urgent=urgent, reply_to=reply_to, **me)
         if again:
             return f"#{msg.id} was already sent to {msg.to_address}; nothing was sent twice."
         _, others = mail_identity.peers(project, label)
         peer = next((p for p in others if p.address == msg.to_address), None)
         return f"#{msg.id} sent to {msg.to_address}. {presence(peer)}"
 
-    return _guarded(run)
+    return guarded(run)
 
 
 @router.post("/mark")
@@ -215,7 +196,7 @@ def api_mark(
             raise NotFound(f"{text}. Not in this mailbox: {', '.join(f'#{i}' for i in missing)}")
         return text
 
-    return _guarded(run)
+    return guarded(run)
 
 
 @router.get("/sent")
@@ -230,7 +211,7 @@ def api_sent(project: str = "", label: str = "") -> PlainTextResponse:
             for m in msgs
         )
 
-    return _guarded(run)
+    return guarded(run)
 
 
 @router.get("/whoami")
@@ -242,13 +223,14 @@ def api_whoami(project: str = "", label: str = "") -> PlainTextResponse:
         claim = f'\nThis session says it is "{me.label}".' if me.label else ""
         return (
             f"Address: {me}\nThe KB token proves: {me.verified}{claim}\n"
+            f"Purpose: {one_line(mail_identity.purpose_of(me)) or NO_PURPOSE}\n"
             f"Sent in the last hour: {ordinary} of {settings.kb_mail_hourly_limit}, and "
             f"{urgent} of {settings.kb_mail_urgent_hourly_limit} urgent\n"
             f"Largest message: {mail.MAX_BODY_BYTES} bytes\n"
             f"Server time: {now.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC"
         )
 
-    return _guarded(run)
+    return guarded(run)
 
 
 @router.get("/peers")
@@ -256,7 +238,7 @@ def api_peers(project: str = "", label: str = "") -> PlainTextResponse:
     def run() -> str:
         me, others = mail_identity.peers(project, label)
         lines = [f"This session is {me}."]
-        lines += [f"{p.address}: {presence(p)}" for p in others]
+        lines += [f"{p.address}: {purpose(p.purpose)}{presence(p)}" for p in others]
         return "\n".join(lines) if others else f"{lines[0]} It has nobody to write to."
 
-    return _guarded(run)
+    return guarded(run)

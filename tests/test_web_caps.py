@@ -242,6 +242,16 @@ OWNER_CONFIG_ALLOWLIST = {
     "mail_pools.remove_project",
     # Which mailboxes exist and how many messages wait in each: counts, never contents.
     "mail_identity.overview",
+    # A11-5 (2026-12-18): channels of session mail. Who may join is authz config; taking a
+    # post down only ends its time on the board. Each refuses a non-owner in kbcore as well.
+    "mail_channels.overview",
+    "mail_channels.get_channel",
+    "mail_channels.create_channel",
+    "mail_channels.set_purpose",
+    "mail_channels.close_channel",
+    "mail_channels.decide",
+    "mail_posts.posts_for_owner",
+    "mail_posts.take_down_for_owner",
 }
 
 # The single module allowed to hold WRITE_ALLOWLIST symbols (all others: read-only).

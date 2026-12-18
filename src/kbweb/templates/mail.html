@@ -2,11 +2,54 @@
 {% block title %}Session mail · Knowledge Vault{% endblock %}
 {% block content %}
 <h2>Session mail</h2>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% for channel in channels if channel.asking %}
+{% if loop.first %}<h3>Waiting for your decision</h3>{% endif %}
+<div class="card">
+  {% for m in channel.asking %}
+  <p style="margin:.2rem 0"><b>{{ m.who }}</b> asks to join {{ channel.name }}: {{ m.reason }}</p>
+  {% endfor %}
+  <a class="btn" style="display:inline-block;margin-top:.4rem" href="/mail/channel/{{ channel.id }}">Open {{ channel.name }} to decide</a>
+</div>
+{% endfor %}
+
+<h3>Channels</h3>
+<p class="prov">A channel is a place for one topic, for sessions of any project. Every session can see every
+  channel, what it is for and who is in it. Only you can let a session in. What is said in a channel goes to
+  everyone in it.</p>
+{% if channels %}
+<div class="md" style="overflow-x:auto">
+<table>
+  <tr><th>Channel</th><th>What it is for</th><th>Sessions in it</th></tr>
+  {% for channel in channels %}
+  <tr>
+    <td><a href="/mail/channel/{{ channel.id }}">{{ channel.name }}</a></td>
+    <td>{{ channel.purpose }}</td>
+    <td>{{ channel.members | length }}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% else %}
+<p class="prov">No channels yet.</p>
+{% endif %}
+<div class="card">
+  <h3 style="margin-top:.2rem">New channel</h3>
+  <form method="post" action="/mail/channels" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="action" value="create">
+    <input type="text" name="name" placeholder="name, e.g. cpu" maxlength="41" required>
+    <input type="text" name="purpose" placeholder="what it is for, e.g. who uses the CPU of the server, and when"
+           maxlength="300" style="flex:1 1 20rem" required>
+    <button type="submit">Create channel</button>
+  </form>
+</div>
+
+<h3>Direct messages between projects</h3>
 <p class="prov">Claude sessions of the same project can always write to each other, on any machine that has
   the project's KB token. Sessions of different projects can do so only if you put both projects in the same
   pool here. Pools don't chain: sharing a pool with B does not give A access to B's other pools.</p>
-
-{% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 <div class="card">
   <h3 style="margin-top:.2rem">New pool</h3>
@@ -51,17 +94,18 @@
   </form>
 </div>
 {% else %}
-<p class="prov">No pools yet, so only sessions of the same project can write to each other.</p>
+<p class="prov">No pools yet, so only sessions of the same project can write to each other directly.</p>
 {% endfor %}
 
 <h3>Mailboxes</h3>
 {% if boxes %}
 <div class="md" style="overflow-x:auto">
 <table>
-  <tr><th>Mailbox</th><th>Waiting for mail</th><th>Last seen (UTC)</th><th>Messages not done</th></tr>
+  <tr><th>Mailbox</th><th>What it is there for</th><th>Waiting for mail</th><th>Last seen (UTC)</th><th>Messages not done</th></tr>
   {% for box in boxes %}
   <tr>
     <td>{{ box.address }}</td>
+    <td>{{ box.purpose }}</td>
     <td>{% if box.listening %}yes{% if box.hold_seconds %}, holds ordinary mail up to {{ box.hold_seconds // 60 }} min{% endif %}{% else %}no{% endif %}</td>
     <td style="white-space:nowrap">{{ box.last_seen_at.strftime("%Y-%m-%d %H:%M") if box.last_seen_at else "never used" }}</td>
     <td>{{ box.waiting }}</td>

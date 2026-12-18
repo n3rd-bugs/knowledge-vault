@@ -1,23 +1,30 @@
-"""kbweb.views_mail — OWNER-ONLY session-mail pools (Amendment A11-4, 2026-12-18).
+"""kbweb.views_mail — OWNER-ONLY session-mail channels and pools (Amendments A11-4, A11-5).
 
-The owner decides here which projects' Claude sessions may write to each other: projects
-in one pool can, and sessions of one project always can. This is AUTHORIZATION CONFIG,
-the parallel of the project shares in :mod:`kbweb.views_admin`, and never knowledge. The
-page shows which mailboxes exist and how many messages wait in each, but no message text.
+The owner decides here
+
+* which CHANNELS there are, and which Claude sessions are let into each one. A session that
+  asks to join gives its user the address of that channel's page;
+* which projects' sessions may write to each other directly: those in one POOL, besides the
+  sessions of one project, which always can.
+
+This is AUTHORIZATION CONFIG, the parallel of the project shares in :mod:`kbweb.views_admin`,
+and never knowledge. The pages show what is said in a channel, which is open to everyone in
+it, but never the text of a direct message.
 
 The gate is views_admin's, reused as it is: the ROUTE_CAPS wall answers a non-owner with
 the byte-identical unknown-path 404, every view checks the owner again, and every POST
-needs the same-origin check and the owner's CSRF token. kbcore.mail_pools refuses a
-caller who is not the owner a third time.
+needs the same-origin check and the owner's CSRF token. kbcore refuses a caller who is not
+the owner a third time.
 """
 
 from __future__ import annotations
 
+from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from kbcore import mail_identity, mail_pools
+from kbcore import mail_channels, mail_identity, mail_pools, mail_posts
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.items import list_projects
 from kbweb import auth
@@ -30,6 +37,7 @@ def _page(request: Request, *, error: str | None = None, status_code: int = 200)
         request,
         "mail.html",
         {
+            "channels": mail_channels.overview(),
             "pools": mail_pools.list_pools(),
             "boxes": mail_identity.overview(),
             "projects": [p.name for p in list_projects()],
@@ -45,23 +53,27 @@ def mail_view(request: Request) -> Response:  # GET /mail
     return _page(request)
 
 
+def _number(form: FormData, name: str, what: str) -> int:
+    raw = str(form.get(name) or "")
+    if not raw.isascii() or not raw.isdigit() or len(raw) > 18:
+        raise InvalidOperation(f"choose {what}")
+    return int(raw)
+
+
 async def change_pools(request: Request) -> Response:  # POST /mail/pools
     """One form target for the four pool actions; an unknown action changes nothing."""
     form = await _authorized_form(request)
     action = str(form.get("action") or "")
     project = str(form.get("project") or "").strip()
-    raw_id = str(form.get("pool") or "")
     try:
         if action == "create":
             mail_pools.create_pool(str(form.get("name") or ""))
-        elif not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 18:
-            raise InvalidOperation("choose a pool")
         elif action == "delete":
-            mail_pools.delete_pool(int(raw_id))
+            mail_pools.delete_pool(_number(form, "pool", "a pool"))
         elif action == "add":
-            mail_pools.add_project(int(raw_id), project)
+            mail_pools.add_project(_number(form, "pool", "a pool"), project)
         elif action == "remove":
-            mail_pools.remove_project(int(raw_id), project)
+            mail_pools.remove_project(_number(form, "pool", "a pool"), project)
         else:
             raise InvalidOperation("unknown action")
     except (InvalidOperation, NotFound) as e:  # only the owner ever sees this page
@@ -69,7 +81,64 @@ async def change_pools(request: Request) -> Response:  # POST /mail/pools
     return RedirectResponse("/mail", status_code=303)
 
 
+def _channel_page(
+    request: Request, channel_id: int, *, error: str | None = None, status_code: int = 200
+) -> Response:
+    board, others = mail_posts.posts_for_owner(channel_id)
+    return templates.TemplateResponse(
+        request,
+        "mail_channel.html",
+        {
+            "channel": mail_channels.get_channel(channel_id),
+            "board": board,
+            "others": others,
+            "csrf": auth.issue_csrf(auth.OWNER_IDENTITY),
+            "error": error,
+        },
+        status_code=status_code,
+    )
+
+
+def channel_view(request: Request) -> Response:  # GET /mail/channel/{id}
+    """The page whose address a session gives its user when it asks to join."""
+    _owner_or_404()
+    return _channel_page(request, request.path_params["channel_id"])
+
+
+async def change_channels(request: Request) -> Response:  # POST /mail/channels
+    """One form target for everything the owner decides about channels."""
+    form = await _authorized_form(request)
+    action = str(form.get("action") or "")
+    address = str(form.get("address") or "")
+    purpose = str(form.get("purpose") or "")
+    channel = None
+    try:
+        if action == "create":
+            channel = mail_channels.create_channel(str(form.get("name") or ""), purpose)
+        else:
+            channel = _number(form, "channel", "a channel")
+            if action == "purpose":
+                mail_channels.set_purpose(channel, purpose)
+            elif action in ("admit", "refuse"):
+                mail_channels.decide(channel, address, admit=action == "admit")
+            elif action == "take-down":
+                mail_posts.take_down_for_owner(channel, _number(form, "number", "a post"))
+            elif action == "close":
+                mail_channels.close_channel(channel)
+                channel = None
+            else:
+                raise InvalidOperation("unknown action")
+    except (InvalidOperation, NotFound) as e:  # only the owner ever sees these pages
+        try:
+            return _channel_page(request, channel or 0, error=str(e), status_code=400)
+        except NotFound:
+            return _page(request, error=str(e), status_code=400)
+    return RedirectResponse(f"/mail/channel/{channel}" if channel else "/mail", status_code=303)
+
+
 ROUTES = [
     Route("/mail", mail_view),
     Route("/mail/pools", change_pools, methods=["POST"]),
+    Route("/mail/channel/{channel_id:int}", channel_view),
+    Route("/mail/channels", change_channels, methods=["POST"]),
 ]

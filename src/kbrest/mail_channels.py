@@ -37,12 +37,13 @@ def api_join(
         me, found = mail_channels.ask(channel, b64(reason_b64, "reason"), project, label)
         if found.state(str(me)) == "member":
             return f"{me} is already in the channel {found.name}."
-        where = "on the KB's web page, under 'mail'"
+        tell = "Tell the owner now: they decide on the KB's web page, under 'mail'."
         if settings.kb_web_public_url:
-            where = f"here: {mail_channels.web_address(found.id)}"
+            where = mail_channels.web_address(found.id)
+            tell = f"Give the owner this address now, they decide there: {where}"
         return (
-            f"{me} has asked to join {found.name}. The owner decides {where}\n"
-            "Give the owner that address now. You get a message here when it is decided."
+            f"{me} has asked to join {found.name}.\n{tell}\n"
+            "You get a message here when it is decided."
         )
 
     return guarded(run)

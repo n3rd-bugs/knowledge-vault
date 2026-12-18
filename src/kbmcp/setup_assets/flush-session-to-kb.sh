@@ -273,6 +273,23 @@ kb_nojson_warn() { # <tag: flush|brief|mcp-call>
   printf '%s %s NOT CONFIGURED: no JSON tool (jq or python3) on this box -- the KB hooks cannot parse Claude Code events, so this session was NOT captured. Fix without sudo: drop a static jq in ~/.local/bin or in %s, or set KB_JQ=/path/to/jq.\n' \
     "$(date -Is 2>/dev/null || date)" "${1:-hook}" "$_kbh" >>"$_kbh/flush-session.log" 2>/dev/null || true
 }
+# A folder that is not in a git repository may name its project too: the nearest
+# .kbproject in it or above it counts for everything below. Never one in $HOME, /,
+# /tmp or $TMPDIR itself, which would name every stray folder on the machine. Inside a
+# git repository only the one at its root counts, so callers ask git first.
+kb_declared_dir() { # <dir> -> the folder whose .kbproject applies; 1 = there is none
+  _kbdd="${1%/}"
+  _kbdt="${TMPDIR:-/tmp}"
+  while [ -n "$_kbdd" ]; do
+    case "$_kbdd" in "${HOME%/}" | /tmp | "${_kbdt%/}") return 1 ;; esac
+    if [ -r "$_kbdd/.kbproject" ] && [ -n "$(head -n1 "$_kbdd/.kbproject" | tr -d '\r')" ]; then
+      printf '%s' "$_kbdd"
+      return 0
+    fi
+    case "$_kbdd" in */*) _kbdd="${_kbdd%/*}" ;; *) return 1 ;; esac
+  done
+  return 1
+}
 # <<< END KB PORTABLE BLOCK v1 <<<
 
 # The event named a transcript that is not a regular file. Beside kb_nojson_warn
@@ -1092,13 +1109,14 @@ export -f kb_state_sweep
 
 # Session pin (C4). Decide a session's project ONCE and cache it in
 # STATE/<okey>.project as "<slug>\t<how>". Order: cache -> the git root of the
-# transcript's FIRST cwd record (.kbproject there, else its basename) ->
+# transcript's FIRST cwd record (.kbproject there, else its basename; a folder
+# without git counts too if it or one above it has a .kbproject) ->
 # firing-time derivation from the event cwd. Sets PROJECT, PROJECT_BY (the
 # how: record|kbproject|gitfirst|firing) and PROJECT_MINTABLE (1 only for a real
-# git root, never for $HOME/$TMPDIR//tmp or a non-git dir). KB_FLUSH_PROJECT_PIN=0
+# git root or a folder that names itself, never for $HOME/$TMPDIR//tmp or a non-git dir). KB_FLUSH_PROJECT_PIN=0
 # restores today's per-firing derivation.
 kb_slugify() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed 's/-\{2,\}/-/g;s/^-//;s/-$//'; }
-# Sets globals _KP_SLUG and _KP_HOW from a git-root dir (reads .kbproject when
+# Sets globals _KP_SLUG and _KP_HOW from a project's top dir (reads .kbproject when
 # present). Sets globals rather than echoing so the how survives — a $(subshell)
 # caller would discard it (the incident this whole file guards against).
 kb_project_from_dir() { # <dir>
@@ -1150,7 +1168,8 @@ for line in sys.stdin:
 # reach the same answer (a pinned slug never mints on the strength of a
 # DIFFERENT repo the event happens to fire from).
 kb_firing_mintable() {
-  _kfm=$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null) || return 1
+  _kfm=$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null) ||
+    _kfm=$(kb_declared_dir "${CWD:-.}") || return 1
   [ -n "$_kfm" ] || return 1
   kb_ephemeral_dir "$_kfm" && return 1
   kb_project_from_dir "$_kfm"
@@ -1180,7 +1199,8 @@ kb_pin_project() {
     while IFS= read -r _pcwd; do
       [ -n "$_pcwd" ] || continue
       _pcwd=$(kb_winpath "$_pcwd")
-      _proot=$(git -C "$_pcwd" rev-parse --show-toplevel 2>/dev/null) || _proot=""
+      _proot=$(git -C "$_pcwd" rev-parse --show-toplevel 2>/dev/null) ||
+        _proot=$(kb_declared_dir "$_pcwd") || _proot=""
       [ -n "$_proot" ] && ! kb_ephemeral_dir "$_proot" && break
       _proot=""
     done < <(kb_record_cwds "$T")
@@ -1192,7 +1212,8 @@ kb_pin_project() {
     PROJECT_MINTABLE=1
   else
     # Firing-time derivation from the event cwd (today's rule).
-    _fdir=$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null) || _fdir=""
+    _fdir=$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null) ||
+      _fdir=$(kb_declared_dir "${CWD:-.}") || _fdir=""
     if [ -n "$_fdir" ]; then
       kb_project_from_dir "$_fdir"
       PROJECT="$_KP_SLUG"

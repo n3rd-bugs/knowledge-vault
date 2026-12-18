@@ -127,6 +127,14 @@ def presence(peer: mail_identity.Peer | None) -> str:
     return "It is waiting for mail and wakes for every message."
 
 
+def peer_short(peer: mail_identity.Peer) -> str:
+    """An address and whether somebody is there, without any words of that session."""
+    if peer.last_seen_at is None:
+        return f"{peer.address} (has not used its mail yet)"
+    here = "waiting for mail" if peer.listening else f"last seen {stamp(peer.last_seen_at)}"
+    return f"{peer.address} ({here})"
+
+
 def peer_line(peer: mail_identity.Peer) -> str:
     says = f" In its own words: {one_line(peer.purpose)}" if peer.purpose else ""
     return f"{peer.address}: {presence(peer)}{says}"

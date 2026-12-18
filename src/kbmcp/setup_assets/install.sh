@@ -256,6 +256,23 @@ kb_nojson_warn() { # <tag: flush|brief|mcp-call>
   printf '%s %s NOT CONFIGURED: no JSON tool (jq or python3) on this box -- the KB hooks cannot parse Claude Code events, so this session was NOT captured. Fix without sudo: drop a static jq in ~/.local/bin or in %s, or set KB_JQ=/path/to/jq.\n' \
     "$(date -Is 2>/dev/null || date)" "${1:-hook}" "$_kbh" >>"$_kbh/flush-session.log" 2>/dev/null || true
 }
+# A folder that is not in a git repository may name its project too: the nearest
+# .kbproject in it or above it counts for everything below. Never one in $HOME, /,
+# /tmp or $TMPDIR itself, which would name every stray folder on the machine. Inside a
+# git repository only the one at its root counts, so callers ask git first.
+kb_declared_dir() { # <dir> -> the folder whose .kbproject applies; 1 = there is none
+  _kbdd="${1%/}"
+  _kbdt="${TMPDIR:-/tmp}"
+  while [ -n "$_kbdd" ]; do
+    case "$_kbdd" in "${HOME%/}" | /tmp | "${_kbdt%/}") return 1 ;; esac
+    if [ -r "$_kbdd/.kbproject" ] && [ -n "$(head -n1 "$_kbdd/.kbproject" | tr -d '\r')" ]; then
+      printf '%s' "$_kbdd"
+      return 0
+    fi
+    case "$_kbdd" in */*) _kbdd="${_kbdd%/*}" ;; *) return 1 ;; esac
+  done
+  return 1
+}
 # <<< END KB PORTABLE BLOCK v1 <<<
 
 SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -347,6 +364,11 @@ BACKFILL="$HOOKS/kb-flush-backfill.sh"
 # older skill directory still installs.
 UPDATE="$HOOKS/update.sh"
 [ -f "$SKILL_DIR/update.sh" ] && install -m 0755 "$SKILL_DIR/update.sh" "$UPDATE"
+# Session mail (docs/SESSION_MAIL.md). NOT A HOOK: a session runs it itself. It comes
+# with the hooks so that every machine has the same version, and the pre-brief tells
+# each session about it ("kb-mail.sh note").
+MAIL="$HOOKS/kb-mail.sh"
+[ -f "$SKILL_DIR/kb-mail.sh" ] && install -m 0755 "$SKILL_DIR/kb-mail.sh" "$MAIL"
 
 # Co-locate the jq we just used NEXT TO THE HOOKS (originally a Windows fix, KB
 # item 496: Claude Code may have inherited a PATH from before jq was installed).
@@ -626,7 +648,8 @@ fi
 
 # Register the DISPATCHER, and ONLY the dispatcher, once per event (idempotent:
 # any prior copy removed first) while preserving other hooks the user has. The
-# brief hook self-filters resume/compact sources, so its matcher stays empty.
+# brief hook runs on every kind of start and decides itself what to say: a resumed,
+# compacted or forked session gets only the note about its session mail.
 #
 # TIMEOUTS are per event and unchanged, except UserPromptSubmit: it now runs BOTH
 # children in one process (5 s turn stamp + 35 s recall), so its bound is 40.
@@ -658,7 +681,7 @@ if [ -n "$KB_JQ_BIN" ]; then
   }
   pre_entry=$(kb_entry PreCompact "" 15)
   end_entry=$(kb_entry SessionEnd "" 15)
-  start_entry=$(kb_entry SessionStart "startup|clear" 35)
+  start_entry=$(kb_entry SessionStart "startup|clear|resume|compact|fork" 35)
   ups_entry=$(kb_entry UserPromptSubmit "" 40)
   stop_entry=$(kb_entry Stop "" 15)
   "$KB_JQ_BIN" --argjson pre "$pre_entry" --argjson sessend "$end_entry" --argjson start "$start_entry" \
@@ -742,7 +765,7 @@ data["hooks"] = hooks
 for ev, matcher, timeout in (
     ("PreCompact", "", 15),
     ("SessionEnd", "", 15),
-    ("SessionStart", "startup|clear", 35),
+    ("SessionStart", "startup|clear|resume|compact|fork", 35),
     # 40 = the turn stamp (5) plus the recall budget (35); one process now runs
     # both, because two hooks on one event is what the Windows stdin bug eats.
     ("UserPromptSubmit", "", 40),
@@ -843,7 +866,8 @@ if [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENRO
     # Every hook asset this installer manages. install.sh itself is served in
     # the manifest but never copied into $HOOKS, so it is not checked here.
     for _hf in flush-session-to-kb.sh kb-session-brief.sh kb-mcp-call.sh \
-      kb-hook-dispatch.sh notify-complete.sh turn-start.sh kb-flush-backfill.sh update.sh; do
+      kb-hook-dispatch.sh notify-complete.sh turn-start.sh kb-flush-backfill.sh update.sh \
+      kb-mail.sh; do
       _want=$(printf '%s' "$_vfiles" | kb_json_get "$_hf" || true)
       if [ -f "$HOOKS/$_hf" ]; then
         _got=$(kb_sha256 "$HOOKS/$_hf" || true)
@@ -1177,6 +1201,7 @@ fi
 MODE="${MODE:-UNCONFIGURED — no transport was set up}"
 echo "hook:     $HOOK"
 echo "brief:    $BRIEF (SessionStart -> pre-brief; UserPromptSubmit -> per-prompt KB recall)"
+[ ! -f "$MAIL" ] || echo "mail:     $MAIL (messages between Claude sessions; run it with --help)"
 echo "dispatch: $DISPATCH (the ONLY hook registered per event; it fans stdin out)"
 echo "config:   $CFG  ($MODE)"
 echo "json:     $JSON_MODE"

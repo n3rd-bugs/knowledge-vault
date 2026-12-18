@@ -263,6 +263,23 @@ kb_nojson_warn() { # <tag: flush|brief|mcp-call>
   printf '%s %s NOT CONFIGURED: no JSON tool (jq or python3) on this box -- the KB hooks cannot parse Claude Code events, so this session was NOT captured. Fix without sudo: drop a static jq in ~/.local/bin or in %s, or set KB_JQ=/path/to/jq.\n' \
     "$(date -Is 2>/dev/null || date)" "${1:-hook}" "$_kbh" >>"$_kbh/flush-session.log" 2>/dev/null || true
 }
+# A folder that is not in a git repository may name its project too: the nearest
+# .kbproject in it or above it counts for everything below. Never one in $HOME, /,
+# /tmp or $TMPDIR itself, which would name every stray folder on the machine. Inside a
+# git repository only the one at its root counts, so callers ask git first.
+kb_declared_dir() { # <dir> -> the folder whose .kbproject applies; 1 = there is none
+  _kbdd="${1%/}"
+  _kbdt="${TMPDIR:-/tmp}"
+  while [ -n "$_kbdd" ]; do
+    case "$_kbdd" in "${HOME%/}" | /tmp | "${_kbdt%/}") return 1 ;; esac
+    if [ -r "$_kbdd/.kbproject" ] && [ -n "$(head -n1 "$_kbdd/.kbproject" | tr -d '\r')" ]; then
+      printf '%s' "$_kbdd"
+      return 0
+    fi
+    case "$_kbdd" in */*) _kbdd="${_kbdd%/*}" ;; *) return 1 ;; esac
+  done
+  return 1
+}
 # <<< END KB PORTABLE BLOCK v1 <<<
 
 KB_JQ_DIR1="$(cd "$(dirname "$(kb_winpath "$0")")" 2>/dev/null && pwd)"

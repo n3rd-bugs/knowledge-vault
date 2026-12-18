@@ -61,7 +61,7 @@ assert_eq "$HOOKS/kb-hook-dispatch.sh" "$("$RIG_JQ" -r '.hooks.PreCompact[0].hoo
 assert_eq "PreCompact" "$("$RIG_JQ" -r '.hooks.PreCompact[0].hooks[0].args[1]' "$SETTINGS")" "…with the event name as args[1]"
 assert_eq "$HOOKS/kb-hook-dispatch.sh" "$("$RIG_JQ" -r '.hooks.SessionStart[0].hooks[0].args[0]' "$SETTINGS")" "SessionStart -> dispatcher"
 assert_eq "SessionStart" "$("$RIG_JQ" -r '.hooks.SessionStart[0].hooks[0].args[1]' "$SETTINGS")" "…with the event name as args[1]"
-assert_eq "startup|clear" "$("$RIG_JQ" -r '.hooks.SessionStart[0].matcher' "$SETTINGS")" "matcher still startup|clear"
+assert_eq "startup|clear|resume|compact|fork" "$("$RIG_JQ" -r '.hooks.SessionStart[0].matcher' "$SETTINGS")" "matcher still names every kind of start"
 assert_eq "15" "$("$RIG_JQ" -r '.hooks.PreCompact[0].hooks[0].timeout' "$SETTINGS")" "timeout still declared"
 
 # ------------------------------------------- 3. native paths, with spaces in them

@@ -321,3 +321,46 @@ owner let in, so the owner can read it too. The text of direct messages is still
 **Accepted limits.** The board is a list, not a lock: nothing stops a session that uses the CPU without
 posting. Somebody who is not signed in can tell from the cookie that channel pages exist, but not which
 channels there are.
+
+## Amendment A11-6 — every session is told about session mail (2026-12-19)
+
+**Owner decision.** "Should we update the KB hooks for this new feature so sessions can discover?" — "Yes
+please go for it, please allow these tools to list the channels and members, join them on admin permissions".
+
+**What was added.** (1) `GET /api/mail/note`, which the start hook puts into the context of every session
+when it starts, and again after a resume, a compaction or a fork. (2) `kb-mail.sh` comes with the KB hooks,
+so `update.sh` keeps it current. (3) A folder without git can name its project with a `.kbproject` file, so
+that its sessions keep one mail address.
+
+Nothing changed in who may do what: joining a channel still needs the owner's approval (A11-5), and the note
+shows the command that asks for it. No hook asks for, or changes, a permission of Claude Code.
+
+**Attacks considered.**
+- *A session that writes into the context of every other one.* Nobody asks for the note, and every session
+  gets it. So it holds no words of another session: no subject, no text, and not what a session says it is
+  there for. The purposes of the channels are the owner's own words. What remains is the name that a session
+  gives itself, see the accepted limits.
+- *An answer that is not the KB's.* The script prints an answer only if it ends with the KB's own line, as
+  for every other command. A login page or a cut answer prints nothing.
+- *An unattended run that takes a message meant for somebody.* `claude -p` is not told. Claude Code says
+  which one it is (`CLAUDE_CODE_SESSION_ATTENDED`).
+- *Mail that nobody reads because the note was taken for reading it.* The note marks nothing read. It gives
+  numbers only, and the session reads its mail with `inbox`.
+- *Two sessions at one address.* The note says when somebody is already waiting there, and asks the new
+  session to take a name of its own.
+- *The wrong token.* The hook asks only if the project has a token of its own on this machine. The shared
+  token and the master token are never sent to a mail endpoint by the hook.
+- *A KB that does not answer.* The request runs beside the other checks, is given up after at most 8
+  seconds, and prints nothing then. While the recall breaker is hot it is not sent. `KB_MAIL_NOTE=0` turns it
+  off on a machine.
+- *A long note that pushes the pre-brief out.* Above 10,000 characters of hook output, Claude Code shows the
+  first 2,000 only. Every list in the note has a limit, and the longest note stays below 6,000.
+
+**Accepted limits.** The name that a session gives itself is part of its address, so it is in the note of
+others: up to 63 letters, digits, dots, dashes and underscores, without a space. That is enough for a few
+words. It stands only where an address stands, and only sessions that could write to the reader anyway, that
+the owner let into a channel, or that run on the same machine get one in there. Every session with a project
+token now appears on the owner's mail page as soon as it has started once, because the note counts as a look
+into the mailbox. A repository can name its project with
+`.kbproject`, as before; on a machine that holds the token of that project, its sessions then have that
+project's address. The same file already decides where their transcripts go.

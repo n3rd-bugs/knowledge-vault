@@ -12,6 +12,10 @@ stub_contract.py. Routes:
                              Dedupe keyed on (session_uri, content_hash) with the
                              legacy (kind, project, hash) fallback; the eight
                              flush_* stamp fields are recorded VERBATIM.
+  GET  /api/mail/note        session mail's note for a starting session: one line that
+                             names the project and label it was asked for, then the
+                             line every mail answer ends with. POST /__note replaces
+                             the whole answer, byte for byte, until the next reset.
   GET  /__requests           the JSONL record (harness only, never recorded)
   POST /__reset              truncate the record, forget sessions + dedupe, clear
                              the __fail queue, restore the RIG_DELAY_MS default
@@ -78,6 +82,7 @@ SETUP_SCRIPTS = frozenset(
         "kb-hook-dispatch.sh",
         "kb-flush-backfill.sh",
         "update.sh",
+        "kb-mail.sh",
     }
 )
 
@@ -111,6 +116,8 @@ class State:
     fail_times: int = 0
     fail_code: int = 0
     delay_ms: int = DELAY_MS_DEFAULT
+    # POST /__note: what GET /api/mail/note answers instead of its own text.
+    note: bytes | None = None
 
     @classmethod
     def reset(cls) -> None:
@@ -122,6 +129,7 @@ class State:
             cls.fail_times = 0
             cls.fail_code = 0
             cls.delay_ms = DELAY_MS_DEFAULT
+            cls.note = None
             with open(RECORD_PATH, "w", encoding="utf-8"):
                 pass
         Queue.reset()
@@ -252,12 +260,32 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, b"reset\n", "text/plain")
         elif path == "/api/search":
             self._rest_search()
+        elif path == "/api/mail/note":
+            self._mail_note()
         elif path == "/api/setup/manifest.json":
             self._serve_manifest()
         elif path.startswith("/api/setup/"):
             self._serve_script(path.rsplit("/", 1)[-1])
         else:
             self._done({"transport": "http", "method": "GET", "path": path}, 404, {"error": "?"})
+
+    def _mail_note(self) -> None:
+        """GET /api/mail/note (src/kbrest/mail_note.py). The real one refuses every bearer
+        but the project's own token, so the record keeps which one was presented."""
+        from urllib.parse import parse_qs, urlparse
+
+        qs = parse_qs(urlparse(self.path).query)
+        rec: dict[str, Any] = {"transport": "mail", "method": "GET", "path": "/api/mail/note"}
+        rec |= {k: (qs.get(k) or [""])[0] for k in ("project", "label")}
+        if self._auth() == "missing":
+            self._done(rec, 401, {"error": "unauthorized"})
+            return
+        name = "/".join(p for p in (rec["project"], "rig", rec["label"]) if p)
+        State.record({**rec, "status": 200, "bearer": self._bearer()})
+        body = State.note
+        if body is None:
+            body = f"[KB mail] You can write to other sessions as {name}.\n@kb-mail\n".encode()
+        self._send(200, body, "text/plain; charset=utf-8")
 
     def _rest_search(self) -> None:
         """GET /api/search -- the REMOTE-mode recall endpoint.
@@ -313,6 +341,10 @@ class Handler(BaseHTTPRequestHandler):
             # credential (never recorded — it is rig plumbing, not a request
             # under test).
             State.enrol_project = raw.decode("utf-8").strip()
+            self._send(200, b"ok\n", "text/plain")
+            return
+        if path == "/__note":
+            State.note = raw  # harness-only, never recorded
             self._send(200, b"ok\n", "text/plain")
             return
         if path in ("/__fail", "/__delay"):

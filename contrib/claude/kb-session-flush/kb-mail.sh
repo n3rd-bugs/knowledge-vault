@@ -8,6 +8,7 @@ usage() {
   cat <<'TXT'
 kb-mail.sh — messages between Claude sessions
 
+  note                          what the KB hooks tell you at the start of a session
   whoami                        your address, what is left of your hour, server time
   peers                         who you can write to, and who is waiting for mail
   send TO "Subject" -m "Text"   send a message (or give the text on stdin)
@@ -132,13 +133,20 @@ setting() { # setting FILE NAME: read one value without running the file
 }
 if [ -n "$PROJECT" ]; then
   PROJECT=$(printf '%s' "$PROJECT" | tr '[:upper:]' '[:lower:]')
-else # named exactly as the KB session hooks name it
-  root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-  PROJECT=$(basename "$root")
-  if [ -r "$root/.kbproject" ]; then
-    named=$(head -n 1 "$root/.kbproject" | tr -d '\r' | cut -c1-64)
-    [ -z "$named" ] || PROJECT=$named
+else # named exactly as the KB session hooks name it (kb_declared_dir in those)
+  declared() { [ ! -r "$1/.kbproject" ] || head -n 1 "$1/.kbproject" | tr -d '\r' | cut -c1-64; }
+  if root=$(git rev-parse --show-toplevel 2>/dev/null); then
+    named=$(declared "$root")
+  else
+    root=$(pwd) named="" tmp=${TMPDIR:-/tmp}
+    dir=${root%/}
+    while [ -n "$dir" ] && [ -z "$named" ]; do
+      case "$dir" in "${HOME%/}" | /tmp | "${tmp%/}") break ;; esac
+      named=$(declared "$dir")
+      dir=${dir%/*}
+    done
   fi
+  PROJECT=${named:-$(basename "$root")}
   PROJECT=$(printf '%s' "$PROJECT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed 's/-\{2,\}/-/g;s/^-//;s/-$//')
 fi
 # A session that has a name needs it on every command: without it, the command would be about
@@ -150,11 +158,15 @@ if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
   name=$(awk -v k="$key " 'index($0, k) == 1 { n = substr($0, length(k) + 1) } END { print n }' "$names" 2>/dev/null)
   case "$LABEL" in
     "$name") ;;
-    '') [ "$name" = - ] || die "this session has used the name '$name'. Say --as $name on every command, or --as - for the address without a name." ;;
+    '') [ "$CMD" != note ] || LABEL=$name # a reminder, so it goes to the address in use
+      [ "$name" = - ] || [ "$CMD" = note ] || die "this session has used the name '$name'. Say --as $name on every command, or --as - for the address without a name." ;;
     *) new_name="$key $LABEL" ;; # kept once the KB has accepted it
   esac
 fi
 [ "$LABEL" != - ] || LABEL=""
+# No --connect-timeout: on Windows it also ends healthy requests that are slow (KB 1195).
+LIMIT=20
+[ "$CMD" != note ] || LIMIT=6 # a session is starting and waits for this
 CFG="$HOME/.claude/kb-flush.env"
 TOKENS="$HOME/.claude/kb-tokens.env"
 token_for() { setting "$TOKENS" "KB_TOKEN_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')"; }
@@ -200,7 +212,7 @@ call_one() {
         printf 'data-urlencode = "%s=%s"\n' "$1" "${v//\"/\\\"}"
         shift 2
       done
-    } | curl -K - "${opts[@]}" --connect-timeout 5 --max-time 30 \
+    } | curl -K - "${opts[@]}" --max-time "$LIMIT" \
       -w '\n%{http_code}' "$base/api/mail$path" 2>/dev/null
   ) || out=$'\n000' # any curl failure, a cut answer included, is no answer
   HTTP=${out##*$'\n'}
@@ -311,7 +323,7 @@ warn_shared() {
 }
 
 case "$CMD" in
-  whoami | peers | sent) call GET "/$CMD" "${me[@]}"; finish ;;
+  note | whoami | peers | sent) call GET "/$CMD" "${me[@]}"; finish ;;
   inbox)
     warn_shared
     call GET /inbox "${me[@]}"
@@ -457,5 +469,5 @@ case "$CMD" in
       sleep "$poll"
     done
     ;;
-  *) die "unknown command '$CMD' (see: kb-mail.sh --help). If the KB told you to use it, this copy of the script is too old: install it again." ;;
+  *) die "unknown command '$CMD' (see: kb-mail.sh --help). If the KB told you to use it, this copy of the script is too old: update it with ~/.claude/hooks/update.sh." ;;
 esac

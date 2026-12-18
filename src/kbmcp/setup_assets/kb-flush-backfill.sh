@@ -413,6 +413,23 @@ kb_nojson_warn() { # <tag: flush|brief|mcp-call>
   printf '%s %s NOT CONFIGURED: no JSON tool (jq or python3) on this box -- the KB hooks cannot parse Claude Code events, so this session was NOT captured. Fix without sudo: drop a static jq in ~/.local/bin or in %s, or set KB_JQ=/path/to/jq.\n' \
     "$(date -Is 2>/dev/null || date)" "${1:-hook}" "$_kbh" >>"$_kbh/flush-session.log" 2>/dev/null || true
 }
+# A folder that is not in a git repository may name its project too: the nearest
+# .kbproject in it or above it counts for everything below. Never one in $HOME, /,
+# /tmp or $TMPDIR itself, which would name every stray folder on the machine. Inside a
+# git repository only the one at its root counts, so callers ask git first.
+kb_declared_dir() { # <dir> -> the folder whose .kbproject applies; 1 = there is none
+  _kbdd="${1%/}"
+  _kbdt="${TMPDIR:-/tmp}"
+  while [ -n "$_kbdd" ]; do
+    case "$_kbdd" in "${HOME%/}" | /tmp | "${_kbdt%/}") return 1 ;; esac
+    if [ -r "$_kbdd/.kbproject" ] && [ -n "$(head -n1 "$_kbdd/.kbproject" | tr -d '\r')" ]; then
+      printf '%s' "$_kbdd"
+      return 0
+    fi
+    case "$_kbdd" in */*) _kbdd="${_kbdd%/*}" ;; *) return 1 ;; esac
+  done
+  return 1
+}
 # <<< END KB PORTABLE BLOCK v1 <<<
 
 # Same co-location rule as the hooks (KB item 496): $0 may arrive as a native
@@ -972,10 +989,10 @@ bf_project_of() { # <okey> <cwd> -> project slug
     }
   fi
   [ -n "${2:-}" ] || return 0
-  _bfr=$(git -C "$2" rev-parse --show-toplevel 2>/dev/null) || _bfr=""
-  [ -n "$_bfr" ] || _bfr="$2"
-  _bfn=$(basename "$_bfr")
-  if [ -r "$_bfr/.kbproject" ]; then
+  _bfr=$(git -C "$2" rev-parse --show-toplevel 2>/dev/null) ||
+    _bfr=$(kb_declared_dir "$2") || _bfr=""
+  _bfn=$(basename "${_bfr:-$2}")
+  if [ -n "$_bfr" ] && [ -r "$_bfr/.kbproject" ]; then
     _bfk=$(head -n1 "$_bfr/.kbproject" 2>/dev/null | tr -d '\r' | cut -c1-64)
     [ -n "$_bfk" ] && _bfn="$_bfk"
   fi

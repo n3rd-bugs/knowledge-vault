@@ -126,6 +126,37 @@ stub_concat() { # jq-filter jq-expr -> values, joined with nothing
   stub_requests | "$RIG_JQ" -j "select($1) | $2"
 }
 
+# kb-mail.sh hands a token only to an https address or to this machine itself, so a case
+# that runs it needs the stub at 127.0.0.1: a plain relay in the case's own container.
+local_stub() { # -> LOCAL_STUB, ready to use
+  LOCAL_STUB=http://127.0.0.1:8000
+  "$RIG_PY" - "${STUB#http://}" >/dev/null 2>&1 <<'EOF' &
+import asyncio, sys
+host, port = sys.argv[1].split(":")
+async def pipe(reader, writer):
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+async def serve(reader, writer):
+    up_reader, up_writer = await asyncio.open_connection(host, int(port))
+    await asyncio.gather(pipe(reader, up_writer), pipe(up_reader, writer))
+async def main():
+    async with await asyncio.start_server(serve, "127.0.0.1", 8000) as server:
+        await server.serve_forever()
+asyncio.run(main())
+EOF
+  local i=0
+  while [ "$i" -lt 40 ]; do
+    "$RIG_CURL" -sf --max-time 2 "$LOCAL_STUB/__health" >/dev/null 2>&1 && return 0
+    i=$((i + 1))
+    sleep 0.1
+  done
+  fail "the local relay to the stub did not start"
+}
+
 wait_stub() { # min-records [timeout-s] -- wait for the DETACHED hook child to land
   local want="$1" t="${2:-25}" i=0 n
   while [ "$i" -lt "$((t * 4))" ]; do

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Claude Code KB recall hook — handles TWO events, whatever it prints to stdout
 # is injected into context:
-#   SessionStart  -> pre-brief a new session (query = recent git commit subjects).
+#   SessionStart  -> pre-brief a new session (query = recent git commit subjects), and
+#                    tell every session, also a resumed or compacted one, about its
+#                    session mail (KB_MAIL_NOTE, default on).
 #   UserPromptSubmit -> per-prompt recall (query = the prompt itself), so every
 #                       question is grounded in prior KB knowledge. Gated by
 #                       KB_PROMPT_RECALL (default on); trivial prompts skipped;
@@ -275,6 +277,23 @@ kb_nojson_warn() { # <tag: flush|brief|mcp-call>
   printf '%s %s NOT CONFIGURED: no JSON tool (jq or python3) on this box -- the KB hooks cannot parse Claude Code events, so this session was NOT captured. Fix without sudo: drop a static jq in ~/.local/bin or in %s, or set KB_JQ=/path/to/jq.\n' \
     "$(date -Is 2>/dev/null || date)" "${1:-hook}" "$_kbh" >>"$_kbh/flush-session.log" 2>/dev/null || true
 }
+# A folder that is not in a git repository may name its project too: the nearest
+# .kbproject in it or above it counts for everything below. Never one in $HOME, /,
+# /tmp or $TMPDIR itself, which would name every stray folder on the machine. Inside a
+# git repository only the one at its root counts, so callers ask git first.
+kb_declared_dir() { # <dir> -> the folder whose .kbproject applies; 1 = there is none
+  _kbdd="${1%/}"
+  _kbdt="${TMPDIR:-/tmp}"
+  while [ -n "$_kbdd" ]; do
+    case "$_kbdd" in "${HOME%/}" | /tmp | "${_kbdt%/}") return 1 ;; esac
+    if [ -r "$_kbdd/.kbproject" ] && [ -n "$(head -n1 "$_kbdd/.kbproject" | tr -d '\r')" ]; then
+      printf '%s' "$_kbdd"
+      return 0
+    fi
+    case "$_kbdd" in */*) _kbdd="${_kbdd%/*}" ;; *) return 1 ;; esac
+  done
+  return 1
+}
 # <<< END KB PORTABLE BLOCK v1 <<<
 
 # Windows/Git Bash (KB item 496): resolve a co-located jq even when Claude Code
@@ -409,17 +428,17 @@ CWD=$(kb_winpath "$CWD")
 # THE GIT ROOT, not the cwd — and it must agree with the flush hook, or a
 # session started in a subdirectory would brief from one project and capture
 # into another, and the per-project token lookup would miss.
-PROJECT_DIR=$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null) || PROJECT_DIR=""
-[ -n "$PROJECT_DIR" ] || PROJECT_DIR="${CWD:-x}"
-# A workspace may NAME ITSELF: a `.kbproject` file at the repo root (or the cwd
-# for a non-git tree) overrides the directory name. Needed whenever the folder
-# and the project are not the same thing — a clone or worktree under a different
-# name, two checkouts that are one logical project, or a monorepo area that
-# deserves its own. Only the first line is read, and it is slugified by exactly
-# the same rules as a directory name, because this is repo-controlled data:
-# whatever it contains can only ever become [a-z0-9-].
-PROJECT_RAW=$(basename "$PROJECT_DIR")
-if [ -r "$PROJECT_DIR/.kbproject" ]; then
+PROJECT_DIR=$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null) ||
+  PROJECT_DIR=$(kb_declared_dir "${CWD:-x}") || PROJECT_DIR=""
+# A workspace may NAME ITSELF: a `.kbproject` file at the repo root (without git: in
+# the folder or the nearest one above it) overrides the directory name. Needed
+# whenever the folder and the project are not the same thing — a clone or worktree
+# under a different name, two checkouts that are one logical project, or a folder
+# of loose files. Only the first line is read, and it is slugified by exactly the
+# same rules as a directory name, because this is repo-controlled data: whatever
+# it contains can only ever become [a-z0-9-].
+PROJECT_RAW=$(basename "${PROJECT_DIR:-${CWD:-x}}")
+if [ -n "$PROJECT_DIR" ] && [ -r "$PROJECT_DIR/.kbproject" ]; then
   PROJECT_DECLARED=$(head -n1 "$PROJECT_DIR/.kbproject" 2>/dev/null | tr -d '\r' | cut -c1-64)
   [ -n "$PROJECT_DECLARED" ] && PROJECT_RAW="$PROJECT_DECLARED"
 fi
@@ -543,9 +562,32 @@ if [ "$EV" = "UserPromptSubmit" ]; then
   MODE=recall
   EVNAME=UserPromptSubmit
 else
-  # SessionStart: brief only genuinely NEW activity (startup / clear).
+  # SESSION MAIL (docs/SESSION_MAIL.md). A session cannot use what it has never heard of,
+  # so it is told at its start, and again when a resume or a compaction may have dropped
+  # that: its address, its new mail, who it can write to, the channels. The KB writes the
+  # text (kbrest/mail_note.py), and puts no words of other sessions into it.
+  #   * Only with the project's OWN token: mail refuses every other one.
+  #   * Not in an unattended run (`claude -p`): it would take the mail of the session that
+  #     is meant. Claude Code tells its hooks which one this is.
+  #   * It runs beside the checks below and is bounded, so it adds next to no time.
+  _mail_fd=0
+  _attended="${CLAUDE_CODE_SESSION_ATTENDED:-}"
+  [ -n "$_attended" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" != sdk-cli ] || _attended=0
+  if [ "${KB_MAIL_NOTE:-1}" = 1 ] && [ "$_attended" != 0 ] && [ "$BRK_HOT" = 0 ] &&
+    [ -n "$PROJ_TOKEN" ] && [ -f "$HOOKDIR/kb-mail.sh" ]; then
+    exec 3< <(CLAUDE_CODE_SESSION_ID="${SID:-${CLAUDE_CODE_SESSION_ID:-}}" \
+      kb_timeout 8 bash "$HOOKDIR/kb-mail.sh" --project "$PROJECT" note </dev/null 2>/dev/null)
+    _mail_fd=1
+  fi
+  kb_mail_note() { # print what came back, if anything did
+    [ "$_mail_fd" = 1 ] || return 0
+    _mail_text=$(cat <&3)
+    [ -z "$_mail_text" ] || printf '%s\n\n' "$_mail_text"
+  }
+
+  # Brief only genuinely NEW activity (startup / clear): the others have their context.
   case "$SRC" in
-    resume | compact) [ "${KB_BRIEF_ON_RESUME:-0}" = "1" ] || exit 0 ;;
+    resume | compact | fork) [ "${KB_BRIEF_ON_RESUME:-0}" = "1" ] || { kb_mail_note; exit 0; } ;;
   esac
   RECENT=$(git -C "$CWD" log -5 --format=%s 2>/dev/null | tr '\n' ' ' | cut -c1-200)
   QUERY="${RECENT:-$PROJECT}"
@@ -607,7 +649,7 @@ else
         printf '  cd ~/.claude/kb-setup 2>/dev/null || mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup\n'
         printf '  for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \\\n'
         printf '           kb-mcp-call.sh notify-complete.sh turn-start.sh \\\n'
-        printf '           kb-hook-dispatch.sh kb-flush-backfill.sh update.sh; do\n'
+        printf '           kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do\n'
         printf '    curl -fsS -4 -H "Authorization: Bearer $KB_TOKEN" "%s/api/setup/$f" -o "$f"\n' "${KB_REST_URL%/}"
         printf '  done && bash install.sh\n'
         printf 'This is FYI — nothing is broken, but newer scripts may capture more.\n\n'
@@ -749,6 +791,7 @@ else
     printf '[KB sweep] %s\n' "$_sw_line" | LC_ALL=C tr -cd '\040-\176\n'
     printf '\n'
   fi
+  kb_mail_note # before the search, so a search that hangs cannot take it along
 fi
 
 HITS=""

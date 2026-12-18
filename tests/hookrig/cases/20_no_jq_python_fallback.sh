@@ -57,7 +57,7 @@ KEYS=$("$RIG_JQ" -r '.hooks | keys | join(",")' "$SETTINGS")
 assert_eq "PreCompact,SessionEnd,SessionStart,Stop,UserPromptSubmit" "$KEYS" "exactly five event keys"
 assert_eq "5" "$("$RIG_JQ" -r '[.hooks[][].hooks[0].command] | unique | length' "$SETTINGS")" "five dispatcher+event strings"
 assert_eq "$HOOKS/kb-hook-dispatch.sh PreCompact" "$("$RIG_JQ" -r '.hooks.PreCompact[0].hooks[0].command' "$SETTINGS")" "PreCompact -> dispatcher"
-assert_eq "startup|clear" "$("$RIG_JQ" -r '.hooks.SessionStart[0].matcher' "$SETTINGS")" "SessionStart matcher kept"
+assert_eq "startup|clear|resume|compact|fork" "$("$RIG_JQ" -r '.hooks.SessionStart[0].matcher' "$SETTINGS")" "SessionStart matcher kept"
 
 # --------------------------------------------------------------- a flush lands
 step "MCP flush submits for real, with no jq on the box"

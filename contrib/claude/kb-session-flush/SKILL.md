@@ -14,10 +14,17 @@ on `Stop` (inert until `~/.claude/notify.env` names a channel):
    delta is enqueued and the nightly `consolidate` pass runs the 14B grounded
    extraction, landing unverified items in the review queue (§7.2).
 2. **Pre-brief** (`SessionStart`): when a NEW session starts (startup or /clear —
-   resume/compact are skipped), a quick KB search seeded by the repo's recent
+   resume/compact/fork are skipped), a quick KB search seeded by the repo's recent
    commit subjects is INJECTED into Claude's starting context, so it begins the
    activity aware of prior decisions and gotchas. `KB_BRIEF_ON_RESUME=1` briefs
    resumes too.
+   **Session mail:** the same hook tells EVERY starting session, also a resumed or
+   compacted one, about its mail: its address, its new messages, whom it can write
+   to, the channels. The text is the KB's (`kb-mail.sh note`) and holds no words of
+   other sessions. Only with the project's own token, never in an unattended run
+   (`claude -p`), and bounded to a few seconds. `KB_MAIL_NOTE=0` turns it off.
+   `~/.claude/hooks/kb-mail.sh` itself is no hook: sessions run it
+   (`kb-mail.sh --help`).
 3. **Per-prompt recall** (`UserPromptSubmit`): on every substantive prompt, a KB
    search seeded by THE PROMPT ITSELF is injected before Claude answers — so each
    question is grounded in prior knowledge, not just the session opener. Noise
@@ -414,6 +421,16 @@ Box-level: `.checkpoints-trusted-since`, `.sweep.lock`, `.sweep.trigger`, `.swee
 (rc 124)` line is logged at most once an hour per child/event). Box-level stamps are
 never per-session files, so the daily state sweep never retires them; `.backfill-done`
 is an inert relic.
+
+## Which project a session files under
+
+The git root's directory name, slugified, or the first line of a `.kbproject` file at
+the git root. Without git, the nearest `.kbproject` in the folder or above it names the
+project (`kb_declared_dir`; one in `$HOME`, `/tmp` or `$TMPDIR` itself is ignored), and
+with none the folder's own name does. The capture hook, the pre-brief, the sweep and
+`kb-mail.sh` all use this rule. Put a `.kbproject` into a folder of loose files that has
+repositories inside: without it, a session there files under whichever repository its
+first commands touch (KB 97327).
 
 ## Keeping the hooks current
 

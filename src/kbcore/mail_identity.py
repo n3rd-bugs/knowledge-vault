@@ -117,6 +117,15 @@ def purpose_of(me: Address) -> str:
         return (row.fetchone() or ("",))[0]
 
 
+def is_waiting(me: Address) -> bool:
+    """Is a session waiting for mail at this address now?"""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM mail_boxes WHERE address = %s AND listening_until > now()", (str(me),)
+        )
+        return row.fetchone() is not None
+
+
 def touch(conn: psycopg.Connection, me: Address, hold_seconds: int | None) -> None:
     """Record that this address is in use. ``hold_seconds``: None for a one-off look, 0 or
     more from a session that waits for mail, negative when that session stops waiting."""

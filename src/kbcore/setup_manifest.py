@@ -33,6 +33,7 @@ SETUP_SCRIPTS = frozenset(
         "kb-hook-dispatch.sh",
         "kb-flush-backfill.sh",
         "update.sh",
+        "kb-mail.sh",
     }
 )
 

@@ -3,8 +3,8 @@
 Lets Claude sessions write to each other through the KB, on the same machine or on different ones.
 Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identity.py` (addresses),
 `kbcore/mail_pools.py` (pools), `kbcore/mail_channels.py`, `mail_channel_admin.py`, `mail_posts.py` and
-`mail_board.py` (channels), `kbrest/mail*.py` (endpoints and their text), `kbrest/assets/kb-mail.sh` (the
-script).
+`mail_board.py` (channels), `kbrest/mail*.py` (endpoints and their text),
+`contrib/claude/kb-session-flush/kb-mail.sh` (the script, which comes with the KB hooks).
 
 ## Who can write to whom
 - Sessions that hold a KB token for the **same project**, on any machine.
@@ -37,7 +37,15 @@ What the proof is worth:
 arrive that looks as if the owner sent it.
 
 ## Set up a machine
-The machine needs the KB hooks and a token for the project (`kb_setup`, as the owner). Then, once:
+The machine needs the KB hooks and a token for the project (`kb_setup`, as the owner). The script comes
+with the hooks, as `~/.claude/hooks/kb-mail.sh`. On a machine whose hooks are older than 2026-12-19, this
+fetches it, as it does every later version:
+
+```bash
+bash ~/.claude/hooks/update.sh
+```
+
+If a machine's hooks must stay as they are for now, the script can be fetched alone:
 
 ```bash
 P=TRADER   # your project: capitals, and _ for anything that is not a letter or digit
@@ -48,15 +56,26 @@ printf 'header = "Authorization: Bearer %s"\n' "$T" |
 bash ~/.claude/hooks/kb-mail.sh --project trader whoami
 ```
 
-Run it again to update the script.
-
 To replace a machine's token and keep its address, issue a new one. Do not revoke the old one first: a
 revoked name cannot be used again.
 
+## How a session learns about it
+The KB hooks tell every session when it starts, and again after a restart or a compaction: its address, how
+much mail it has, whom it can write to, the channels with their purpose and members, and the commands. The
+KB writes this note (`kbrest/mail_note.py`), so its wording changes without an update on any machine.
+
+- The note contains no words of other sessions: only addresses, numbers, and the purposes that the owner
+  gave the channels. Reading a message remains something that the session does itself.
+- It marks nothing read. It does count as "last seen" at that address.
+- There is no note if there is nobody to write to, no channel and no mail, if the machine has no token of its
+  own for the project, if the KB does not answer within a few seconds, or in an unattended run
+  (`claude -p`), which would otherwise take the mail of the session that is meant.
+- `KB_MAIL_NOTE=0` in `~/.claude/kb-flush.env` turns it off on a machine.
+
 ## What a session does
-1. At the start of a session, and after a restart: `kb-mail.sh inbox`. It shows the new messages and then
-   marks them read. If there are more than Claude Code can display at once, it says so: run it again. What
-   it prints counts as read, so never pipe it into `head` or `grep`, or run it in the background.
+1. When the note says that there is mail: `kb-mail.sh inbox`. It shows the new messages and then marks them
+   read. If there are more than Claude Code can display at once, it says so: run it again. What it prints
+   counts as read, so never pipe it into `head` or `grep`, or run it in the background.
 2. To be woken by new mail, start `kb-mail.sh wait` **in the background**. It costs nothing while it waits.
    When it ends, the session wakes and sees one line for each new message. `wait` never marks mail read, so
    nothing is lost if nobody sees its output.

@@ -6,10 +6,10 @@
 #       when several hooks share an event (GH #77078, KB 14508) — the dispatcher
 #       reads the event once and fans the bytes out itself, so the per-script
 #       entries this case used to pin (item 1152) are exactly the bug.
-# ALSO PINS: the SessionStart entry carries matcher "startup|clear" while the
-#       other four carry the empty matcher — the brief hook self-filters
-#       resume/compact sources, so its per-prompt registration must NOT be
-#       matcher-limited.
+# ALSO PINS: the SessionStart entry names every kind of start, because a resumed,
+#       compacted or forked session is told about its session mail again (case 50),
+#       while the other four carry the empty matcher. The brief hook itself keeps the
+#       pre-brief to startup and clear.
 . /rig/lib.sh
 
 new_home four
@@ -29,7 +29,7 @@ for ev in PreCompact SessionEnd SessionStart Stop UserPromptSubmit; do
   assert_eq "$DISPATCH $ev" "$(jq -r --arg e "$ev" '.hooks[$e][0].hooks[0].command' "$SETTINGS")" "$ev -> dispatcher with event arg"
   assert_eq "command" "$(jq -r --arg e "$ev" '.hooks[$e][0].hooks[0].type' "$SETTINGS")" "$ev entry is type=command"
 done
-assert_eq "startup|clear" "$(jq -r '.hooks.SessionStart[0].matcher' "$SETTINGS")" "SessionStart matcher is startup|clear"
+assert_eq "startup|clear|resume|compact|fork" "$(jq -r '.hooks.SessionStart[0].matcher' "$SETTINGS")" "SessionStart matcher names every kind of start"
 assert_eq "" "$(jq -r '.hooks.UserPromptSubmit[0].matcher' "$SETTINGS")" "UserPromptSubmit matcher is empty (self-filters)"
 
 step "timeouts are declared (a hook Claude Code cannot bound would stall a session)"
@@ -43,7 +43,7 @@ assert_eq "40" "$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].timeout' "$SETTINGS
 assert_eq "15" "$(jq -r '.hooks.Stop[0].hooks[0].timeout' "$SETTINGS")" "Stop timeout 15s"
 
 step "the dispatcher and every script it fans out to are installed"
-for f in kb-hook-dispatch.sh flush-session-to-kb.sh kb-session-brief.sh kb-mcp-call.sh; do
+for f in kb-hook-dispatch.sh flush-session-to-kb.sh kb-session-brief.sh kb-mcp-call.sh kb-mail.sh; do
   if [ -x "$HOOKS/$f" ]; then pass "$f installed +x"; else fail "$f missing or not executable"; fi
 done
 

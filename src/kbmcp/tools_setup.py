@@ -157,7 +157,7 @@ export KB_ENROL_CODE={enrol.code}   # single use, expires in ~{mins} min
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
          kb-mcp-call.sh notify-complete.sh turn-start.sh \
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh; do
+         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do
   curl -4 -fsS -H "Authorization: Bearer $KB_ENROL_CODE" "$KB_REST_URL/api/setup/$f" -o "$f"
 done
 bash install.sh
@@ -206,7 +206,8 @@ rather than reusing this message.
             "registered on the same event)\n"
             "- `kb-flush-backfill.sh` — owner-run sweep: pushes the unflushed "
             "remainder of EVERY transcript already on the box through the flush "
-            "hook (not registered as a hook; run it right after install)\n\n"
+            "hook (not registered as a hook; run it right after install)\n"
+            "- `kb-mail.sh` — messages between Claude sessions; a session runs it itself\n\n"
             "Each is served at `GET {url}/api/setup/<name>` and lives in the repo at "
             "`contrib/claude/kb-session-flush/`. Call `kb_setup(include_scripts=true)` "
             "to get them inline instead (for a machine with no HTTP access to the KB)."
@@ -218,9 +219,9 @@ Vault, across **four** registered events:
 
 - **Flush out** (`PreCompact` + `SessionEnd`): the session's new transcript delta
   is enqueued to the KB before every compaction — non-blocking, GPU-free.
-- **Pre-brief in** (`SessionStart`, matcher `startup|clear`): a new session gets a
-  quick KB search — seeded by the repo's recent commit subjects — injected into
-  Claude's starting context, so it begins aware of prior decisions and gotchas.
+- **Pre-brief in** (`SessionStart`): a new session gets a quick KB search, seeded by
+  the repo's recent commit subjects. Every session, also a resumed or compacted one,
+  gets a note about its session mail (`KB_MAIL_NOTE=0` turns that off).
 - **Per-prompt recall** (`UserPromptSubmit`): each substantive prompt also gets a
   KB search seeded by the prompt itself, injected as `[KB recall · project …]`.
   It self-throttles (slash commands, very short prompts and repeated queries are
@@ -332,11 +333,10 @@ heavy sessions.
 ## Which project a session files under
 
 The **git root's** directory name, slugified — a session started in a subdirectory
-files under the repo, not the subdirectory. To name a workspace explicitly, put
-one line in `.kbproject` at the repo root (e.g. `wonka`); it is slugified
-the same way, so it can only ever become `[a-z0-9-]`. Each project needs its own
-token (`kb_project_token`), and the hooks say `NEEDS TOKEN` naming the exact call
-when one is missing.
+files under the repo, not the subdirectory. To name a workspace explicitly, put one
+line in `.kbproject` at the repo root (e.g. `wonka`), or without git in the
+folder or one above it. Each project needs its own token (`kb_project_token`), and the
+hooks say `NEEDS TOKEN` naming the exact call when one is missing.
 
 ## If it does not work
 

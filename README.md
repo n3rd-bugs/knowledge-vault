@@ -160,7 +160,7 @@ export KB_ENROL_CODE=kbe_…   KB_REST_URL=https://api.<host>
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
          kb-mcp-call.sh notify-complete.sh turn-start.sh \
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh; do
+         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do
   curl -fsS -H "Authorization: Bearer $KB_ENROL_CODE" "$KB_REST_URL/api/setup/$f" -o "$f"
 done
 bash install.sh
@@ -177,9 +177,12 @@ running the installer — an existing config is never overwritten.
   KB before every compaction — never blocking, never using the GPU at capture time. Deltas are sent
   as line-aligned chunks with a per-session offset, so a failure resumes rather than re-sends;
   verified end to end at **100 MB** (117 chunks, byte-identical, ~145 s).
-- **Brief in** (`SessionStart`, matcher `startup|clear`): a quick KB search seeded by the repo's
-  recent commit subjects is injected into Claude's starting context. Fails silently — a briefing
-  never breaks a session.
+- **Brief in** (`SessionStart`): a new session (`startup`, `clear`) gets a quick KB search seeded by
+  the repo's recent commit subjects, injected into Claude's starting context. Fails silently — a
+  briefing never breaks a session.
+- **Session mail** (`SessionStart`, also after a resume or a compaction): a short note with the
+  session's address, its new mail, and whom it can write to. `KB_MAIL_NOTE=0` turns just this off.
+  See [docs/SESSION_MAIL.md](docs/SESSION_MAIL.md).
 - **Per-prompt recall** (`UserPromptSubmit`): each substantive prompt also gets a KB search seeded by
   the prompt itself. Self-throttling; `KB_PROMPT_RECALL=0` turns just this off.
 
@@ -194,7 +197,11 @@ echo 'wonka' > .kbproject     # this checkout files under 'wonka'
 Useful when the folder and the project are not the same thing: a clone or worktree under a
 different name, two checkouts that are one logical project, or a monorepo area that deserves its
 own. The value is slugified exactly like a directory name, so it can only ever become `[a-z0-9-]`.
-A non-git directory falls back to its own name.
+
+Without git, the nearest `.kbproject` counts, in the folder itself or above it. So one file names a
+whole tree of loose files; a repository inside it still files under its own name. A `.kbproject` in
+`$HOME` or `/tmp` itself is ignored, because it would name every stray folder. With no such file, a
+non-git directory files under its own name.
 
 **Verifying it works.** Every outcome is a line in `~/.claude/hooks/flush-session.log` — the hooks
 always exit 0, so the log is the only signal. Look for `local … ok bytes=` (LOCAL),

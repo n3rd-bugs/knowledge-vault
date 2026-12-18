@@ -26,7 +26,7 @@ from kbcore.db import connect
 from kbcore.ingest import ingest
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "src" / "kbrest" / "assets" / "kb-mail.sh"
+SCRIPT = REPO / "contrib" / "claude" / "kb-session-flush" / "kb-mail.sh"
 OK, REFUSED, UNREACHED, NO_MAIL, BAD_TOKEN, LIMIT = 0, 1, 3, 4, 5, 6
 
 
@@ -544,8 +544,8 @@ def test_a_session_that_forgot_its_name_is_told_where_the_mail_is(pc, srv):
     for command in (("inbox",), ("wait", "--for", "0s")):
         proc = pc.run(*command, timeout=20)
         text = (proc.stdout + proc.stderr).decode()
-        assert "trader/pc/orchestrator (1, URGENT)" in text and "wrong --as" in text, command
-    assert "wrong --as" not in _ok(pc.run("--as", "orchestrator", "inbox"))
+        assert "trader/pc/orchestrator (1, URGENT)" in text and "is yours" in text, command
+    assert "is yours" not in _ok(pc.run("--as", "orchestrator", "inbox"))
 
 
 def test_a_session_that_has_a_name_must_keep_giving_it(pc, srv):
@@ -852,7 +852,7 @@ def test_another_program_at_the_first_address_is_not_taken_for_the_kb(
 
 def test_every_endpoint_needs_a_project_token(app):
     client = TestClient(app)
-    paths = ["unread", "inbox", "show/1", "raw/1", "sent", "whoami", "peers", "client.sh"]
+    paths = "unread inbox show/1 raw/1 sent whoami peers note client.sh".split()
     for path in paths:
         assert client.get(f"/api/mail/{path}").status_code == 401, path
     for path in ("send", "mark"):
@@ -875,7 +875,7 @@ def test_the_script_parses_and_documents_every_command():
     assert subprocess.run(["bash", "-n", str(SCRIPT)]).returncode == 0
     usage = subprocess.run(["bash", str(SCRIPT), "--help"], capture_output=True, text=True).stdout
     commands = "whoami peers send reply inbox wait done show raw sent register"
-    commands += " channels join post board take-down leave"
+    commands += " channels join post board take-down leave note"
     for word in f"{commands} --hold --urgent --for --until --as --project --id".split():
         assert word in usage, word
     assert "never pipe it into" in usage, "what inbox prints counts as read"

@@ -1,7 +1,9 @@
 """kbrest.mail_text — how a session message is shown as plain text.
 
 Every body line is shown behind ``| ``, so a message can never imitate the header of
-another message or a line of the program around it. What the KB verified about a sender
+another message or a line of the program around it. In the KB's own lines, what a session wrote
+(a subject, a purpose) always stands last: nothing of the KB follows it on that line, so it can
+never look as if it went on in the KB's words. What the KB verified about a sender
 (project/machine) is always shown apart from what the sender says it is (the label).
 """
 
@@ -125,9 +127,9 @@ def presence(peer: mail_identity.Peer | None) -> str:
     return "It is waiting for mail and wakes for every message."
 
 
-def purpose(text: str) -> str:
-    """What a session says it is there for, as the start of a line about it."""
-    return f"{one_line(text).rstrip('.')}. " if text else ""
+def peer_line(peer: mail_identity.Peer) -> str:
+    says = f" In its own words: {one_line(peer.purpose)}" if peer.purpose else ""
+    return f"{peer.address}: {presence(peer)}{says}"
 
 
 # ---------------------------------------------------------------- channels
@@ -186,14 +188,13 @@ def listed(lines: list[str], room: int, how: str = "") -> list[str]:
 def board_text(channel: mail_channels.Channel, posts: list[mail_board.Post]) -> str:
     lines = listed([post_line(p) for p in posts], DISPLAY_BYTES // 2)
     people = [
-        f"  {m.address}: {purpose(m.purpose).strip() or 'no purpose given'}"
-        for m in channel.members
+        f"  {m.address}: {one_line(m.purpose) or 'no purpose given'}" for m in channel.members
     ]
     return "\n".join(
         [
             f"{channel.name}: {one_line(channel.purpose)}",
             *(lines or ["Nothing is on the board."]),
-            "In the channel:",
+            "In the channel, and what each says it is there for:",
             *listed(people, DISPLAY_BYTES // 3),
         ]
     )

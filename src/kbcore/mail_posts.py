@@ -67,7 +67,8 @@ def post(
     """Tell everyone in a channel. Returns ``(post, already_posted, receivers, earlier)``.
 
     ``until`` puts it on the board; ``earlier`` is then what was on the board before it, also
-    when a retry is answered, because the first answer may never have arrived.
+    when a retry is answered, because the first answer may never have arrived (but only to a
+    session that is still in the channel).
     ``reply_to`` is the id of the post that this one answers.
     """
     me = whoami(project, label)
@@ -90,7 +91,8 @@ def post(
                     f"nothing sent now: with this id, post {old.no} went to a channel "
                     f"{old.channel} that has been closed since"
                 )
-            return old, True, 0, before(conn, old)
+            inside = by_name(conn, channel_name).state(str(me)) == "member"
+            return old, True, 0, before(conn, old) if inside else []
         channel = _member_channel(conn, me, channel_name)
         if reply_to and _one(conn, reply_to).channel_id != channel.id:
             raise InvalidOperation("the channel of that message is closed")
@@ -208,10 +210,11 @@ def _take_down(conn: psycopg.Connection, channel: Channel, post: Post, *, by_own
         (post.id,),
     ).rowcount
     if changed:
-        # The notice comes from the KB, so a session's own words never go into its subject.
+        # The notice comes from the KB, so a session's own words never go into its subject. In the
+        # text they come last, on a line of their own: nothing in them can end the quotation.
         subject = f"Off the board of {channel.name}: post {post.no} from {post.who}"
         who = "The owner" if by_owner else "Its sender"
-        body = f'{who} took it down. Its subject, in the words of its sender: "{post.subject}"'
+        body = f"{who} took it down. Its subject, in the words of its sender:\n> {post.subject}"
         told = {m.address for m in channel.members} - {post.from_address}
         if by_owner:
             told.add(post.from_address)  # also if it has left the channel

@@ -35,8 +35,10 @@ def api_channels(name: str = "", project: str = "", label: str = "") -> PlainTex
             return "There are no channels yet. The owner creates them on the KB's web page."
         if not found:
             raise NotFound(f"no channel has {wanted!r} in its name; 'channels' lists them all")
-        most = 10 if len(found) > 1 else len(found[0].members)
-        texts = [channel_text(c, str(me), most) for c in found]
+        # The one with exactly this name comes first, with everyone who is in it.
+        found.sort(key=lambda c: c.name != wanted)
+        whole = found[0] if len(found) == 1 or found[0].name == wanted else None
+        texts = [channel_text(c, str(me), len(c.members) if c is whole else 10) for c in found]
         more = ". 'channels WORD' lists those with WORD in their name"
         return "\n".join(listed(texts, DISPLAY_BYTES, more))
 

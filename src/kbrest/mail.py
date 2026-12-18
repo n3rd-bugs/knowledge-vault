@@ -33,9 +33,9 @@ from kbrest.mail_text import (
     listed,
     older,
     one_line,
+    peer_line,
     posted,
     presence,
-    purpose,
     render,
     size,
     stamp,
@@ -244,7 +244,7 @@ def api_peers(project: str = "", label: str = "") -> PlainTextResponse:
         me, others = mail_identity.peers(project, label)
         if not others:
             return f"This session is {me}. It has nobody to write to."
-        lines = [f"{p.address}: {purpose(p.purpose)}{presence(p)}" for p in others]
-        return "\n".join([f"This session is {me}.", *listed(lines, DISPLAY_BYTES)])
+        lines = listed([peer_line(p) for p in others], DISPLAY_BYTES, ", seen longer ago or never")
+        return "\n".join([f"This session is {me}.", *lines])
 
     return guarded(run)

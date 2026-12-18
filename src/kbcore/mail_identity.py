@@ -156,7 +156,8 @@ _PEER_COLS = (
 
 def peers(project: str | None = None, label: str = "") -> tuple[Address, list[Peer]]:
     """``(my address, every mailbox it can write to)``: those that have checked their mail,
-    plus each machine that holds a token but has not looked yet."""
+    plus each machine that holds a token but has not looked yet. Seen last comes first, so a
+    list that is too long to show loses its oldest end."""
     me = whoami(project, label)
     with connect() as conn:
         reach = mail_pools.reachable_projects(conn, me.project)
@@ -184,7 +185,9 @@ def peers(project: str | None = None, label: str = "") -> tuple[Address, list[Pe
     # A mailbox whose machine lost its token cannot be read any more: leave it out.
     seen = [p for p in seen if "/".join(p.address.split("/")[:2]) in live]
     seen += [Peer(a, None, False, 0) for a in live - known]
-    return me, sorted((p for p in seen if p.address != str(me)), key=lambda p: p.address)
+    others = sorted((p for p in seen if p.address != str(me)), key=lambda p: p.address)
+    others.sort(key=lambda p: p.last_seen_at.timestamp() if p.last_seen_at else 0, reverse=True)
+    return me, others
 
 
 def overview() -> list[Peer]:

@@ -272,6 +272,7 @@ need_ids() { # need_ids TEXT...: the message numbers in it -> IDS; "41 42", "41,
   done
   [ "${#IDS[@]}" -gt 0 ] || die "which message? Give its number"
 }
+one_id() { need_ids "$1"; [ "${#IDS[@]}" -eq 1 ] || die "'$CMD' takes one message number at a time"; }
 words() { [ "${#POS[@]}" -eq "$1" ] || die "use: $2"; } # words COUNT "How to use it"
 post_number() { # a post is named by its number in the channel, also when it is written #3
   POS[2]=${POS[2]#\#}
@@ -337,7 +338,7 @@ case "$CMD" in
     ;;
   raw)
     words 2 'raw ID'
-    need_ids "${POS[1]}"
+    one_id "${POS[1]}"
     call GET "/raw/${IDS[0]}" "${me[@]}"
     [ "$CODE" = 200 ] || fail
     printf '%s' "$RESP" | base64 -d 2>/dev/null || printf '%s' "$RESP" | base64 -D
@@ -353,7 +354,7 @@ case "$CMD" in
     ;;
   reply)
     [ "${#POS[@]}" -eq 3 ] || words 2 'reply ID ["Subject"] -m "Text"'
-    need_ids "${POS[1]}"
+    one_id "${POS[1]}"
     send /send reply_to "${IDS[0]}" subject_b64 "$(text64 "${POS[2]:-}")" # the KB has one if it is empty
     ;;
   register)

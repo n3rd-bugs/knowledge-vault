@@ -495,6 +495,19 @@ def test_a_waiting_session_is_shown_as_waiting_until_it_stops_checking(trader):
         assert mail_identity.peers()[1][0].listening is False, "it said that it stopped"
 
 
+def test_the_list_of_peers_begins_with_the_one_seen_last(trader):
+    """So that a list that is too long to show loses its oldest end."""
+    with connect() as conn, conn.transaction():
+        conn.execute(
+            "INSERT INTO mail_boxes (address, project, machine, label, last_seen_at) "
+            "SELECT 'trader/pc/' || l, 'trader', 'pc', l, now() - d * interval '1 day' "
+            "FROM (VALUES ('a', 40), ('b', 1), ('c', 3), ('d', 1)) v(l, d)"
+        )
+    with as_("trader@server"):
+        order = [p.address for p in mail_identity.peers()[1]]
+    assert order == ["trader/pc/b", "trader/pc/d", "trader/pc/c", "trader/pc/a", "trader/pc"]
+
+
 def test_the_owner_sees_mail_that_waits_for_a_machine_that_never_looked(trader):
     with as_("trader@server"):
         _send("trader/pc", urgent=True)

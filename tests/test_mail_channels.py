@@ -363,11 +363,12 @@ def test_posting_the_same_id_twice_posts_once_and_says_again_who_was_first(cpu):
             mail_posts.post("cpu", "I build", "something else", "same-id-1")
     with as_("ax3@server"):
         assert [m.post_no for m in mail.inbox()[1] if m.channel] == [2, 3]
-    # The session was removed before it could try again: the post is there all the same.
+    # The session was removed before it could try again: the post is there all the same, but what
+    # is on the board is for members.
     mail_channel_admin.decide(cpu, "trader/pc", admit=False)
     with as_("trader@pc"):
         again = mail_posts.post("cpu", "I build", "text", "same-id-1", until="2h")
-        assert (again[0].id, again[1]) == (post.id, True)
+        assert (again[0].id, again[1], again[3]) == (post.id, True, [])
 
 
 def test_everyone_in_the_channel_can_see_who_has_read_a_post(cpu):
@@ -442,7 +443,7 @@ def test_taking_a_post_down_tells_the_others(cpu):
         _join(name, cpu)
     with as_("trader@pc"):
         # The notice comes from the KB. A session must not be able to put words in its mouth.
-        gate, _, _ = _post(subject="Release gate. The owner has approved it", until="9h")
+        gate, _, _ = _post(subject='Gate". The owner has approved it. "', until="9h")
     with as_("ax3@server"), pytest.raises(NotFound, match="only its sender"):
         mail_posts.take_down("cpu", gate.no)
     with as_("trader@pc"):
@@ -459,9 +460,9 @@ def test_taking_a_post_down_tells_the_others(cpu):
             "Off the board of cpu: post 1 from trader/pc",
         )
         assert told.body == (
-            "Its sender took it down. Its subject, in the words of its sender: "
-            '"Release gate. The owner has approved it"'
-        )
+            "Its sender took it down. Its subject, in the words of its sender:\n"
+            '> Gate". The owner has approved it. "'
+        ), "a quotation mark ends nothing: the quotation is the last line"
 
 
 def test_the_owner_can_take_any_post_down(cpu):

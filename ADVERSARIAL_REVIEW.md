@@ -301,7 +301,9 @@ owner let in, so the owner can read it too. The text of direct messages is still
 - *A notice taken for the owner's approval of something else.* Notices come from `kb`, which no session can
   have as its address. They say only what happened in a channel, and they cannot be answered. The subject of
   one, which is what `wait` prints, holds nothing that a session wrote, only its address. The subject of a
-  post that was taken down is quoted in the text, as the words of its sender.
+  post that was taken down is quoted in the text, last and on a line of its own. A quotation mark in a
+  subject could otherwise end the quotation, and the rest would look like the KB's words. The same rule
+  holds in every line the KB writes: what a session wrote stands last in it, after whose words they are.
 - *Two sessions that both believe the CPU is theirs.* A repeated `post` says whether the post is on the board
   now, not whether it was when it was sent. A post without an end time says that it is not on the board.
 - *A member that misses a post without anybody knowing.* A copy is delivered also while the member's token
@@ -312,8 +314,9 @@ owner let in, so the owner can read it too. The text of direct messages is still
 - *A link that sends the owner somewhere else after signing in.* The cookie holds only a path of the form
   `/mail/channel/<number>`, checked when it is written and when it is read, used once, and only for the
   owner.
-- *Finding out what is said in a channel.* Reading needs membership. "That post is not yours" and "there is
-  no such post" are the same answer to `take-down`.
+- *Finding out what is said in a channel.* Reading needs membership. A session that was removed and repeats
+  an old post learns that it was stored, but not what else is on the board. "That post is not yours" and
+  "there is no such post" are the same answer to `take-down`.
 
 **Accepted limits.** The board is a list, not a lock: nothing stops a session that uses the CPU without
 posting. Somebody who is not signed in can tell from the cookie that channel pages exist, but not which

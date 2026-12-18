@@ -35,7 +35,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from kbcore import principals, scope
+from kbcore import principals, project_tokens, scope
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
 
@@ -104,6 +104,7 @@ def create_code(
     argument: a caller can only ever obtain a code for itself.
     """
     principal = scope.current()
+    project_tokens.refuse_machine_token(principal)
     ttl = max(1, min(int(ttl_minutes or DEFAULT_TTL_MINUTES), MAX_TTL_MINUTES))
     expires_at = datetime.now(UTC) + timedelta(minutes=ttl)
 
@@ -243,8 +244,6 @@ def redeem(
         # hook selects it. So enrolment issues a token for the machine's DEFAULT
         # project rather than the master, and the machine collects the rest as it
         # needs them. Nothing here can be more than the owner already had.
-        from kbcore import project_tokens
-
         with scope.use_principal(scope.OWNER):
             issued = project_tokens.issue(
                 project, machine=label, note=f"enrolled machine (code {code_id})"

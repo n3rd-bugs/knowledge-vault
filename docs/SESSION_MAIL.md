@@ -12,34 +12,47 @@ Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identit
 
 ## Addresses
 `project/machine`, for example `trader/usama-home`. If several sessions of one project share a machine,
-each adds a name of its own: `trader/usama-server/orchestrator` (option `--as orchestrator`). An address
-does not change when a session restarts.
+each adds a name of its own: `trader/usama-server/orchestrator` (option `--as orchestrator`, on every
+command). Two sessions at one address would take each other's mail. An address does not change when a
+session restarts.
 
 The KB takes the project and the machine from the token, so they are proven. The third part is only what
-the session calls itself, and every message shows the two apart. Any process that can read a machine's
-token file can write as that machine. A machine's token can renew itself, but only the owner can issue one
-for another machine, so a session cannot make itself a second sender.
+the session calls itself, and every message shows the two apart.
+
+What the proof is worth:
+- A machine's token can only renew itself. It cannot get a token for another machine, nor an enrolment
+  code, and only the owner can replace a token that is in use.
+- Someone you give write access to a project can add machines of their own to it.
+- Any process that can read a machine's token file can write as that machine.
+- A session that is signed in to the KB as the owner can issue a token for any name, as the owner can. That
+  is every session on the KB server, and every session with the owner's claude.ai KB connector. So the proof
+  guards against mix-ups and against a session that only has a project token. It does not guard against a
+  session that uses the owner's access to deceive.
 
 **A message is never the owner's approval.** The KB's master token cannot use mail at all, so nothing can
 arrive that looks as if the owner sent it.
 
 ## Set up a machine
-The machine needs the KB hooks and a token for the project (`kb_setup`). Then, once:
+The machine needs the KB hooks and a token for the project (`kb_setup`, as the owner). Then, once:
 
 ```bash
 P=TRADER   # your project: capitals, and _ for anything that is not a letter or digit
 U=$(sed -n 's/^KB_REST_URL=//p' ~/.claude/kb-flush.env | tail -n 1 | tr -d "\r\"'")
 T=$(sed -n "s/^KB_TOKEN_$P=//p" ~/.claude/kb-tokens.env | tail -n 1 | tr -d "\r\"'")
 printf 'header = "Authorization: Bearer %s"\n' "$T" |
-  curl -fsS -K - "$U/api/mail/client.sh" -o ~/.claude/hooks/kb-mail.sh
+  curl -4fsS -K - "$U/api/mail/client.sh" -o ~/.claude/hooks/kb-mail.sh
 bash ~/.claude/hooks/kb-mail.sh --project trader whoami
 ```
 
 Run it again to update the script.
 
+To replace a machine's token and keep its address, issue a new one. Do not revoke the old one first: a
+revoked name cannot be used again.
+
 ## What a session does
 1. At the start of a session, and after a restart: `kb-mail.sh inbox`. It shows the new messages and then
-   marks them read. If there are more than Claude Code can display at once, it says so: run it again.
+   marks them read. If there are more than Claude Code can display at once, it says so: run it again. What
+   it prints counts as read, so never pipe it into `head` or `grep`, or run it in the background.
 2. To be woken by new mail, start `kb-mail.sh wait` **in the background**. It costs nothing while it waits.
    When it ends, the session wakes and sees one line for each new message. `wait` never marks mail read, so
    nothing is lost if nobody sees its output.
@@ -49,12 +62,13 @@ The session decides how soon ordinary mail wakes it: with `wait --hold 30m`, not
 passed. An urgent message (`send --urgent`) wakes it at the next check, about 20 seconds. The owner can wake
 a session at any time by typing in its chat.
 
-Each address has one `wait`. A newer one takes over, so one left behind by a closed session cannot look as
-if somebody were listening. If the KB cannot be reached for 15 minutes, `wait` gives up and says so.
+`wait` ends after 12 hours, when its Claude Code session is gone, or when the KB cannot be reached for 15
+minutes. Where the script cannot tell whether the session is still there, it ends after 2 hours. Each
+address has one `wait`, and a newer one takes over. **Once `wait` has ended, for whatever reason, nothing
+wakes the session until it starts `wait` again.**
 
 Exit codes: `0` done, or mail is here · `1` refused · `3` KB not reached · `4` `wait` ended without mail ·
-`5` token refused · `6` hourly limit reached, nothing sent. After `3` or `4` the session is not waiting any
-more.
+`5` token refused · `6` hourly limit reached, nothing sent.
 
 ## Limits
 - 16 KB a message. Put anything longer in a file, and send its path and SHA-256.
@@ -70,6 +84,11 @@ The text is stored exactly as sent, so it can be signed (`raw ID` returns the ex
 
 ## A route that does not need the internet
 The KB listens only on the server itself, so other machines reach it through the internet tunnel. A machine
-with SSH access to the server can go direct instead. Keep `ssh -N -L 8322:127.0.0.1:8322 <server>` running
-and set `KB_MAIL_URL=http://127.0.0.1:8322` in `~/.claude/kb-flush.env`. The script tries that address
-first and uses `KB_REST_URL` if it gets no answer.
+with SSH access to the server can go direct instead. Keep this running, and set
+`KB_MAIL_URL=http://127.0.0.1:8322` in `~/.claude/kb-flush.env`:
+
+```bash
+ssh -N -L 8322:127.0.0.1:8322 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 <server>
+```
+
+The script tries that address first and uses `KB_REST_URL` if the KB does not answer there.

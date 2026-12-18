@@ -221,9 +221,10 @@ kb_project_token(project="myproj", machine="laptop")
 | Scope | `contributor` role + exactly ONE read-write grant. It can search, browse and save in that project and **nothing anywhere else** |
 | Naming | `<project>@<machine>`, so `access_log` names the machine and revocation is per machine |
 | Revoke | `kb principal revoke myproj@laptop` — a timestamp flip; the next request stops |
-| Re-issue | Issuing again for the same (project, machine) **revokes the previous token**, so a leaked one dies when you replace it |
+| Re-issue | Issuing again for the same (project, machine) **revokes the previous token**, so a leaked one dies when you replace it. Only the owner can replace a live token; a machine can renew its own. Do not revoke first: a revoked name cannot be issued again |
 | New projects | An owner may take a token for a project that does not exist yet — that is how you start one |
 | Never an escalation | You can only get a token for a project you can already write; it carries access, it never grants it |
+| Proves its machine | A machine's own token cannot get a token for another machine, nor an enrolment code: session mail shows the machine name as proven ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)) |
 | Expiry | Opt-in (`expires_days`). Default none: a capture credential that expires unannounced is a silent outage — revocation is the answer, and it is immediate |
 
 `kb_project_tokens()` lists live tokens (never secrets), including which have

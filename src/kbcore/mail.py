@@ -210,6 +210,22 @@ def inbox(
     return me, [Message(*row) for row in rows]
 
 
+def unread_elsewhere(project: str | None = None, label: str = "") -> list[tuple[str, int, bool]]:
+    """``(address, unread, any urgent)`` for the OTHER mailboxes of the caller's machine. A
+    session that forgot its name would otherwise see an empty mailbox and nothing wrong."""
+    me = whoami(project, label)
+    with connect() as conn:
+        return conn.execute(
+            """
+            SELECT to_address, count(*), bool_or(urgent) FROM mail_messages
+             WHERE done_at IS NULL AND read_at IS NULL AND to_address <> %s
+               AND (to_address = %s OR starts_with(to_address, %s))
+             GROUP BY to_address ORDER BY to_address
+            """,
+            (str(me), me.verified, f"{me.verified}/"),
+        ).fetchall()
+
+
 def get(message_id: int, project: str | None = None, label: str = "") -> Message:
     """One message this address sent or received."""
     me = whoami(project, label)

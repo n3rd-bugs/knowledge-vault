@@ -22,8 +22,8 @@ A project token is the narrow version:
   to gain access, only a way to carry access you already have to a machine.
 * **Proof of its machine.** Session mail shows ``<project>@<machine>`` as the
   verified sender (kbcore.mail), so a machine's token may renew itself and
-  nothing else: only the owner issues a token for another machine's name or
-  replaces one that is live.
+  nothing else (:func:`refuse_machine_token`), and only the owner replaces a
+  token that is live.
 
 Expiry is opt-in. A hook credential that expires without warning is a silent
 capture outage, so the default is no expiry — the answer to a compromised
@@ -81,6 +81,16 @@ def _validate(project: str, machine: str) -> tuple[str, str]:
     return proj, mach
 
 
+def refuse_machine_token(me: scope.Principal) -> None:
+    """A machine's own token proves that machine, so it must never lead to a credential
+    with another name: not here, and not by way of an enrolment code."""
+    if me.kind == "token" and "@" in me.name:
+        raise InvalidOperation(
+            f"{me.name} is a machine's own project token. It can renew itself, but only the "
+            "KB owner can set up another machine."
+        )
+
+
 def issue(
     project: str,
     *,
@@ -115,11 +125,8 @@ def issue(
             raise InvalidOperation(
                 f"you do not have write access to {proj!r}, so no token can be issued for it"
             )
-        if me.kind == "token" and "@" in me.name and me.name != principal_name(proj, mach):
-            raise InvalidOperation(
-                "a machine's project token can renew itself, but only the KB owner can issue "
-                "one for another machine"
-            )
+        if me.name != principal_name(proj, mach):
+            refuse_machine_token(me)
 
     name = principal_name(proj, mach)
     expires_at = datetime.now(UTC) + timedelta(days=int(expires_days)) if expires_days else None

@@ -11,8 +11,9 @@ from datetime import UTC, datetime
 
 from kbcore import mail, mail_identity
 
-# Claude Code shows about 30,000 characters of a command's output and cuts the rest.
+# Of a command's output above 30,000 characters, Claude Code shows the first 2 KB only.
 DISPLAY_BYTES = 20_000
+MAX_LINES = 30  # one-line entries in one answer
 
 
 def stamp(at: datetime | None) -> str:
@@ -21,6 +22,17 @@ def stamp(at: datetime | None) -> str:
 
 def size(text: str) -> int:
     return len(text.encode("utf-8"))
+
+
+def fit(lines: list[str], room: int) -> list[str]:
+    """The first lines that fit into ``room`` bytes, at most MAX_LINES of them."""
+    out = []
+    for line in lines[:MAX_LINES]:
+        room -= size(line) + 1
+        if room < 0:
+            break
+        out.append(line)
+    return out
 
 
 def quoted(body: str) -> str:
@@ -47,6 +59,15 @@ def brief(msg: mail.Message) -> str:
     return (
         f"mail #{msg.id} no.{msg.seq} verified={who.verified} claimed={who.label or '-'} "
         f"urgent={'yes' if msg.urgent else 'no'} subject={one_line(msg.subject)}"
+    )
+
+
+def older(msg: mail.Message) -> str:
+    """One line for a message that was shown before and is not done yet."""
+    mark = " · URGENT" if msg.urgent else ""
+    return (
+        f"#{msg.id} (no. {msg.seq}) from {sender(msg)} · {stamp(msg.created_at)}{mark}: "
+        f"{one_line(msg.subject)}"
     )
 
 

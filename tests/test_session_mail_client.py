@@ -87,15 +87,9 @@ class Box:
         p.chmod(0o755)
 
     def env(self, **extra: str) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("KB_", "GIT_"))}
-        env.update(
-            HOME=str(self.home),
-            PATH=f"{self.bin}:{env['PATH']}",
-            KB_MAIL_POLL="0.2",
-            KB_MAIL_RETRY="0",
-            **extra,
-        )
-        return env
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("KB_", "GIT_", "CLAUDE"))}
+        env.update(HOME=str(self.home), PATH=f"{self.bin}:{env['PATH']}")
+        return env | {"KB_MAIL_POLL": "0.2", "KB_MAIL_RETRY": "0"} | extra
 
     def run(self, *args: str, stdin: bytes = b"", timeout: float = 60, **extra: str):
         return subprocess.run(
@@ -243,7 +237,7 @@ def test_more_mail_than_the_tool_can_show_is_never_marked_read_unseen(pc, srv):
         seen += [w for w in ("Part 0", "Part 1", "Part 2", "STOP") if f"Subject: {w}" in text]
         if "| stop now" in text:
             break
-        assert text.startswith(f"URGENT: #{stop}."), "an urgent message is named in the first line"
+        assert text.startswith(f"URGENT and not done: #{stop}."), "named in the first line"
         assert "more NEW messages are not shown" in text
         unread = _rows("SELECT count(*) FROM mail_messages WHERE read_at IS NULL")[0][0]
         assert unread == 4 - len(seen), "only what was shown counts as read"
@@ -260,6 +254,37 @@ def test_many_old_messages_do_not_push_a_new_one_out_of_sight(pc, srv, monkeypat
     text = _ok(pc.run("inbox"))
     assert "| the new one" in text[:1000] and "... and 90 more" in text
     assert len(text.encode()) < 25_000
+
+
+def test_old_mail_never_makes_the_answer_too_long_to_show(pc, srv, monkeypatch):
+    """Above its limit Claude Code shows 2 KB only, but the new message would count as read."""
+    monkeypatch.setattr(settings, "kb_mail_hourly_limit", 500)
+    with scope.use_principal(principals.resolve_name("trader@server")):
+        wide = "\U0001f4c8" * 200  # four bytes each
+        ids = [mail.send("trader/pc", wide, "old", f"old-{n:05d}")[0].id for n in range(30)]
+        mail.send("trader/pc", "New", "n" * 16_000, "new-00001")
+    with scope.use_principal(principals.resolve_name("trader@pc")):
+        mail.mark(ids)
+    text = _ok(pc.run("inbox"))
+    assert "n" * 16_000 in text and len(text.encode()) < 25_000
+    assert "... and 2" in text, "what does not fit is counted"
+
+
+def test_an_urgent_message_keeps_its_mark_until_it_is_done(pc, srv, monkeypatch):
+    """A session that restarts has to see that it left an urgent message open."""
+    monkeypatch.setattr(settings, "kb_mail_hourly_limit", 500)
+    with scope.use_principal(principals.resolve_name("trader@server")):
+        stop = mail.send("trader/pc", "STOP", "stop now", "stop-0001", urgent=True)[0].id
+        for n in range(40):
+            mail.send("trader/pc", f"later {n}", "x", f"later-{n:04d}")
+    with scope.use_principal(principals.resolve_name("trader@pc")):
+        mail.mark([m.id for m in mail.inbox()[1]])
+    lines = _ok(pc.run("inbox")).splitlines()
+    assert lines[0].startswith(f"URGENT and not done: #{stop}. trader/pc: 0 new, 41 older")
+    listed = [line for line in lines if line.startswith("#")]
+    assert listed[0].startswith(f"#{stop} ") and "URGENT: STOP" in listed[0]
+    assert listed[1].endswith(": later 39"), "then the newest"
+    assert "... and 11 more" in lines
 
 
 def test_a_message_too_long_to_show_says_so_and_raw_has_all_of_it(pc, srv):
@@ -322,7 +347,10 @@ def test_wait_ends_at_once_when_mail_is_already_there_and_leaves_it_unread(pc, s
     who = "verified=trader/server claimed="
     assert f"no.1 {who}orchestrator urgent=no subject=First one" in lines[0]
     assert f"no.2 {who}- urgent=yes subject=Second" in lines[1]
-    assert lines[2:] == ["Read them with 'inbox'. Then start 'wait' again."]
+    assert lines[2:] == [
+        "trader/pc is not waiting for mail any more.",
+        "Read the mail with 'inbox'. Then start 'wait' again.",
+    ]
     assert _rows("SELECT count(*) FROM mail_messages WHERE read_at IS NULL") == [(2,)]
     assert "| a" in _ok(pc.run("inbox"))
     assert "It is not waiting for mail now" in _ok(srv.run("peers")), "a finished wait says so"
@@ -409,12 +437,124 @@ def test_a_newer_wait_takes_over_from_one_left_behind(pc, srv):
         old.kill()
 
 
+def test_a_wait_that_was_replaced_never_says_again_that_it_listens(pc, srv):
+    old = pc.start("wait", KB_MAIL_POLL="1")
+    try:
+        _until_waiting(srv)
+        assert pc.run("wait", "--for", "0s").returncode == NO_MAIL
+        assert old.wait(timeout=15) == NO_MAIL
+    finally:
+        old.kill()
+    assert "It is not waiting for mail now" in _ok(srv.run("peers"))
+
+
+def test_two_projects_on_one_machine_do_not_end_each_others_wait(pc):
+    _pid, token = principals.create_principal("trader-bot@pc", kind="token", role="contributor")
+    principals.grant("trader-bot@pc", "trader-bot", rw=True)
+    with open(pc.home / ".claude" / "kb-tokens.env", "a") as f:
+        f.write(f"KB_TOKEN_TRADER_BOT={token}\n")
+    waits = [
+        pc.start("wait", "--project", "trader", "--as", "bot-main"),
+        pc.start("wait", "--project", "trader-bot", "--as", "main"),
+    ]
+    try:
+        deadline = time.monotonic() + 15
+        while _rows("SELECT count(*) FROM mail_boxes") != [(2,)]:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        time.sleep(1)  # several more looks of both
+        assert [w.poll() for w in waits] == [None, None]
+    finally:
+        for w in waits:
+            w.kill()
+
+
+# ---------------------------------------------------------------- nobody listens, or not here
+
+
+def test_a_wait_left_behind_by_a_dead_session_stops_looking_reachable(pc, srv):
+    session = subprocess.Popen(["sleep", "300"])
+    waiting = pc.start("wait", CLAUDE_PID=str(session.pid))
+    try:
+        _until_waiting(srv)
+        session.kill()
+        session.wait()
+        assert waiting.wait(timeout=20) == NO_MAIL
+    finally:
+        session.kill()
+        waiting.kill()
+    assert "It is not waiting for mail now" in _ok(srv.run("peers"))
+
+
+def test_a_wait_that_cannot_notice_the_end_of_its_session_is_shorter(pc):
+    calls = pc.home / "calls"
+    stub = pc.bin / "date"  # each call is half an hour after the one before
+    stub.write_text(
+        f'#!/usr/bin/env bash\necho x >> "{calls}"\n'
+        f'echo $((2000000000 + 1800 * $(wc -l < "{calls}")))\n'
+    )
+    stub.chmod(0o755)
+
+    def hours(**env: str) -> float:
+        calls.unlink(missing_ok=True)
+        assert pc.run("wait", KB_MAIL_POLL="0", **env).returncode == NO_MAIL
+        return (len(calls.read_text().split()) - 1) / 2
+
+    assert hours() == 2
+    assert hours(CLAUDE_PID="99999999") == 2, "a process id that means nothing here"
+    assert hours(CLAUDE_PID=str(os.getpid())) == 12
+
+
+def test_a_session_that_forgot_its_name_is_told_where_the_mail_is(pc, srv):
+    _ok(pc.run("--as", "orchestrator", "inbox"))  # used once, so the mailbox exists
+    _ok(srv.run("send", "trader/pc/orchestrator", "STOP", "--urgent", "-m", "x"))
+    for command in (("inbox",), ("wait", "--for", "0s")):
+        proc = pc.run(*command, timeout=20)
+        text = (proc.stdout + proc.stderr).decode()
+        assert "trader/pc/orchestrator (1, URGENT)" in text and "wrong --as" in text, command
+    assert "wrong --as" not in _ok(pc.run("--as", "orchestrator", "inbox"))
+
+
+def test_two_sessions_at_one_address_are_told(pc, srv):
+    waiting = pc.start("wait", CLAUDE_CODE_SESSION_ID="session-a")
+    try:
+        _until_waiting(srv)
+        warned = {s: pc.run("inbox", CLAUDE_CODE_SESSION_ID=s).stderr for s in ("session-a", "b")}
+    finally:
+        waiting.kill()
+        waiting.wait()
+    assert b"another session on this machine" in warned["b"] and warned["session-a"] == b""
+    assert pc.run("inbox", CLAUDE_CODE_SESSION_ID="b").stderr == b"", "that wait is gone"
+
+
 # ---------------------------------------------------------------- a dead channel is never quiet
 
 
 def test_wait_without_mail_ends_with_its_own_code(pc):
     proc = pc.run("wait", "--for", "1s", timeout=20)
-    assert proc.returncode == NO_MAIL and b"not waiting any more" in proc.stderr
+    assert proc.returncode == NO_MAIL
+    assert b"trader/pc is not waiting for mail any more" in proc.stderr
+
+
+def test_an_answer_that_is_not_the_kbs_does_not_end_a_wait(pc, srv):
+    _ok(srv.run("send", "trader/pc", "After", "-m", "x"))
+    codes = pc.home / "codes"
+    codes.write_text("302\n404\n408\n429\n502\n")
+    pc.stub_curl(
+        f'code=$(head -n 1 "{codes}")\n[ -n "$code" ] || exec /usr/bin/curl "$@"\n'
+        f'sed -i 1d "{codes}"\nprintf "<html>not the KB</html>\\n%s" "$code"'
+    )
+    assert "subject=After" in _ok(pc.run("wait", timeout=30))
+    assert codes.read_text() == ""
+
+
+def test_a_wait_that_the_kb_refuses_says_that_it_has_ended(pc):
+    for args, code in ((("--as", "owner"), REFUSED), ((), BAD_TOKEN)):
+        if code == BAD_TOKEN:
+            principals.revoke("trader@pc")
+        proc = pc.run("wait", *args, timeout=20)
+        assert proc.returncode == code
+        assert b"the session is not waiting for mail any more" in proc.stderr
 
 
 def test_wait_survives_a_short_outage_and_reports_a_long_one(pc, srv):
@@ -492,6 +632,14 @@ def test_a_send_that_never_gets_through_says_how_to_retry_it_safely(srv):
     assert b"--id " in first, "on screen from the first failure, in case the command is cut off"
 
 
+def test_an_empty_option_is_refused_instead_of_ignored(srv, pc):
+    """--id "$ID" with a variable that is not set any more would send a second time."""
+    for option in ("--id", "--as", "--project", "--hold", "-m"):
+        proc = srv.run("send", "trader/pc", "Sell 100", "-m", "x", option, "")
+        assert proc.returncode == REFUSED and f"{option} needs a value".encode() in proc.stderr
+    assert _rows("SELECT count(*) FROM mail_messages") == [(0,)]
+
+
 def test_a_line_break_cannot_add_a_line_to_the_curl_configuration(srv, pc, tmp_path):
     target = tmp_path / "written"
     for args in (
@@ -525,6 +673,21 @@ def test_the_token_is_never_on_a_command_line_or_in_the_output(pc, srv):
         outputs += proc.stdout + proc.stderr
     assert log.stat().st_size > 0
     assert srv.token not in log.read_text() and srv.token.encode() not in outputs
+
+
+def test_a_trace_does_not_print_the_token(srv):
+    proc = subprocess.run(
+        ["bash", "-x", str(SCRIPT), "whoami"], env=srv.env(), cwd=srv.cwd, capture_output=True
+    )
+    assert proc.returncode == OK and b"trader/server" in proc.stdout
+    assert srv.token.encode() not in proc.stdout + proc.stderr
+
+
+def test_requests_use_ipv4_like_the_hooks(srv):
+    log = srv.home / "config.log"
+    srv.stub_curl(f'tee -a "{log}" | /usr/bin/curl "$@"')
+    _ok(srv.run("whoami"))
+    assert log.read_text().splitlines()[0] == "ipv4"
 
 
 def test_a_refused_credential_is_not_repeated_back(srv, pc):
@@ -592,6 +755,7 @@ def test_the_script_parses_and_documents_every_command():
     commands = "whoami peers send reply inbox wait done show raw sent"
     for word in f"{commands} --hold --urgent --for --as --project --id".split():
         assert word in usage, word
+    assert "never pipe it into" in usage, "what inbox prints counts as read"
 
 
 def test_unexpected_input_is_refused_in_words(app):

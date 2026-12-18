@@ -237,9 +237,10 @@ never message text.
   (project/machine, from the token) is always shown apart from the name the session claims. Each listing
   says that mail is a teammate's request, never an approval.
 - *A session that makes itself a second proven sender.* Any project token could mint a token for another
-  machine name, or replace a live one. `project_tokens.issue` now lets a machine's token renew itself only;
-  other names, and replacing a live token, need the owner. The hooks and the owner's enrolment codes issue
-  as the owner, so they work as before.
+  machine name, or replace a live one. It could also redeem an enrolment code for a token without a machine
+  in its name, and mint with that. `project_tokens.refuse_machine_token` closes both ways: a machine's token
+  renews itself and nothing else, and only the owner replaces a live token. The hooks and the owner's
+  enrolment codes issue as the owner, so they work as before.
 - *A message that imitates another one, or the script's own output.* Every body line is shown behind
   `| `, and control and line-separator characters are replaced on display. The stored text is untouched.
 - *Finding out which projects or machines exist.* "Not in your pool" and "no such mailbox" are the same
@@ -254,10 +255,13 @@ never message text.
   display, and only those messages are confirmed. The sender's own message id makes a retry safe, and
   gap-free numbers for each receiver would show a missing one.
 - *Looking reachable when nobody listens.* An address counts as waiting only while its `wait` keeps
-  asking (two minutes of grace). A newer `wait` replaces an older one, and one that cannot reach the KB
-  says so instead of "no new mail".
+  asking (two minutes of grace). `wait` ends when its Claude Code process is gone, a newer `wait` replaces an
+  older one, and one that cannot reach the KB says so instead of "no new mail".
+- *Looking in the wrong mailbox.* `inbox` and `wait` name the address they used and any other address of
+  the same machine that has unread mail, and a second session at one address is told.
 
 **Accepted limits.** A token proves a machine, not a session: any process that can read the token file can
-write as that machine. Messages are kept for good and are in the backups. Invariant 5 is unchanged, as
-nothing sweeps the new tables.
+write as that machine. A session with the owner's access (the master token, the owner's connector) can issue
+a token for any name, as it always could. Messages are kept for good and are in the backups. Invariant 5 is
+unchanged, as nothing sweeps the new tables.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # kb-mail.sh — messages between Claude sessions, through the Knowledge Vault (KB).
 # Needs bash and curl. The token never appears on a command line.
+set +x # "bash -x" would print the token
 set -uo pipefail
 
 usage() {
@@ -11,7 +12,9 @@ kb-mail.sh — messages between Claude sessions
   peers                         who you can write to, and who is waiting for mail
   send TO "Subject" -m "Text"   send a message (or give the text on stdin)
   reply ID -m "Text"            answer a message
-  inbox                         read new mail, and see what you have not marked done
+  inbox                         read new mail, and see what you have not marked done.
+                                What it prints counts as read: never pipe it into
+                                head, tail or grep, or run it in the background
   wait                          end as soon as there is unread mail; run it in the
                                 BACKGROUND. It only announces mail: read it with "inbox"
   done ID...                    you have dealt with these messages
@@ -24,15 +27,17 @@ Options
   --as NAME        needed only if several sessions of one project share a machine
   --urgent         send, reply: wakes the receiver even if it is holding its mail
   --hold TIME      wait: ordinary mail wakes you only after this long, e.g. 15m (default 0)
-  --for TIME       wait: stop waiting after this long (default 12h)
+  --for TIME       wait: stop waiting after this long (default 12h, or 2h if this
+                   machine cannot tell when your session has ended)
   --id ID          send, reply: your own message id. The same id is never sent twice.
 
 TO is project/machine, for example trader/usama-home, or project/machine/name.
 
 Staying reachable: start "wait" in the background. When it ends, run "inbox", deal with
 the messages, mark them done, and start "wait" again. You choose --hold: short while you
-expect an answer, long when nothing is urgent. After a restart, run "inbox" first:
-nothing is lost in between.
+expect an answer, long when nothing is urgent. Once "wait" has ended, for whatever
+reason, nothing wakes you until you start it again. After a restart, run "inbox"
+first: nothing is lost in between.
 
 Exit codes: 0 done, or mail is here · 1 refused or wrong use · 3 KB not reached ·
 4 "wait" ended without mail · 5 token refused · 6 hourly limit reached, nothing sent
@@ -64,7 +69,7 @@ PROJECT="${KB_MAIL_PROJECT:-}"
 LABEL="${KB_MAIL_LABEL:-}"
 URGENT=false
 HOLD=0
-FOR=43200
+FOR="" # decided in "wait"
 TEXT=""
 HAVE_TEXT=0
 CLIENT_ID=""
@@ -72,7 +77,7 @@ POS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --project | --as | --hold | --for | --id | -m | --message)
-      [ $# -ge 2 ] || die "$1 needs a value"
+      [ -n "${2:-}" ] || die "$1 needs a value"
       case "$1" in
         --project) PROJECT=$2 ;;
         --as) LABEL=$2 ;;
@@ -131,14 +136,14 @@ done
 [ -n "$TOKEN" ] || die "this machine has no KB token for project '$PROJECT' in ~/.claude/kb-tokens.env. Use --project if the name is different."
 
 # call METHOD PATH [name value]... -> RESP, CODE (000 = not reached, or the answer was cut off)
-call() { # the first address that answers wins
+call() { # the first address where the KB answers wins
   local base v
   for v in "$@"; do # a line break would add a line to curl's configuration
     case "$v" in *$'\n'* | *$'\r'*) die "line breaks are not allowed in an address, name or id" ;; esac
   done
   for base in "${BASES[@]}"; do
     call_one "$base" "$@"
-    [ "$CODE" = 000 ] || return 0
+    unreachable || return 0
   done
 }
 call_one() {
@@ -148,7 +153,8 @@ call_one() {
   case "$base" in http://*) opts+=(--noproxy '*') ;; esac # never hand the token to a proxy
   out=$(
     {
-      printf 'header = "Authorization: Bearer %s"\n' "$TOKEN"
+      # IPv4, like the KB session hooks: some networks offer IPv6 that leads nowhere.
+      printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$TOKEN"
       while [ $# -ge 2 ]; do
         v=${2//\\/\\\\}
         printf 'data-urlencode = "%s=%s"\n' "$1" "${v//\"/\\\"}"
@@ -204,9 +210,20 @@ send() { # send PATH-FIELDS...: retried with the same id, so it is stored once
 need_ids() { [ "${#POS[@]}" -ge 2 ] || die "which message ids?"; }
 text64() { printf '%s' "$1" | encode; }
 
+# Which "wait" listens at this address: its process id and a random part, then its session.
+turn="$HOME/.claude/.kb-mail-wait-$(printf '%s' "$PROJECT@$LABEL" | tr -c 'A-Za-z0-9._@-' '_')"
+warn_shared() {
+  local pid="" session=""
+  [ -r "$turn" ] && read -r pid session <"$turn"
+  [ -n "$session" ] && [ "$session" != "${CLAUDE_CODE_SESSION_ID:-$session}" ] || return 0
+  kill -0 "${pid%%-*}" 2>/dev/null || return 0
+  say "another session on this machine is waiting at this same address. If it is still open, give each session its own name with --as: every message reaches only one of you."
+}
+
 case "$CMD" in
   whoami | peers | sent) call GET "/$CMD" "${me[@]}"; finish ;;
   inbox)
+    warn_shared
     call GET /inbox "${me[@]}"
     [ "$CODE" = 200 ] || fail
     ids=$(printf '%s\n' "$RESP" | sed -n 's/^@mail ids=\([0-9,]*\)$/\1/p' | tail -n 1)
@@ -249,48 +266,75 @@ case "$CMD" in
     send reply_to "${POS[1]}" subject_b64 "$(text64 "${POS[2]:-Reply to #${POS[1]}}")"
     ;;
   wait)
-    # One wait for each mailbox: a newer one takes over, so one left behind by an old
+    # Claude Code tells every command its own process id. Once that process is gone nobody
+    # sees what this says, so it must not go on looking as if somebody were listening.
+    session_alive() {
+      case "${OSTYPE:-}" in
+        msys* | cygwin*) ps -W 2>/dev/null | awk -v p="$CLAUDE_PID" '$4 == p { f = 1 } END { exit !f }' ;;
+        *) kill -0 "$CLAUDE_PID" 2>/dev/null ;;
+      esac
+    }
+    watch=0 # 1 = the end of the session can be noticed here
+    [ -n "${CLAUDE_PID:-}" ] && session_alive && watch=1
+    [ -n "$FOR" ] || FOR=$((watch ? 43200 : 7200))
+    stop() { # stop CODE "why": tell the KB, then the session, that nobody waits here now
+      call GET /unread "${me[@]}" hold -1
+      [ "$CODE" = 200 ] || RESP="This session is not waiting for mail any more."
+      die "$2"$'\n'"$RESP"$'\n'"Start 'wait' again to stay reachable." "$1"
+    }
+    # One wait for each address. A newer one takes over, so one left behind by an old
     # session cannot look as if this session were listening.
-    turn="$HOME/.claude/.kb-mail-wait-$(printf '%s' "$PROJECT-$LABEL" | tr -c 'A-Za-z0-9._-' '_')"
+    warn_shared
     mine="$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \r\n')"
-    printf '%s\n' "$mine" >"$turn" || die "cannot write $turn"
+    printf '%s %s\n' "$mine" "${CLAUDE_CODE_SESSION_ID:-}" >"$turn" || die "cannot write $turn"
     poll=${KB_MAIL_POLL:-20}
     last=$(date +%s)
     waited=0
     down=-1
     while :; do
+      # Both are asked before each look, because a look says "somebody listens here".
+      case "$(cat "$turn" 2>/dev/null)" in
+        "$mine "*) ;;
+        *) die "a newer 'wait' took over this address. If it is another session's, give each session its own name with --as." 4 ;;
+      esac
+      if [ "$watch" = 1 ] && ! session_alive && sleep 1 && ! session_alive; then
+        stop 4 "the session that started this 'wait' is gone."
+      fi
       call GET /unread "${me[@]}" hold "$HOLD"
       now=$(date +%s)
       # A clock that was set back must not lengthen the wait.
       [ "$now" -ge "$last" ] && waited=$((waited + now - last)) || waited=$((waited + 1))
       last=$now
-      if [ "$(cat "$turn" 2>/dev/null)" != "$mine" ]; then
-        die "a newer 'wait' took over this mailbox. If that is another session, give each one its own name with --as." 4
-      fi
-      if unreachable; then
-        [ "$down" -ge 0 ] || down=$waited
-        if [ "$waited" -ge "$FOR" ] || [ $((waited - down)) -ge "${KB_MAIL_GIVE_UP:-900}" ]; then
-          die "the KB could not be reached. This session is NOT waiting for mail any more: start 'wait' again." 3
-        fi
-      else
-        down=-1
-        case "$CODE" in 200 | 204) ;; *) fail ;; esac
-        if [ "$CODE" = 200 ]; then
+      case "$CODE" in
+        200)
+          down=-1
           case "$RESP" in
             *"@mail urgent=1") ready=1 ;;
             *) ready=$((waited >= HOLD || waited >= FOR)) ;;
           esac
           if [ "$ready" = 1 ]; then
             printf '%s\n' "$RESP" | sed '/^@mail /d' || die "could not print the announcement"
-            echo "Read them with 'inbox'. Then start 'wait' again."
             call GET /unread "${me[@]}" hold -1
+            [ "$CODE" != 200 ] || printf '%s\n' "$RESP"
+            echo "Read the mail with 'inbox'. Then start 'wait' again."
             exit 0
           fi
-        elif [ "$waited" -ge "$FOR" ]; then
-          call GET /unread "${me[@]}" hold -1
-          die "no new mail. This session is not waiting any more: start 'wait' again to stay reachable." 4
-        fi
-      fi
+          ;;
+        204)
+          down=-1
+          [ "$waited" -lt "$FOR" ] || stop 4 "no new mail."
+          ;;
+        400 | 401) # the KB itself says no
+          say "this 'wait' has ended: the session is not waiting for mail any more."
+          fail
+          ;;
+        *) # not reached, or something in front of the KB answered in its place
+          [ "$down" -ge 0 ] || down=$waited
+          if [ "$waited" -ge "$FOR" ] || [ $((waited - down)) -ge "${KB_MAIL_GIVE_UP:-900}" ]; then
+            die "the KB could not be reached (last answer: $CODE). This session is NOT waiting for mail any more: start 'wait' again." 3
+          fi
+          ;;
+      esac
       sleep "$poll"
     done
     ;;

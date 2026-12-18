@@ -11,7 +11,16 @@ import threading
 
 import pytest
 
-from kbcore import mail, mail_identity, mail_pools, principals, project_tokens, scope, search
+from kbcore import (
+    enrolment,
+    mail,
+    mail_identity,
+    mail_pools,
+    principals,
+    project_tokens,
+    scope,
+    search,
+)
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation, NotFound
@@ -219,6 +228,10 @@ def test_a_project_token_cannot_make_itself_another_sender(trader):
         for machine in ("pc", "owner", "somewhere-new"):
             with pytest.raises(InvalidOperation):
                 project_tokens.issue("trader", machine=machine)
+        # The detour: a code redeems to a token without a machine in its name, and that
+        # one could issue any name.
+        with pytest.raises(InvalidOperation, match="only the KB owner"):
+            enrolment.create_code(project="trader")
         renewed = project_tokens.issue("trader", machine="server")  # its own is fine
     assert renewed.replaced and principals.resolve_token(renewed.token).name == "trader@server"
     _token("alice", "trader")
@@ -252,6 +265,21 @@ def test_a_project_name_that_is_no_address_is_refused_before_it_can_block_a_mail
     with as_("trader@pc"):
         assert mail.inbox()[1] == []
         assert {p.address for p in mail_identity.peers()[1]} == {"trader/server"}
+
+
+def test_only_mail_of_the_callers_own_machine_is_mentioned(trader):
+    _token("trader@pc2", "trader")
+    with as_("trader@pc"):
+        mail.inbox(label="main")
+    with as_("trader@server"):
+        _send("trader/pc/main", urgent=True)
+        _send("trader/pc")
+        _send("trader/pc2")  # its name only begins like this machine's
+    with as_("trader@pc"):
+        assert mail.unread_elsewhere() == [("trader/pc/main", 1, True)]
+        assert mail.unread_elsewhere(label="main") == [("trader/pc", 1, False)]
+    with as_("trader@server"):
+        assert mail.unread_elsewhere() == []
 
 
 def test_the_sender_is_the_token_not_what_the_caller_says(trader):

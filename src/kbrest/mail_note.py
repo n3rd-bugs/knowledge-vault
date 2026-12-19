@@ -15,9 +15,9 @@ from fastapi.responses import PlainTextResponse
 
 from kbcore import mail, mail_channels, mail_identity
 from kbcore.config import settings
+from kbcore.mail_text import MAX_LINES, channel_text, listed, peer_short
 from kbrest.mail import elsewhere
 from kbrest.mail_http import guarded, new_router
-from kbrest.mail_text import MAX_LINES, channel_text, listed, peer_short
 
 MAX_PEERS = 5
 MAX_ELSEWHERE = 5

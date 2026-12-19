@@ -20,6 +20,11 @@ from kbcore.errors import InvalidOperation
 MAX_HOLD_SECONDS = 24 * 3600
 # A waiting session checks far more often than this, so silence this long means it stopped.
 LISTEN_GRACE_SECONDS = 120
+# A claude.ai chat that acts for a mailbox (kbcore.mail_takeover): the kind of its principal,
+# and the end of its name. No token can have a space in its name.
+STAND_IN = "mail_stand_in"
+VIA_APP = " via claude.ai"
+APP_MARK = " (written in a claude.ai chat)"  # how people and sessions see it
 
 _PART_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 # A token that can use mail: live, and allowed to WRITE its project. Its name is exactly
@@ -72,6 +77,11 @@ def parse_address(text: str) -> Address:
 def whoami(project: str | None = None, label: str = "") -> Address:
     """The caller's own address, from its credential. Raises unless it may use mail."""
     p = scope.current()
+    if p.kind == STAND_IN:
+        me = parse_address(p.name.removesuffix(VIA_APP))
+        if (project or me.project, label or me.label) != (me.project, me.label):
+            raise InvalidOperation(f"this chat acts for {me} only")
+        return me
     own, at, machine = p.name.rpartition("@")
     project = project or own
     if p.is_owner or p.kind != "token" or not at or own != project:
@@ -91,6 +101,11 @@ def whoami(project: str | None = None, label: str = "") -> Address:
     if label.lower() == "owner":
         raise InvalidOperation("a session cannot call itself 'owner'")
     return Address(project, machine, label)
+
+
+def over_app(column: str) -> str:
+    """SQL for "written in a claude.ai chat"; ``column`` is a constant column name."""
+    return f"(right({column}, {len(VIA_APP)}) = '{VIA_APP}')"
 
 
 def has_mailbox(conn: psycopg.Connection, to: Address) -> bool:
@@ -119,7 +134,10 @@ def purpose_of(me: Address) -> str:
 
 def touch(conn: psycopg.Connection, me: Address, hold_seconds: int | None) -> None:
     """Record that this address is in use. ``hold_seconds``: None for a one-off look, 0 or
-    more from a session that waits for mail, negative when that session stops waiting."""
+    more from a session that waits for mail, negative when that session stops waiting. A chat that
+    acts for the mailbox changes nothing here: others must see whether the SESSION is there."""
+    if scope.current().kind == STAND_IN:
+        return
     if hold_seconds is not None and hold_seconds < 0:
         conn.execute(
             "UPDATE mail_boxes SET last_seen_at = now(), listening_until = NULL WHERE address = %s",

@@ -55,3 +55,8 @@ class FleetSettings(BaseSettings):
     kb_mail_urgent_hourly_limit: int = 60
     # Posts in channels, ordinary and urgent counted apart: each one wakes every member.
     kb_mail_channel_hourly_limit: int = 10
+    # A claude.ai chat may act for a mailbox after the owner signed in with Google
+    # (kbcore.mail_takeover, owner decision 2026-12-19). False removes the tools.
+    kb_mail_over_mcp: bool = True
+    # How long after its last use from such a chat new mail is announced on the phone. 0 = never.
+    kb_mail_push_hours: int = 24

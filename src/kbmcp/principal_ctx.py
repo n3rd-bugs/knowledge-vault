@@ -163,7 +163,7 @@ def resolve_google_email(email: str | None) -> scope.Principal:
     nothing) — the safe "reject the session" outcome without crashing the stream."""
     normalized = (email or "").strip().lower()
     if normalized and normalized in settings.web_allowed_emails:
-        return scope.OWNER
+        return scope.OWNER_SIGNED_IN
     grantee = principals.resolve_email(normalized)
     if grantee is not None:
         return grantee

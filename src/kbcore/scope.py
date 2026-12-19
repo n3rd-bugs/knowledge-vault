@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import psycopg
@@ -116,6 +116,7 @@ class Principal:
     kind: str | None = None
     role: str = "reader"
     caps: frozenset[str] = field(default_factory=frozenset)
+    via: str = field(default="", compare=False)  # how the owner signed in (VIA_GOOGLE or "")
 
     def has_cap(self, cap: str) -> bool:
         """True when this principal may use the FEATURE named ``cap``.
@@ -129,6 +130,9 @@ class Principal:
 
 # The implicit owner: the master KB_TOKEN and allowlisted owner emails resolve here.
 OWNER = Principal(name="owner", is_owner=True, kind="owner", role="owner", caps=ALL_CAPS)
+# The same authority, but a person signed in: the master token proves nobody (kbcore.mail_takeover).
+VIA_GOOGLE = "google"
+OWNER_SIGNED_IN = replace(OWNER, via=VIA_GOOGLE)
 
 # Sentinel distinct from any Principal: the ContextVar was NEVER set on this
 # request. Under server mode that is fail-closed (raise); otherwise → OWNER.

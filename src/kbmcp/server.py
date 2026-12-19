@@ -159,11 +159,9 @@ mcp = FastMCP(
 # Register the tools on THIS module's `mcp`. Every register() takes the instance
 # as an arg so `python -m kbmcp.server` (module run as __main__) registers on the
 # served instance, not a second copy imported under the name kbmcp.server. The
-# seven v1 tools (kb_save … kb_projects) moved to kbmcp.tools_core + tools_items
-# (mechanical split, 2026-09-03, review #8 H0 — the block did not fit ONE
-# <=300-line module) and register FIRST, so tools/list order is unchanged; the
-# functions and their helpers are re-imported below because callers and tests
-# reach them as ``server.<name>``.
+# seven v1 tools (kbmcp.tools_core + tools_items) register FIRST, so tools/list
+# order is unchanged; the functions and their helpers are re-imported below
+# because callers and tests reach them as ``server.<name>``.
 from kbmcp import (  # noqa: E402
     principal_ctx,
     prompts,
@@ -172,6 +170,7 @@ from kbmcp import (  # noqa: E402
     tools_deepsearch,
     tools_docs,
     tools_items,
+    tools_mail,
     tools_phase5,
     tools_setup,
 )
@@ -196,6 +195,7 @@ tools_phase5.register(mcp)
 tools_deepsearch.register(mcp)
 tools_setup.register(mcp)
 tools_docs.register(mcp)
+tools_mail.register(mcp)
 # MCP prompts + read-only resources (claude.ai surfaces both in its attach menu).
 prompts.register(mcp)
 resources.register(mcp)

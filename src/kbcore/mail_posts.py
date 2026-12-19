@@ -15,7 +15,7 @@ from datetime import datetime
 
 import psycopg
 
-from kbcore import mail, scope
+from kbcore import mail, mail_push, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
@@ -124,7 +124,10 @@ def post(
         for address in receivers:
             deliver(conn, address, subject, body, post_id=row[0], **copy)
         new = _one(conn, row[0])
-        return new, False, len(receivers), before(conn, new)
+        answer = new, False, len(receivers), before(conn, new)
+        tell = mail_push.due(conn, receivers, urgent)
+    mail_push.push(tell, urgent)
+    return answer
 
 
 def _one(conn: psycopg.Connection, post_id: int) -> Post:

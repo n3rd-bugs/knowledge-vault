@@ -30,11 +30,11 @@ from datetime import datetime
 
 import psycopg
 
-from kbcore import mail_pools, scope
+from kbcore import mail_pools, mail_push, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.mail_identity import Address, has_mailbox, parse_address, touch, whoami
+from kbcore.mail_identity import Address, has_mailbox, over_app, parse_address, touch, whoami
 from kbcore.mail_notice import KB_ADDRESS, lock_sending
 from kbcore.scrub import scrub
 
@@ -50,7 +50,7 @@ _COLS = (
     "created_at, read_at, done_at, "
     f"(SELECT c.name {_POST}) AS channel, (SELECT p.seq {_POST}) AS post_no, "
     f"(SELECT p.until_at {_POST}) AS until_at, "
-    f"(SELECT p.taken_down_at {_POST}) AS taken_down_at"
+    f"(SELECT p.taken_down_at {_POST}) AS taken_down_at, {over_app('sent_by')} AS over_app"
 )
 
 
@@ -75,6 +75,7 @@ class Message:
     post_no: int | None = None
     until_at: datetime | None = None
     taken_down_at: datetime | None = None
+    over_app: bool = False  # written in a claude.ai chat that acts for this address
 
 
 def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:
@@ -87,10 +88,10 @@ def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:
         """
         SELECT count(*) FILTER (WHERE from_address = %s), count(*)
           FROM mail_messages
-         WHERE sent_by = %s AND urgent = %s AND created_at > now() - interval '1 hour'
-           AND post_id IS NULL
+         WHERE (from_address = %s OR starts_with(from_address, %s))
+           AND urgent = %s AND created_at > now() - interval '1 hour' AND post_id IS NULL
         """,
-        (str(me), scope.current().name, urgent),
+        (str(me), me.verified, f"{me.verified}/", urgent),
     ).fetchone()
     kind = "urgent messages" if urgent else "messages"
     if by_address >= limit:
@@ -195,6 +196,8 @@ def send(
                 str(dest),
             ),
         ).fetchone()
+        tell = mail_push.due(conn, [str(dest)], urgent)
+    mail_push.push(tell, urgent)
     return Message(*row), False
 
 

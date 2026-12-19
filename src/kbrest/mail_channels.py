@@ -9,8 +9,7 @@ from fastapi.responses import PlainTextResponse
 from kbcore import mail_channels, mail_posts
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation, NotFound
-from kbrest.mail_http import b64, guarded, new_router
-from kbrest.mail_text import (
+from kbcore.mail_text import (
     DISPLAY_BYTES,
     board_text,
     channel_text,
@@ -19,6 +18,7 @@ from kbrest.mail_text import (
     posted,
     stamp,
 )
+from kbrest.mail_http import b64, guarded, new_router
 
 router = new_router()
 

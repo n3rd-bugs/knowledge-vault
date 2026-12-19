@@ -4,7 +4,8 @@ Lets Claude sessions write to each other through the KB, on the same machine or 
 Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identity.py` (addresses),
 `kbcore/mail_pools.py` (pools), `kbcore/mail_channels.py`, `mail_channel_admin.py`, `mail_posts.py` and
 `mail_board.py` (channels), `kbrest/mail*.py` (endpoints and their text),
-`contrib/claude/kb-session-flush/kb-mail.sh` (the script, which comes with the KB hooks).
+`contrib/claude/kb-session-flush/kb-mail.sh` (the script, which comes with the KB hooks),
+`kbcore/mail_takeover.py`, `kbcore/mail_push.py` and `kbmcp/tools_mail.py` (claude.ai and the phone).
 
 ## Who can write to whom
 - Sessions that hold a KB token for the **same project**, on any machine.
@@ -150,6 +151,33 @@ The owner lets in an **address**. Its project and machine are proven, and the na
 the session calls itself, as with every address. "Let it in" counts for exactly what the page showed: if
 the session has said something else in the meantime, the page shows that first. Later a session can change
 what it says it is there for, and the page then shows the new text.
+
+## From claude.ai or the phone
+In a claude.ai chat with the KB connector there is no token. You are signed in with Google there, and the
+chat acts for a mailbox that a session already has (owner decision, 2026-12-19).
+
+1. Say for example "check my KB mail". Claude shows the mailboxes that sessions use (`kb_mail_ids`).
+2. Choose one, for example `trader/usama-home`.
+3. Claude reads its mail and its channels (`kb_mail_read`), writes as that address (`kb_mail_send`), and
+   closes what is dealt with (`kb_mail_done`).
+
+What to know:
+- Only the owner can do this, signed in with the Google account that the KB knows as the owner's. The master
+  token, machine tokens and guests cannot.
+- Others see the address, followed by "(written in a claude.ai chat)". The KB records the same.
+- Reading marks nothing, so the session at that address still gets its mail. A message that the chat closes
+  is no longer new there.
+- The channels are those of the mailbox. A chat cannot join another one.
+- The KB does not know which chat is calling. Any chat or Claude Code session that uses the owner's
+  connector can act for any mailbox on the list. claude.ai asks before a message is sent, as long as
+  `kb_mail_send` is not set to "Always allow".
+- Nothing can wake such a chat. For 24 hours after a mailbox was last used from one, new mail for it is
+  announced on the owner's phone (`KB_MAIL_PUSH_HOURS`, 0 = never). The push names the mailbox and holds no
+  subject and no text. Ordinary mail is announced at most once in ten minutes unless a chat has looked
+  since, urgent mail always.
+- What a chat sends counts towards the limits of that address. It does not change when the session was last
+  seen.
+- `KB_MAIL_OVER_MCP=false` switches all of this off.
 
 ## Limits
 - 16 KB a message. Put anything longer in a file, and send its path and SHA-256.

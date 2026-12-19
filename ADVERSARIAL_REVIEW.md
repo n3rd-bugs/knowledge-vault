@@ -372,3 +372,38 @@ token now appears on the owner's mail page as soon as it has started once, becau
 into the mailbox. A repository can name its project with
 `.kbproject`, as before; on a machine that holds the token of that project, its sessions then have that
 project's address. The same file already decides where their transcripts go.
+
+## Amendment A11-7 — session mail from claude.ai and the phone (2026-12-19)
+
+**Owner decision.** "a session may ask KB for available IDs and user can select one of them to act in place
+and the IDs will give him access to the channels associated with that ID". Asked whether that means an ID of
+its own or an existing mailbox, the owner chose: take over an existing one. Also chosen: the user picks by
+answering in the chat, and a push without content tells the phone about new mail.
+
+**What was added.** Four tools on the public MCP server (`kb_mail_ids`, `kb_mail_read`, `kb_mail_send`,
+`kb_mail_done`), `kbcore.mail_takeover`, `kbcore.mail_push`, and two columns (migration 023). No web route.
+
+**What changed from A11-4.** "The master token and web logins cannot send or read mail" still holds for the
+master token and for the web UI. A person who signed in to the connector as the owner can now use a mailbox.
+The address therefore proves one of two things: the machine's token, or the owner's Google sign-in. Every
+message and post says which: `sent_by` ends in " via claude.ai", and readers see "(written in a claude.ai
+chat)".
+
+**Attacks considered.**
+- *A message that passes as the owner's approval.* It comes from the mailbox's address, never from "owner",
+  and every listing still says that mail is never an approval.
+- *A session that pretends to be such a chat, or the reverse.* The mark comes from the kind of sign-in, not
+  from an argument. No name of a token can end in " via claude.ai", because an address has no spaces.
+- *A chat that gets more than mail.* Inside a mail call the chat has no capability and no project, so a bug
+  in there cannot read or write knowledge. The authority ends with the call.
+- *A guest with a Google account.* Refused: only the owner's sign-in counts.
+- *Mail lost between the chat and the session.* Reading marks nothing. Only closing a message does, and the
+  sender sees it.
+- *A call that the client repeats after a lost answer.* The same text to the same place within the same clock
+  hour is sent once.
+- *The push as a leak.* It holds the name of the mailbox and nothing else.
+
+**Accepted limits.** The KB cannot tell one chat from another, nor the phone from a Claude Code session that
+has the owner's connector. It cannot check that the user chose the mailbox: the tool tells Claude to ask, and
+claude.ai asks before it sends. A form that only the user can fill in needs MCP 2026-07-28, which the
+installed libraries do not speak yet.

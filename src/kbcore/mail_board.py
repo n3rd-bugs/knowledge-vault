@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 
 from kbcore.errors import InvalidOperation
-from kbcore.mail_identity import parse_address
+from kbcore.mail_identity import APP_MARK, over_app, parse_address
 
 MAX_BOARD_DAYS = 31
 ON_BOARD = "p.until_at > now() AND p.taken_down_at IS NULL"
@@ -39,10 +39,11 @@ class Post:
     created_at: datetime
     until_at: datetime | None
     taken_down_at: datetime | None
+    over_app: bool = False  # written in a claude.ai chat that acts for this address
 
     @property
     def who(self) -> str:
-        return parse_address(self.from_address).shown
+        return parse_address(self.from_address).shown + (APP_MARK if self.over_app else "")
 
     @property
     def on_board(self) -> bool:
@@ -53,7 +54,8 @@ def select(conn: psycopg.Connection, where: str, args: tuple) -> list[Post]:
     """Posts by a CONSTANT condition on ``p`` (the post) and ``c`` (its channel)."""
     rows = conn.execute(
         "SELECT p.id, p.channel_id, c.name, c.closed_at, p.seq, p.from_address, p.subject, "
-        "p.body, p.urgent, p.created_at, p.until_at, p.taken_down_at "
+        "p.body, p.urgent, p.created_at, p.until_at, p.taken_down_at, "
+        f"{over_app('p.sent_by')} "
         f"FROM mail_posts p JOIN mail_channels c ON c.id = p.channel_id WHERE {where}",  # noqa: S608 — constant fragments
         args,
     ).fetchall()

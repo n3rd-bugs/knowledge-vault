@@ -14,6 +14,7 @@ from datetime import datetime
 import psycopg
 
 from kbcore import mail_pools, scope
+from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation
 
@@ -31,7 +32,7 @@ _PART_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 # <project>@<machine> (kbcore.project_tokens), which is what proves the machine.
 _LIVE_TOKEN = (
     "p.kind = 'token' AND p.revoked_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > now()) "
-    "AND g.rw AND p.role = ANY(%s)"
+    "AND g.rw AND p.role = ANY(%(roles)s)"
 )
 _MAIL_ROLES = sorted(r for r, caps in scope.ROLE_CAPS.items() if scope.CAP_SAVE in caps)
 
@@ -112,8 +113,8 @@ def has_mailbox(conn: psycopg.Connection, to: Address) -> bool:
     """A live read-write token for that machine, and for a label a session that used it."""
     live = conn.execute(
         "SELECT 1 FROM principals p JOIN principal_grants g ON g.principal_id = p.id "
-        f"WHERE {_LIVE_TOKEN} AND g.project = %s AND p.name = %s",  # noqa: S608 — constant fragment
-        (_MAIL_ROLES, to.project, f"{to.project}@{to.machine}"),
+        f"WHERE {_LIVE_TOKEN} AND g.project = %(p)s AND p.name = %(n)s",  # noqa: S608 — constant fragment
+        {"roles": _MAIL_ROLES, "p": to.project, "n": f"{to.project}@{to.machine}"},
     ).fetchone()
     if live is None:
         return False
@@ -123,6 +124,25 @@ def has_mailbox(conn: psycopg.Connection, to: Address) -> bool:
         conn.execute("SELECT 1 FROM mail_boxes WHERE address = %s", (str(to),)).fetchone()
         is not None
     )
+
+
+def hub() -> str:
+    """The one mailbox that every project can write to, and that can write to every project
+    (KB_MAIL_HUB). Empty if there is none. It is an exact address: neither its project's other
+    machines nor a session that adds a name of its own gets the same reach. A setting that is
+    not project/machine counts as none."""
+    address = settings.kb_mail_hub.strip()
+    parts = address.split("/")
+    return address if len(parts) == 2 and all(_PART_RE.fullmatch(p) for p in parts) else ""
+
+
+def may_write(conn: psycopg.Connection, me: Address, to: Address) -> bool:
+    """The mailbox ``to`` exists, and the two are of one project, or of two in a common pool,
+    or one of them is the hub."""
+    allowed = hub() in (str(me), str(to)) or to.project in mail_pools.reachable_projects(
+        conn, me.project
+    )
+    return allowed and has_mailbox(conn, to)
 
 
 def purpose_of(me: Address) -> str:
@@ -175,22 +195,31 @@ _PEER_COLS = (
 def peers(project: str | None = None, label: str = "") -> tuple[Address, list[Peer]]:
     """``(my address, every mailbox it can write to)``: those that have checked their mail,
     plus each machine that holds a token but has not looked yet. Seen last comes first, so a
-    list that is too long to show loses its oldest end."""
+    list that is too long to show loses its oldest end. The hub could write to every machine of
+    every project, so its list leaves out those that have never looked."""
     me = whoami(project, label)
     with connect() as conn:
-        reach = mail_pools.reachable_projects(conn, me.project)
+        who = {  # the same rule as may_write
+            "all": str(me) == hub(),
+            "reach": mail_pools.reachable_projects(conn, me.project),
+            "hub": hub(),
+            "hub_token": hub().replace("/", "@"),
+            "roles": _MAIL_ROLES,
+        }
         seen = [
             Peer(*r)
             for r in conn.execute(
-                f"SELECT {_PEER_COLS} FROM mail_boxes b WHERE b.project = ANY(%s)",  # noqa: S608 — constant columns
-                (reach,),
+                f"SELECT {_PEER_COLS} FROM mail_boxes b "  # noqa: S608 — constant columns
+                "WHERE %(all)s OR b.project = ANY(%(reach)s) OR b.address = %(hub)s",
+                who,
             ).fetchall()
         ]
         tokens = conn.execute(
             "SELECT g.project, p.name FROM principals p "
             "JOIN principal_grants g ON g.principal_id = p.id "
-            f"WHERE {_LIVE_TOKEN} AND g.project = ANY(%s)",  # noqa: S608 — constant fragment
-            (_MAIL_ROLES, reach),
+            f"WHERE {_LIVE_TOKEN} "  # noqa: S608 — constant fragment
+            "AND (%(all)s OR g.project = ANY(%(reach)s) OR p.name = %(hub_token)s)",
+            who,
         ).fetchall()
     pairs = [(proj, name.removeprefix(f"{proj}@")) for proj, name in tokens]
     # Only <project>@<machine> names are mailboxes; any other name is not shown at all.
@@ -202,7 +231,8 @@ def peers(project: str | None = None, label: str = "") -> tuple[Address, list[Pe
     known = {p.address for p in seen}
     # A mailbox whose machine lost its token cannot be read any more: leave it out.
     seen = [p for p in seen if "/".join(p.address.split("/")[:2]) in live]
-    seen += [Peer(a, None, False, 0) for a in live - known]
+    if not who["all"]:
+        seen += [Peer(a, None, False, 0) for a in live - known]
     others = sorted((p for p in seen if p.address != str(me)), key=lambda p: p.address)
     others.sort(key=lambda p: p.last_seen_at.timestamp() if p.last_seen_at else 0, reverse=True)
     return me, others

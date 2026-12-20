@@ -13,8 +13,9 @@ Rules, all enforced here (Invariant 2):
 * The MASTER token cannot send or read mail. A message stamped "owner" could be mistaken
   for the owner's approval, and mail never carries approval.
 * WHO MAY TALK: the same project, or two projects the owner keeps in one pool
-  (:mod:`kbcore.mail_pools`). Anyone else is told the mailbox does not exist. Sessions of
-  any project can meet in a channel (:mod:`kbcore.mail_channels`).
+  (:mod:`kbcore.mail_pools`), or anyone with the one mailbox that KB_MAIL_HUB names. Anyone
+  else is told the mailbox does not exist. Sessions of any project can meet in a channel
+  (:mod:`kbcore.mail_channels`).
 * The body is stored and returned EXACTLY as sent, so a sender can sign it. Text that
   looks like a credential is therefore refused, never silently redacted.
 * AT LEAST ONCE: reading does not mark a message read. The reader's side confirms after
@@ -30,11 +31,11 @@ from datetime import datetime
 
 import psycopg
 
-from kbcore import mail_pools, mail_push, scope
+from kbcore import mail_push, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.mail_identity import Address, has_mailbox, over_app, parse_address, touch, whoami
+from kbcore.mail_identity import Address, may_write, over_app, parse_address, touch, whoami
 from kbcore.mail_notice import KB_ADDRESS, lock_sending
 from kbcore.scrub import scrub
 
@@ -168,8 +169,7 @@ def send(
             return msg, True
         if dest == me:
             raise InvalidOperation("that is this session's own mailbox")
-        allowed = dest.project in mail_pools.reachable_projects(conn, me.project)
-        if not allowed or not has_mailbox(conn, dest):
+        if not may_write(conn, me, dest):
             # One answer for "no such mailbox" and "not in your pool": no oracle.
             raise NotFound(f"there is no mailbox {dest} that {me} can write to")
         _check_limit(conn, me, urgent)

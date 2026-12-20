@@ -41,6 +41,7 @@ def _page(request: Request, *, error: str | None = None, status_code: int = 200)
             "channels": mail_channel_admin.overview(),
             "pools": mail_pools.list_pools(),
             "boxes": mail_identity.overview(),
+            "hub": mail_identity.hub(),
             "projects": [p.name for p in list_projects()],
             "csrf": auth.issue_csrf(auth.OWNER_IDENTITY),
             "error": error,

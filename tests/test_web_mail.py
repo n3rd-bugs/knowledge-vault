@@ -149,6 +149,14 @@ def test_the_page_lists_mailboxes_but_never_what_the_messages_say(owner):
     assert "secret" not in page
 
 
+def test_the_page_names_the_mailbox_that_needs_no_pool(owner, monkeypatch):
+    monkeypatch.setattr(settings, "kb_mail_hub", "")
+    assert "needs no pool" not in owner.get("/mail").text
+    monkeypatch.setattr(settings, "kb_mail_hub", "phone/claude-ai")
+    page = owner.get("/mail").text
+    assert "needs no pool" in page and "<b>phone/claude-ai</b>" in page
+
+
 # ---------------------------------------------------------------- channels (A11-5)
 
 

@@ -60,3 +60,7 @@ class FleetSettings(BaseSettings):
     kb_mail_over_mcp: bool = True
     # How long after its last use from such a chat new mail is announced on the phone. 0 = never.
     kb_mail_push_hours: int = 24
+    # One mailbox (project/machine) that can exchange mail with the sessions of EVERY project,
+    # without a pool (owner decision 2026-12-20). Meant for one without a session, which the
+    # owner uses from claude.ai: new mail for it is always announced. Empty = there is none.
+    kb_mail_hub: str = ""

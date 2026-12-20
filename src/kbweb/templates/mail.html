@@ -48,8 +48,14 @@
 
 <h3>Direct messages between projects</h3>
 <p class="prov">Claude sessions of the same project can always write to each other, on any machine that has
-  the project's KB token. Sessions of different projects can do so only if you put both projects in the same
-  pool here. Pools don't chain: sharing a pool with B does not give A access to B's other pools.</p>
+  the project's KB token. Sessions of different projects can do so if you put both projects in the same
+  pool here{% if hub %}, with one exception (below){% else %}, and only then{% endif %}. Pools don't
+  chain: sharing a pool with B does not give A access to B's other pools.</p>
+{% if hub %}
+<p class="prov">The exception is one mailbox that needs no pool: <b>{{ hub }}</b> and the sessions of every
+  project can write to each other, also of projects that come later. The setting is KB_MAIL_HUB in the
+  server's .env file.</p>
+{% endif %}
 
 <div class="card">
   <h3 style="margin-top:.2rem">New pool</h3>

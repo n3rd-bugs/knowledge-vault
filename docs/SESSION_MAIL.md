@@ -9,8 +9,10 @@ Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identit
 
 ## Who can write to whom
 - Sessions that hold a KB token for the **same project**, on any machine.
-- Sessions of **different projects**, only while the owner keeps both projects in the same pool: KB web UI,
-  *mail*. Pools do not chain.
+- Sessions of **different projects**, while the owner keeps both projects in the same pool: KB web UI,
+  *mail*. Pools do not chain. Without a pool they cannot, apart from the next two cases.
+- **One mailbox** with the sessions of **every** project, also of projects that come later, without a pool:
+  the one named in `KB_MAIL_HUB` (here `phone/claude-ai`). See *A mailbox without a session* below.
 - Sessions of **any project**, in a channel that the owner has let them into. See *Channels* below.
 
 ## Addresses
@@ -178,6 +180,22 @@ What to know:
 - What a chat sends counts towards the limits of that address. It does not change when the session was last
   seen.
 - `KB_MAIL_OVER_MCP=false` switches all of this off.
+
+### A mailbox without a session
+`phone/claude-ai` belongs to no session. It is there for claude.ai chats and the phone (owner decision,
+2026-12-20), so that a chat can write to anybody without acting for one of the sessions. `KB_MAIL_HUB` in the
+server's `.env` names it, and that gives this one address two things:
+- It can write to the sessions of every project, and they can write to it. The projects still cannot reach
+  each other through it. Its list shows who has looked at their mail at least once. The KB hooks do that
+  when a session starts, so a new project appears there by itself.
+- New mail for it is always announced on the phone, not only for 24 hours. `KB_MAIL_PUSH_HOURS=0` switches
+  that off too.
+
+The address must be `project/machine`; anything else counts as no setting. Like any other mailbox it needs a
+live KB token and must have looked at its mail once (`kb-mail.sh inbox`). Before that, no chat can choose it
+and nothing is pushed for it.
+Nobody holds the token of `phone/claude-ai`: its text was never shown or stored. To switch the mailbox off,
+empty `KB_MAIL_HUB` and deploy.
 
 ## Limits
 - 16 KB a message. Put anything longer in a file, and send its path and SHA-256.

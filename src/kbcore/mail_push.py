@@ -1,5 +1,6 @@
 """kbcore.mail_push — tells the owner's phone about new mail for a mailbox that a claude.ai
-chat used lately (owner decision 2026-12-19: nothing can wake such a chat).
+chat used lately (owner decision 2026-12-19: nothing can wake such a chat), and always for the
+hub, which has no session that could see the mail.
 
 The push names the mailbox and never holds a subject or text. Ordinary mail pushes at most once
 in ``QUIET_MINUTES`` for each mailbox, unless a chat has looked since; urgent mail always. The
@@ -15,6 +16,7 @@ import psycopg
 
 from kbcore import notify
 from kbcore.config import settings
+from kbcore.mail_identity import hub
 
 log = logging.getLogger("kbcore.mail_push")
 QUIET_MINUTES = 10
@@ -27,11 +29,12 @@ def due(conn: psycopg.Connection, addresses: list[str], urgent: bool) -> list[st
     rows = conn.execute(
         """
         UPDATE mail_boxes SET app_pushed_at = now()
-         WHERE address = ANY(%s) AND app_seen_at > now() - make_interval(hours => %s)
+         WHERE address = ANY(%s)
+           AND (address = %s OR app_seen_at > now() - make_interval(hours => %s))
            AND (%s OR app_pushed_at IS NULL OR app_pushed_at < now() - make_interval(mins => %s))
         RETURNING address
         """,
-        (addresses, settings.kb_mail_push_hours, urgent, QUIET_MINUTES),
+        (addresses, hub(), settings.kb_mail_push_hours, urgent, QUIET_MINUTES),
     ).fetchall()
     return sorted(r[0] for r in rows)
 

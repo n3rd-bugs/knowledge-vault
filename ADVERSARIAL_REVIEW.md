@@ -407,3 +407,28 @@ chat)".
 has the owner's connector. It cannot check that the user chose the mailbox: the tool tells Claude to ask, and
 claude.ai asks before it sends. A form that only the user can fill in needs MCP 2026-07-28, which the
 installed libraries do not speak yet.
+
+## Amendment A11-8 — one mailbox that reaches every project (2026-12-20)
+
+**Owner decision.** "See if we can create a dummy mailbox that can talk to everyone", then "connect new projects
+to the phone mailbox automatically".
+
+**What was added.** The setting `KB_MAIL_HUB` with one address. `kbcore.mail_identity.may_write` lets mail pass
+if one of the two sides is that address. New mail for it is always pushed. No table, no tool and no web route;
+the mail page shows the address.
+
+**What changed from A11-4.** "Only a common pool lets two projects write to each other" has this one exception.
+Pools still do not chain, and neither does the hub: A can write to it and it can write to B, but A cannot
+write to B.
+
+**Attacks considered.**
+- *Another machine that gets a token for the hub's project.* It has another address, so it gets nothing. This
+  is why the setting names an address and not a project.
+- *A session that calls itself by the hub's name.* Project and machine come from the token. A name that a
+  session adds makes a different address.
+- *A session that learns which projects exist.* Only the hub sees every mailbox. Everyone else sees one more
+  address: the hub.
+- *A setting that is wrong.* An address without a live token is no mailbox: nobody sees it or can write to it.
+
+**Accepted limits.** Every session that can use mail can now make the owner's phone ring, also with urgent mail.
+The hourly limits of each address hold for that as well, and the push still names only the mailbox.

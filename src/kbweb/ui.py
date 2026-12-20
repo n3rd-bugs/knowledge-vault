@@ -79,7 +79,7 @@ def _asset_version() -> str:
     manual purges. Computed once at import (assets are baked into the image).
     """
     h = hashlib.sha1()  # noqa: S324 — cache key, not security
-    for name in ("app.css", "app.js"):
+    for name in ("app.css", "app.js", "theme.js"):
         p = STATIC_DIR / name
         if p.exists():
             h.update(p.read_bytes())

@@ -130,7 +130,8 @@ services:
   # inbound 443 and claude.ai's connector broker refuses the non-standard :8803,
   # so cloudflared dials OUT to Cloudflare's edge, which serves
   # https://kb.example.com (edge TLS) and forwards to kb-mcp-public over kbnet
-  # (tunnel ingress: kb.example.com -> http://kb-mcp-public:8321). No inbound
+  # (tunnel ingress for the connector's paths; the web page has the rest of that
+  # address, docs/PUBLIC_ADDRESS.md). No inbound
   # port, no Traefik in this path. TUNNEL_TOKEN (connector token) is gitignored.
   kb-cloudflared:
     image: cloudflare/cloudflared:latest
@@ -180,7 +181,7 @@ services:
       KB_ALLOW_ANY_BIND: "true"
       # CORS pin for the web UI's fetches: required here since the config default
       # became "" (review finding — without it, web-UI writes break on recreate).
-      KB_WEB_PUBLIC_URL: "https://web.example.com"
+      KB_WEB_PUBLIC_URL: "https://kb.example.com"
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [kbnet]
     restart: unless-stopped
@@ -203,9 +204,10 @@ services:
       KB_WEB_PORT: "8323"
       KB_ALLOW_ANY_BIND: "true"
       # Public read-only UI, served on 443 via the Cloudflare Tunnel
-      # (web.example.com -> kb-web:8323). Google login is gated by this
+      # (kb.example.com -> kb-web:8323, except the connector's own paths, which
+      # go to kb-mcp-public: docs/PUBLIC_ADDRESS.md). Google login is gated by this
       # allowlist; the KB_TOKEN form login remains as an owner fallback.
-      KB_WEB_PUBLIC_URL: "https://web.example.com"
+      KB_WEB_PUBLIC_URL: "https://kb.example.com"
       KB_WEB_ALLOWED_EMAILS: "owner@example.com"
       # Owner-only web backup-setup surface (A11-3 backup carve-out). The paths
       # below are the CONTAINER side of the bind-mounts; the host backup scripts
@@ -239,8 +241,8 @@ services:
     depends_on: [kb-mcp]
 
   # kb-traefik (the :8803 host listener) was RETIRED 2026-07: the Cloudflare
-  # Tunnel serves everything on standard 443 — kb.example.com (MCP),
-  # web.example.com (UI), api.example.com (REST) — with edge TLS, so no
+  # Tunnel serves everything on standard 443 — kb.example.com (MCP + UI),
+  # api.example.com (REST) — with edge TLS, so no
   # inbound port, no Let's Encrypt/Namecheap ACME to maintain. Kill switch is
   # now `docker compose stop kb-cloudflared`.
 

@@ -1,7 +1,8 @@
 /* Knowledge Vault — progressive enhancement only; every page works with JS off.
    1. Theme toggle: cycles auto → light → dark, persisted in localStorage
       (base.html applies the stored value pre-paint to avoid a flash).
-   2. Copy buttons on highlighted code blocks (pre.hl). */
+   2. Copy buttons on highlighted code blocks (pre.hl).
+   No template carries a script of its own: the browser refuses those (kbweb.browser_rules). */
 
 (function () {
   "use strict";
@@ -110,4 +111,16 @@
         });
     });
   }
+
+  /* 5. Admin page: copy the invite text. */
+  document.querySelectorAll(".invite-copy").forEach(function (btn) {
+    btn.hidden = false;
+    btn.addEventListener("click", function () {
+      var ta = btn.parentElement.querySelector("textarea.invite-text");
+      navigator.clipboard.writeText(ta.value).then(function () {
+        btn.textContent = "copied";
+        setTimeout(function () { btn.textContent = "copy invite text"; }, 1200);
+      });
+    });
+  });
 })();

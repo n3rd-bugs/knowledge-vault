@@ -359,6 +359,7 @@ if [[ "$(docker inspect -f '{{.State.Running}}' kb-cloudflared 2>/dev/null || tr
   pub_web="$(container_env "$(compose ps -q kb-web)" KB_WEB_PUBLIC_URL 2>/dev/null || true)"
   if [[ -n "${pub_mcp}" && -n "${pub_rest}" && -n "${pub_web}" ]]; then
     expect_code "public /mcp" "${pub_mcp%/}/mcp" 401
+    expect_code "public sign-in data" "${pub_mcp%/}/.well-known/oauth-authorization-server" 200
     expect_code "public /api/stats" "${pub_rest%/}/api/stats" 401
     expect_code "public /" "${pub_web%/}/" 302
   else

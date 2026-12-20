@@ -432,3 +432,23 @@ write to B.
 
 **Accepted limits.** Every session that can use mail can now make the owner's phone ring, also with urgent mail.
 The hourly limits of each address hold for that as well, and the push still names only the mailbox.
+
+## Amendment A11-9 — the web page shares the connector's address (2026-12-20)
+
+**Owner decision.** "Merge kb and web to just kb", and no forwarding from the old address.
+
+**What changed.** The tunnel sends the connector's paths on `kb.example.com` to `kb-mcp-public` and all others
+to `kb-web` (`docs/PUBLIC_ADDRESS.md`). The two stay separate containers with separate logins. No web route was
+added and no capability changed.
+
+**Attacks considered.**
+- *A script in text that a session wrote.* On a shared origin it could also reach the connector's consent page.
+  Escaping was the only barrier; now the browser refuses every script that is not one of the page's own files
+  (`kbweb.browser_rules`), and no other page may show this one in a frame.
+- *The web session used against the connector.* The connector reads the `Authorization` header and no session
+  cookie of the web page. A signed-in browser gives another site nothing there.
+- *A path that moves to the wrong side.* A test compares the rule with the routes of both servers, and the
+  deploy checks one path of each kind from outside.
+
+**Accepted limit.** Cloudflare holds the rule, not this repository. Nothing but the deploy check notices when the
+two differ.

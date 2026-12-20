@@ -132,6 +132,7 @@ fi
 case "$url" in
   http://127.0.0.1:8321/mcp | http://127.0.0.1:8322/api/stats) printf 401 ;;
   https://kb.example.test/mcp | https://api.example.test/api/stats) printf 401 ;;
+  https://kb.example.test/.well-known/oauth-authorization-server) printf 200 ;;
   https://web.example.test/) printf 302 ;;
   *) echo "curl stub: unexpected url: $url" >&2; exit 99 ;;
 esac
@@ -288,13 +289,14 @@ def test_a_deploy_builds_first_then_restarts_and_recreates_all_four_then_verifie
         "http://127.0.0.1:8321/mcp",
         "http://127.0.0.1:8322/api/stats",
         "https://kb.example.test/mcp",
+        "https://kb.example.test/.well-known/oauth-authorization-server",
         "https://api.example.test/api/stats",
         "https://web.example.test/",
     }
     local = [c for c in curls if "127.0.0.1" in c]
     assert all("Authorization: Bearer kbg_" in c for c in local)  # the DB-reaching probe
     assert all(" -L" not in c and "--max-time" in c for c in curls)
-    assert len(curls) == 5  # a 401 answered first time is never retried
+    assert len(curls) == 6  # a 401 answered first time is never retried
     assert "deployed" in proc.stdout and "kb_stats answers" in proc.stdout
     out = proc.stdout + proc.stderr
     assert FAKE_TOKEN not in out and "pw-0000" not in out  # the environment is never printed

@@ -105,17 +105,5 @@
 </div>
 
 {# Progressive enhancement only: the mailto link and the selectable readonly
-   textarea work with JS off; the copy button is revealed (and wired) by JS. #}
-<script>
-  document.querySelectorAll(".invite-copy").forEach(function (btn) {
-    btn.hidden = false;
-    btn.addEventListener("click", function () {
-      var ta = btn.parentElement.querySelector("textarea.invite-text");
-      navigator.clipboard.writeText(ta.value).then(function () {
-        btn.textContent = "copied";
-        setTimeout(function () { btn.textContent = "copy invite text"; }, 1200);
-      });
-    });
-  });
-</script>
+   textarea work with JS off; app.js reveals and wires the copy button. #}
 {% endblock %}

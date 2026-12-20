@@ -40,6 +40,7 @@ from kbcore.errors import DatabaseUnavailable, InvalidOperation, KBError, NotFou
 from kbmcp.server import _validate_runtime_config
 from kbweb import (
     auth,
+    browser_rules,
     lookups,
     views_admin,
     views_backup,
@@ -143,14 +144,6 @@ def _principal_for_identity(identity: str | None) -> scope.Principal | None:
     return None
 
 
-# HSTS (A11-3 finding 23 / deliverable 6): Secure cookies stop cleartext REPLAY,
-# but only HSTS stops the browser's initial plaintext emission (and MITM phishing
-# of the login token) after the first visit — set on EVERY response, walls and
-# data pages alike, so it is never a distinguishing header (the ghost harness
-# compares body/status/content-type, not this).
-_HSTS = "max-age=31536000"
-
-
 class SessionAuthMiddleware(BaseHTTPMiddleware):
     """Redirect unauthenticated requests to /login (except /login, /static,
     /auth/google), wall capability zones (ROUTE_CAPS), and bind the resolved
@@ -161,12 +154,11 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
     ``request.state.identity`` (A11-3 findings 13/19/25): the confined web-write
     routes bind their CSRF token to THAT live value — never reconstructed, never
     the OWNER_IDENTITY constant — so grantee A's token can authorize neither
-    grantee B nor the owner. Adds the Strict-Transport-Security header to every
-    response."""
+    grantee B nor the owner. Adds the browser rules to every response."""
 
     async def dispatch(self, request, call_next):
         response = await self._dispatch(request, call_next)
-        response.headers.setdefault("Strict-Transport-Security", _HSTS)
+        browser_rules.add(response)
         return response
 
     async def _dispatch(self, request, call_next):

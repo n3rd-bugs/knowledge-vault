@@ -17,8 +17,11 @@ What holds here:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 
 from kbcore import mail_channels, scope
 from kbcore.config import settings
@@ -76,3 +79,33 @@ def acting_as(address: str) -> Iterator[Address]:
         raise NotFound(f"there is no mailbox {me}. kb_mail_ids lists those there are.")
     with scope.use_principal(scope.Principal(name=f"{me}{VIA_APP}", kind=STAND_IN, role="mail")):
         yield me
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def retry_key(address: Address, *what: object) -> str:
+    """The id under which a chat's message is stored once. A chat has no id of its own to give,
+    and claude.ai may repeat a call whose answer was lost, so the same words to the same place
+    within a clock hour count as one. If they went out at the end of the last hour, not longer
+    than ten minutes ago, they still do."""
+
+    def key(hour: datetime) -> str:
+        same = json.dumps([str(address), *what, hour.strftime("%Y-%m-%dT%H")])
+        return f"mcp-{hashlib.sha256(same.encode()).hexdigest()[:40]}"
+
+    now = _now()
+    last = key(now - timedelta(hours=1))
+    with connect() as conn:
+        just_sent = conn.execute(
+            """
+            SELECT 1 FROM mail_messages WHERE from_address = %(me)s AND client_id = %(key)s
+                                          AND created_at > now() - interval '10 minutes'
+            UNION ALL
+            SELECT 1 FROM mail_posts WHERE from_address = %(me)s AND client_id = %(key)s
+                                       AND created_at > now() - interval '10 minutes'
+            """,
+            {"me": str(address), "key": last},
+        ).fetchone()
+    return last if just_sent else key(now)

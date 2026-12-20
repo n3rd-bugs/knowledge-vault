@@ -7,6 +7,7 @@ Who may do that, what it can reach, how its words are marked, and the push to th
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from fastmcp import Client, FastMCP
@@ -342,6 +343,33 @@ def test_a_chat_posts_and_reads_a_board(boxes, public, pushes):
         "kb_mail_read", id=PC, channel="cpu"
     )
     assert "| Until noon." in call("kb_mail_read", id=PC, channel="cpu", number=1)
+
+
+@pytest.mark.parametrize("where", [{"to": SERVER}, {"channel": "cpu"}])
+def test_a_repeated_call_is_sent_once_also_when_the_hour_changes(boxes, public, monkeypatch, where):
+    def stored() -> int:
+        with connect() as conn:
+            return conn.execute(
+                "SELECT (SELECT count(*) FROM mail_messages WHERE client_id LIKE 'mcp-%') "
+                "+ (SELECT count(*) FROM mail_posts WHERE client_id LIKE 'mcp-%')"
+            ).fetchone()[0]
+
+    def at(hour: int, minute: int) -> None:
+        now = datetime(2026, 12, 21, hour, minute, tzinfo=UTC)
+        monkeypatch.setattr(mail_takeover, "_now", lambda: now)
+
+    say = {"id": PC, "subject": "Done", "text": "The test is over", **where}
+    at(10, 59)
+    call("kb_mail_send", **say)
+    at(11, 0)
+    call("kb_mail_send", **say)
+    assert stored() == 1
+    with connect() as conn:  # an hour later the same words are a new message
+        for table in ("mail_messages", "mail_posts"):
+            conn.execute(f"UPDATE {table} SET created_at = created_at - interval '1 hour'")  # noqa: S608
+        conn.commit()
+    call("kb_mail_send", **say)
+    assert stored() == 2
 
 
 @pytest.mark.parametrize(

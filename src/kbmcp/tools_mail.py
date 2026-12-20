@@ -7,11 +7,8 @@ sessions use ``kb-mail.sh`` and their machine's token instead. Who may do what i
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -19,7 +16,7 @@ from fastmcp.exceptions import ToolError
 from kbcore import mail, mail_channels, mail_identity, mail_posts, mail_text
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation, KBError
-from kbcore.mail_takeover import acting_as, available
+from kbcore.mail_takeover import acting_as, available, retry_key
 from kbmcp import ANNOTATIONS_READ, ANNOTATIONS_WRITE, ANNOTATIONS_WRITE_IDEMPOTENT
 
 log = logging.getLogger("kbmcp")
@@ -148,11 +145,8 @@ def kb_mail_send(
     def run() -> str:
         if sum(x is not None for x in (to, channel, reply_to)) != 1:
             raise InvalidOperation("give exactly one of: to, channel, reply_to")
-        # A client that repeats a call after a lost answer must not send twice.
-        hour = datetime.now(UTC).strftime("%Y-%m-%dT%H")
-        same = json.dumps([id, to, channel, reply_to, subject, text, urgent, until, hour])
-        key = f"mcp-{hashlib.sha256(same.encode()).hexdigest()[:40]}"
         with acting_as(id) as me:
+            key = retry_key(me, to, channel, reply_to, subject, text, urgent, until)
             post = mail_posts.post_behind(reply_to) if reply_to is not None else None
             if channel or post:
                 title = subject or (f"Reply to post {post.no}" if post else "")

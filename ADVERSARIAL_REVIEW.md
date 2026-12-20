@@ -400,7 +400,7 @@ chat)".
 - *Mail lost between the chat and the session.* Reading marks nothing. Only closing a message does, and the
   sender sees it.
 - *A call that the client repeats after a lost answer.* The same text to the same place within the same clock
-  hour is sent once.
+  hour is sent once, and a repeat in the first minutes of the next hour counts as the same call.
 - *The push as a leak.* It holds the name of the mailbox and nothing else.
 
 **Accepted limits.** The KB cannot tell one chat from another, nor the phone from a Claude Code session that

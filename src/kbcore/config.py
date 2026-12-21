@@ -214,8 +214,8 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     # PAUSE THE DRAIN WHEN THE HOUSE IS ON BATTERY. The GPU is the largest load on this box and the
     # UPS could not ride out a grid fluctuation (2026-07-30), so hours of inference during an
     # outage is exactly the wrong thing to be doing. Read-only path to the sungrow monitor DB;
-    # empty disables the check entirely.
-    kb_power_db: str = "/home/usama/sungrow/db.sqlite3"
+    # empty (the default) disables the check entirely.
+    kb_power_db: str = ""
     # Grid-healthy threshold. Measured over 219,306 readings 2026-07-31:
     #     0-50V 0.77% (outage) | 50-150V 0.08% | 150-200V 0.07% (sag)
     #     200-210V 0.37% | 210-220V 6.22% | 220V+ 92.50% (normal)

@@ -1,3 +1,7 @@
+# Everything that differs between two servers comes from .env (template: .env.example):
+# addresses, the owner's email, and COMPOSE_PROFILES, which says what runs besides the
+# database and the three local services. docs/INSTALL.md walks through a new server.
+name: data-server
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -27,7 +31,7 @@ services:
     # these containers and the host worker; as root they created project
     # dirs root:root that the worker (uid 1000) then could not write into,
     # failing 9 extractions with PermissionError. kb-web already does this.
-    user: "1000:1000"
+    user: "${KB_UID:-1000}:${KB_GID:-1000}"
     command: ["python", "-m", "kbmcp.server"]
     env_file: [.env]
     volumes:
@@ -36,15 +40,14 @@ services:
       # content: kb_read_raw, kb_describe_raw and every raw_ref anchor
       # validation failed for all 687 archived sources until this mount
       # existed. Read-WRITE because kb_put_doc archives through this path.
-      - ${HOME}/kb/raw:/home/usama/kb/raw:rw
+      - ${HOME}/kb/raw:${HOME}/kb/raw:rw
     environment:
       KB_DB_URL: postgresql://kb@db:5432/kb
-      KB_RAW: /home/usama/kb/raw
+      KB_RAW: ${HOME}/kb/raw
       OLLAMA_URL: http://host.docker.internal:11434
       KB_BIND: 0.0.0.0
       KB_PORT: "8321"
       KB_ALLOW_ANY_BIND: "true"
-      KB_WEB_ALLOWED_EMAILS: "owner@example.com"  # owner promotion on any OAuth path (see kb-mcp-public)
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:8321:8321"]   # keep the existing local Claude Code registration working
     networks: [kbnet]
@@ -57,6 +60,7 @@ services:
   kb-mcp-public:
     image: kb-app:latest
     container_name: kb-mcp-public
+    profiles: [public]
     # 401/burst forensics must survive container recreation (review #6 Wave G):
     # json-file logs die with the container, which is how the 08-22 scan burst
     # vanished from its own 7-day window. journald persists on the host.
@@ -65,12 +69,12 @@ services:
     # these containers and the host worker; as root they created project
     # dirs root:root that the worker (uid 1000) then could not write into,
     # failing 9 extractions with PermissionError. kb-web already does this.
-    user: "1000:1000"
+    user: "${KB_UID:-1000}:${KB_GID:-1000}"
     command: ["python", "-m", "kbmcp.server"]
     env_file: [.env, oauth.env]   # oauth.env: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (gitignored)
     environment:
       KB_DB_URL: postgresql://kb@db:5432/kb
-      KB_RAW: /home/usama/kb/raw
+      KB_RAW: ${HOME}/kb/raw
       OLLAMA_URL: http://host.docker.internal:11434
       KB_BIND: 0.0.0.0
       KB_PORT: "8321"
@@ -83,14 +87,12 @@ services:
       # allowlisted Gmail is PROMOTED to the unrestricted OWNER. Without this the
       # owner's Google sign-in resolves to a NO-GRANT non-owner and every write
       # fails "project '…' is not writable with this credential" (the static
-      # bearer path still worked; OAuth did not). Must match kb-web's value.
-      KB_WEB_ALLOWED_EMAILS: "owner@example.com"
+      # bearer path still worked; OAuth did not). KB_WEB_ALLOWED_EMAILS in .env, the
+      # same value for every service.
       # Advertised OAuth issuer/endpoints MUST equal the public URL claude.ai uses.
       # claude.ai's broker refuses the non-standard :8803 port (ISP blocks inbound
       # 443), so the public front door is a Cloudflare Tunnel terminating at 443 on
-      # kb.example.com; cloudflared (host systemd) forwards to the published port
-      # below. Every issuer/PRM/redirect URL therefore renders as https://kb...dev.
-      KB_PUBLIC_URL: "https://kb.example.com"
+      # KB_PUBLIC_URL (.env). Every issuer/PRM/redirect URL renders from that value.
       # uid 1000 has no passwd entry in the image, so Path.home() has nothing to
       # resolve. FastMCP's OAuth proxy calls it to place its token store, so an
       # explicit writable HOME is required — see the volume note below.
@@ -106,7 +108,7 @@ services:
       # content: kb_read_raw, kb_describe_raw and every raw_ref anchor
       # validation failed for all 687 archived sources until this mount
       # existed. Read-WRITE because kb_put_doc archives through this path.
-      - ${HOME}/kb/raw:/home/usama/kb/raw:rw
+      - ${HOME}/kb/raw:${HOME}/kb/raw:rw
       # Path MUST match HOME above. uid 1000 has no passwd entry, so Path.home()
       # resolved to / and mkdir('/.local') crash-looped the container 252 times
       # behind a 502 (2026-07-30). The fix is an explicit HOME, NOT a different
@@ -129,13 +131,14 @@ services:
   # Cloudflare Tunnel = the public 443 front door for claude.ai. The ISP blocks
   # inbound 443 and claude.ai's connector broker refuses the non-standard :8803,
   # so cloudflared dials OUT to Cloudflare's edge, which serves
-  # https://kb.example.com (edge TLS) and forwards to kb-mcp-public over kbnet
+  # KB_PUBLIC_URL (edge TLS) and forwards to kb-mcp-public over kbnet
   # (tunnel ingress for the connector's paths; the web page has the rest of that
   # address, docs/PUBLIC_ADDRESS.md). No inbound
   # port, no Traefik in this path. TUNNEL_TOKEN (connector token) is gitignored.
   kb-cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: kb-cloudflared
+    profiles: [public]
     # journald (review #8 H15): the tunnel IS the public front door and the kill
     # switch, so its connect/disconnect forensics must outlive a recreate.
     logging: {driver: journald}
@@ -162,7 +165,7 @@ services:
     # these containers and the host worker; as root they created project
     # dirs root:root that the worker (uid 1000) then could not write into,
     # failing 9 extractions with PermissionError. kb-web already does this.
-    user: "1000:1000"
+    user: "${KB_UID:-1000}:${KB_GID:-1000}"
     command: ["python", "-m", "kbrest.server"]
     env_file: [.env]
     volumes:
@@ -171,17 +174,16 @@ services:
       # content: kb_read_raw, kb_describe_raw and every raw_ref anchor
       # validation failed for all 687 archived sources until this mount
       # existed. Read-WRITE because kb_put_doc archives through this path.
-      - ${HOME}/kb/raw:/home/usama/kb/raw:rw
+      - ${HOME}/kb/raw:${HOME}/kb/raw:rw
     environment:
       KB_DB_URL: postgresql://kb@db:5432/kb
-      KB_RAW: /home/usama/kb/raw
+      KB_RAW: ${HOME}/kb/raw
       OLLAMA_URL: http://host.docker.internal:11434
       KB_BIND: 0.0.0.0
       KB_REST_PORT: "8322"
       KB_ALLOW_ANY_BIND: "true"
-      # CORS pin for the web UI's fetches: required here since the config default
-      # became "" (review finding — without it, web-UI writes break on recreate).
-      KB_WEB_PUBLIC_URL: "https://kb.example.com"
+      # KB_WEB_PUBLIC_URL (.env) is the CORS pin for the web UI's fetches: without it,
+      # web-UI writes break on a public address.
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [kbnet]
     restart: unless-stopped
@@ -195,20 +197,21 @@ services:
     # vanished from its own 7-day window. journald persists on the host.
     logging: {driver: journald}
     command: ["python", "-m", "kbweb.server"]
-    env_file: [.env, oauth.env]   # oauth.env: GOOGLE_CLIENT_ID/SECRET for web "Sign in with Google"
+    env_file:
+      - .env
+      # GOOGLE_CLIENT_ID/SECRET for "Sign in with Google"; without it, KB_TOKEN signs in.
+      - {path: oauth.env, required: false}
     environment:
       KB_DB_URL: postgresql://kb@db:5432/kb
-      KB_RAW: /home/usama/kb/raw
+      KB_RAW: ${HOME}/kb/raw
       OLLAMA_URL: http://host.docker.internal:11434
       KB_BIND: 0.0.0.0
       KB_WEB_PORT: "8323"
       KB_ALLOW_ANY_BIND: "true"
-      # Public read-only UI, served on 443 via the Cloudflare Tunnel
-      # (kb.example.com -> kb-web:8323, except the connector's own paths, which
-      # go to kb-mcp-public: docs/PUBLIC_ADDRESS.md). Google login is gated by this
-      # allowlist; the KB_TOKEN form login remains as an owner fallback.
-      KB_WEB_PUBLIC_URL: "https://kb.example.com"
-      KB_WEB_ALLOWED_EMAILS: "owner@example.com"
+      # Public UI, served on 443 via the Cloudflare Tunnel (KB_WEB_PUBLIC_URL ->
+      # kb-web:8323, except the connector's own paths, which go to kb-mcp-public:
+      # docs/PUBLIC_ADDRESS.md). Google login is gated by KB_WEB_ALLOWED_EMAILS (.env);
+      # the KB_TOKEN form login remains as an owner fallback.
       # Owner-only web backup-setup surface (A11-3 backup carve-out). The paths
       # below are the CONTAINER side of the bind-mounts; the host backup scripts
       # read the same files under ~/kb/webconf. Mounted into kb-web ONLY (never
@@ -216,10 +219,13 @@ services:
       KB_OFFSITE_CONF: /config/offsite.env
       KB_RCLONE_CONF_DIR: /config/rclone
       KB_BACKUPS: /backups
+    # Loopback only, like kb-mcp and kb-rest: the page on the server itself, or through
+    # `ssh -L 8323:127.0.0.1:8323`, also when there is no public address.
+    ports: ["127.0.0.1:8323:8323"]
     # Run as the host owner UID so files kb-web writes to /config are readable by
     # the host backup scripts (which run as usama). Without this, root-owned 0600
     # config/creds would be unreadable by the timer (2026-07-21 EBUSY+perms fix).
-    user: "1000:1000"
+    user: "${KB_UID:-1000}:${KB_GID:-1000}"
     volumes:
       # RW: a DIRECTORY mount (not a single-file mount — os.replace can't rename
       # over a bind-mounted FILE: EBUSY). Holds the non-secret offsite config, the
@@ -241,8 +247,8 @@ services:
     depends_on: [kb-mcp]
 
   # kb-traefik (the :8803 host listener) was RETIRED 2026-07: the Cloudflare
-  # Tunnel serves everything on standard 443 — kb.example.com (MCP + UI),
-  # api.example.com (REST) — with edge TLS, so no
+  # Tunnel serves everything on standard 443 (MCP + UI on one address, REST on
+  # another) with edge TLS, so no
   # inbound port, no Let's Encrypt/Namecheap ACME to maintain. Kill switch is
   # now `docker compose stop kb-cloudflared`.
 
@@ -259,10 +265,11 @@ services:
   ntfy:
     image: binwiederhier/ntfy:latest
     container_name: kb-ntfy
+    profiles: [ntfy]
     command: ["serve"]
     env_file: [ntfy.env]
     environment:
-      NTFY_BASE_URL: "https://ntfy.example.com"
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-}
       NTFY_LISTEN_HTTP: ":80"
       NTFY_BEHIND_PROXY: "true"
       NTFY_AUTH_FILE: /var/lib/ntfy/user.db
@@ -270,7 +277,7 @@ services:
       NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
       # Web Push is what makes Chrome a real client with the tab closed.
       NTFY_WEB_PUSH_FILE: /var/lib/ntfy/webpush.db
-      NTFY_WEB_PUSH_EMAIL_ADDRESS: "owner@example.com"
+      NTFY_WEB_PUSH_EMAIL_ADDRESS: ${NTFY_WEB_PUSH_EMAIL_ADDRESS:-}
     volumes:
       - ntfy-data:/var/lib/ntfy
     user: "1000:1000"

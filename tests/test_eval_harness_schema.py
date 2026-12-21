@@ -397,7 +397,8 @@ def test_kb_eval_mine_cli_prints_yaml_stubs_and_never_writes_golden():
     item = ingest(project="p", type="note", title="UART fix note", body="ring buffer fix")
     _log(item, "mcp.kb_search", "uart byte loss fix", T0)
     _log(item, "mcp.kb_get", None, T0 + timedelta(minutes=3))
-    golden_before = eval_harness.GOLDEN_PATH.read_bytes()
+    golden = eval_harness.GOLDEN_PATH  # absent on a server that has no golden set yet
+    golden_before = golden.read_bytes() if golden.exists() else None
 
     result = CliRunner().invoke(app, ["eval", "mine"])
 
@@ -405,7 +406,8 @@ def test_kb_eval_mine_cli_prints_yaml_stubs_and_never_writes_golden():
     # The stub output must parse as YAML into ready-to-review golden cases.
     cases = yaml.safe_load(result.output)
     assert cases == [{"q": "uart byte loss fix", "expect_item_id": item}]
-    assert eval_harness.GOLDEN_PATH.read_bytes() == golden_before, "mine must never write golden"
+    golden_after = golden.read_bytes() if golden.exists() else None
+    assert golden_after == golden_before, "mine must never write golden"
 
 
 def test_kb_eval_mine_cli_empty_log():

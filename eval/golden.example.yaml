@@ -1,0 +1,22 @@
+# Example test set for search quality. Copy it to eval/golden.yaml and replace the cases by
+# your own: `kb eval mine` proposes some from real searches. The nightly pass replays the
+# file and reports when search gets worse; without the file it skips that step.
+#
+# A case passes when EVERY criterion that it names holds in the first five results.
+
+# The answer is an item whose text contains one of these strings.
+- q: which port does the example service listen on
+  expect_substr: ["8080"]
+  # ...and it has to be among the first three results.
+  expect_rank_le: 3
+
+# The answer is one particular item (its id, as `kb search` shows it).
+- q: why was the example queue replaced
+  expect_item_id: 1
+  # An item that must NOT come back, for example a superseded decision.
+  forbid_item_id: 2
+
+# Any filter that search() knows can be set for a case.
+- q: decision about the example database
+  expect_substr: ["PostgreSQL"]
+  kwargs: {type: decision}

@@ -7,6 +7,8 @@ nightly (dedupe, summaries, contradiction detection with evidence weighing, auto
 **never loses history** — corrections supersede, nothing is deleted. Design and rationale live in
 [PLAN.md](PLAN.md) and [ADVERSARIAL_REVIEW.md](ADVERSARIAL_REVIEW.md).
 
+**New server:** [docs/INSTALL.md](docs/INSTALL.md). **GitHub Copilot:** [docs/COPILOT.md](docs/COPILOT.md).
+
 **Stack:** Postgres 16 + pgvector · Ollama (`bge-m3` embeddings, a 14B-class extractor such as
 `qwen3:14b`) · FastMCP (streamable-HTTP MCP) · FastAPI (REST) · Starlette+Jinja (web UI, no build
 step) · Docker Compose for the HTTP tier, systemd for the GPU/filesystem workers.

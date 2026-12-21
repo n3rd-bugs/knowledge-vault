@@ -330,11 +330,14 @@ def test_the_edge_refresh_pins_the_compose_project():
     assert re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name), f"not a valid compose project: {name!r}"
 
 
-def test_the_compose_file_does_not_set_a_project_name_of_its_own():
-    """If it did, the unit's pin would be redundant at best and contradictory at
-    worst — so this is the assumption the pin rests on."""
-    for line in (REPO / "docker-compose.yml").read_text().splitlines():
-        assert not re.match(r"^name:", line), "compose declares its own project name"
+def test_the_compose_file_and_the_unit_name_the_same_project():
+    """The file pins the name since 2026-12-21: a new server's checkout has any directory name,
+    and ~/kb/repo is a symlink to it. A different name in the unit would start a second stack."""
+    text = (REPO / "docker-compose.yml").read_text()
+    pinned = re.findall(r"^name: (\S+)$", text, re.M)
+    unit = (REPO / "systemd" / "kb-cloudflared-refresh.service").read_text()
+    assert pinned == re.findall(r"^Environment=COMPOSE_PROJECT_NAME=(\S+)$", unit, re.M)
+    assert len(pinned) == 1
 
 
 # --- no stale schedule in the present tense -----------------------------------

@@ -26,7 +26,7 @@
 #       The last step sources the block from install.sh with that tr FIRST on
 #       PATH (lib.sh fake_msys_tr) and $OSTYPE unset, so the block's own
 #       /usr/bin prepend does NOT fire and only a tr-free fallback can pass.
-#       RED on today's hooks (HEAD b2b37a3) -- expected FAIL lines:
+#       RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines:
 #         "C:\Users\x\a b.jsonl -> /c/Users/x/a b.jsonl -- expected [/c/Users/x/a b.jsonl], got [/cCUsersCxCa b.jsonl]"
 #         "mixed separators -- expected [/d/mixed/sep/f], got [/dCmixed/sepCf]"
 #         "the fallback never called tr -- expected [0], got [6]"

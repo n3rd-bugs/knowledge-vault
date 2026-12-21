@@ -15,7 +15,7 @@
 #           brief sources, and must not appear);
 #         * a session below the threshold is not named.
 #       The line stays ONE line and pure ASCII (KB 12885).
-# RED on today's hooks (HEAD b2b37a3) -- expected FAIL lines:
+# RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines:
 #       "names schematics (5ca1ab1e) refused -- [schematics (5ca1ab1e) refused]
 #       not found in [[KB sweep] 2 transcript(s) STALLED after repeated failures ...]",
 #       "...with the kb_project_token remedy for schematics -- ... not found",

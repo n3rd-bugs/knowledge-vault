@@ -55,6 +55,8 @@ You are implementing the system specified in `PLAN.md` (v2.1 — primary use cas
 
 ## Secrets & data hygiene
 - Never commit `.env`, dumps, `~/kb/raw` contents, or anything under `backups/`. Keep `.gitignore` current.
+- This repository is PUBLIC. No client or client-project names, private addresses or email addresses in files, tests or commit messages; use invented ones (`acme`, `example.com`).
+- Commit messages name no AI as author or co-author: no `Co-Authored-By` or "Generated with" lines.
 - Never print `KB_TOKEN` or `KB_DB_PASSWORD` in logs or AC output — show `***`.
 - When writing tests/seeds, use fake tokens shaped like real ones (e.g. `ghp_` + zeros) to exercise the scrubber.
 

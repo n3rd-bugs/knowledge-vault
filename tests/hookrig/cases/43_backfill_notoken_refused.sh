@@ -17,7 +17,7 @@
 #       another project's credential (so the hook takes the NEEDS TOKEN path,
 #       not NOT CONFIGURED), no KB repo (so nothing can auto-mint); the
 #       transcript is pinned `schematics<TAB>firing` like usama-home's.
-# RED on today's hooks (HEAD b2b37a3) -- expected FAIL lines (steps 1 and 3):
+# RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines (steps 1 and 3):
 #       "the sweep's verdict is refused -- [ schematics refused ] not found in
 #       [... backfill 5c4e3a71 schematics no-progress base=0 ...]",
 #       "...with DETAIL NEEDS TOKEN (rate-limited) -- ... not found",

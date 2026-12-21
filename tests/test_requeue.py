@@ -100,13 +100,13 @@ def test_the_reason_is_recorded_on_the_row(kb, as_owner):
     """A status flip with no audit trail is indistinguishable from a bug."""
     qid = _mk("proj", "row with a reason")
     ingest_queue.mark_failed(qid, "embed ReadTimeout")
-    ingest_queue.requeue_failed(reason="766a091 reclassified this as transient")
+    ingest_queue.requeue_failed(reason="d1b2f5e reclassified this as transient")
 
     from kbcore.db import connect
 
     with connect() as c:
         err = c.execute("SELECT error FROM ingest_queue WHERE id=%s", (qid,)).fetchone()[0]
-    assert "requeued:" in err and "766a091" in err
+    assert "requeued:" in err and "d1b2f5e" in err
     assert "ReadTimeout" in err, "the original verdict was overwritten"
 
 

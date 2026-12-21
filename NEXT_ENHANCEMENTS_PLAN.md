@@ -3,7 +3,7 @@ I have complete grounding. Producing the plan document now.
 # Knowledge Vault — Next Enhancements Plan
 
 **Repo:** `/home/usama/data-server` · **Target file:** `docs/NEXT_ENHANCEMENTS_PLAN.md`
-**Authored:** 2026-07-17 · **Baseline commit:** `0999e29` (master) · **Next migration number: `012`**
+**Authored:** 2026-07-17 · **Baseline commit:** `ecb2193` (master) · **Next migration number: `012`**
 
 > **How to use this document.** It is written to be executed by a *fresh* Claude Code session with no memory of the analysis that produced it. Every claim is grounded in a real file:line in this repo. Read `PLAN.md` (invariants §1) and `CLAUDE.md` (hard rules) before starting any work package. Work one package per session; end each with its acceptance criteria (AC) run and raw output pasted; commit per the `phase-N:`/`wp-X:` convention. Do **not** re-litigate settled verdicts (V1–V8) or the nine PLAN.md invariants (plus the Phase-6 additions Inv. 10 network / Inv. 11 read-only-web / Inv. 12 encrypted-offsite).
 
@@ -13,7 +13,7 @@ I have complete grounding. Producing the plan document now.
 
 The KB is a single-owner, NDA-data, cross-project engineering-memory system: Python 3.12 / `uv` / Postgres+pgvector / local Ollama, exposed publicly via a Cloudflare Tunnel on 443 (`kb`/`api`/`web.example.com`) serving MCP (FastMCP 3.4.4), a REST facade (FastAPI), and a read-only web UI (Starlette). Owner preference, thrice stated: **"as standalone / low-maintenance as possible."**
 
-Recent campaign (commits `d4328b9` connector batch, `161b014` review round-2, `69bb18b` per-project sharing, `0999e29` write-path oracle fixes) delivered: per-project sharing (migration `011_principals.sql` — grantee `kbg_` tokens + `kind='google'` grantees + scoped grants + the `kbcore.scope` no-oracle wall), async deep-search jobs (migration `010`), a nightly search-quality regression sentinel, and OAuth/CIMD connector plumbing.
+Recent campaign (commits `1415200` connector batch, `a47f9c2` review round-2, `2188442` per-project sharing, `ecb2193` write-path oracle fixes) delivered: per-project sharing (migration `011_principals.sql` — grantee `kbg_` tokens + `kind='google'` grantees + scoped grants + the `kbcore.scope` no-oracle wall), async deep-search jobs (migration `010`), a nightly search-quality regression sentinel, and OAuth/CIMD connector plumbing.
 
 This plan covers, in order: (2) immediate cleanup of cross-batch seams found in retrospective; (3) the centrepiece feature — **email/username + password authentication for the web UI**; (4) a ranked roadmap of the deferred backlog (encrypted offsite backups, the 2026-07-28 MCP spec revision, CIMD flip, grantee write-audit, decay/recency scoring); (5) ready-to-paste sub-agent prompts for every work package; (6) decisions reserved for the owner.
 

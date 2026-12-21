@@ -51,7 +51,7 @@
 #   direct hook firing runs with KB_SWEEP_INTERVAL=0 FOR THAT FIRING ONLY, so a
 #   detached piggyback --auto cannot sweep the same projects dir behind the
 #   case's back (it stays unset for the explicit --auto runs: 0 is the OFF switch).
-# RED on today's hooks (HEAD 809dea7): the old hook restarts the stale copy from
+# RED on today's hooks (HEAD 3045ba1): the old hook restarts the stale copy from
 #   0 and re-sends it; the old sweep tables it `shrank` and fires it; the old
 #   --seed refuses an ambiguous sid. Expected FAIL lines:
 #   A (prefix copy): "ZERO requests: the stale copy was not re-sent -- expected

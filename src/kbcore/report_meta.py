@@ -8,7 +8,7 @@ not see, fleet maps keyed by project and box names. ``GET /api/items/{id}`` and
 ``GET /api/timeline`` returned it unprojected to any principal with a
 kb-system read grant (a box's ``kbg_`` token): a cross-project id oracle past
 the walls :func:`kbcore.items.get_item` builds (relations, the supersede
-pointer), and the payload master's c73d0b9 made owner-only on ``GET
+pointer), and the payload master's 305d496 made owner-only on ``GET
 /api/consolidate``.
 
 THE RULE: the OWNER reads everything. Anyone else reads such a report's meta

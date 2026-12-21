@@ -2,7 +2,7 @@
 
 Auto-apply's cross-project jurisdiction wall (:mod:`kbcore.review_apply_dups`)
 refuses to retire an item toward a canonical in another project — correctly and
-PERMANENTLY: the wall is settled design (commit 0cfa6e0), so a wall-blocked
+PERMANENTLY: the wall is settled design (commit 1a854ce), so a wall-blocked
 reject suggestion is a row the nightly loop re-examines every run and can never
 apply. That stock is monotone (395 -> 1,264 across the first 8 runs, ~58% of
 the examined universe) and it buries the digest's skip counters. This module

@@ -28,7 +28,7 @@
 #       the hooks have seen before. And the pre-brief drops skip lines BEFORE its
 #       40-line failure window, so a burst of them never hides a real failure.
 #       Positive control: an existing transcript drains with neither line.
-# RED on today's hooks (HEAD 73547b3): the skip assertions, the brief-burst
+# RED on today's hooks (HEAD a023eb4): the skip assertions, the brief-burst
 #       check and the SB step's `.seen` check (no breadcrumb before this
 #       change) FAIL, as do the orphan-sweep steps; the other BUG-still-fires
 #       steps pass on both (each ages the hourly box stamp first).

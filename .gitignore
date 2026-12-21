@@ -8,6 +8,12 @@
 traefik.env
 traefik/acme.json
 
+# Private to each server: the search test set quotes its owner's knowledge
+eval/golden.yaml
+eval/golden.proposed.yaml
+eval/EPOCHS.md
+scripts/bootstrap_corpus.py
+
 # KB data dirs (if ever created inside the repo) and backups/dumps
 raw/
 backups/

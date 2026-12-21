@@ -222,14 +222,14 @@ def test_base64_just_under_the_cap_is_bounded(metered):
     near = _sub_every(BLOB[5000:5950], 200)
     result, elapsed = _timed(near, B64_TEXT)
     _assert_verbatim_or_none(result, B64_TEXT)
-    assert result == (BLOB[5000:5950], 0.9947368421052631)  # == pre-fix (cbb6b45)
+    assert result == (BLOB[5000:5950], 0.9947368421052631)  # == pre-fix (d7e9d2b)
     assert elapsed < 30.0, f"took {elapsed:.2f}s"
 
 
 def test_long_prose_near_miss_under_the_cap_is_unchanged():
     # (c) A ~900-char prose near-miss in a 9 KB window of the same kind of text (the
     # costliest ordinary shape: quick_ratio prunes prose weakly). It must repair to
-    # EXACTLY the span + ratio the pre-fix implementation (cbb6b45) returned.
+    # EXACTLY the span + ratio the pre-fix implementation (d7e9d2b) returned.
     text = _prose(11, 9_000)
     start = text.index(". ", 3_200) + 2  # whole sentences, like a real quote
     span = text[start : text.rindex(".", start, start + 990) + 1]

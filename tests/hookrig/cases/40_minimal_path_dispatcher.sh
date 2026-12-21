@@ -30,7 +30,7 @@
 #       form C:\Users\rig\... of every path really is the sandbox HOME.
 #       Per-project tokens only (kb-tokens.env, no shared KB_TOKEN): the default
 #       enrolment shape, and the one where a garbled slug is fatal.
-# RED on today's hooks (HEAD b2b37a3) -- expected FAIL lines:
+# RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines:
 #       "the detached drain finished" (nothing logged in 30 s);
 #       "exactly ONE verdict line for sid=7e57ab1e -- expected [1], got [0]";
 #       "...a fully drained SessionEnd ok -- expected [1], got [0]";

@@ -75,7 +75,7 @@ def content_hash(
     Content with no interval keeps the pre-WP1 hash EXACTLY (``sha256(title\\n\\n
     body)``), so existing interval-less rows and ingest idempotency are untouched
     (Invariant 3). NOTE (transition window): interval-bearing rows written between
-    WP1 fb38f80 and the earlier plaintext-fold patch carry pre-interval hashes and,
+    WP1 c99d173 and the earlier plaintext-fold patch carry pre-interval hashes and,
     like rows written under that intermediate fold, differ from this scheme — a
     one-off operator backfill (recompute + UPDATE sources.content_hash for rows
     with a non-NULL interval) reconciles them; there is no in-code migration since

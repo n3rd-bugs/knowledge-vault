@@ -6,7 +6,7 @@ Real DB (kb_test via the ``kb`` fixture); the LLM is never called — triage
 suggestions are written production-shaped via review_triage.store_triage and
 backdated (the test_auto_apply pattern). Everything asserted is an Invariant-5
 status flip: nothing is deleted, no trust changes, and the project wall itself
-(0cfa6e0) is untouched — only ROWS the wall already ruled on are disposed.
+(1a854ce) is untouched — only ROWS the wall already ruled on are disposed.
 """
 
 from __future__ import annotations

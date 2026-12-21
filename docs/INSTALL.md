@@ -143,7 +143,7 @@ Google OAuth client.
 
 The nightly pass can replay questions with known answers and report when search gets worse. Copy
 `eval/golden.example.yaml` to `eval/golden.yaml` and write your own, with the ids of your items. Without that
-file the step is skipped. It contains your questions, so think before you commit it to a shared repository.
+file the step is skipped. The file quotes your own knowledge, so `.gitignore` keeps it out of the repository.
 
 ## 8. Updates
 

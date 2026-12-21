@@ -1,8 +1,8 @@
-<!-- Design plan produced 2026-07-20 by a 6-agent Fable design-review workflow (5 perspectives: capability model, guest tier, read-feature surfacing, the Inv-11 write fork, UI/phasing -> synthesis). Grounded against commit a41f019. STATUS: awaiting owner decision on the Invariant-11 write fork (§6 Q1). -->
+<!-- Design plan produced 2026-07-20 by a 6-agent Fable design-review workflow (5 perspectives: capability model, guest tier, read-feature surfacing, the Inv-11 write fork, UI/phasing -> synthesis). Grounded against commit bb9c016. STATUS: awaiting owner decision on the Invariant-11 write fork (§6 Q1). -->
 
 # Web UI Tiered-Access Design — Decision Plan (synthesized 2026-07-20)
 
-All citations verified against the working tree at commit `a41f019`.
+All citations verified against the working tree at commit `bb9c016`.
 
 ---
 

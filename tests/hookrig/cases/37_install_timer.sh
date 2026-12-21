@@ -25,7 +25,7 @@
 #     KB 49064): on a Linger=no box the user manager restarts at every login,
 #     where OnBootSec is long past and OnUnitActiveSec has no base, so rm1's
 #     timer sat `elapsed` (NEXT n/a) from 2026-09-29 -- piggyback-only sweeps.
-#     RED on today's install.sh (HEAD 809dea7), one FAIL line in part 2 (c):
+#     RED on today's install.sh (HEAD 3045ba1), one FAIL line in part 2 (c):
 #     "user-manager startup anchor ... -- [OnStartupSec=10min] not in
 #     /home/tester/timer_render/.config/systemd/user/kb-flush-sweep.timer".
 #   * the timer ALSO carries OnActiveSec=10min (wave C.2 review, must-fix 6):

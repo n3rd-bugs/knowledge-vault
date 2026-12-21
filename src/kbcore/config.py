@@ -180,7 +180,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     # PER-WINDOW RESUME MEMORY (owner request 2026-08-10). A multi-window group interrupted part
     # way — a failing window, the tail reserve, the deadline — re-extracted from window 1 the next
     # night, and the night after. Measured on three giant sessions (acme 269 rows/116 MB at
-    # deferrals=6, plantdb 59/52 MB, weird-rtos 10/8 MB): ~8 GPU-hours a night re-mining windows whose
+    # deferrals=6, plantdb 59/52 MB, weird-rtos 10/8 MB): ~8 GPU-h a night re-mining windows whose
     # items were already stored (they dedupe to nothing on content_hash), then the same failing
     # window, then the whole group deferred again — 7.9 h drain, 0 drained, 0 saved. The drain now
     # records which windows SUCCEEDED on the group's first row, keyed to a fingerprint of the

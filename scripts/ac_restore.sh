@@ -17,7 +17,7 @@
 #                           kb-consolidate.service (--no-block) and removes the stamp —
 #                           unless the ATTEMPT CAP below says stop.
 #
-# STAND-DOWN (8afdc43; review #8 H10b/c). The trigger yields while
+# STAND-DOWN (7c36861; review #8 H10b/c). The trigger yields while
 #   * kb-consolidate.service is active/activating — a live run owns the GPU and the
 #     marker's fate (its clean finish clears it; a fresh pause rewrites it). Starting
 #     an active unit is a systemd no-op, but the first production window

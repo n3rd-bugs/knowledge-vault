@@ -400,7 +400,7 @@ def _armed(state, age: int = 120):
 
 @pytest.mark.parametrize("unit_state", ["active", "activating"])
 def test_a_live_consolidation_stands_the_trigger_down(tmp_path, unit_state):
-    """8afdc43's is-active branch, rigged: no start, stamp untouched, silent stdout."""
+    """7c36861's is-active branch, rigged: no start, stamp untouched, silent stdout."""
     state, calls, env = _rig(tmp_path, unit_state=unit_state)
     stamp = _armed(state)
     before = stamp.stat().st_mtime

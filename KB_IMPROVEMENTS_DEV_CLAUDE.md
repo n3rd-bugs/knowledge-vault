@@ -1,6 +1,6 @@
 # KB improvements for development + Claude integration
 
-*Synthesized 2026-07-17 from a three-finder / three-judge adversarial review of the repo at `/home/usama/data-server` (Knowledge Vault, PLAN.md v2.1). All file:line citations verified against the working tree at commit `0999e29`. Note: the finder catalog reached the judges truncated mid-item [8]; all three judges scored items [0]–[8] only, and item [8]'s full intent was reconstructed from judge summaries and re-verified against the code.*
+*Synthesized 2026-07-17 from a three-finder / three-judge adversarial review of the repo at `/home/usama/data-server` (Knowledge Vault, PLAN.md v2.1). All file:line citations verified against the working tree at commit `ecb2193`. Note: the finder catalog reached the judges truncated mid-item [8]; all three judges scored items [0]–[8] only, and item [8]'s full intent was reconstructed from judge summaries and re-verified against the code.*
 
 ## 1. Framing
 

@@ -22,7 +22,7 @@
 #     flush_project_by goes out as `kbproject`, never `kbproject\r`, which the
 #     REST schema (`^[a-z-]+$`, stub_contract.py) refuses with 422 on EVERY
 #     chunk (wave C.1, KB 40411 fix set item 5). The LF pin is the positive
-#     control. RED on today's hooks (HEAD b2b37a3) -- expected FAIL lines:
+#     control. RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines:
 #     "no chunk of the CRLF-pinned session was refused 422 -- expected [0], got [1]",
 #     "flush_project_by is exactly kbproject (no CR) -- 0 < 1",
 #     "no chunk FAILED (422) line for sid=sess-crl -- expected [0], got [1]",

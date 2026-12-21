@@ -19,7 +19,7 @@
 #       (KB 40411): since KB 51863 a SessionEnd naming the session's OWN
 #       canonical <root>/<slug>/<sid>.jsonl with no state is a prompt-less
 #       session and logs case 48's `flush skip:` line instead.
-# RED on today's hooks (HEAD b2b37a3) -- expected FAIL lines:
+# RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines:
 #       "exactly ONE BUG line for sid=0badf11e -- expected [1], got [0]",
 #       "...naming ev=SessionEnd -- expected [1], got [0]",
 #       "the box-level stamp state/.badpath.stamp -- ... not a file",

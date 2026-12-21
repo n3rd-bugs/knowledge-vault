@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # IMAGE: winsim
 # CASE: WHICH bash.exe install.sh registers on Windows (wave C.1, KB 40411 fix
-#       set item 6; install.sh:578 at HEAD b2b37a3).
+#       set item 6; install.sh:578 at HEAD 9bb2dec).
 # PINS: install.sh used to register `cygpath -w "$(command -v bash)"`, i.e. the
 #       raw MSYS `<git root>\usr\bin\bash.exe`. Claude Code spawns that as a
 #       NON-login shell on the bare WINDOWS PATH -- no /usr/bin, no /mingw64/bin
@@ -21,7 +21,7 @@
 #       at /c/Program Files/Git/bin/bash.exe IS "<git root>\bin\bash.exe".
 #       /c is container-global: every no-launcher install runs BEFORE the fake
 #       launcher is created.
-# RED on today's hooks (HEAD b2b37a3) -- expected FAIL lines (cygpath and
+# RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines (cygpath and
 #       EXEPATH variants alike, once per event):
 #       "<ev> registers Git's launcher ...\bin\bash.exe -- got [C:\Program Files\Git\usr\bin\bash.exe]",
 #       "the registered launcher is exactly C:\Program Files\Git\bin\bash.exe -- expected [...\bin\bash.exe], got [...\usr\bin\bash.exe]".

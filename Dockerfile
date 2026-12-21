@@ -26,6 +26,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY src ./src
 COPY PLAN.md ./
+# The services run as KB_UID, not as root. COPY keeps the checkout's modes, so a repository
+# cloned under a strict umask gave an image whose code they could not read (2026-12-21).
+RUN chmod -R a+rX src PLAN.md pyproject.toml uv.lock
 RUN uv sync --frozen --no-dev
 
 # Pre-fetch the tiktoken vocab at build time (has network); runtime containers

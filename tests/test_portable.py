@@ -84,3 +84,11 @@ def test_the_example_test_set_is_valid():
         assert case["q"]
         assert set(case) <= {"q", "kwargs", "expect_rank_le", *eval_harness._CRITERIA_KEYS}
         assert set(case.get("kwargs", {})) <= eval_harness.ALLOWED_CASE_KWARGS
+
+
+def test_the_image_does_not_depend_on_the_checkouts_file_modes():
+    """A clone under umask 077 stopped all four services: they do not run as root."""
+    steps = [ln for ln in (ROOT / "Dockerfile").read_text().splitlines() if ln.strip()]
+    copied = max(i for i, ln in enumerate(steps) if ln.startswith("COPY "))
+    readable = [i for i, ln in enumerate(steps) if ln.startswith("RUN chmod -R a+rX src")]
+    assert readable and readable[0] > copied

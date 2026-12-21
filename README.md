@@ -20,7 +20,7 @@ step) · Docker Compose for the HTTP tier, systemd for the GPU/filesystem worker
 | MCP (public) | `https://kb.example.com/mcp` | OAuth (claude.ai) **or** bearer |
 | MCP (local) | `http://127.0.0.1:8321/mcp` | bearer |
 | REST API | `https://api.example.com/api` | bearer |
-| Web UI | `https://web.example.com` | OAuth sign-in (allow-list) or bearer form |
+| Web page | `https://kb.example.com` (shares the MCP address) or `http://127.0.0.1:8323` | OAuth sign-in (allow-list) or bearer form |
 
 Publish the public surfaces however you like — a reverse proxy or an outbound tunnel both work, and
 a tunnel needs no inbound port. **Kill switch:** stop whatever fronts the public hostnames and all
@@ -239,20 +239,25 @@ model in the path. Tunables:
 `KB_FLUSH_CHUNK`, `KB_FLUSH_MAX`, `KB_CONNECTOR_CHUNK`, `KB_CONNECTOR_MAX`,
 `KB_CONNECTOR_SESSION_MAX`.
 
-## 7. Web UI (read-only)
+## 7. Web page
 
-`https://web.example.com` → sign in (bearer token, or OAuth if configured). A modern, themeable
-(light/dark) read-only view:
+`https://kb.example.com` → sign in (Google if configured, or a token). It shares its address with the MCP
+connector ([docs/PUBLIC_ADDRESS.md](docs/PUBLIC_ADDRESS.md)); on the server itself it is `http://127.0.0.1:8323`.
+Light and dark theme.
 
 - **Search** with filters (project / domain / type / tag) and an empty-state tag cloud.
-- **Item pages** render Markdown bodies with server-side syntax highlighting, a metadata sidebar
-  (trust/status, dates, source, code anchor, grounding quote), and relation cards with real titles.
-- **Projects** index + per-project pages, **tag** browsing, and a `/timeline` with date filters.
-- **Dashboard** (`/stats`): KPI tiles + CSS bar charts of items by type/project/status/trust.
-- **Review** (`/review`): the unverified/contradiction queue with evidence counts and suggested
-  resolutions (read-only view; resolve via CLI/MCP).
+- **Item pages** with rendered Markdown, a metadata sidebar (trust/status, dates, source, code anchor,
+  grounding quote), and relation cards with real titles.
+- **Projects**, **tags**, `/timeline` with date filters, and `/trace` for how knowledge developed.
+- **Statistics** (`/stats`): tiles and bar charts by type, project, status and trust.
+- **Review** (`/review`): the queue with evidence counts and suggested resolutions.
+- **Session mail** (`/mail`): mailboxes, pools and channels ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)).
+- **Setup** (`/setup`): how to connect a client or a machine.
 
-Strictly read-only by construction — the browser can never write.
+**What can be written here** depends on the person's role. A contributor may save, supersede and link; a reviewer
+may also reject or dismiss review entries. Whatever is saved on the page is `unverified` and stays out of search
+until the owner promotes it with `kb review` or the MCP tools; the page itself has no way to promote. The owner
+also manages shares (`/admin`), backups (`/backups`) and session mail here.
 
 ## 8. CLI (`kb`)
 
@@ -366,8 +371,8 @@ watcher + daily repo-docs scan, and the nightly consolidation on a timer).
   per-project token** — never the master key — so no enrolled machine holds owner authority and any
   one can be revoked alone. See [SHARING.md §2.5](SHARING.md#25-enrolment-codes).
 - Reading whole archived originals (`kb_read_raw`) requires `CAP_EXPORT`, which no role bundle
-  carries — it is owner-only unless deliberately granted.
-- **Recommended hardening:** a per-project `projects.public` allow-list so NDA/client projects can be
-  withheld from the public surface while local/REST keeps full access.
+  carries, so it is owner-only.
+- **Withholding projects from an instance:** with `KB_PUBLIC_ONLY=true` a server instance shows only the
+  projects marked public (`kb project set`). It is off by default.
 
-See [PLAN.md](PLAN.md) for the full architecture, invariants, and phase history.
+See [PLAN.md](PLAN.md) for the architecture, the invariants and the access model.

@@ -1,6 +1,6 @@
 # CLAUDE.md — Knowledge Vault repo conventions
 
-You are implementing the system specified in `PLAN.md` (v2.1 — primary use case: multidomain software development). `ADVERSARIAL_REVIEW.md` (Rounds 1–3) explains why contested decisions were settled the way they were — **read it before proposing design changes; do not re-litigate settled verdicts (V1–V8) or violate the nine invariants in PLAN.md §1.**
+You are implementing the system specified in `PLAN.md` (primary use case: multidomain software development). `ADVERSARIAL_REVIEW.md` (Rounds 1–3) explains why contested decisions were settled the way they were — **read it before proposing design changes; do not re-litigate settled verdicts (V1–V8) or violate the invariants in PLAN.md §1.**
 
 ## Workflow
 - Execute exactly one phase per session, in order. Never start phase N+1 while phase N acceptance criteria are red.

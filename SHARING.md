@@ -10,7 +10,7 @@ Hostnames below are placeholders — substitute your own deployment:
 |---|---|
 | Remote MCP (claude.ai connector) | `https://kb.example.com/mcp` |
 | REST API | `https://api.example.com/api` |
-| Read-only web UI | `https://web.example.com` |
+| Web page | `https://kb.example.com` (shares the MCP address) |
 
 ## 1. The model in one minute
 
@@ -66,7 +66,7 @@ Every grantee is one of two kinds (`principals.kind`):
 |---|---|---|
 | What it is | A verified Google email bound to the grantee | A `kbg_`-prefixed secret (256-bit; only its SHA-256 is stored) |
 | claude.ai remote connector | **Yes** — signs in via Google OAuth during the connector handshake | Not the normal path (the connector speaks OAuth or a static bearer; per-grantee tokens are meant for direct clients) |
-| Web UI (`web.example.com`) | **Yes** — "Sign in with Google" | Yes — paste the `kbg_` token into the login form |
+| Web page (`kb.example.com`) | **Yes** — "Sign in with Google" | Yes — paste the `kbg_` token into the login form |
 | REST API / local MCP / scripts | No (there is no bearer to send) | **Yes** — `Authorization: Bearer kbg_...` |
 
 Rule of thumb: a **human** who will use claude.ai and/or the browser gets a
@@ -118,7 +118,7 @@ now; it is not recoverable (use `kb principal rotate` if lost).
 
 ### 3c. Web admin
 
-An **owner-only** web admin at `https://web.example.com/admin` covers the
+An **owner-only** web admin at `https://kb.example.com/admin` covers the
 human-collaborator flow point-and-click. It lists every principal and their
 project grants, and offers forms to grant a project (read-only) or revoke one.
 Since the 2026-07-19 extension (Invariant 11 carve-out, Amendment A11-2) it can
@@ -151,8 +151,8 @@ UI (Invariant 11 carve-out, scoped strictly to owner-only share admin). The
 - **claude.ai connector:** Settings → Connectors → *Add custom connector*,
   URL `https://kb.example.com/mcp`, and complete the Google sign-in with the
   granted email. The KB tools then appear scoped to their projects.
-- **Web UI:** open `https://web.example.com`, click *Sign in with Google*,
-  choose the granted email. `https://web.example.com/welcome` shows a
+- **Web UI:** open `https://kb.example.com`, click *Sign in with Google*,
+  choose the granted email. `https://kb.example.com/welcome` shows a
   personalized getting-started page (their identity + granted projects).
 
 Signing in with a Google account that has no grants authenticates but resolves

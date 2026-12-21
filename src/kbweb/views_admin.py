@@ -49,13 +49,12 @@ _EMAIL_RE = re.compile(r"^[A-Za-z0-9._+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+$
 _MAX_EMAIL_LEN = 254
 _MAX_NOTE_LEN = 200
 
-# Creation-time role allowlist (A11-2a clarification, WEBUI_TIERED_ACCESS_PLAN
-# §4/§6 Q6): the web form may assign only the LOW-PRIVILEGE bundles — the exact
-# structural parallel to the rw=False and kind="google" hardwiring above. Role
-# CHANGE and contributor/reviewer assignment stay CLI-only (`kb principal role`);
-# a trip-wire test pins the role-change service function out of every kbweb
-# module. A forged role=contributor/owner/anything-else POST re-renders a 400
-# and creates no row.
+# Creation-time role allowlist (A11-2a clarification): the web form may assign only
+# the LOW-PRIVILEGE bundles — the exact structural parallel to the rw=False and
+# kind="google" hardwiring above. Role CHANGE and contributor/reviewer assignment
+# stay CLI-only (`kb principal role`); a trip-wire test pins the role-change
+# service function out of every kbweb module. A forged
+# role=contributor/owner/anything-else POST re-renders a 400 and creates no row.
 _WEB_ROLE_ALLOWLIST = frozenset({"guest", "reader"})
 
 

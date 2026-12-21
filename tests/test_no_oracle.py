@@ -89,7 +89,7 @@ def world():
 
 # --- reads: only granted projects are visible --------------------------------
 #
-# Parametrized over BOTH read tiers (Phase 3 AC, WEBUI_TIERED_ACCESS_PLAN §5):
+# Parametrized over BOTH read tiers (PLAN.md §10):
 # capabilities gate FEATURES at the surfaces, but the ROW walls below must hold
 # identically for a 'guest' (caps={search}) and a 'reader' — a guest principal
 # is just a grantee with fewer features, never different data visibility.
@@ -173,7 +173,7 @@ def test_projects_and_stats_only_granted(world, role):
         assert s["items_total"] == 1
         assert set(s["by_project"]) == {"a"}
         # Phase-3 series stay inside the same wall: the whole-series sum equals
-        # the grantee's own by_project count — no unscoped residual (plan §5 AC).
+        # the grantee's own by_project count — no unscoped residual (PLAN.md §10).
         assert sum(w["count"] for w in s["items_per_week"]) == 1
         assert set(s["top_tags"]) == {"protocol:spi"} and s["top_tags"]["protocol:spi"] == 1
 
@@ -426,7 +426,7 @@ def test_review_queue_probe_no_project_name_oracle(world):
     from kbcore import review
 
     nda = ingest("nda-withheld-client", "note", "secret finding", "secret NDA body")
-    # A contradiction row spanning granted + withheld (plan §5 Phase 1 AC).
+    # A contradiction row spanning granted + withheld (PLAN.md §10).
     qid = review.queue_review(nda, "contradiction", {"a_id": world["a"], "b_id": nda})
     # reject requires CAP_REVIEW_RESOLVE (no role bundle grants it — construct it)
     # so the resolver reaches the project walls rather than the cap gate.

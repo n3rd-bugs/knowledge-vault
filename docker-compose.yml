@@ -16,7 +16,7 @@ services:
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U kb"], interval: 5s, retries: 20}
     networks: [kbnet]
 
-  # --- Phase 6: containerized HTTP services on kbnet, fronted by Traefik ---
+  # --- HTTP services on kbnet ---
   # They reach the (unchanged) db and host Ollama over host.docker.internal, so
   # kb-db is not recreated and the host systemd worker/consolidator are undisturbed.
   # KB_DB_URL/OLLAMA_URL/binds are overridden here; the rest comes from .env.
@@ -54,8 +54,7 @@ services:
     restart: unless-stopped
 
   # Public MCP instance: identical image, but OAuth-enabled (claude.ai web/mobile
-  # connectors need OAuth, not a raw bearer) AND public-only (NDA allow-list — sees
-  # only projects flagged public). No host port: reachable ONLY through Traefik/TLS.
+  # connectors need OAuth, not a raw bearer). No host port: reachable ONLY through the tunnel.
   # MultiAuth still accepts the static bearer, so Claude Code can also use the URL.
   kb-mcp-public:
     image: kb-app:latest
@@ -90,9 +89,9 @@ services:
       # bearer path still worked; OAuth did not). KB_WEB_ALLOWED_EMAILS in .env, the
       # same value for every service.
       # Advertised OAuth issuer/endpoints MUST equal the public URL claude.ai uses.
-      # claude.ai's broker refuses the non-standard :8803 port (ISP blocks inbound
-      # 443), so the public front door is a Cloudflare Tunnel terminating at 443 on
-      # KB_PUBLIC_URL (.env). Every issuer/PRM/redirect URL renders from that value.
+      # claude.ai's broker accepts only port 443, so the public front door is a
+      # Cloudflare Tunnel terminating at 443 on KB_PUBLIC_URL (.env). Every
+      # issuer/PRM/redirect URL renders from that value.
       # uid 1000 has no passwd entry in the image, so Path.home() has nothing to
       # resolve. FastMCP's OAuth proxy calls it to place its token store, so an
       # explicit writable HOME is required — see the volume note below.
@@ -109,32 +108,29 @@ services:
       # validation failed for all 687 archived sources until this mount
       # existed. Read-WRITE because kb_put_doc archives through this path.
       - ${HOME}/kb/raw:${HOME}/kb/raw:rw
-      # Path MUST match HOME above. uid 1000 has no passwd entry, so Path.home()
-      # resolved to / and mkdir('/.local') crash-looped the container 252 times
-      # behind a 502 (2026-07-30). The fix is an explicit HOME, NOT a different
-      # location: the store bakes ABSOLUTE paths into its own metadata, so moving
-      # it to /home/app made every existing entry fail FastMCP's path-security
-      # check ('Path /root/... is outside root /home/app/...') and broke the
-      # claude.ai connector's saved registration. Keep /root and make it WRITABLE
-      # by chowning the volume to 1000:1000 instead.
+      # Path MUST match HOME above, and the volume belongs to 1000:1000: uid 1000
+      # has no passwd entry, and without a writable HOME the container crash-loops
+      # behind a 502 (2026-07-30). Never move the store to another path once it
+      # holds sign-ins: it keeps ABSOLUTE paths in its metadata, so every saved
+      # entry would fail FastMCP's path check and all connectors sign in again.
       - fastmcp-oauth:/home/app/.local/share/fastmcp
     # This IS the OAuth server: it calls Google server-side (OIDC discovery, JWKS,
     # and the auth-code -> token exchange at the callback). kbnet's embedded
     # resolver can't reach the internet, so give it public DNS (same as
-    # kb-cloudflared/kb-traefik/kb-web) or the OAuth flow fails at the Google hop.
+    # kb-cloudflared/kb-web) or the OAuth flow fails at the Google hop.
     dns: ["1.1.1.1", "8.8.8.8"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [kbnet]
     restart: unless-stopped
     depends_on: [kb-mcp]   # reuse the built image
 
-  # Cloudflare Tunnel = the public 443 front door for claude.ai. The ISP blocks
-  # inbound 443 and claude.ai's connector broker refuses the non-standard :8803,
-  # so cloudflared dials OUT to Cloudflare's edge, which serves
+  # Cloudflare Tunnel = the public 443 front door for claude.ai. Its
+  # connector broker accepts only port 443, which many ISPs block inbound, so
+  # cloudflared dials OUT to Cloudflare's edge, which serves
   # KB_PUBLIC_URL (edge TLS) and forwards to kb-mcp-public over kbnet
   # (tunnel ingress for the connector's paths; the web page has the rest of that
   # address, docs/PUBLIC_ADDRESS.md). No inbound
-  # port, no Traefik in this path. TUNNEL_TOKEN (connector token) is gitignored.
+  # port. Kill switch: `docker compose stop kb-cloudflared`. TUNNEL_TOKEN (connector token) is gitignored.
   kb-cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: kb-cloudflared
@@ -144,7 +140,7 @@ services:
     logging: {driver: journald}
     command: ["tunnel", "--no-autoupdate", "run"]
     env_file: [cloudflared.env]
-    dns: ["1.1.1.1", "8.8.8.8"]   # kbnet's embedded resolver can't reach argotunnel.com (same as kb-traefik)
+    dns: ["1.1.1.1", "8.8.8.8"]   # kbnet's embedded resolver can't reach argotunnel.com
     networks: [kbnet]
     restart: unless-stopped
     depends_on: [kb-mcp-public]
@@ -238,19 +234,13 @@ services:
       - ${HOME}/kb/backups:/backups:ro
     # Google sign-in makes outbound calls to oauth2.googleapis.com; kbnet's
     # embedded resolver can't reach the internet, so give it public DNS (same as
-    # kb-cloudflared/kb-traefik). Without this the code exchange fails with
+    # kb-cloudflared). Without this the code exchange fails with
     # "Temporary failure in name resolution" -> "Google sign-in was not accepted".
     dns: ["1.1.1.1", "8.8.8.8"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     networks: [kbnet]
     restart: unless-stopped
     depends_on: [kb-mcp]
-
-  # kb-traefik (the :8803 host listener) was RETIRED 2026-07: the Cloudflare
-  # Tunnel serves everything on standard 443 (MCP + UI on one address, REST on
-  # another) with edge TLS, so no
-  # inbound port, no Let's Encrypt/Namecheap ACME to maintain. Kill switch is
-  # now `docker compose stop kb-cloudflared`.
 
   # Self-hosted push for the Claude Code Stop hook. NOT ntfy.sh: the payload
   # carries the working directory (i.e. a CLIENT PROJECT NAME — acme,

@@ -17,7 +17,7 @@ def test_settings_defaults():
     assert s.kb_port == 8321
     # The embedder default moved to the instruction-aware model that is actually
     # deployed; assert the PAIR, since the model alone without its query prefix is
-    # measurably worse than the bge-m3 it replaced (MODEL_RESEARCH_2026-07.md:192).
+    # measurably worse than the bge-m3 it replaced (docs/DATA_FLOW.md).
     assert s.kb_embed_model == "qwen3-embedding:0.6b"
     assert s.kb_embed_query_prefix.strip(), "instruction-aware default ships no prefix"
 

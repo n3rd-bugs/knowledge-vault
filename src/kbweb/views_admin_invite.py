@@ -40,7 +40,7 @@ def invite_text(name: str, projects: Sequence[str], role: str = "reader") -> str
     Contains ONLY the principal name, its granted project list, the two public
     URLs and fixed prose — no token, no secret, nothing recoverable (asserted
     by tests). The recipient signs in with their own Google account.
-    ``role``-aware (Phase 3, plan §5): the what-you-can-do line reflects the
+    ``role``-aware (Phase 3, PLAN.md §10): the what-you-can-do line reflects the
     grantee's OWN tier — a guest reads a search-only description, never a
     catalog of what other tiers could do.
     """

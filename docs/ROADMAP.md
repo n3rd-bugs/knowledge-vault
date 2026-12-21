@@ -1,0 +1,13 @@
+# Future plans
+
+What is not built yet, and what would start it. Nothing here is in progress. An entry leaves this page when it is
+built or dropped; finished work is in the git history.
+
+| Plan | What it gives | Starts when |
+|---|---|---|
+| **Repositories of one client read each other** | Today a session finds only what its own project knows. A list of groups in `.env` would give the projects of one client read access to each other; writing stays separate | The owner confirms which projects belong together |
+| **A page that shows who wrote what** | One page with everything a person or machine other than the owner saved or replaced. The access log already records it, but nothing shows it | **Before** anyone outside gets the right to write |
+| **Newer MCP library** (`mcp` 2.x, `fastmcp` 4.x) | On claude.ai and the phone, choosing a mailbox with a tap instead of answering a question in the chat | Both libraries are stable and claude.ai supports it |
+| **GitHub Copilot sessions** | Copilot sessions become knowledge on their own, as Claude Code sessions do ([COPILOT.md](COPILOT.md)) | GitHub documents its hooks and the format of its transcripts |
+| **Sign-in with a password** | Access to the web page for a person without a Google account | Someone needs it |
+| **Splitting source snippets with Tree-sitter** | Better pieces of longer source files (verdict V8) | The golden set shows misses on code |

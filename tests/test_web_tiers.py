@@ -1,4 +1,4 @@
-"""Phase 2 tiered access — capability/role model + web zone walls (plan §2, §5 P2).
+"""Phase 2 tiered access — capability/role model + web zone walls (PLAN.md §10).
 
 ZERO feature change is the contract under test: a 'reader' grantee (migration
 012's default — the exact shape every pre-migration row is left in) behaves
@@ -41,7 +41,7 @@ TEST_TOKEN = "kbtest-" + "0" * 32
 
 
 def test_role_caps_bundles_pinned():
-    """The tier ladder is code, not data — pin every bundle (plan §2)."""
+    """The tier ladder is code, not data — pin every bundle (PLAN.md §10)."""
     assert set(scope.ROLE_CAPS) == {"guest", "reader", "contributor", "reviewer"}
     assert scope.ROLE_CAPS["guest"] == frozenset({scope.CAP_SEARCH})
     assert scope.ROLE_CAPS["reader"] == frozenset({scope.CAP_SEARCH, scope.CAP_BROWSE})
@@ -276,7 +276,7 @@ def test_reader_with_rw_grant_is_double_gated_then_contributor_saves(kb):
 
 
 def test_deep_search_capability_and_review_owner_pins():
-    """Call-site map pins (plan §2): deep-search tools are CAP_DEEP_SEARCH-gated
+    """Call-site map pins (PLAN.md §10): deep-search tools are CAP_DEEP_SEARCH-gated
     (owner-only in practice — no bundle grants it); review tools stay
     require_owner until the Phase-4 scrub; consolidate stays owner forever."""
     from kbmcp import tools_deepsearch, tools_phase5, tools_setup
@@ -363,7 +363,7 @@ def _guest_walled(world) -> tuple[str, ...]:
 
 
 def test_ghost_matrix_guest_and_reader_all_methods(app, world):
-    """AC (plan §5 P2): ghost loop over (role × walled route × every method) —
+    """AC (PLAN.md §10): ghost loop over (role × walled route × every method) —
     each walled zone byte-identical to /no-such-path for that principal."""
     for role, walled in (("reader", READER_WALLED), ("guest", _guest_walled(world))):
         c = _client(app, role, f"probe-{role}", projects=("proj-a",))

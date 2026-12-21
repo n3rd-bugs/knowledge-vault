@@ -37,7 +37,7 @@ ENV TIKTOKEN_CACHE_DIR=/app/.tiktoken_cache
 RUN mkdir -p "$TIKTOKEN_CACHE_DIR" \
     && python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 
-# Container-private bind is deliberate and safe (only Traefik on kbnet + published
+# Container-private bind is deliberate and safe (only the tunnel on kbnet + published
 # loopback ports reach it); gate it behind the explicit override so the default
 # host posture still refuses 0.0.0.0.
 ENV KB_BIND=0.0.0.0 \

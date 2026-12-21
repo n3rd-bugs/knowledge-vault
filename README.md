@@ -5,12 +5,13 @@ gotchas, snippets, specs, runbooks, and bug/fix pairs; serves recall over **MCP 
 with hybrid semantic+keyword search; runs entirely on **local models** (Ollama); refines itself
 nightly (dedupe, summaries, contradiction detection with evidence weighing, auto-resolution); and
 **never loses history** — corrections supersede, nothing is deleted. Design and rationale live in
-[PLAN.md](PLAN.md) and [ADVERSARIAL_REVIEW.md](ADVERSARIAL_REVIEW.md).
+[PLAN.md](PLAN.md) and [ADVERSARIAL_REVIEW.md](ADVERSARIAL_REVIEW.md), what may come next in
+[docs/ROADMAP.md](docs/ROADMAP.md).
 
 **New server:** [docs/INSTALL.md](docs/INSTALL.md). **GitHub Copilot:** [docs/COPILOT.md](docs/COPILOT.md).
 
-**Stack:** Postgres 16 + pgvector · Ollama (`bge-m3` embeddings, a 14B-class extractor such as
-`qwen3:14b`) · FastMCP (streamable-HTTP MCP) · FastAPI (REST) · Starlette+Jinja (web UI, no build
+**Stack:** Postgres 16 + pgvector · Ollama (`qwen3-embedding:0.6b` embeddings, a 12B to
+14B extractor such as `gemma4:12b` or `qwen3:14b`) · FastMCP (streamable-HTTP MCP) · FastAPI (REST) · Starlette+Jinja (web UI, no build
 step) · Docker Compose for the HTTP tier, systemd for the GPU/filesystem workers.
 
 **Surfaces** (hostnames below are placeholders — substitute your own):
@@ -113,7 +114,7 @@ curl -H "$H" -H 'Content-Type: application/json' -X POST \
 Read: `GET /api/{search,items/{id},projects,timeline,similar/{id},trace/{node_id},stats,review}`.
 Write: `POST /api/{items,items/{id}/supersede,links,review/{queue_id}/resolve,ingest-session}`.
 Enrolment: `POST /api/enrol` (redeem a one-time `kbe_` code for this machine's own credential) and
-`GET /api/setup/{name}` (fetch one of the four hook scripts). Both are reachable with an unredeemed
+`GET /api/setup/{name}` (fetch one of the hook scripts). Both are reachable with an unredeemed
 enrolment code as the bearer, because a new machine holds nothing else; a GET does **not** spend the
 code. See [SHARING.md §2.5](SHARING.md#25-enrolment-codes).
 No token → 401; unsupported method → 405. OpenAPI at `/docs`. (Deep search is available via MCP and
@@ -276,8 +277,8 @@ automatic paths deletes it:
 
 | Layer | What it holds |
 | --- | --- |
-| `ingest_queue.content` | the submission exactly as received. Draining only flips `status`; the row and its content stay |
-| `$KB_RAW/<project>/<sha256>.zst` | the original bytes, zstd-compressed, content-addressed on the hash of the **original** (not the scrubbed body), so two documents that scrub alike cannot overwrite each other |
+| `ingest_queue.content` | the submission as received, with secrets removed. Draining only flips `status`; the row and its content stay |
+| `$KB_RAW/<project>/<sha256>.zst` | the original, zstd-compressed: text with secrets removed, binary files byte for byte. Named by the hash of the **original** (not the scrubbed body), so two documents that scrub alike cannot overwrite each other |
 | `sources.raw_path` → `items.source_id` | every item traces back to the source, and the source to its blob |
 
 Which kinds carry a blob: `session`, `git` (repo docs), and `file` — which includes every document
@@ -332,8 +333,8 @@ The pass also runs a **search-quality sentinel**: it replays the golden retrieva
 hit@5/MRR regression versus the prior run (kill switch `KB_EVAL_IN_CONSOLIDATION=false` skips it).
 The golden set is versioned in **eval epochs**: every report carries the golden set's hash, and
 the week-over-week baseline resets whenever `eval/golden.yaml` changes, so a night is only ever
-compared with runs of the same case set. Golden changes land batched at a review boundary, and the
-hit@5/MRR floors are re-anchored per epoch in `eval/EPOCHS.md`.
+compared with runs of the same case set. Change it in batches rather than case by case, and
+set the hit@5/MRR floors in `.env` again afterwards.
 
 Both auto-resolution tiers have kill-switch flags in `.env`
 (`KB_AUTO_SUPERSEDE_DOC_REFRESH`, `KB_AUTO_RESOLVE_EVIDENCE`); with them off the KB reverts to

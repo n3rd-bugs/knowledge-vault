@@ -56,7 +56,7 @@
   </p>
   {% endif %}
   {# ENUMERATED known-safe fields ONLY — never a raw detail dump (Phase 3,
-     plan §5): the JSONB can carry cross-project titles/ids past the row gate,
+     PLAN.md §10): the JSONB can carry cross-project titles/ids past the row gate,
      so each rendered field is a conscious choice, and every id link re-gates
      through the scope-checked /item/{id} read path. #}
   {% if e.detail.triage %}

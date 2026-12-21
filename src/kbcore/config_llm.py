@@ -82,7 +82,7 @@ class LLMSettings(BaseSettings):
     # 0 disables repair entirely (unrepaired quotes reject as before).
     kb_quote_repair_min_ratio: float = 0.95
     # Pipeline v2 ensemble (WP-B2, owner-approved 2026-07-18; measurements in
-    # MODEL_RESEARCH_2026-07.md addendum 2): comma-separated EXTRA extractor models run alongside
+    # docs/DATA_FLOW.md): comma-separated EXTRA extractor models run alongside
     # the primary (e.g. "granite4.1:8b,gemma3:12b"). Measured: models find DIFFERENT knowledge
     # (only 29% of cross-model clusters were multi-model), so the pipeline UNIONs per-model output
     # and verifies per item — never consensus voting, which would discard most knowledge; ensemble

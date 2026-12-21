@@ -16,6 +16,7 @@ This file says how the system is built and which rules it must keep. All phases 
 | Sharing, tokens, enrolling a machine | [SHARING.md](SHARING.md) |
 | Mail between sessions | [docs/SESSION_MAIL.md](docs/SESSION_MAIL.md) |
 | Why a contested decision went the way it did | [ADVERSARIAL_REVIEW.md](ADVERSARIAL_REVIEW.md), verdicts V1 to V8 and Amendments A11-1 to A11-9 |
+| What may come next | [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Working rules in this repository | [CLAUDE.md](CLAUDE.md) |
 
 ---
@@ -206,7 +207,8 @@ One run at a time (advisory lock). A step that fails does not stop the others. I
    and use the remaining time for the review queue.
 7. Test search against the golden set (§8), write the report, push a one-line summary.
 
-It stops at noon on weekdays and pauses on battery; what is left waits for the next night. Limits, models and
+On weekdays it starts nothing new after noon, at the weekend it runs until it is done. It pauses on battery. What is
+left waits for the next night. Limits, models and
 measurements: [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
 
 ### 7.4 Review
@@ -251,6 +253,9 @@ the nightly pass runs. Logs are in the journal.
 | Program or machine | `kbg_` token, one project per machine for the hooks | The same |
 | New machine | `kbe_` code, valid once and for minutes | Only its own token |
 
+A role decides which functions someone may use, a grant decides which projects; both must allow it. A page or a
+project that someone may not see answers exactly like one that does not exist.
+
 Roles: `guest` (search), `reader` (+ browse), `contributor` (+ save), `reviewer` (+ review). Saving also needs the
 right to write in that project. No role includes deep search or reading stored originals, so both are for the owner
 only. `KB_TOKEN` never leaves the server.
@@ -272,10 +277,3 @@ limits an instance to projects marked public; it is off here on the owner's deci
 | Later | since July 2026 | Shares and roles, several extraction models, reranker, session hooks, session mail, a setup that works on any server |
 
 What changed and why is in the commit messages and, for contested points, in ADVERSARIAL_REVIEW.md.
-
-## 12. Left open on purpose
-
-- **Tree-sitter for source snippets** (V8): only if the golden set shows misses on code.
-- **A page to browse entities:** `trace` covers the need so far.
-- **Sessions from GitHub Copilot:** its hooks are a preview and do not document the transcript format
-  ([docs/COPILOT.md](docs/COPILOT.md)).

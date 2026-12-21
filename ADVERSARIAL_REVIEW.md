@@ -150,12 +150,12 @@ note). Review pending.
 
 ## Amendment A11-3 — confined, capability-gated web KNOWLEDGE writes (2026-07-21)
 
-**Decision (owner, Branch B of `WEBUI_TIERED_ACCESS_PLAN`).** Invariant 11 is amended a third time:
+**Decision (owner).** Invariant 11 is amended a third time:
 the web may now perform **capability-gated, project-scoped, review-gated KNOWLEDGE writes** — not
-just authz config. A prior full adversarial DESIGN review (`A11-3_WRITE_FORK_REVIEW.md`, 26
-findings) judged the naive fork UNSAFE and required the guarantees to move into **kbcore
+just authz config. A prior full adversarial DESIGN review (26 findings, grouped by number below) judged the naive fork UNSAFE and required the guarantees to move into **kbcore
 chokepoints** (Inv. 2) so no surface can bypass them. This amendment records the confined design
-that resulted and that every finding is addressed.
+that resulted and that every finding is addressed. (The review and the design plan before it were removed from the
+tree on 2026-12-21; the git history has them.)
 
 **The confined design.** kbweb's only knowledge-write module is `kbweb.views_write`, importing
 EXACTLY `{web_write.save_for_review, web_write.supersede_for_review, graph.link, review.reject,
@@ -182,6 +182,8 @@ ONLY four things; every trust/authz guarantee already lives in kbcore.
   parks the REPLACEMENT as pending+unverified+queued and leaves the OLD item ACTIVE; the real
   supersession is applied only at owner promote — a contributor can never hide verified knowledge
   behind an invisible pending item.
+- *One transaction, everything scrubbed (findings 16, 24).* The item and its review row are written
+  together or not at all; the secret scrubber also covers tags, uri and code_ref.
 - *Walled resolve (findings 1, 2, 12, 14, 17, 20).* `review.reject`/`dismiss` carry
   `require_cap(CAP_REVIEW_RESOLVE)` + readable-then-writable project walls; a non-owner may reject
   only an `unverified`-source item; a withheld/missing/sentinel queue id all raise the
@@ -189,7 +191,7 @@ ONLY four things; every trust/authz guarantee already lives in kbcore.
 - *Link both-endpoints-writable (finding 18).* `graph.link` now requires WRITE on dst as well as
   src (a read-only-dst grantee can no longer write inbound edges); documented: grantee links are
   immediately live (no review analog).
-- *Detail-JSONB scrub (findings 12, 26; plan §3 reviewer precondition).* `review.list_open_review`
+- *Detail-JSONB scrub (findings 12, 26; precondition for the reviewer role).* `review.list_open_review`
   projects `detail` to an allowlist for non-owners — cross-project titles are dropped and every
   id-reference must pass `readable_item_ids` — so MCP `kb_review_list` and the web /review cockpit
   both inherit the wall. This unblocks the reviewer role: `ROLE_CAPS['reviewer']` now carries

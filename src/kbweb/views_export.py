@@ -1,7 +1,7 @@
 """kbweb.views_export — GET-only scoped export of the current result set (Inv. 11).
 
-CAP_EXPORT-gated (WEBUI_TIERED_ACCESS_PLAN §3d / §6 Q4): NO role bundle carries
-the capability at launch — owner plus future named grants only — and the
+CAP_EXPORT-gated (PLAN.md §10): NO role bundle carries
+the capability — owner only — and the
 ``ROUTE_CAPS`` zone wall answers everyone else with the router's byte-identical
 unknown-path 404. The export reuses ``kbcore.search.search`` — the SAME
 scope-gated read the index view calls — so an export can never contain a row

@@ -1,4 +1,4 @@
-"""Phase 3 tiered access — guest tier live + read-feature surfacing (plan §5 P3).
+"""Phase 3 tiered access — guest tier live + read-feature surfacing (PLAN.md §10).
 
 The ACs under test, all Invariant-11-safe (GET-only, no knowledge mutation):
 

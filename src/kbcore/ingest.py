@@ -232,7 +232,7 @@ def ingest_in(
         raise ValueError(f"unknown source kind {kind!r}")
     if status not in ITEM_STATUSES:
         raise ValueError(f"unknown item status {status!r}")
-    # Tiered access (plan §2): the SAVE capability gates the write FEATURE; the
+    # Tiered access (PLAN.md §10): the SAVE capability gates the write FEATURE; the
     # rw grant below gates the ROWS — the walls AND. Per-principal-constant, so
     # zero target-existence signal; a no-op for owner/CLI/worker (implicit OWNER)
     # and for backfilled rw-grantees (contributors, migration 012) — a future

@@ -38,7 +38,7 @@ def link(src_item_id: int, rel: str, dst_item_id: int, evidence_item: int | None
             raise NotFound(f"item {src_item_id} does not exist")
         # Readable now, so a write-rejection may safely name the project (public-only:
         # cannot write a relation from a non-public item). The SAVE capability gates
-        # the FEATURE before the rw grant gates the ROW (tiered access, plan §2) —
+        # the FEATURE before the rw grant gates the ROW (tiered access, PLAN.md §10) —
         # per-principal-constant, so no target signal rides the ordering.
         scope.require_cap(scope.CAP_SAVE)
         scope.assert_writable(src[0])

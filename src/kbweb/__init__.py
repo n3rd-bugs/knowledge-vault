@@ -1,8 +1,8 @@
-"""kbweb — Phase 6b web UI over kbcore (Starlette + Jinja).
+"""kbweb — the web page over kbcore (Starlette + Jinja, PLAN.md §6b).
 
-Invariant 11 (amended 2026-07-18): this package NEVER mutates knowledge — it
-imports ONLY kbcore READ surfaces + render, never a knowledge-write function.
-The sole mutating routes are the owner-only authorization-config actions in
-views_admin (project-share grant/revoke via kbcore.principals; rw=false always).
+Invariant 11: knowledge is written only through ``views_write``, which imports
+exactly five kbcore functions; what is saved there stays out of search until the
+owner promotes it. Every other view reads, apart from the owner's settings
+(shares, backups, session mail), which are authorization, not knowledge.
 Access is gated by a signed session cookie (see kbweb.auth).
 """

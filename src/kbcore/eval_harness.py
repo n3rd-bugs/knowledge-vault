@@ -59,7 +59,7 @@ with 661 new summaries + doc-refresh churn (22/22 top-5 ids swapped): corpus
 composition, not a ranking regression. A single-quantum move is read PER CASE
 at the eval epoch (the per-case diff names the slipped case), never as drift.
 
-GPU courtesy (Invariant 8): this replays REAL searches → bge-m3 embed calls only;
+GPU courtesy (Invariant 8): this replays REAL searches → embed calls only;
 kbcore.search has no extractor path, so the 14B is never invoked here.
 """
 

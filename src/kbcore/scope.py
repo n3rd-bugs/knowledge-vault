@@ -26,7 +26,7 @@ NotFound a truly-missing target raises — never "forbidden" — so there is NO
 existence leak. Every user value travels in ``params``; the SQL fragments are
 constant column references chosen by kbcore (CLAUDE.md: parameterized SQL only).
 
-**COMPOSITION CONTRACT (tiered access, WEBUI_TIERED_ACCESS_PLAN §2):** a third
+**COMPOSITION CONTRACT (tiered access, PLAN.md §10):** a third
 wall — capabilities — gates FEATURES, while project grants keep gating ROWS.
 ``Principal.caps`` / ``has_cap`` / ``require_cap`` decide whether a principal may
 use a feature AT ALL (save, browse, deep search, …); ``project_predicate`` /
@@ -50,7 +50,7 @@ from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation, NotFound
 
-# --- capability vocabulary (WEBUI_TIERED_ACCESS_PLAN §2) ----------------------
+# --- capability vocabulary (PLAN.md §10) -------------------------------------
 
 CAP_SEARCH = "search"  # kb_search + kb_get; web /, /tags/{tag}, /item/{id}
 CAP_BROWSE = "browse"  # timeline/stats/projects/trace/similar (tools + views)
@@ -58,10 +58,9 @@ CAP_SAVE = "save"  # kb_save / kb_supersede / kb_link — ANDed with rw grants
 CAP_REVIEW_READ = "review_read"  # kb_review_list, /review — Phase 4, after the detail scrub
 CAP_REVIEW_RESOLVE = "review_resolve"  # kb_review_resolve / kb_review_bulk — Phase 4
 CAP_DEEP_SEARCH = "deep_search"  # the owner's GPU/14B (Invariant 8)
-# Bulk export of a scoped result set (web /export.{csv,json} — plan §3d).
-# Deliberately in NO role bundle at launch (plan §6 Q4: owner + named-grant
-# only): export changes the bulk-exfiltration economics of a read grant, so it
-# is opt-in per principal, never part of a default tier.
+# Bulk export of a scoped result set (web /export.{csv,json}).
+# Deliberately in NO role bundle (owner only): export changes the bulk-exfiltration
+# economics of a read grant, so it is never part of a default tier.
 CAP_EXPORT = "export"
 
 ALL_CAPS = frozenset(
@@ -85,7 +84,7 @@ ALL_CAPS = frozenset(
 # rows. Trust escalation (promote) stays OWNER-ONLY at the kbcore chokepoint
 # (review.promote → require_owner), so CAP_REVIEW_RESOLVE never reaches 'verified'.
 # No bundle grants CAP_DEEP_SEARCH (owner GPU; flippable later without a migration)
-# or CAP_EXPORT (owner + named-grant only at launch, plan §6 Q4). 'owner' is NOT a
+# or CAP_EXPORT (owner only). 'owner' is NOT a
 # role: ownership is credential-derived (``is_owner``), never a DB row — migration
 # 012's frozen CHECK is the escalation firewall.
 ROLE_CAPS: dict[str, frozenset[str]] = {
@@ -353,7 +352,7 @@ def require_owner(what: str = "this operation") -> None:
 
 
 def require_cap(cap: str, what: str = "this operation") -> None:
-    """Guard a capability-gated FEATURE (tiered access, plan §2).
+    """Guard a capability-gated FEATURE (tiered access, PLAN.md §10).
 
     UNIFORM wording that NEVER names the missing capability — the tier ladder is
     not enumerable through error text. Per-principal-constant (independent of any

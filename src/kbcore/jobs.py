@@ -249,8 +249,8 @@ def finish_deep_search(job_id: int, result: dict[str, Any], ok: bool = True) -> 
 def list_deep_search_jobs(limit: int = 20) -> list[dict[str, Any]]:
     """Recent deep-search jobs — STATUS FIELDS ONLY, never the stored report text.
 
-    Read surface for the owner-only web /jobs viewer (WEBUI_TIERED_ACCESS_PLAN §5
-    Phase 3): worker jobs run under implicit OWNER scope and ``result`` carries
+    Read surface for the owner-only web /jobs viewer (PLAN.md §10):
+    worker jobs run under implicit OWNER scope and ``result`` carries
     whole-KB synthesis, so this SELECT extracts only the saved report's ITEM ID
     (``result->>'item_id'``) — a UI links through the scope-gated ``/item/{id}``
     read path and the report BODY never travels via this function. Newest first;

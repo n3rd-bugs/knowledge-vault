@@ -1,6 +1,6 @@
 """kbcore.embed — Ollama /api/embed batch embeddings (PLAN.md §5.1, OPS-1).
 
-GPU is a guest: every call sets a short keep_alive so bge-m3 unloads quickly
+GPU is a guest: every call sets a short keep_alive so the model unloads quickly
 after use (Invariant 8). ``KB_EMBED_DEVICE=cpu`` forces CPU as an escape hatch.
 
 E2 eval identity (review #10): :func:`configured_hosts` is the ONE preference
@@ -257,7 +257,7 @@ def embed_query(text: str) -> list[float]:
 
     Instruction-aware embedders (qwen3-embedding) are ASYMMETRIC: queries must
     carry an instruction prefix while documents are embedded plain. Misapplying
-    it either way is a measured regression (MODEL_RESEARCH_2026-07 addendum:
+    it either way is a measured regression (docs/DATA_FLOW.md:
     without the query prefix qwen3-embedding retrieves worse than bge-m3;
     prefixed documents break the contract the model was trained with). So:
     every place a user query is embedded calls THIS; document/chunk/reembed

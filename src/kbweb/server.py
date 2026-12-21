@@ -13,7 +13,7 @@ promotes; trust escalation (promote) stays owner-only and is never imported here
 The owner-only authz-config actions in kbweb.views_admin (project-share
 grant/revoke + google-grantee creation, A11-2) remain authz, never knowledge.
 
-Tiered access (WEBUI_TIERED_ACCESS_PLAN §2): the session middleware consults
+Tiered access (PLAN.md §10): the session middleware consults
 the declarative :data:`ROUTE_CAPS` zone table BEFORE routing and answers an
 under-capped principal with the router's byte-identical unknown-path 404 — a
 feature zone a principal lacks is indistinguishable from a path that never
@@ -56,7 +56,7 @@ from kbweb.ui import STATIC_DIR, code_css, templates
 
 log = logging.getLogger("kbweb")
 
-# --- feature-zone wall (tiered access, WEBUI_TIERED_ACCESS_PLAN §2) -----------
+# --- feature-zone wall (tiered access, PLAN.md §10) ---------------------------
 #
 # Leading path segment → capability required to ENTER the zone, consulted in
 # SessionAuthMiddleware.dispatch before routing. OWNER_ONLY is a sentinel no
@@ -94,12 +94,11 @@ ROUTE_CAPS: dict[str, str] = {
     # never knowledge. Same owner-only byte-404 wall as /admin.
     "/backups": OWNER_ONLY,
     "/mail": OWNER_ONLY,  # A11-4/5: session-mail pools and channels, authz like /admin
-    # Phase 3 (plan §5): worker jobs run under implicit OWNER scope and their
+    # Worker jobs run under implicit OWNER scope and their
     # result JSONB carries whole-KB synthesis — owner-cap at launch.
     "/jobs": OWNER_ONLY,
-    # Phase 3 (plan §3d/§6 Q4): export is in NO role bundle — owner + future
-    # named grants only. Both format paths are their own zone key (the zone is
-    # the leading path segment, and '.' is part of it).
+    # Export is in NO role bundle — owner only. Both format paths are their own zone
+    # key (the zone is the leading path segment, and '.' is part of it).
     "/export.csv": scope.CAP_EXPORT,
     "/export.json": scope.CAP_EXPORT,
 }
@@ -117,7 +116,7 @@ def _zone(path: str) -> str:
 
 
 def assert_route_caps_total(routes) -> None:
-    """Default-deny (plan §2): EVERY registered route needs a conscious tier
+    """Default-deny (PLAN.md §10): EVERY registered route needs a conscious tier
     decision — a ROUTE_CAPS zone entry or membership in the explicit public set.
     A new route without one refuses to serve instead of silently going open."""
     missing = sorted(
@@ -184,7 +183,7 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
             # path for an under-capped principal: answered BEFORE routing so no
             # method probe can elicit a 405, byte-identical to the router's own
             # unknown-path 404 — the no-oracle discipline extended from data
-            # existence to FEATURE existence (plan §2). Unknown zones fall
+            # existence to FEATURE existence (PLAN.md §10). Unknown zones fall
             # through to the router's genuine 404 (same bytes).
             return PlainTextResponse("Not Found", status_code=404)
         # The LIVE principal + its cookie identity ride request.state: nav/welcome

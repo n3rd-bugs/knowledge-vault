@@ -115,7 +115,7 @@ bash scripts/install_systemd.sh
 ```
 
 This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30 and the nightly pass at 01:30
-(`KB_DRAIN_DEADLINE` ends it at noon). The start times are in `systemd/*.timer`. Without a graphics card, switch the nightly
+(on weekdays `KB_DRAIN_DEADLINE` stops it at noon; at the weekend it runs until it is done). The start times are in `systemd/*.timer`. Without a graphics card, switch the nightly
 pass off again:
 
 ```bash

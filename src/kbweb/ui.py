@@ -100,7 +100,7 @@ def _identity_ctx(request: Request) -> dict[str, object]:
     the old bug where grantees saw review/setup links that 400'd). Pre-auth
     requests (/login, /static) carry no principal — anonymous chrome, zero
     links. Display-only: route AUTHORIZATION stays in SessionAuthMiddleware +
-    the in-view guards, never these flags (tiered access, plan §2).
+    the in-view guards, never these flags (tiered access, PLAN.md §10).
     """
     from kbweb.server import ROUTE_CAPS  # runtime import: server imports ui at load
 

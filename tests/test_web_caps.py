@@ -1,4 +1,4 @@
-"""Phase 1 web-hardening harness (WEBUI_TIERED_ACCESS_PLAN §5 Phase 1).
+"""Web-hardening harness (PLAN.md §10).
 
 Reusable trip-wires the later phases build on, all serving the no-oracle
 guarantee and Invariant 11 (the web mutates no knowledge):
@@ -151,7 +151,7 @@ READ_ALLOWLIST = {
     "items.get_item",
     "items.list_projects",
     "items.timeline",
-    # Phase 3 (read-feature surfacing, plan §5): STATUS-ONLY job reads for the
+    # Phase 3 (read-feature surfacing, PLAN.md §10): STATUS-ONLY job reads for the
     # owner-only /jobs viewer — list_deep_search_jobs is a parameterized SELECT
     # that never fetches the report text; latest_consolidation_status is the
     # existing poll read. Both pure reads (jobs' write surfaces — enqueue/claim/
@@ -183,8 +183,8 @@ READ_ALLOWLIST = {
     # Phase 2 (tiered access): the ROUTE_CAPS zone table in kbweb.server names
     # the capability constants — pure read-only vocabulary, no write surface.
     "scope.CAP_BROWSE",
-    # Phase 3: CAP_EXPORT gates the GET-only /export.{csv,json} zone (plan §3d;
-    # in NO role bundle at launch) — a constant, not a write surface.
+    # CAP_EXPORT gates the GET-only /export.{csv,json} zone (in NO role bundle) —
+    # a constant, not a write surface.
     "scope.CAP_EXPORT",
     # A11-3: capability constants naming the confined write / review zones in the
     # ROUTE_CAPS wall + the in-view layer-2 backstops — constants, not surfaces.

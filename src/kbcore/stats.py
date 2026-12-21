@@ -81,7 +81,7 @@ def stats() -> dict[str, Any]:
             if queue_exists
             else 0
         )
-        # --- Phase-3 aggregates (WEBUI_TIERED_ACCESS_PLAN §5 P3) -------------
+        # --- aggregates (PLAN.md §10) ----------------------------------------
         # Every new series composes the SAME project predicate as the counters
         # above, so a grantee's trend/tag numbers can never include withheld
         # projects (AC: a one-project grantee's items_per_week sums equal its
@@ -121,7 +121,7 @@ def stats() -> dict[str, Any]:
 
 
 def usage_stats(weeks: int = 12) -> dict[str, Any]:
-    """Access-log-derived analytics — OWNER-ONLY (plan §5 Phase 3).
+    """Access-log-derived analytics — OWNER-ONLY (PLAN.md §10).
 
     Recall patterns reveal which items/queries OTHER principals touch (the
     ``principal`` audit column, migration 011), so this never ships to grantees:

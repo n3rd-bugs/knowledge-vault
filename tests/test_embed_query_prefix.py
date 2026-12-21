@@ -2,7 +2,7 @@
 
 qwen3-embedding needs an instruction prefix on QUERY embeddings only
 ("Instruct: ...\\nQuery: <q>"); document/chunk embeddings stay plain. Measured
-(MODEL_RESEARCH_2026-07 addendum): without the prefix the model retrieves WORSE
+(docs/DATA_FLOW.md): without the prefix the model retrieves WORSE
 than bge-m3; with it, hit@5 0.759 vs 0.724. These tests pin the asymmetric
 contract: embed_query applies settings.kb_embed_query_prefix, search() routes
 the user query through it, the ingest/document side never sees the prefix, and

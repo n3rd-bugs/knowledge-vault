@@ -1,7 +1,7 @@
 """kbworker.ensemble — pipeline v2 ensemble/converge/verify stage (WP-B2).
 
-Measured design (MODEL_RESEARCH_2026-07.md addendum 2, owner-approved
-2026-07-18). The evidence that fixed the shape of this module:
+Measured design (docs/DATA_FLOW.md, owner-approved 2026-07-18). The evidence that
+fixed the shape of this module:
 
 - Models find DIFFERENT knowledge: only 29% of cross-model clusters were
   multi-model on the bench, so the correct combinator is UNION + per-item

@@ -1,11 +1,13 @@
 # CLAUDE.md — Knowledge Vault repo conventions
 
-You are implementing the system specified in `PLAN.md` (primary use case: multidomain software development). `ADVERSARIAL_REVIEW.md` (Rounds 1–3) explains why contested decisions were settled the way they were — **read it before proposing design changes; do not re-litigate settled verdicts (V1–V8) or violate the invariants in PLAN.md §1.**
+`PLAN.md` describes the system as it is (primary use case: multidomain software development); `docs/ROADMAP.md` holds what may come next. `ADVERSARIAL_REVIEW.md` explains why contested decisions were settled the way they were — **read it before proposing design changes; do not re-litigate settled verdicts (V1–V8) or violate the invariants in PLAN.md §1.**
 
 ## Workflow
-- Execute exactly one phase per session, in order. Never start phase N+1 while phase N acceptance criteria are red.
-- End every phase by running its AC and pasting raw command output. No "should work" — show it working.
-- Commit per phase: `phase-N: <summary>`. Small, reviewable diffs. Ask before any destructive operation (drop table, delete data, overwrite `.env`).
+- Work on a branch in a separate worktree. The host services run the code of the main checkout, so never leave uncommitted edits there. Merge to `master` only when lint and tests are green.
+- Finish by running the checks and showing their output. No "should work" — show it working.
+- Commits: `type(area): <summary>`, small, reviewable diffs. Ask before any destructive operation (drop table, delete data, overwrite `.env`).
+- Roll out only with `make deploy`, from a clean `master`, while the nightly pass and the backup are idle.
+- When behaviour changes, change `PLAN.md` in the same commit. It describes what runs today, not how it was built. Its section numbers are cited in the code, so keep them. Ideas go to `docs/ROADMAP.md`, and leave it when built or dropped.
 - If PLAN.md is ambiguous, choose the simplest interpretation consistent with the invariants and note the choice in the commit message.
 
 ## Stack & commands
@@ -60,7 +62,7 @@ You are implementing the system specified in `PLAN.md` (primary use case: multid
 - Never print `KB_TOKEN` or `KB_DB_PASSWORD` in logs or AC output — show `***`.
 - When writing tests/seeds, use fake tokens shaped like real ones (e.g. `ghp_` + zeros) to exercise the scrubber.
 
-## Using the KB while building it (dogfood, from Phase 2 on)
+## Using the KB while working on it
 - Before non-trivial changes: `kb_search` for prior decisions in project `kb-system` — and globally when debugging ("have we hit this anywhere?").
-- After each phase: `kb_save(project="kb-system", type="decision", ...)` for every non-obvious choice, `type="gotcha"` for pitfalls discovered — always with namespaced tags (`lang:python`, `tool:systemd`, `protocol:http`, …) and a `code_ref` pointing at the relevant file/lines.
-- If a phase reverses an earlier choice, use `kb_supersede` with a reason — never save a silently contradicting note. Link fixes to bugs with the `fixes` relation.
+- After each piece of work: `kb_save(project="kb-system", type="decision", ...)` for every non-obvious choice, `type="gotcha"` for pitfalls discovered — always with namespaced tags (`lang:python`, `tool:systemd`, `protocol:http`, …) and a `code_ref` pointing at the relevant file/lines.
+- If work reverses an earlier choice, use `kb_supersede` with a reason — never save a silently contradicting note. Link fixes to bugs with the `fixes` relation.

@@ -47,7 +47,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     kb_db_password: str = "change-me"
     kb_db_schema: str = "public"  # tests point this at kb_test (CLAUDE.md §Code style)
     kb_token: str = "change-me-long-random"
-    # Dedicated web signing secret (WEBUI_TIERED_ACCESS_PLAN Phase 1): when set, kbweb signs
+    # Dedicated web signing secret (PLAN.md §10): when set, kbweb signs
     # session cookies / CSRF tokens / OAuth-state with THIS secret instead of the master KB_TOKEN,
     # so cookie forgery and API-master are no longer the same secret. Empty = fall back to KB_TOKEN
     # (existing deployments keep working; setting it forces one clean re-login).
@@ -56,7 +56,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     kb_port: int = 8321
     kb_rest_port: int = 8322
     kb_web_port: int = 8323
-    # Google sign-in for the read-only web UI (kbweb): comma-separated allowlist
+    # Google sign-in for the web page (kbweb): comma-separated allowlist
     # of emails and the public base URL used to build the OAuth redirect_uri.
     kb_web_allowed_emails: str = ""
     # No hardcoded hosts (CLAUDE.md): the real value is supplied via .env /
@@ -64,10 +64,10 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     # sign-in) refuse to start without it; surfaces that only display it degrade.
     kb_web_public_url: str = ""
     # HARD row cap on the web /export.{csv,json} result set (tiered access,
-    # WEBUI_TIERED_ACCESS_PLAN §5 Phase 3): bounds the bulk-exfiltration
+    # PLAN.md §10): bounds the bulk-exfiltration
     # economics of the CAP_EXPORT surface no matter what the client asks for.
     kb_web_export_cap: int = 500
-    # Containerized runs bind 0.0.0.0 (container-private, fronted by Traefik/TLS);
+    # Containerized runs bind 0.0.0.0 (container-private, behind the tunnel);
     # set true only there. The default still refuses accidental host-public binds.
     kb_allow_any_bind: bool = False
     # Public/cloud instance gate: when true, reads see only projects flagged
@@ -132,7 +132,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     kb_embed_url: str = ""
     # MUST stay coherent with kb_embed_query_prefix below — the pair is the config, not either
     # half. An instruction-aware embedder run WITHOUT its prefix is measurably WORSE than bge-m3
-    # (hit@5 0.724 vs 0.759 with it, MODEL_RESEARCH_2026-07.md:192), so a default that names the
+    # (hit@5 0.724 vs 0.759 with it, docs/DATA_FLOW.md), so a default that names the
     # model but leaves the prefix empty ships the worst of both. Defaults now match what is
     # actually deployed, and _check_embed_pairing() warns if the two are ever split.
     kb_embed_model: str = "qwen3-embedding:0.6b"
@@ -141,7 +141,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     # Instruction prefix REQUIRED by instruction-aware embedders (qwen3-embedding) on the QUERY
     # side only ("Instruct: ...\nQuery: <q>"); document/chunk embeddings stay plain. Empty = none
     # (bge-m3). The exact prefix ships in .env alongside the model swap — code stays
-    # model-agnostic. Measured 2026-07-18 (MODEL_RESEARCH_2026-07 addendum): qwen3-embedding
+    # model-agnostic. Measured 2026-07-18 (docs/DATA_FLOW.md): qwen3-embedding
     # WITHOUT the prefix is WORSE than bge-m3; with it, hit@5 0.759 vs 0.724.
     kb_embed_query_prefix: str = (
         "Instruct: Given a web search query, retrieve relevant passages that "
@@ -436,7 +436,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
         These two settings are one decision wearing two names. qwen3-embedding
         needs its "Instruct: …\\nQuery: " prefix on the QUERY side to beat bge-m3
         (hit@5 0.759 vs 0.724); without it, it LOSES to the model it replaced
-        (MODEL_RESEARCH_2026-07.md:192). Splitting the pair is silent — retrieval
+        (docs/DATA_FLOW.md). Splitting the pair is silent — retrieval
         just gets quietly worse, which is the hardest kind of regression to notice
         and the reason this warns instead of trusting a comment.
         """

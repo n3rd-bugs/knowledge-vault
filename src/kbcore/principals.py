@@ -76,7 +76,7 @@ def create_principal(
     sentence: :data:`kbcore.scrub.MINTED_SECRETS` must list this function).
     ``kind='google'`` binds a
     verified email (for the claude.ai connector / web UI) and returns no token.
-    ``role`` is the capability bundle (plan §2), validated against
+    ``role`` is the capability bundle (PLAN.md §10), validated against
     :data:`kbcore.scope.ROLE_CAPS` — 'owner' is not creatable (never a row).
     """
     if kind not in ("token", "google"):
@@ -277,7 +277,7 @@ def _build_grantee(conn, pid: int, name: str, kind: str, role: str) -> Principal
     caps = ROLE_CAPS.get(role)
     if caps is None:
         # Schema/code skew (a role value this build does not know) serves the wall
-        # LOUDLY: zero capabilities — never a 500, never more access (plan §2).
+        # LOUDLY: zero capabilities — never a 500, never more access (PLAN.md §10).
         log.warning("principal %r has unknown role %r; serving zero capabilities", name, role)
         caps = frozenset()
     return Principal(

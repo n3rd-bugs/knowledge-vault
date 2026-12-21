@@ -101,7 +101,7 @@ def role_cmd(
     name: str = typer.Argument(...),
     role: str = typer.Argument(..., help="one of: guest, reader, contributor, reviewer"),
 ) -> None:
-    """Change a grantee's role (feature bundle — tiered access, plan §2). CLI-only:
+    """Change a grantee's role (feature bundle — tiered access, PLAN.md §10). CLI-only:
     the web admin can only pick guest/reader at CREATION and never change a role.
     Takes effect on the next request (principal cache flushed, parity with grant)."""
     try:

@@ -51,7 +51,7 @@ def register(mcp) -> None:
         can still fetch the report: kb_search(question, type='report').
         """
         try:
-            # Capability-gated (plan §2): deep search plans across the WHOLE KB and
+            # Capability-gated (PLAN.md §10): deep search plans across the WHOLE KB and
             # spends the owner's GPU/14B (Invariant 8). NO role bundle grants
             # CAP_DEEP_SEARCH, so this is owner-only today (is_owner short-circuit)
             # — flippable for a trusted grantee later without a migration.

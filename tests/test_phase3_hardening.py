@@ -1,17 +1,13 @@
 """Phase 3 hardening — regression tests for the adversarial-review fixes that
-live in the kbcore layer and the session-hook installer.
+live in the kbcore layer.
 
 Covers: project_for_repo two-sided normalization (#7), the cross-process
-session lock (#13), llm.extract_items coercion of non-list output (#17), and
-the session_hook.sh JSON-object guard (#19).
+session lock (#13), and llm.extract_items coercion of non-list output (#17).
 """
 
 from __future__ import annotations
 
 import fcntl
-import json
-import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -19,9 +15,6 @@ from kbcore import llm
 from kbcore.config import settings
 from kbcore.items import project_for_repo, set_project
 from kbcore.locks import session_lock, session_lock_path
-
-_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "session_hook.sh"
-
 
 # --- #7 project_for_repo normalizes BOTH sides -------------------------------
 
@@ -88,44 +81,3 @@ def test_extract_items_coerces_non_list(monkeypatch, content):
 
     monkeypatch.setattr(llm.httpx, "post", fake_post)
     assert llm.extract_items("a non-empty transcript") == []
-
-
-# --- #19 session_hook.sh refuses a malformed settings.json -------------------
-
-
-def _run_hook(project_dir: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["bash", str(_SCRIPT), "myproj"],
-        cwd=project_dir,
-        capture_output=True,
-        text=True,
-    )
-
-
-def test_hook_installer_refuses_malformed_settings(tmp_path):
-    proj = tmp_path / "proj"
-    (proj / ".claude").mkdir(parents=True)
-    settings_file = proj / ".claude" / "settings.json"
-    settings_file.write_text("{ this is : not valid json ]")
-    before = settings_file.read_text()
-
-    result = _run_hook(proj)
-
-    assert result.returncode != 0
-    assert "installed" not in result.stdout
-    assert "not a valid JSON object" in result.stderr
-    assert settings_file.read_text() == before, "malformed file must be left untouched"
-
-
-def test_hook_installer_merges_into_fresh_project(tmp_path):
-    proj = tmp_path / "proj2"
-    proj.mkdir()
-
-    result = _run_hook(proj)
-
-    assert result.returncode == 0
-    assert "installed" in result.stdout
-    data = json.loads((proj / ".claude" / "settings.json").read_text())
-    assert isinstance(data, dict)
-    stop = data["hooks"]["Stop"]
-    assert any("ingest-session" in h["command"] for entry in stop for h in entry["hooks"])

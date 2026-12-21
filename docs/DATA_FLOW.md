@@ -132,6 +132,17 @@ stale.
 | Reranker | `Qwen3-Reranker-0.6B` | 0.6 B GGUF | sidecar (llama-server :8324) | official GGUF only — community conversions score garbage; chunk-evidence fed (hit@5 0.86 → 0.89); host-RAM prompt cache OFF (`LLAMA_ARG_CACHE_RAM=0` drop-in, 2026-10-11: RSS 9.4 GB → 1.8 GB, scores bit-identical after warm-up); runs a **pinned** llama-server copy (`/opt/kb-rerank/llama-0.31.1`, 2026-10-25) so Ollama upgrades never touch it — units in `deploy/system/` |
 | Window budgeter | `cl100k` (tiktoken, vendored) | — | in-process, offline | counts tokens for window, summary and judge-prompt fitting; 1.15× margin for the model-tokenizer mismatch (measured for qwen3) |
 
+**Measurements that fixed the shape** (2026-07-18, three real sessions and the golden set of that day; the models
+have changed since, the conclusions have not):
+
+- **Embedder:** hit@5 0.759 for `qwen3-embedding:0.6b` with its query prefix, 0.724 for its predecessor `bge-m3`;
+  without the prefix it is worse than `bge-m3`.
+- **Several extractors, joined, never a vote:** only 29 % of the facts were found by more than one model, so a vote
+  would throw most of them away. Together with quote repair this gave about four times as many usable facts.
+- **Quote repair:** 62 % of the quotes that did not match word for word could be found in the source at a similarity
+  of 0.95 or more. The true passage is stored, not the model's version.
+- **A judge is measured before it judges:** `gemma3:12b` rejected real facts and approved invented ones.
+
 GPU rules: **one model slot** (`OLLAMA_MAX_LOADED_MODELS=1`), finite keep-alive
 (600 s — never `-1`), 150 W power cap (UPS), model-major cohorts so each load
 serves ~58 calls. Embeddings live on the second box so the local slot never

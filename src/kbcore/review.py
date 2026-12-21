@@ -275,7 +275,7 @@ def _queued_item_id(conn: psycopg.Connection, queue_id: int) -> int:
     non-owner resolver enumerate withheld (NDA) project names. A row whose item
     the request cannot read must be byte-identical to a missing row — the SAME
     "does not exist" NotFound, never a project-naming error (no-oracle
-    guarantee, WEBUI_TIERED_ACCESS_PLAN Phase 1).
+    guarantee, PLAN.md §10).
 
     LOCKED + RE-CHECKED (review #8 H13a): the row is read ``FOR UPDATE OF rq`` and
     its ``resolved`` flag checked AFTER the walls, exactly as :func:`dismiss` does.

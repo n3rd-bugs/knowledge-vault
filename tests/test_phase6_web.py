@@ -17,7 +17,7 @@ from kbcore.ingest import ingest
 TEST_TOKEN = "kbtest-" + "0" * 32
 
 # Every KB-mutating surface — none may be importable in the web module (Inv. 11).
-# Extended for the Phase-1 harness (WEBUI_TIERED_ACCESS_PLAN §5): the newer
+# Extended for the web-hardening harness: the newer
 # write/GPU surfaces below joined kbcore after the original guard landed;
 # tests/test_web_caps.py asserts this set stays a superset of that expansion.
 WRITE_NAMES = {

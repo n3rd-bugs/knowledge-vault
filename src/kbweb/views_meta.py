@@ -52,7 +52,7 @@ def project_view(request: Request) -> Response:  # GET /project/{name}
 
 
 def stats_view(request: Request) -> Response:  # GET /stats — the dashboard
-    """Corpus dashboard. Phase-3 expansion (plan §5): the new series come from
+    """Corpus dashboard. Phase-3 expansion (PLAN.md §10): the new series come from
     ``kbcore.stats.stats`` — every aggregate there composes the SAME
     ``project_predicate`` as the original counters, so a grantee's trend and tag
     numbers never include withheld projects. ``kbcore.stats.usage_stats``
@@ -130,7 +130,7 @@ def welcome_view(request: Request) -> Response:  # GET /welcome
     A pure read with NO oracle: a grantee's project list comes straight from its
     own resolved scope (``scope.current().read_projects``) — nothing here can
     list all projects for a non-owner. The owner just gets an "everything is
-    visible" note. Per-tier (plan §2): ``caps`` is the principal's OWN
+    visible" note. Per-tier (PLAN.md §10): ``caps`` is the principal's OWN
     capability set — never a cross-tier catalog, so a guest learns nothing
     about features other tiers have. Anonymous requests never reach this view:
     the session middleware redirects them to /login like every other data route."""

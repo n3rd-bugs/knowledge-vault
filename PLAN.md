@@ -197,7 +197,8 @@ hiding the others, over MCP and over REST alike. Only sessions of machines that 
 
 ### 7.3 The nightly pass (`consolidate.py`)
 
-One run at a time (advisory lock). A step that fails does not stop the others. In this order:
+One run at a time (advisory lock). A step that fails does not stop the others; the report names it in
+`steps_failed`, and the push leaves its count out and raises an ALERT (§9). In this order:
 
 1. Read the queue, the session that has waited longest first. A session is read in windows filled to the token
    limit. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads
@@ -223,8 +224,9 @@ One run at a time (advisory lock). A step that fails does not stop the others. I
    call. `kb bench extractor-yield` asks the same of older items, from their review verdicts.
 
 On weekdays it starts nothing new after noon, at the weekend it runs until it is done. It pauses on battery. What is
-left waits for the next night. Limits, models and
-measurements: [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
+left waits for the next night. The report says why a step stopped early and how much it left, triage
+included (time limit, battery, its share of the tail, a model that does not answer, no usable replies). Limits,
+models and measurements: [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
 
 ### 7.4 Review
 
@@ -247,7 +249,7 @@ earlier nights on the same set, and reports a drop. Changes to search, models or
 
 | Unit | When | What |
 |---|---|---|
-| `kb-worker` | always | Inbox, daily document scan, requested jobs |
+| `kb-worker` | always | Inbox, daily document scan, requested jobs, the alarm for a missing nightly report |
 | `kb-ollama-bridge` | always | Lets the containers reach the local Ollama, which stays on loopback |
 | `kb-backup.timer` | 00:30 | Database and originals; keeps 14 days and 8 weeks |
 | `kb-consolidate.timer` | 01:30 | The nightly pass, then a fresh backup |
@@ -276,6 +278,19 @@ Each backup and each restore drill writes what it did into the state directory (
 does not show: no dump in 30 hours, a settings copy that was skipped or incomplete, no offsite copy in 3 days,
 a drill older than 35 days or failed, and a change of where offsite copies go or which key encrypts them. The
 web page reads a small status file instead of the backups folder, which is no longer mounted into it.
+
+A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
+line each, when a step failed, when models did not answer (windows not read, triage stopped), and when the search
+test did not run, or ran and could not be compared. That line gives only the class of the error, because its text may
+quote a private test question; a missing test file counts only if the test ran in the last 30 days. Triage counts as
+failed when at least three rows raised an unexpected error and no other row got an answer. The weekly push says beside
+its trend when the newest night has no completed search test. The push names the steps that were stopped early before
+its optional lines, so its 20-line limit cannot cut that. If the newest nightly report is older than
+`KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker` sends one push of its own per
+missing report, because a pass that hangs or never starts sends none.
+
+The push also names machines whose hooks are out of date. A project that has sent nothing since its machine first
+sent with the current hooks is left out: a finished project never sends again.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
 the nightly pass runs. Logs are in the journal.

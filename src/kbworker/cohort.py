@@ -254,6 +254,8 @@ def _drain_job(
         # the first: deferring one and leaving the rest pending would split the
         # session and extract it in pieces on the next run — the exact thing
         # coalescing prevents.
+        unread = _COHORT_STATS.get("cohort_windows_deferred", 0) + state.get("left", 1)
+        _COHORT_STATS["cohort_windows_deferred"] = unread
         escalated = [
             rid for rid in ids if ingest_queue.mark_deferred(rid, f"{type(e).__name__}: {e}")
         ]
@@ -265,9 +267,7 @@ def _drain_job(
             # (attempts pinned); requeue_failed still reverses group-wide.
             rest = [rid for rid in ids if rid not in escalated]
             ingest_queue.escalate_rows(rest, f"{type(e).__name__}: {e}")
-            # Into the run report (and the digest, when positive): a terminal
-            # escalation was journald-only, and retention (<36h) destroyed the
-            # evidence before the owner ever looked (review #3 P1 rider).
+            # Into the run report and the digest: journald keeps it under 36 hours.
             _COHORT_STATS["deferral_escalations"] = _COHORT_STATS.get(
                 "deferral_escalations", 0
             ) + len(ids)

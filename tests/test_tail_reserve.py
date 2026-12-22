@@ -551,9 +551,8 @@ def test_the_digest_lines_carry_the_facts_the_run_produced():
 
 
 def test_the_digest_omits_facts_the_run_did_not_produce():
-    """A step that FAILED leaves no key. Emitting a 0 for it would read like a
-    healthy step that found nothing to do — the exact confusion the run report
-    already had before the curation counts landed."""
+    """A knob that is off leaves no key, and no key gives no line. A step that RAISES
+    keeps its seeded 0 in the report: the next test runs one for real."""
     lines = tail_steps.digest_lines({"queued_drained": 0})
     assert lines == ["drained: 0"]
     far = (datetime.now().date() + timedelta(days=90)).isoformat()
@@ -561,6 +560,22 @@ def test_the_digest_omits_facts_the_run_did_not_produce():
         assert tail_steps.digest_lines({"queued_drained": 1, "first_expiry_date": expiry}) == [
             "drained: 1"
         ]
+
+
+def test_a_real_run_whose_step_raises_prints_no_zero_for_it(kb, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "kb_raw", tmp_path / "raw")
+    monkeypatch.setattr(settings, "kb_eval_in_consolidation", False)
+
+    def broken(counts, stop=None):
+        raise RuntimeError("the SQL no longer fits the schema")
+
+    monkeypatch.setattr(tail_steps, "auto_apply_step", broken)
+    counts = consolidate.main()
+
+    assert counts["auto_applied"] == 0 and counts["steps_failed"] == ["auto_applied"]
+    lines = tail_steps.digest_lines(counts)
+    assert lines[0].startswith("ALERT: failed step(s): auto_applied (")
+    assert "triaged: 0" in lines and not any(ln.startswith("auto-applied") for ln in lines)
 
 
 def test_push_digest_is_best_effort_and_NEVER_raises(monkeypatch):

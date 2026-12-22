@@ -29,7 +29,7 @@ from kbcore import (
     review_auto,
     review_moot,
     review_rejects,
-    review_triage,
+    review_triage,  # noqa: F401 — patch surface: tests patch `consolidate.review_triage.*`
 )
 from kbcore.config import settings
 from kbcore.db import advisory_lock, check_lock, lock_lost
@@ -350,7 +350,7 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
         _run_step(
             counts,
             "review_triaged",
-            lambda: review_triage.run_triage(drainsched.triage_batch(), should_stop=triage_stop),
+            lambda: tail_steps.triage_step(drainsched.triage_batch(), triage_stop),
         )
         # P0-2: apply the triage verdicts that have COOLED (kbcore.review_apply),
         # right after the step that writes them — status flips only, never a

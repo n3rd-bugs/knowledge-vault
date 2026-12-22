@@ -35,6 +35,7 @@ from typing import Any
 from kbworker import digest_fleet_lines
 from kbworker.digest_backup_lines import backup_alert_lines, backup_fact_lines
 from kbworker.digest_capacity import capacity_lines
+from kbworker.digest_health_lines import drop_failed_counts, health_alert_lines
 from kbworker.digest_lines import (  # noqa: F401
     DIGEST_EXPIRY_HORIZON_DAYS,
     NIGHT_ROLLOVER_HOUR,
@@ -63,9 +64,9 @@ SWAP_ALERT_PCT = 70  # host swap past this is alert-class (review #8 H7b; was a 
 def digest_lines(counts: Mapping[str, Any]) -> list[str]:
     """The one-line-per-fact summary of a run, for the push notification.
 
-    Only facts the run produced: a key the report does not carry (failed step,
-    knob off) contributes NO line, rather than a zero that reads like a working
-    step which did nothing. ALERT-class lines first, then the facts, capped at
+    Only facts the run produced: a failed step or a key the report does not carry (knob
+    off) contributes NO line, rather than a zero that reads like a working step which did
+    nothing. ALERT-class lines first, then the facts, capped at
     :data:`DIGEST_MAX_LINES` — a fat night truncates facts, never an alert.
     """
     return (_alert_lines(counts) + _fact_lines(counts))[:DIGEST_MAX_LINES]
@@ -73,7 +74,7 @@ def digest_lines(counts: Mapping[str, Any]) -> list[str]:
 
 def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     """The lines that must survive a truncated phone preview, rendered first."""
-    lines: list[str] = backup_alert_lines(counts)
+    lines: list[str] = health_alert_lines(counts) + backup_alert_lines(counts)
     if counts.get("eval_regression"):  # E2: + one EVAL CASE line per persistent golden case
         lines += [_eval_red_line(counts), *eval_case_lines(counts)]
     if counts.get("eval_trust_status") == "watch":
@@ -114,8 +115,8 @@ def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
 
 
 def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
-    """The positive-only fact lines, in their long-standing order. Pure ASCII —
-    every one of these goes out over ntfy to a phone."""
+    """The positive-only fact lines. Pure ASCII: they go out over ntfy to a phone."""
+    counts = drop_failed_counts(counts)
     lines: list[str] = []
     # Review #8 H7d: a run that resumed a battery pause says so FIRST.
     if resume := _resume_line(counts):
@@ -127,6 +128,11 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
         ("auto-applied", "auto_applied"),
     )
     lines += [f"{label}: {counts[key]}" for label, key in spec if counts.get(key) is not None]
+    # Why the counts above are small: before the optional facts, so the cap cannot cut it.
+    # A battery pause was rendered in the alert tier; a deadline-only cut lands here.
+    stopped_line = _stopped_line(counts.get("stopped"))
+    if stopped_line and not stopped_line.startswith("paused"):
+        lines.append(stopped_line)
     lines += backup_fact_lines(counts) + capacity_lines(counts)
     if judged := judged_line(counts):  # "judged pairs: N", + trimmed / no verdict (KB 55589)
         lines.append(judged)
@@ -196,12 +202,6 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
     if counts.get("rerank_probe") == "failed":
         lines.append("rerank probe: failed")
     lines += digest_fleet_lines.fleet_fact_lines(counts)  # wave S: `fleet:` first among them
-    # Review #6: a step cut short by the stand-down guard was indistinguishable
-    # from an idle one on every rendered surface — one line names the cut steps.
-    # A battery pause rendered in the alert tier; a deadline-only cut lands here.
-    stopped_line = _stopped_line(counts.get("stopped"))
-    if stopped_line and not stopped_line.startswith("paused"):
-        lines.append(stopped_line)
     if duration := _run_duration_line(counts):
         lines.append(duration)
     return lines
@@ -225,10 +225,10 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
         try:
             from kbcore import notify
 
-            if escalates(counts):
-                # Red eval night (review #5 ops-1): a SUCCESSFUL unit run whose
-                # quality regressed — OnFailure never fires, so the digest itself
-                # must escalate. Green nights keep the byte-identical default call.
+            if escalates(counts) or health_alert_lines(counts):
+                # A red eval night (review #5 ops-1) or a broken one: the unit still ends
+                # well and OnFailure never fires, so the digest itself must escalate.
+                # Green nights keep the byte-identical default call.
                 pushed = bool(notify.push_digest(lines, title="KB ALERT", priority="high"))
             else:
                 pushed = bool(notify.push_digest(lines))

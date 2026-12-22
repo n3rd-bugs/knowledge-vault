@@ -30,6 +30,7 @@ from kbcore.errors import (
     ExtractionFailed,
     ExtractorUnavailable,
     InvalidOperation,
+    KBError,
 )
 
 # Selection moved to kbcore.triage_rest beside the rest it applies (KB 68379); the
@@ -57,6 +58,9 @@ DUP_TARGET_EXCLUDED_TYPES = ("summary", "report")
 # Rows between stand-down checks — the bound is the OVERSHOOT (at most this many more rows, two
 # 14B draws each, after the deadline passes or the grid drops), not the cost: the guard memoizes.
 STOP_CHECK_EVERY = 5
+# A batch in which at least this many rows raised and no other row got through has a bug, not a
+# bad row: it fails as a whole. Fewer rows stay "one bad row must not abort the batch".
+ALL_RAISED_MIN = 3
 
 
 def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
@@ -105,12 +109,16 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
     and a stop leaves the remaining rows exactly as an outage does: open,
     untriaged, no penalty, re-selected by :func:`pending_triage` next run. The
     default (None) never stops, so an explicitly requested ``kb review triage``
-    is not wall-clock-bounded.
+    is not wall-clock-bounded. Every early stop leaves its reason in
+    :func:`kbcore.triage_rest.take_stand_down`, for the nightly report. Raises when every row
+    raised (:data:`ALL_RAISED_MIN`): "stored 0" would read like a night with nothing to do.
     """
     guard = triage_rest.NoVerdictGuard()
     if batch <= 0 or guard.tripped():  # a breaker trip holds for the rest of the run
         return 0
-    stored = 0
+    stored = raised = 0
+    error: Exception | None = None  # the last unexpected one
+    judged = False  # a row got an answer, usable or not
     rows = pending_triage(batch)
     for n, row in enumerate(rows):
         if should_stop is not None and n % STOP_CHECK_EVERY == 0 and (reason := should_stop()):
@@ -120,6 +128,7 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
                 n,
                 len(rows) - n,
             )
+            triage_rest.note_stand_down(reason, len(rows) - n)
             break
         item = row["item"]
         try:
@@ -133,20 +142,26 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
             logger.warning(
                 "triage stopped early at row %s (model unavailable): %s", row["queue_id"], e
             )
+            triage_rest.note_stand_down(triage_rest.MODEL_UNAVAILABLE, len(rows) - n)
             break
         except ExtractionFailed as e:
             logger.warning("triage of row %s failed (content): %s", row["queue_id"], e)
             verdict = None
-        except Exception:  # noqa: BLE001 — one bad row must not abort the batch
+        except Exception as e:  # noqa: BLE001 — one bad row must not abort the batch
             logger.exception("triage of row %s failed", row["queue_id"])
+            raised, error = raised + 1, e
             continue
+        judged = True
         if verdict is None:  # the same draws would fail the same way: rest it (KB 68379)
             triage_rest.rest_failed_triage(row["queue_id"])
         elif store_triage(row["queue_id"], verdict):
             stored += 1
             triage_rest.STATS["later_draw_verdicts"] += bool(verdict.get("draw"))
         if guard.record(fresh=row["attempt"] == 0, ok=verdict is not None):
+            triage_rest.note_stand_down(triage_rest.NO_VERDICT, len(rows) - n - 1)
             break
+    if raised >= ALL_RAISED_MIN and not judged:
+        raise KBError(f"triage: all {raised} rows raised ({type(error).__name__})") from error
     return stored
 
 

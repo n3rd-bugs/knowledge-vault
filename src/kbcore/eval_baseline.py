@@ -168,6 +168,17 @@ def read_baseline(
     return None, skips
 
 
+def completed_within(days: int) -> bool:
+    """Whether a nightly report of the last ``days`` days completed its eval."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM items WHERE project = 'kb-system' AND type = 'report' "
+            "AND meta ->> 'eval_status' = 'ok' AND created_at > now() - make_interval(days => %s))",
+            (days,),
+        ).fetchone()
+    return bool(row and row[0])
+
+
 def case_history(
     golden_hash: str | None, lookback: int | None = None
 ) -> list[tuple[datetime, dict[str, Any]]]:

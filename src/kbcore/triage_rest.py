@@ -28,8 +28,9 @@ prompt every verdict fails) would otherwise stamp the whole batch and double its
 yielding verdicts; rows due for a retry neither count toward it nor trip it.
 
 Counts (rows rested, verdicts from a later draw, stand-downs) reach the run report as the
-nested ``triage_rest`` meta — never the indexed body (kbcore.report_meta). The JSON-path
-SQL is spelled once, in :mod:`kbcore.triage_sql`.
+nested ``triage_rest`` meta — never the indexed body (kbcore.report_meta). Why a batch
+stopped before its end waits in :data:`STAND_DOWN` until the nightly step takes it. The
+JSON-path SQL is spelled once, in :mod:`kbcore.triage_sql`.
 """
 
 from __future__ import annotations
@@ -65,6 +66,13 @@ BREAKER_MIN = 6
 #: Since the last :func:`take_counts`: rows rested, verdicts from a draw past the
 #: production seed, and batches stood down by the breaker (the run report's meta).
 STATS: dict[str, int] = {"rested": 0, "later_draw_verdicts": 0, "breaker": 0}
+
+# Reasons a batch gives itself; the others are its caller's guard ("deadline", "battery"...).
+MODEL_UNAVAILABLE = "model unavailable"
+NO_VERDICT = "no verdict"  # the breaker below; the contradiction step uses the same words
+
+#: ``reason -> rows left open`` of the last batch that stopped early, until taken.
+STAND_DOWN: dict[str, int] = {}
 
 
 def scope() -> str:
@@ -226,9 +234,21 @@ class NoVerdictGuard:
         return False
 
 
+def note_stand_down(reason: str, left: int) -> None:
+    """Remember why the running batch stopped and how many of its rows it left open."""
+    STAND_DOWN.clear()
+    STAND_DOWN[reason] = left
+
+
+def take_stand_down() -> tuple[str, int] | None:
+    """``(reason, rows left)`` of the batch that just stopped early, once; None if it did not."""
+    return STAND_DOWN.popitem() if STAND_DOWN else None
+
+
 def take_counts() -> dict[str, int]:
     """The counts since the last call (non-zero only), then reset them — which also clears a
     breaker trip, so a new run starts with triage enabled."""
+    STAND_DOWN.clear()
     out = {k: v for k, v in STATS.items() if v}
     STATS.update(dict.fromkeys(STATS, 0))
     return out

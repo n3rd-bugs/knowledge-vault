@@ -58,6 +58,9 @@ def reset_cohort_stats(cohort_size: int) -> None:
             "cohort_windows_resumed": 0,
             "cohort_groups_resumed": 0,
             "cohort_checkpoint_failures": 0,
+            # Windows left unread because a model did not answer (ADDED 2026-12-23). Never a
+            # content failure: those stay report-only (below).
+            "cohort_windows_deferred": 0,
             # Deferral-cap visibility (ADDED 2026-08-14, review #3 P1 rider):
             # rows mark_deferred ESCALATED to terminal 'failed' this run, and the
             # end-of-drain count of groups sitting near the cap. An escalation

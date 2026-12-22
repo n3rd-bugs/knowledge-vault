@@ -117,7 +117,8 @@ def reset_run_stats() -> None:
 
 
 def _run_step(counts: dict[str, Any], key: str, fn) -> None:
-    """Run one step, isolating failure: log and leave the count at 0.
+    """Run one step, isolating failure: log it, name the step in ``steps_failed`` and leave
+    the count at 0. The list is what tells a crash from a step that had nothing to do.
 
     Also TIMES it. A pass ran for over an hour producing nothing, and there was
     no way to say which step consumed it without guessing — the same blind spot
@@ -135,6 +136,7 @@ def _run_step(counts: dict[str, Any], key: str, fn) -> None:
         counts[key] = fn()
     except Exception:  # noqa: BLE001 — one step must not abort the pass
         logger.exception("consolidation step %r failed", key)
+        counts.setdefault("steps_failed", []).append(key)
     finally:
         llm_meter.set_step(outer)
         secs = round(time.monotonic() - t0, 1)

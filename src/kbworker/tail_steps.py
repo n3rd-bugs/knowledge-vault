@@ -46,6 +46,21 @@ TOPUP_MAX_SLICES = 50
 # degrades to "the step did nothing", never to a failed nightly run.
 
 
+def triage_step(batch: int, stop: StopCheck | None = None) -> int:
+    """Tail step ``review_triaged``: tonight's ``batch``, and why it stopped early if it did.
+
+    The shared loop lives in kbcore and cannot write the run's stop log, so its reason
+    (the run's own guard, the triage share, a model that does not answer) is noted here.
+    """
+    from kbcore import review_triage, triage_rest
+
+    try:
+        return review_triage.run_triage(batch, should_stop=stop)
+    finally:  # a batch that also failed must not leave its reason to the top-up
+        if stood_down := triage_rest.take_stand_down():
+            _note_stop("review_triaged", *stood_down)
+
+
 def auto_apply_step(counts: dict[str, Any], stop: StopCheck | None = None) -> int:
     """Tail step ``auto_applied``: apply cooled reject/duplicate triage verdicts.
 
@@ -179,7 +194,7 @@ def review_triaged_topup(counts: dict[str, Any], stop: StopCheck | None = None) 
     never running where nothing could stop it. The owner-invoked path for
     "triage more, now" is the one that already exists: ``kb review triage``.
     """
-    from kbcore import review_triage
+    from kbcore import review_triage, triage_rest
     from kbcore.drainsched import is_unbounded_day
 
     cutoff = _topup_cutoff()
@@ -209,6 +224,13 @@ def review_triaged_topup(counts: dict[str, Any], stop: StopCheck | None = None) 
         # that stopped after one slice is distinguishable from one that never
         # started — the same reason the drain records cohort_refills.
         counts["triage_topup_slices"] = slices
+        counts["review_triaged_topup"] = triaged  # kept if a later slice raises
+        # A model call that failed after others were answered is no outage: the next slice asks
+        # again, and one that then stores nothing ends the top-up with its reason.
+        stood_down = triage_rest.take_stand_down()
+        if stood_down and not (stored and stood_down[0] == triage_rest.MODEL_UNAVAILABLE):
+            _note_stop("review_triaged_topup", *stood_down)
+            break
         if stored == 0:
             break  # the queue is drained (or the LLM is refusing every row)
     else:

@@ -54,7 +54,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from kbcore import eval_epoch, eval_harness, llm_meter, search_expand
+from kbcore import eval_baseline, eval_epoch, eval_harness, llm_meter, search_expand
 from kbcore.config import settings
 
 # `search` is the composition instrument's patch surface (tests patch
@@ -116,9 +116,10 @@ def run_sentinel(counts: dict[str, Any]) -> None:
             return
         try:
             _run(counts)
-        except Exception:  # noqa: BLE001 — the sentinel must never break consolidation
+        except Exception as e:  # noqa: BLE001 — the sentinel must never break consolidation
             logger.exception("search-quality sentinel errored; consolidation unaffected")
             counts["eval_status"] = "error"
+            counts["eval_replay_error"] = type(e).__name__  # its text may quote a test question
     finally:
         llm_meter.set_step(outer)
         secs = round(time.monotonic() - t0, 1)
@@ -131,6 +132,8 @@ def _run(counts: dict[str, Any]) -> None:
     golden = eval_harness.load_golden()
     if not golden:
         counts["eval_status"] = "skipped"  # golden set missing/empty
+        if eval_baseline.completed_within(days=30):  # it had one: lost, not never set up
+            counts["eval_replay_missing"] = True
         logger.info("search-quality sentinel: golden set missing/empty — eval skipped")
         return
     _warm_and_arm(counts)

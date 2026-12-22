@@ -28,6 +28,10 @@ class FleetSettings(BaseSettings):
     # A box with rows in the last 30 days but none in this many hours is named in the
     # digest as FLEET SILENT (evidence-of-work, no heartbeat endpoint).
     kb_fleet_silent_hours: int = 72
+    # kb-worker sends one push when the newest nightly report is older than this many hours
+    # (kbworker.silence_watch): a pass that hangs or never starts sends none itself. Over a
+    # weekend, when one pass may read for two days, it waits a day longer. 0 = never.
+    kb_silence_alert_hours: int = 48
     # A stamped session whose latest chunk ends below its transcript size for longer
     # than this is an OPEN TAIL (the flush stopped short and nothing resumed it).
     kb_fleet_tail_hours: int = 24

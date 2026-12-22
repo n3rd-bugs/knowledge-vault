@@ -50,9 +50,10 @@ from collections.abc import Mapping
 from datetime import datetime, tzinfo
 from typing import Any
 
+from kbworker.digest_health_lines import eval_lost_reason, eval_lost_words
 from kbworker.digest_lines import night_of
 from kbworker.eval_persistence import PERSIST_NIGHTS
-from kbworker.weekly_instruments import clean_reports, run_start
+from kbworker.weekly_instruments import clean_reports, nights, run_start
 
 Report = tuple[datetime, dict[str, Any]]
 CASE_LINES_MAX = 5  # EVAL CASE alert lines before one '+N more' (digest.DIGEST_MAX_LINES = 20)
@@ -159,6 +160,26 @@ def epoch_suffix(reports: list[Report], tz: tzinfo | None = None) -> str:
         return ""
     first_at, first_meta = epoch_reports(reports)[0]
     return f" (epoch reset {night_of(run_start(first_at, first_meta), tz).isoformat()})"
+
+
+def newest_eval_lines(reports: list[Report], tz: tzinfo | None = None) -> list[str]:
+    """The line beside the weekly's trend when the window's newest night has no search test.
+
+    The trend reads completed tests only, so without it a broken test shows the last good
+    numbers. Silent where there was nothing to lose: no completed test in the window, and
+    neither an error nor a lost test file.
+    """
+    if not reports:
+        return []
+    night, runs = nights(reports, tz)[-1]
+    if _evaluated(runs):
+        return []
+    meta = runs[-1][1]
+    reason = eval_lost_reason(meta) or (_evaluated(reports) and meta.get("eval_status"))
+    if not reason:
+        return []
+    what = eval_lost_words(meta)
+    return [f"{what} on {night.isoformat()} ({reason}); trend: earlier nights"]
 
 
 # --- E2: the EVAL RED alert, persistent cases, first passes ---------------------

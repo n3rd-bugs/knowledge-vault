@@ -102,7 +102,9 @@ per-pair memory (never re-pay a verdict; no verdict = re-asked); stable suggesti
 streak 2; summaries, evidence, dedupe, doc-refresh supersede, 30-day quiet
 expiry (capped at 500/night by default, `KB_REVIEW_EXPIRE_CAP`, oldest first; untriaged and
 reject-suggested rows never expire, and the batch is undoable), re-embed, then the eval sentinel
-and a short **ntfy digest** to the owner.
+and a short **ntfy digest** to the owner. A failed step, models that did not answer or a search test
+that did not run make it a high-priority `KB ALERT`; if no report is written for 48 hours, `kb-worker`
+sends the alert instead.
 
 **Capacity** (in the report and two digest lines): the queue's text in and out (7-day rates,
 days until it is empty, MB read tonight) and Ollama's own timing of every reply, per step and

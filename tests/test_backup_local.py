@@ -242,7 +242,7 @@ def test_settings_real_age_round_trip(tmp_path):
     recipient = subprocess.check_output(["age-keygen", "-y", str(identity)], text=True).strip()
     envfile = Path(env["KB_ENV_FILE"])
     with envfile.open("a") as fh:
-        fh.write("KB_AGE_RECIPIENT=" + recipient + "\nFAKE_TOKEN=ghp_" + "0" * 36 + "\n")
+        fh.write("KB_SECRETS_RECIPIENT=" + recipient + "\nFAKE_TOKEN=ghp_" + "0" * 36 + "\n")
     proc = _run(env, "--local-only")
     assert proc.returncode == 0, proc.stderr
     (artifact,) = backups.glob("kb-secrets-*.tar.age")

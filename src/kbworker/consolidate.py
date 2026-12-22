@@ -90,16 +90,13 @@ from kbworker.powerguard import (  # noqa: F401
     record_battery_pause,
 )
 from kbworker.prep import (  # noqa: F401
-    EXTRACT_BYTES_PER_TOKEN,
     EXTRACT_PROMPT_OVERHEAD_TOKENS,
-    MIN_WINDOW_BYTES,
     TOKENIZER_SAFETY,
     _assemble_jobs,
     _batch_jobs,
     _fit_windows,
     _token_ceiling,
     _warn_if_oversized,
-    window_budget_bytes,
     window_budget_tokens,
 )
 

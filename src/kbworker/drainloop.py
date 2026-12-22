@@ -71,6 +71,17 @@ def _seam() -> ModuleType:
     return consolidate
 
 
+def _open_batches(batches: list[list[dict[str, Any]]]) -> list[list[dict[str, Any]]]:
+    """The cohorts still to read, without the windows of a group that is already done.
+
+    A window that failed or deferred its group closes it. ``_drain_job`` skips the
+    group's other windows, but by then every extractor and judge has read the cohort,
+    so they are left out before anything is asked or loaded for it.
+    """
+    kept = ([job for job in batch if not job["group"]["done"]] for batch in batches)
+    return [batch for batch in kept if batch]
+
+
 def _drain_ingest_queue() -> tuple[int, int]:
     """Step 0: extract queued remote submissions — the ONLY place the 14B runs on
     remote content (Invariant 8). Per-group isolation: one bad group logs + continues.
@@ -107,8 +118,7 @@ def _drain_ingest_queue() -> tuple[int, int]:
     (:func:`_drain_step`), because "should this run start at all" is a question
     about the run, not about a batch. Stopping can land mid-GROUP now that a
     group spans several window jobs — its rows are simply still 'pending', so the
-    next run re-extracts the group from its first window and the already-ingested
-    items dedupe on (kind, uri, content_hash) (Invariant 3).
+    next run reads the group's remaining windows (kbcore.queue_checkpoint).
 
     Returns ``(rows_drained, items_saved)``.
     """
@@ -151,24 +161,24 @@ def _drain_ingest_queue() -> tuple[int, int]:
         cohorting = cohort > 1 and live and bool(jobs)
         batches = _batch_jobs(jobs, cohort) if cohorting else ([jobs] if jobs else [])
 
-        for n, batch in enumerate(batches):
+        while batches := _open_batches(batches):
             # Same exemption as the guard, for the same reason: the run's first
             # cohort is _drain_step's call, not a batch's.
             reason = (
                 _seam().should_stop()
                 or drainsched.drain_budget_reason(run_t0)
-                or reserve.deny_reason(batches[n:])
+                or reserve.deny_reason(batches)
                 if batches_done
                 else None
             )
             if reason:
-                left = sum(len(b) for b in batches[n:])
+                left = sum(len(b) for b in batches)
                 logger.warning(
                     "drain pausing (%s) after %d refill(s): %d cohort(s) / %d job(s) "
                     "deferred — rows stay 'pending' and the next eligible run resumes here",
                     reason,
                     _COHORT_STATS["cohort_refills"],
-                    len(batches) - n,
+                    len(batches),
                     left,
                 )
                 _COHORT_STATS["deadline_deferred_jobs"] = left  # never renamed (telemetry)
@@ -184,6 +194,7 @@ def _drain_ingest_queue() -> tuple[int, int]:
                 _note_stop("queued_drained", reason, deferred)
                 stopped = True
                 break
+            batch, *batches = batches
             batches_done += 1
             t0 = time.monotonic()
             pre_by_key, plan_by_key = _seam()._cohort_prepare(batch) if cohorting else ({}, {})

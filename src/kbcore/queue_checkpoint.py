@@ -16,24 +16,23 @@ deferred again. The night before this landed: 7.9 h of drain, 0 rows drained, 0
 items saved. Owner decision 2026-08-10 — give the extraction calls a memory.
 
 WHAT IS STORED, AND WHY IT IS NOT KNOWLEDGE. One additive JSONB key on the
-group's FIRST row (``meta->'extract_checkpoint'``): the fingerprint, the window
-indices that succeeded, the running saved/rejected totals, and a timestamp. No
-migration, no new table, no content — it is bookkeeping ABOUT work that is
-already stored, so losing it costs a re-extraction and nothing else.
+group's FIRST row (``meta->'extract_checkpoint'``): a short hash of the text of every
+window that succeeded, the running saved/rejected totals, and the newest row the
+windows were cut from. No migration, no new table, no content — it is bookkeeping
+ABOUT work that is already stored, so losing it costs a re-extraction and nothing else.
 
-THE FINGERPRINT IS THE SAFETY PROPERTY. ``fp`` is the sha256 of the ASSEMBLED
-GROUP TEXT the windows were cut from, so a checkpoint is only ever trusted
-against the exact text that produced it. Let a late chunk coalesce into the group
-and the text changes, the windows move, the fingerprint differs, and the
-checkpoint is DISCARDED for a full re-extraction — 'window 3' no longer means
-what it meant. Skipping is therefore never a guess.
+THE HASH OF THE TEXT IS THE SAFETY PROPERTY. A window is skipped only if its exact
+text is banked, so skipping is never a guess: a window that changed or was cut
+elsewhere (a late chunk, another num_ctx, another splitter) has another hash and is
+read. A session that only grew keeps its earlier windows, and those stay banked.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from psycopg.types.json import Jsonb
 
@@ -43,14 +42,18 @@ from kbcore.db import transaction
 # row's meta (repo/branch/commit/redactions/source_uri) must survive untouched,
 # which is why every write below is a MERGE and never an overwrite.
 CHECKPOINT_KEY = "extract_checkpoint"
+# The form of the stored value. Another number, or none (window indices under one hash
+# of the whole group), counts as no checkpoint.
+CHECKPOINT_VERSION = 2
+_WINDOW_HASH = re.compile(r"[0-9a-f]{16}")
 
 # The jsonb slice of the EXISTING row that enqueue's ON CONFLICT re-arm merges
 # over the fresh EXCLUDED.meta (review #4 P2). ``meta = EXCLUDED.meta`` wiped a
 # banked checkpoint on IDENTICAL resubmission — the one case (same bytes, so
-# likely the same assembled text) where the fingerprint is MOST likely to still
-# match and spare the GPU the done windows. jsonb_strip_nulls collapses the
+# likely the same assembled text) where the banked windows are MOST likely to still
+# match and be spared. jsonb_strip_nulls collapses the
 # no-checkpoint case to '{}', a no-op merge, so fresh rows are untouched; a
-# text that DID drift is discarded by the fingerprint as always.
+# window that DID change has another hash and is read as always.
 # ``queue_repair.requeue_failed`` preserves this key for the same reason;
 # ``requeue_extracted`` deliberately clears it (re-mining is the point there).
 # Wave S (V2-m5): the row's flush telemetry (``flush``, ``overlap`` — the
@@ -64,33 +67,15 @@ CHECKPOINT_PRESERVE_SQL = (
 )
 
 
-def window_fingerprint(windows: list[str]) -> str:
-    """sha256 over the WINDOWS — content AND geometry — that a checkpoint is valid for.
-
-    Length-prefixed per window, so it pins the text, the boundaries, and the
-    count all at once. Hashing the pre-split text was the reviewed-out CRITICAL
-    (wfulfrf33 follow-up): the split derives from settings.kb_llm_num_ctx, so a
-    num_ctx change between two nights — the exact knob an owner tunes when
-    giants keep failing — kept the fingerprint while MOVING every boundary, and
-    stale done-indices then skipped content that had never been extracted on any
-    night. Any change to the text, the knobs, the tokenizer, or the splitter
-    itself now yields a different fingerprint and a discarded checkpoint —
-    re-extraction is idempotent and cheap; silent skipping is knowledge loss.
-    """
-    h = hashlib.sha256()
-    for w in windows:
-        b = w.encode("utf-8")
-        h.update(str(len(b)).encode("ascii"))
-        h.update(b"\x1f")
-        h.update(b)
-    return h.hexdigest()
+def window_hash(text: str) -> str:
+    """The name a landed window is banked under: 16 hex digits of its text's sha256."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def save_window_checkpoint(
     queue_id: int,
     *,
-    fp: str,
-    done: list[int],
+    done: list[str],
     saved: int,
     rejected: int,
     upto_id: int | None = None,
@@ -102,6 +87,9 @@ def save_window_checkpoint(
     against is precisely a run that ENDS part-way through a group. Batching it to
     the end would checkpoint only groups that never needed one.
 
+    ``done`` holds one :func:`window_hash` per landed window, so its length is the
+    number of windows done (two windows with the same text stand in it twice).
+
     ``saved``/``rejected`` are the group's RUNNING totals, so a group finished
     across two nights still books truthful numbers in
     :func:`kbcore.ingest_queue.mark_group_extracted` instead of reporting only
@@ -110,12 +98,12 @@ def save_window_checkpoint(
     Merged with ``||``: the drain does not own this row's meta, and a checkpoint
     that clobbered ``source_uri`` would break the grouping key it depends on.
     """
-    payload = {
-        "fp": fp,
-        "done": sorted({int(i) for i in done}),
+    payload: dict[str, Any] = {
+        "v": CHECKPOINT_VERSION,
+        "done": list(done),
         "saved": int(saved),
         "rejected": int(rejected),
-        "at": datetime.now(UTC).isoformat(),
+        "at": datetime.now(UTC).isoformat(),  # kbcore.extraction_stats counts by it
     }
     if upto_id is not None:
         # KB 57972: the newest row the windows were cut from (see :func:`pinned_rows`).
@@ -128,69 +116,77 @@ def save_window_checkpoint(
         )
 
 
-def window_checkpoint(meta: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The checkpoint riding on a group's first-row ``meta``, or ``None``.
+def window_checkpoint(meta: Any) -> dict[str, Any] | None:
+    """The valid checkpoint riding on a group's first-row ``meta``, or ``None``.
 
     A READ, not a query: ``ingest_queue.pending_groups`` already hands the drain
-    every row's ``meta``, so resuming costs no extra round trip. Anything that is
-    not a dict is treated as absent — a hand-edited or half-written value must
-    degrade to a full re-extraction, never to an exception inside the drain.
+    every row's ``meta``, so resuming costs no extra round trip. A value in another form,
+    or with one entry that is not a window hash, is treated as absent — it must degrade
+    to a full re-extraction, never to an exception inside the drain, where the group's
+    exception handler would mark perfectly good content 'failed'.
     """
-    cp = (meta or {}).get(CHECKPOINT_KEY)
-    return cp if isinstance(cp, dict) else None
+    cp = meta.get(CHECKPOINT_KEY) if isinstance(meta, dict) else None
+    if not isinstance(cp, dict) or cp.get("v") != CHECKPOINT_VERSION:
+        return None
+    done = cp.get("done")
+    if not isinstance(done, list):
+        return None
+    if not all(isinstance(h, str) and _WINDOW_HASH.fullmatch(h) for h in done):
+        return None
+    return cp
 
 
-def resume_windows(
-    meta: dict[str, Any] | None, fp: str, n_windows: int
-) -> tuple[set[int], int, int]:
-    """``(windows already extracted, saved so far, rejected so far)`` for a group.
+class Resume(NamedTuple):
+    """What a checkpoint is worth for the windows of this run."""
 
-    Empty — meaning "extract everything" — unless the checkpoint's fingerprint
-    matches this exact assembled text. A returned index is a window whose
-    ``extract_and_ingest`` RETURNED: its items are durably stored, so re-running
-    it is pure waste (it would dedupe to nothing on ``content_hash``, Invariant 3).
+    done: set[int]  # indices of the windows whose text is banked
+    saved: int
+    rejected: int
+    unmatched: int  # banked hashes that no window of this run has
+
+
+def resume_windows(meta: Any, windows: list[str]) -> Resume:
+    """Which of ``windows`` an earlier run already extracted, and its totals.
+
+    A returned index is a window whose exact text went through ``extract_and_ingest``
+    and RETURNED: its items are durably stored, so re-running it is pure waste (it
+    would dedupe to nothing on ``content_hash``, Invariant 3). That holds for every
+    window with that text, so two equal windows are both done once one is banked.
 
     EVERY window done is treated as NO checkpoint. That state means a crash
     between the last checkpoint write and ``mark_group_extracted``; honouring it
     would emit a group with zero jobs, whose rows would then never flip — the
     group would sit 'pending' forever. Re-extracting is idempotent and rare.
-
-    Defensive throughout, because a checkpoint is DATA: a malformed value
-    degrades to a full re-extraction rather than raising inside the drain, where
-    the group's exception handler would mark perfectly good content 'failed'.
     """
     cp = window_checkpoint(meta)
-    if not cp or cp.get("fp") != fp or not isinstance(cp.get("done"), list):
-        return set(), 0, 0
-    # STRICT: one invalid entry discards the WHOLE checkpoint. Filtering bad
-    # indices was the reviewed-out dodge — a stale-geometry checkpoint could
-    # slip its in-range subset past the guard and skip never-extracted content.
-    raw = cp["done"]
-    if not all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < n_windows for i in raw):
-        return set(), 0, 0
-    done = set(raw)
-    if not done or len(done) >= n_windows or len(done) != len(raw):
-        return set(), 0, 0
+    if cp is None:
+        return Resume(set(), 0, 0, 0)
+    banked = set(cp["done"])
+    hashes = [window_hash(w) for w in windows]
+    done = {i for i, h in enumerate(hashes) if h in banked}
+    unmatched = len(banked - set(hashes))
+    if not done or len(done) == len(windows):
+        return Resume(set(), 0, 0, unmatched)
     saved = cp["saved"] if isinstance(cp.get("saved"), int) else 0
     rejected = cp["rejected"] if isinstance(cp.get("rejected"), int) else 0
-    return done, saved, rejected
+    return Resume(done, saved, rejected, unmatched)
 
 
 def pinned_rows(group: dict[str, Any], enabled: bool = True) -> list[dict[str, Any]]:
     """An OVERDUE group's rows, cut back to the row set its checkpoint was cut from.
 
     KB 57972: an overdue group is a session still being written, so by the next run
-    an interrupted one has always gained rows, and the fingerprint (taken over the
-    WHOLE assembled text) would discard every banked window. Rows past ``upto_id``
-    stay 'pending' (the flip is by id) and drain as the next piece. The fingerprint
-    is still the safety check: pinned rows whose text moved re-extract in full. A
-    quiet group, a checkpoint without ``upto_id``, or the kill switch
-    (``enabled=False``) leaves the rows exactly as fetched. Never raises on a
-    malformed ``meta``: the drain calls this outside its per-group isolation.
+    an interrupted one has always gained rows. It drains one piece at a time: rows past
+    ``upto_id`` stay 'pending' (the flip is by id) and are the next piece, or a session
+    that grows every day would never be finished. The window hashes are still the safety
+    check: a pinned row whose text moved is read again. A quiet group (it is complete, and
+    its banked windows are skipped wherever the text did not change), a checkpoint without
+    ``upto_id``, or the kill switch (``enabled=False``) leaves the rows exactly as fetched.
+    Never raises on a malformed ``meta``: the drain calls this outside its per-group isolation.
     """
     rows = group["rows"]
     meta = rows[0].get("meta") if enabled and group.get("overdue") else None
-    cp = window_checkpoint(meta) if isinstance(meta, dict) else None
+    cp = window_checkpoint(meta)
     upto = cp.get("upto_id") if cp else None
     if not isinstance(upto, int) or isinstance(upto, bool):
         return rows

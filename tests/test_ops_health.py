@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 from kbcore import fleet_health, ingest_queue, jobs
+from kbcore.chunk import count_tokens
 from kbcore.db import connect, transaction
 from kbworker import consolidate, sessions, tail_steps
 
@@ -75,9 +76,8 @@ def _request_status(rid: int) -> str:
 @pytest.fixture()
 def big_row(kb):
     """One queued submission several extraction windows wide."""
-    budget = consolidate.window_budget_bytes()
     line = "User: tell me about the drain\nAssistant: it windows the transcript now\n"
-    text = line * ((budget * 3) // len(line) + 1)
+    text = line * (consolidate._token_ceiling() * 3 // count_tokens(line) + 1)
     res = ingest_queue.enqueue("fleetproj", text, kind="session", source_uri="session:big")
     assert res.id is not None
     return res.id

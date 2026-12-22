@@ -64,8 +64,8 @@ def requeue_failed(*, since: datetime | None = None, reason: str = "") -> list[i
 
     ANY PER-WINDOW CHECKPOINT IS KEPT (2026-08-10). These rows never completed,
     so resuming at the first not-done window is exactly the point of the feature:
-    the repair is about the VERDICT, not about the extraction progress, and the
-    fingerprint still guards the skip. (``requeue_extracted`` is the opposite
+    the repair is about the VERDICT, not about the extraction progress, and only a
+    window whose exact text is banked is skipped. (``requeue_extracted`` is the opposite
     case and clears it — see there.)
 
     This is an OWNER repair, never automation: nothing calls it on a schedule,

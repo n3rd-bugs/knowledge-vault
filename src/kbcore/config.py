@@ -185,8 +185,8 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # deferrals=6, plantdb 59/52 MB, weird-rtos 10/8 MB): ~8 GPU-h a night re-mining windows whose
     # items were already stored (they dedupe to nothing on content_hash), then the same failing
     # window, then the whole group deferred again — 7.9 h drain, 0 drained, 0 saved. The drain now
-    # records which windows SUCCEEDED on the group's first row, keyed to a fingerprint of the
-    # assembled text, and skips them on the next attempt. ROW FLIPS ARE UNCHANGED (still
+    # records on the group's first row a hash of the text of every window that SUCCEEDED, and
+    # skips a window with that exact text on the next attempt. ROW FLIPS ARE UNCHANGED (still
     # all-or-nothing, still group-atomic); only the extraction CALLS remember. False = the old
     # full-re-extract behaviour.
     kb_drain_window_checkpoint: bool = True

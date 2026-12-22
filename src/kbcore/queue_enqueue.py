@@ -144,7 +144,7 @@ def enqueue(
     The re-arm keeps the FRESH submission's meta but CARRIES the old row's
     per-window checkpoint and flush telemetry forward (review #4 P2, wave S):
     a byte-identical resubmission is the case most likely to still
-    fingerprint-match (CHECKPOINT_PRESERVE_SQL).
+    match its banked windows (CHECKPOINT_PRESERVE_SQL).
 
     TRANSCRIPT CHUNKS are additionally guarded project-agnostically (module
     docstring; ``KB_INGEST_RESEND_GUARD`` is the kill switch, ``KB_INGEST_XSESSION_GUARD``

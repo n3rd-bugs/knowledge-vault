@@ -137,11 +137,10 @@ def _record_window(state: dict[str, Any], job: dict[str, Any]) -> None:
     """
     if not state.get("checkpoint"):
         return
-    state["windows_done"].append(int(job["window"]))
     try:
+        state["windows_done"].append(ingest_queue.window_hash(job["text"]))
         ingest_queue.save_window_checkpoint(
             state["ids"][0],
-            fp=state["fp"],
             done=state["windows_done"],
             saved=state["saved"],
             rejected=state["rejected"],

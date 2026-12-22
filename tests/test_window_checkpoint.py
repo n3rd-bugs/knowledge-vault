@@ -16,15 +16,16 @@ WHAT CHANGED, AND WHAT DID NOT. Row flips are untouched: still group-atomic,
 still one attempt/deferral per local day, same failure taxonomy. Only the extraction
 calls remember — a window whose ``extract_and_ingest`` RETURNED has its items
 durably stored (Invariant 3), so re-running it is pure waste, and the checkpoint
-records which those were, keyed to a fingerprint of the assembled text.
+records which those were, by a hash of each window's text.
 
 These tests pin: the checkpoint is persisted per window; the next pass extracts
 ONLY the outstanding windows; the totals booked by ``mark_group_extracted`` are
 the SUM across every pass (the ``saved_count`` truthfulness this repo already has
-history with — see tests/test_saved_count.py); a fingerprint that drifts discards
-the checkpoint; the kill switch restores the old behaviour exactly; the deferral
-counter still climbs; completion and ``requeue_extracted`` leave no residue; and
-a single-window group is never checkpointed at all.
+history with — see tests/test_saved_count.py); a window whose text or boundaries
+changed is read again, while a session that only grew keeps its banked windows;
+a value in another form counts as no checkpoint; the kill switch restores the old
+behaviour exactly; the deferral counter still climbs; completion and
+``requeue_extracted`` leave no residue; and a single-window group is never checkpointed at all.
 """
 
 from __future__ import annotations
@@ -41,9 +42,10 @@ from kbworker import consolidate, prep, sessions
 
 # Four windows, deterministic and independent of num_ctx: the SPLIT is pinned by
 # tests/test_drain_windows.py, and this suite is about what the drain remembers
-# ACROSS runs. Slicing the assembled text keeps the fingerprint honest — it is
-# taken over that same text, so any change to the group's rows moves it.
+# ACROSS runs. The slices are fractions of the assembled text, so any change to the
+# group's rows moves every boundary; ``_real_cut`` puts the drain's own splitter back.
 WINDOWS = 4
+_REAL_FIT = prep._fit_windows
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +91,7 @@ def _enqueue(project: str, body: str, source_uri: str | None = None) -> int:
 
 def _age(ids: list[int], minutes: int = 120) -> None:
     """Backdate rows past the coalescing quiet window (a group of 2+ rows is only
-    returned once it has been quiet, so a fingerprint-drift test needs this)."""
+    returned once it has been quiet, so a test of a grown session needs this)."""
     with transaction() as conn:
         conn.execute(
             "UPDATE ingest_queue SET created_at = now() - make_interval(mins => %s) "
@@ -138,6 +140,10 @@ def _drive(monkeypatch, extractor: _Extractor) -> tuple[int, int]:
     return consolidate._drain_ingest_queue()
 
 
+def _hashes(windows: list[str]) -> list[str]:
+    return [ingest_queue.window_hash(w) for w in windows]
+
+
 def _big(project: str, uri: str | None = None) -> tuple[int, list[str]]:
     """One queued row whose assembled text splits into :data:`WINDOWS` windows,
     plus the window texts in order (so a recorded call can be named)."""
@@ -158,8 +164,14 @@ def test_a_group_that_fails_at_window_2_banks_the_windows_that_landed(kb, monkey
     assert ext.seen == wins[:3], "the drain did not stop at the failing window"
     cp = _checkpoint(qid)
     assert cp is not None, "an interrupted group left no checkpoint — the whole feature"
-    assert cp["done"] == [0, 1], f"the banked windows are wrong: {cp}"
-    assert cp["fp"] == ingest_queue.window_fingerprint(wins)
+    assert cp.pop("at"), "the figures count an unfinished session by this time"
+    assert cp == {
+        "v": 2,
+        "done": _hashes(wins[:2]),
+        "saved": 2,
+        "rejected": 0,
+        "upto_id": qid,
+    }, f"the banked windows are wrong: {cp}"
     assert _row(qid)[0] == "failed", "the failure taxonomy changed"
 
 
@@ -167,12 +179,12 @@ def test_a_window_geometry_change_discards_the_checkpoint_wholesale(kb, monkeypa
     """The reviewed-out CRITICAL: hashing the pre-split TEXT kept the fingerprint
     valid across a num_ctx change that MOVED every window boundary — stale done
     indices then skipped content never extracted on any night, and the group
-    flipped 'extracted' with knowledge silently missing. The fingerprint now
-    covers the windows themselves: same text, different split => full re-extract."""
+    flipped 'extracted' with knowledge silently missing. A window is known by its own
+    text: same session, different split => other hashes => full re-extract."""
     qid, wins = _big("cp-geometry")
     first = _Extractor({}, fail_at=2, exc=ExtractionFailed("unparseable model output"))
     _drive(monkeypatch, first)
-    assert _checkpoint(qid)["done"] == [0, 1]
+    assert _checkpoint(qid)["done"] == _hashes(wins[:2])
 
     # Same text, DIFFERENT geometry — as a num_ctx change would produce: re-split
     # the assembled text into half as many, twice-as-large windows.
@@ -188,25 +200,151 @@ def test_a_window_geometry_change_discards_the_checkpoint_wholesale(kb, monkeypa
 
     # The only assertion that matters: EVERY new-geometry window was extracted;
     # nothing was skipped on the strength of the stale checkpoint.
-    assert len(second.seen) >= 2, "the coarser split produced too few windows to prove anything"
+    assert len(second.seen) == 2, "a window of the new cut was skipped"
+    assert "".join(second.seen) == "".join(wins)
     assert (drained, _row(qid)[0]) == (1, "extracted")
     assert consolidate._COHORT_STATS.get("cohort_windows_resumed", 0) == 0, (
         "a stale-geometry checkpoint was honored — the exact reviewed-out knowledge-loss bug"
     )
 
 
-def test_one_invalid_done_index_discards_the_whole_checkpoint(kb):
-    """Filtering bad indices was the dodge: a stale checkpoint's in-range subset
-    could slip past the range guard. One invalid entry now voids everything."""
-    fp = ingest_queue.window_fingerprint(["a", "b", "c", "d"])
-    meta = {"extract_checkpoint": {"fp": fp, "done": [0, 7], "saved": 1, "rejected": 0}}
-    assert ingest_queue.resume_windows(meta, fp, 4) == (set(), 0, 0)
-    meta["extract_checkpoint"]["done"] = [0, True]  # bool masquerading as int
-    assert ingest_queue.resume_windows(meta, fp, 4) == (set(), 0, 0)
-    meta["extract_checkpoint"]["done"] = [0, 0, 1]  # duplicate entries
-    assert ingest_queue.resume_windows(meta, fp, 4) == (set(), 0, 0)
-    meta["extract_checkpoint"]["done"] = [0, 1]  # the honest shape still resumes
-    assert ingest_queue.resume_windows(meta, fp, 4) == ({0, 1}, 1, 0)
+def test_a_checkpoint_in_another_form_counts_as_none(kb):
+    """One bad entry voids everything: a filtered rest could skip a window on the word of
+    a value nobody wrote that way. The form with window indices is void too."""
+    wins = ["a", "b", "c", "d"]
+    good = {"v": 2, "done": _hashes(["a", "b"]), "saved": 1, "rejected": 0, "upto_id": 7}
+    none = (set(), 0, 0, 0)
+    assert ingest_queue.resume_windows({"extract_checkpoint": good}, wins) == ({0, 1}, 1, 0, 0)
+    old = {"fp": "f" * 64, "done": [0, 1], "saved": 1, "rejected": 0, "upto_id": 7}
+    h = good["done"][0]
+    bad = [
+        old,
+        {**good, "v": 3},
+        {**good, "v": "2"},
+        {**good, "done": [0, 1]},
+        {**good, "done": [h, True]},
+        {**good, "done": [h, None]},
+        {**good, "done": [h, [h]]},
+        {**good, "done": [h, h[:15]]},
+        {**good, "done": h},
+        {**good, "done": {h: 1}},
+        {"v": 2},
+        [good],
+        "done",
+        None,
+    ]
+    for value in bad:
+        meta = {"extract_checkpoint": value}
+        assert ingest_queue.window_checkpoint(meta) is None, value
+        assert ingest_queue.resume_windows(meta, wins) == none, value
+        group = {"rows": [{"id": 7, "meta": meta}, {"id": 8, "meta": {}}], "overdue": True}
+        assert ingest_queue.pinned_rows(group) == group["rows"], value
+    for meta in (None, [], "x", 3):
+        assert ingest_queue.resume_windows(meta, wins) == none
+    totals = {**good, "saved": "many", "rejected": None}
+    assert ingest_queue.resume_windows({"extract_checkpoint": totals}, wins)[1:3] == (0, 0)
+
+
+def test_a_group_with_an_old_checkpoint_is_read_in_full(kb, monkeypatch):
+    """The first night after the form changed: read again, never failed."""
+    qid, wins = _big("cp-old")
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE ingest_queue SET meta = coalesce(meta, '{}'::jsonb) || %s::jsonb WHERE id = %s",
+            (
+                '{"extract_checkpoint": {"fp": "ab", "done": [0, 1], "saved": 9, "rejected": 9}}',
+                qid,
+            ),
+        )
+    ext = _Extractor({})
+    _drive(monkeypatch, ext)
+
+    assert ext.seen == wins
+    assert _row(qid) == ("extracted", 0, 0, WINDOWS, 0)
+
+
+def test_every_window_banked_counts_as_no_checkpoint(kb):
+    """A group without jobs would never flip its rows."""
+    wins = ["a", "b", "a"]
+    meta = {"extract_checkpoint": {"v": 2, "done": _hashes(wins), "saved": 3, "rejected": 0}}
+    assert ingest_queue.resume_windows(meta, wins) == (set(), 0, 0, 0)
+    # The two equal windows are both done by one hash, and then nothing is left either.
+    meta["extract_checkpoint"]["done"] = _hashes(["a", "b"])
+    assert ingest_queue.resume_windows(meta, wins) == (set(), 0, 0, 0)
+
+
+def test_windows_with_the_same_text_are_counted_one_by_one(kb, monkeypatch):
+    """Windows 0 and 2 are the same text. What is left must reach zero with the last
+    window that is read, and the length of ``done`` is the number of windows done."""
+    a, b, c, d = "User: same\n", "User: b\n", "User: c\n", "User: d\n"
+    monkeypatch.setattr(prep, "_fit_windows", lambda text: [a, b, a, c, d])
+    qid = _enqueue("cp-twins", a + b + a + c + d)
+    first = _Extractor({}, fail_at=1, exc=ExtractorUnavailable("down"))
+    _drive(monkeypatch, first)
+    assert first.seen == [a, b]
+    assert _checkpoint(qid)["done"] == _hashes([a])
+
+    second = _Extractor({}, fail_at=4, exc=ExtractorUnavailable("down"))
+    _drive(monkeypatch, second)
+    assert second.seen == [b, c, d], "window 2 has a banked text"
+    assert sorted(_checkpoint(qid)["done"]) == sorted(_hashes([a, a, b, c]))
+    assert _row(qid)[0] == "pending", "the group flipped with a window left"
+
+    third = _Extractor({})
+    assert _drive(monkeypatch, third)[0] == 1
+    assert third.seen == [d]
+    assert _row(qid)[0] == "extracted"
+
+
+def test_a_quiet_session_that_grew_reads_only_what_is_new(kb, monkeypatch, caplog):
+    """One hash over the whole group threw every banked window away as soon as a session
+    gained a row and was quiet at the next start: up to a night of reading, repeated."""
+    monkeypatch.setattr(prep, "_fit_windows", _REAL_FIT)
+    monkeypatch.setattr(settings, "kb_llm_num_ctx", 4096)  # small windows, a small test
+    uri = "session:grown"
+    body = "".join(f"User: question {i}\nAssistant: answer {i}\n" for i in range(400))
+    first_id = _enqueue("cp-grown", body, uri)
+    _age([first_id])
+    wins = _REAL_FIT(body.strip())
+    assert len(wins) > 4, "setup: too few windows"
+    last = len(wins) - 1
+    _drive(monkeypatch, _Extractor({}, fail_at=last, exc=ExtractorUnavailable("down")))
+    assert _checkpoint(first_id)["done"] == _hashes(wins[:last])
+
+    # Night 2: a quiet session with one more row, cut off again at its last window.
+    text = body
+    ids = [first_id]
+    for night in (2, 3):
+        more = "".join(f"User: night {night} {i}\nAssistant: ok\n" for i in range(200))
+        text += more
+        ids.append(_enqueue("cp-grown", more, uri))
+        _age(ids)
+        grown = _REAL_FIT(text.strip())
+        fail = len(grown) - 1 if night == 2 else None
+        ext = _Extractor({}, fail_at=fail, exc=ExtractorUnavailable("down"))
+        caplog.clear()
+        _drive(monkeypatch, ext)
+        assert ext.seen == grown[last:], f"night {night} read a banked window again"
+        assert consolidate._COHORT_STATS["cohort_windows_resumed"] == last
+        resumed = [r.getMessage() for r in caplog.records if "resuming group" in r.getMessage()]
+        assert len(resumed) == 1 and f"{last} of {len(grown)} window(s)" in resumed[0]
+        last = len(grown) - 1
+    assert {_row(i)[0] for i in ids} == {"extracted"}
+    assert _row(first_id)[3] == len(grown), "the totals of the three nights do not add up"
+
+
+def test_a_banked_window_that_matches_nothing_is_reported_and_dropped(kb, monkeypatch, caplog):
+    """A discarded window costs GPU time again, and nothing used to say so."""
+    qid, wins = _big("cp-stale")
+    gone = ingest_queue.window_hash("a window of another cut")
+    ingest_queue.save_window_checkpoint(
+        qid, done=[gone, *_hashes(wins[:1])], saved=4, rejected=1, upto_id=qid
+    )
+    _drive(monkeypatch, _Extractor({}, fail_at=2, exc=ExtractorUnavailable("down")))
+
+    assert "1 of 4 window(s) already extracted" in caplog.text
+    assert "1 banked window(s) match no text any more" in caplog.text
+    assert _checkpoint(qid)["done"] == _hashes(wins[:2])
 
 
 def test_the_next_pass_extracts_ONLY_the_outstanding_windows(kb, monkeypatch):
@@ -254,8 +392,8 @@ def test_the_totals_are_the_SUM_across_both_passes(kb, monkeypatch):
 def test_the_checkpoint_advances_window_by_window_not_once_at_the_end(kb, monkeypatch):
     """Persisting at the end would checkpoint only the groups that never needed
     one. Each landed window must be visible to the NEXT run immediately."""
-    qid, _wins = _big("cp-incremental")
-    seen_states: list[list[int]] = []
+    qid, wins = _big("cp-incremental")
+    seen_states: list[list[str]] = []
 
     class _Watching(_Extractor):
         def __call__(self, text, project, uri, **kw):
@@ -265,27 +403,26 @@ def test_the_checkpoint_advances_window_by_window_not_once_at_the_end(kb, monkey
 
     _drive(monkeypatch, _Watching({}, fail_at=3, exc=ExtractionFailed("bad output")))
 
-    assert seen_states == [[], [0], [0, 1], [0, 1, 2]], (
+    assert seen_states == [_hashes(wins[:n]) for n in range(4)], (
         f"the checkpoint did not advance window by window: {seen_states}"
     )
-    assert _checkpoint(qid)["done"] == [0, 1, 2]
+    assert _checkpoint(qid)["done"] == _hashes(wins[:3])
 
 
-# ------------------------------------------------------ the fingerprint guard
+# ------------------------------------------------------------ the text guard
 
 
 def test_a_group_whose_TEXT_CHANGED_discards_the_checkpoint_and_re_extracts_all(kb, monkeypatch):
-    """THE safety property. A late chunk coalesces into the group, the assembled
-    text changes, the windows MOVE — so 'window 2' no longer means what it meant
-    and every banked index is meaningless. Full re-extraction is the correct
-    answer, and Invariant 3 makes it harmless."""
+    """THE safety property. A late chunk coalesces into the group and (with this
+    file's splitter) every boundary MOVES, so no window has a banked text any more.
+    Full re-extraction is the correct answer, and Invariant 3 makes it harmless."""
     uri = "session:drifting"
     body = "".join(f"User: q{i}\nAssistant: a{i}\n" for i in range(120))
     first_id = _enqueue("cp-drift", body, uri)
     _age([first_id])
     first = _Extractor({}, fail_at=2, exc=ExtractionFailed("bad output"))
     _drive(monkeypatch, first)
-    assert _checkpoint(first_id)["done"] == [0, 1], "setup: no checkpoint to invalidate"
+    assert len(_checkpoint(first_id)["done"]) == 2, "setup: no checkpoint to invalidate"
 
     late = _enqueue("cp-drift", "User: one more thing\nAssistant: noted\n", uri)
     _age([first_id, late])
@@ -377,7 +514,7 @@ def test_a_group_stopped_by_the_DEADLINE_resumes_at_its_next_window(kb, monkeypa
 
     assert first.seen == wins[:2], "the drain did not stop at the cohort boundary"
     assert _row(qid)[0] == "pending", "an interrupted group must stay pending, never lost"
-    assert _checkpoint(qid)["done"] == [0, 1], "the landed windows were not banked"
+    assert _checkpoint(qid)["done"] == _hashes(wins[:2]), "the landed windows were not banked"
 
     monkeypatch.setattr(consolidate, "should_stop", lambda: None)
     second = _Extractor({})
@@ -405,7 +542,7 @@ def test_requeue_extracted_clears_the_checkpoint(kb):
     strips the key, so this pins the belt-and-braces clear for any row that
     reached 'extracted' by another path.)"""
     qid = _enqueue("cp-requeue", "produced nothing at all")
-    ingest_queue.save_window_checkpoint(qid, fp="deadbeef", done=[0, 1], saved=0, rejected=0)
+    ingest_queue.save_window_checkpoint(qid, done=_hashes(["a", "b"]), saved=0, rejected=0)
     ingest_queue.mark_extracted(qid, saved=0, rejected=0)
     assert _checkpoint(qid) is not None, "setup: no checkpoint to clear"
 
@@ -418,12 +555,12 @@ def test_the_checkpoint_write_never_touches_the_rest_of_meta(kb):
     """meta carries the grouping key. A checkpoint that clobbered source_uri would
     scatter a session across as many groups as it has rows."""
     qid = _enqueue("cp-meta", "a session row", source_uri="session:keep-me")
-    ingest_queue.save_window_checkpoint(qid, fp="abc", done=[0], saved=1, rejected=0)
+    ingest_queue.save_window_checkpoint(qid, done=_hashes(["a"]), saved=1, rejected=0)
 
     with connect() as conn:
         meta = conn.execute("SELECT meta FROM ingest_queue WHERE id = %s", (qid,)).fetchone()[0]
     assert meta["source_uri"] == "session:keep-me", "the checkpoint overwrote the grouping key"
-    assert meta["extract_checkpoint"]["done"] == [0]
+    assert meta["extract_checkpoint"]["done"] == _hashes(["a"])
 
 
 # --------------------------------------------------- pointless churn guard
@@ -471,7 +608,7 @@ def test_a_multi_window_group_DOES_reach_the_store(kb, monkeypatch):
 def test_an_identical_resubmission_over_a_terminal_row_keeps_the_checkpoint(kb):
     """Review #4 P2: enqueue's ON CONFLICT re-arm set meta = EXCLUDED.meta,
     wiping extract_checkpoint on IDENTICAL resubmission — the one case where the
-    fingerprint is MOST likely to still match. queue_repair.requeue_failed
+    banked windows are MOST likely to still match. queue_repair.requeue_failed
     preserves it for the same reason; the re-arm now merges it forward."""
     body = "".join(f"User: q{i}\nAssistant: a{i}\n" for i in range(120))
     qid = _enqueue("cp-rearm", body)
@@ -480,7 +617,7 @@ def test_an_identical_resubmission_over_a_terminal_row_keeps_the_checkpoint(kb):
             "UPDATE ingest_queue SET status = 'failed', attempts = %s WHERE id = %s",
             (ingest_queue.MAX_ATTEMPTS, qid),
         )
-    ingest_queue.save_window_checkpoint(qid, fp="f" * 64, done=[0, 1], saved=2, rejected=1)
+    ingest_queue.save_window_checkpoint(qid, done=_hashes(["a", "b"]), saved=2, rejected=1)
     banked = _checkpoint(qid)
     assert banked is not None, "setup failed to bank a checkpoint"
 

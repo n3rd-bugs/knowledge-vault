@@ -29,7 +29,7 @@ from kbcore.queue_checkpoint import (  # noqa: F401
     resume_windows,
     save_window_checkpoint,
     window_checkpoint,
-    window_fingerprint,
+    window_hash,
 )
 from kbcore.queue_enqueue import EnqueueResult, enqueue  # noqa: F401
 from kbcore.queue_groups import (  # noqa: F401
@@ -243,7 +243,7 @@ def mark_group_extracted(ids: list[int], saved: int, rejected: int) -> None:
     THE PER-WINDOW CHECKPOINT DIES WITH THE GROUP IT WAS RESUMING (2026-08-10),
     in this same transaction as the flip: a completed group leaves no residue, so
     the key can never be read back against a re-opened row (and a stale one could
-    only ever be read against a matching fingerprint anyway). See
+    only ever skip a window with the same text anyway). See
     :mod:`kbcore.queue_checkpoint`.
     """
     if not ids:

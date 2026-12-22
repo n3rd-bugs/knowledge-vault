@@ -1,4 +1,4 @@
-"""kbworker.prep — extraction INPUT: window budgets, fitting, job assembly, batching.
+"""kbworker.prep — extraction INPUT: job assembly, resume, batching.
 
 Split from ``kbworker.consolidate`` (2026-08-04) — then the ratchet's worst file
 at 1,276 lines: the pure "turn queue groups into context-sized extraction jobs"
@@ -18,78 +18,16 @@ from kbcore.config import settings
 from kbworker import capacity_stats, sessions
 from kbworker.cohort import _COHORT_STATS
 
+# The budget and the cut live in kbworker.windows; call sites and tests look them up here.
+from kbworker.windows import (  # noqa: F401
+    EXTRACT_PROMPT_OVERHEAD_TOKENS,
+    TOKENIZER_SAFETY,
+    _fit_windows,
+    _token_ceiling,
+    window_budget_tokens,
+)
+
 logger = logging.getLogger("kbworker.consolidate")
-
-# --- extraction input budget -------------------------------------------------
-# A chat prompt over num_ctx-1 tokens is cut by Ollama TO ~num_ctx/2, keeping the
-# first n_keep (4) tokens + the tail, so an oversized job loses the SYSTEM PROMPT and
-# the model is handed an instruction-less tail slice. Measured 2026-07-31: a
-# 1,034,082-token prompt was cut to 8,194 tokens ("truncating input prompt" x13
-# in journald) — SILENTLY, because Ollama returns 200 with a plausible-looking
-# empty extraction. Assembled group text is therefore split into windows that
-# fit, and :func:`_warn_if_oversized` is the tripwire that keeps this class of
-# failure loud if anything ever bypasses the split again.
-EXTRACT_PROMPT_OVERHEAD_TOKENS = 1024  # system prompt + JSON schema + output headroom
-EXTRACT_BYTES_PER_TOKEN = 3.5  # FIRST-PASS sizing only — enforcement is by real token count
-MIN_WINDOW_BYTES = 4_000  # floor, so a mis-set num_ctx cannot produce absurd windows
-# cl100k (the vendored counter) is not qwen3's tokenizer. On ordinary prose/code
-# the two are close; the margin absorbs the residual mismatch so a window that
-# counts as fitting under cl100k cannot overflow the qwen ceiling.
-TOKENIZER_SAFETY = 1.15
-
-
-def window_budget_bytes() -> int:
-    """FIRST-PASS byte sizing for windows, derived from num_ctx.
-
-    A byte estimate alone is NOT a guarantee: dense content runs far below the
-    assumed bytes/token (measured with the vendored tokenizer: base64 1.23,
-    hex 1.47, log tables 1.95, diffs 2.14 — all under 3.5), so a budget-full
-    byte window can still decode to 2x the token ceiling. Bytes give cheap,
-    line-boundary-friendly splits; :func:`_fit_windows` then ENFORCES the token
-    ceiling with a real count and re-splits any window that exceeds it.
-    """
-    usable = int(settings.kb_llm_num_ctx) // 2 - EXTRACT_PROMPT_OVERHEAD_TOKENS
-    return max(MIN_WINDOW_BYTES, int(usable * EXTRACT_BYTES_PER_TOKEN))
-
-
-def window_budget_tokens() -> int:
-    """Tokens ONE extraction call may carry: num_ctx/2 minus prompt overhead.
-
-    CONSERVATIVE: Ollama truncates only a prompt over num_ctx-1 (16,383 at 16384), and
-    then cuts it TO ~num_ctx/2 (8,194; "truncating input prompt" in journald, keep=4 so
-    the SYSTEM PROMPT is what truncation drops); the other half stays free (KB 55589).
-    """
-    return max(512, int(settings.kb_llm_num_ctx) // 2 - EXTRACT_PROMPT_OVERHEAD_TOKENS)
-
-
-def _token_ceiling() -> int:
-    """The cl100k count a window must stay under to fit the qwen budget."""
-    return max(256, int(window_budget_tokens() / TOKENIZER_SAFETY))
-
-
-def _fit_windows(text: str) -> list[str]:
-    """Split assembled text into windows GUARANTEED to fit one extraction call.
-
-    Byte windows first (line-boundary aware, cheap); then every
-    window is measured with the real tokenizer, and any that exceeds the ceiling
-    is re-split by TOKEN SLICES, which cannot overshoot by construction.
-    """
-    from kbcore.chunk import _enc, count_tokens
-
-    ceiling = _token_ceiling()
-    out: list[str] = []
-    for w in sessions._text_windows(text, window_budget_bytes()):
-        if not w.strip():
-            continue
-        if count_tokens(w) <= ceiling:
-            out.append(w)
-            continue
-        toks = _enc.encode(w, disallowed_special=())
-        for i in range(0, len(toks), ceiling):
-            piece = _enc.decode(toks[i : i + ceiling])
-            if piece.strip():
-                out.append(piece)
-    return out or [""]
 
 
 def _warn_if_oversized(key: str, text: str, budget_tokens: int | None = None) -> bool:
@@ -118,31 +56,32 @@ def _warn_if_oversized(key: str, text: str, budget_tokens: int | None = None) ->
     return True
 
 
-def _resume_windows(row: dict[str, Any], fp: str, n_windows: int) -> tuple[set[int], int, int]:
+def _resume_windows(row: dict[str, Any], windows: list[str]) -> tuple[set[int], int, int]:
     """``(windows already extracted, saved so far, rejected so far)`` for a group.
 
     Policy here, validation in :mod:`kbcore.queue_checkpoint`: the kill switch and
-    the telemetry are the DRAIN's business, the fingerprint match and the
+    the telemetry are the DRAIN's business, the match by text and the
     malformed-value handling are the store's. Empty on a single-window group
-    (nothing to resume TO), and empty whenever the fingerprint says the assembled
-    text has moved since the checkpoint was written.
+    (nothing to resume TO), and empty when no window has a banked text.
     """
-    if not settings.kb_drain_window_checkpoint or n_windows < 2:
+    if not settings.kb_drain_window_checkpoint or len(windows) < 2:
         return set(), 0, 0
-    done, saved, rejected = ingest_queue.resume_windows(row.get("meta"), fp, n_windows)
+    done, saved, rejected, unmatched = ingest_queue.resume_windows(row.get("meta"), windows)
     if done:
         # .get(), not []: _assemble_jobs is also called directly (unit tests, an
         # owner-invoked run) where the stats dict was never primed, and a KeyError
         # here would fail a group that is extracting perfectly well.
         for stat, n in (("cohort_groups_resumed", 1), ("cohort_windows_resumed", len(done))):
             _COHORT_STATS[stat] = _COHORT_STATS.get(stat, 0) + n
+    if done or unmatched:
         logger.warning(
-            "resuming group %s: %d of %d window(s) already extracted on an earlier run "
-            "(%d item(s) saved so far) — NOT re-extracting them",
+            "resuming group %s: %d of %d window(s) already extracted on an earlier run and "
+            "skipped (%d item(s) saved so far); %d banked window(s) match no text any more",
             row.get("id"),
             len(done),
-            n_windows,
+            len(windows),
             saved,
+            unmatched,
         )
     return done, saved, rejected
 
@@ -162,11 +101,9 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     RE-WINDOWED (2026-08-01), which is what ``ingest_queue.pending_groups``
     already promised and this function did not do: coalescing 350 raw rows into
     one job produced ONE prompt of megabytes, and Ollama silently truncated it to
-    num_ctx/2 — dropping the system prompt with it (see
-    :func:`window_budget_bytes`). The assembled text is therefore split through
-    the same :func:`kbworker.sessions._text_windows` machinery the local flush
-    path uses, at a budget derived from num_ctx instead of the queue's 1 MB row
-    cap, and each window becomes its own job.
+    num_ctx/2 — dropping the system prompt with it. The assembled text is therefore
+    cut by :func:`kbworker.windows._fit_windows`, at a budget derived from num_ctx,
+    and each window becomes its own job.
 
     Every window of a group shares the group's ids, uri, extra_meta and detail —
     only ``key`` (the cohort key, which must stay unique so a batch cannot hand a
@@ -185,8 +122,8 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     every night the group took. Safe because a checkpointed window is one whose
     ``extract_and_ingest`` RETURNED: its items are stored, so re-running it only
     pays the 14B to produce duplicates that dedupe to nothing (Invariant 3). ROW
-    FLIPS are untouched — still all-or-nothing — and the skip is only ever trusted
-    against a fingerprint of this exact text (:mod:`kbcore.queue_checkpoint`).
+    FLIPS are untouched — still all-or-nothing — and only a window whose exact text
+    is banked is skipped (:mod:`kbcore.queue_checkpoint`).
     """
     jobs: list[dict[str, Any]] = []
     for group in groups:
@@ -197,11 +134,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
             meta = row["meta"] or {}
             text = sessions.assemble_text("".join(r["content"] for r in rows), row["kind"])
             windows = _fit_windows(text)
-            # Fingerprint the WINDOWS (content + geometry), never the pre-split
-            # text: the split depends on num_ctx, so a knob change must
-            # invalidate the checkpoint (reviewed-out CRITICAL, wfulfrf33).
-            fp = ingest_queue.window_fingerprint(windows)
-            resumed, saved, rejected = _resume_windows(row, fp, len(windows))
+            resumed, saved, rejected = _resume_windows(row, windows)
             # ONE state per group, shared by its window jobs: the queue flip and
             # the failure taxonomy are group-wide, the extraction calls are not.
             state: dict[str, Any] = {
@@ -214,8 +147,8 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "saved": saved,
                 "rejected": rejected,
                 "done": False,
-                "fp": fp,
-                "windows_done": sorted(resumed),
+                # One hash per window done. A banked hash that matched nothing is left out.
+                "windows_done": [ingest_queue.window_hash(windows[i]) for i in sorted(resumed)],
                 # A single-window group has nothing to resume to, so checkpointing
                 # it would be an UPDATE per drained note for no benefit.
                 "checkpoint": bool(settings.kb_drain_window_checkpoint and len(windows) > 1),
@@ -235,7 +168,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "key": key,  # cohort key: unique per SUBMISSION
                         "group": state,  # shared: the queue rows flip once, together
                         "ids": ids,
-                        "window": i,  # this window's index in the GROUP (checkpoint)
+                        "window": i,  # this window's index in the GROUP
                         "project": row["project"],
                         "uri": uri,
                         "branch": meta.get("branch"),

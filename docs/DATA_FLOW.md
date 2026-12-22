@@ -70,11 +70,24 @@ one job, never a cross-project blend. A session that is never quiet (always-on)
 drains once its oldest row has waited `COALESCE_MAX_WAIT_HOURS` (20 h): one piece
 a night, and rows that land meanwhile wait for the next.
 
+The rows of a session flip together, after its last window. A session that was cut off
+part way keeps what was read: the first row carries `extract_checkpoint`, a short hash of
+the text of every finished window (and `upto_id`, the newest row it covers). The next run
+skips each window whose exact text is there and reads the rest, so a quiet session that
+grew costs only its new text. A session that is still being written is first cut back to
+`upto_id`; its later rows are the next piece. A window that changed, or was cut elsewhere
+after a change of `num_ctx`, is read again.
+
 ## 3 · Nightly
 
 **Drain** (GPU-heavy, first): refills cohort-by-cohort, oldest first. Each
-session is split into token-fitted windows (~7 k tokens; a prompt past `num_ctx-1` is
-cut to ~`num_ctx/2`, system prompt first — so windows are *measured*). Three extractors run
+session is split into token-fitted windows (at most 6,233 tokens by `cl100k`; a prompt past
+`num_ctx-1` is cut to ~`num_ctx/2`, system prompt first — so windows are *measured*). A window is
+filled line by line up to that limit, because each one costs a full round of models; only a
+line above the limit is cut inside. A window also holds at most 43 KB
+(`MAX_BYTES_PER_TOKEN`), which only padding and ruled lines reach: other tokenizers count
+those far higher than `cl100k`. When a window fails, the session's other windows are left
+out of the cohorts that follow. Three extractors run
 **model-major** (each model loads once per cohort — 0.017 loads/call measured).
 Extracted items must quote the transcript verbatim (fuzzy repair ≥ 0.95) or are
 rejected. Cross-model clusters corroborate; singletons face a judge. Survivors

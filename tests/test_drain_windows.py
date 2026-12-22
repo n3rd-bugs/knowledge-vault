@@ -20,10 +20,11 @@ import logging
 import pytest
 
 from kbcore import ingest_queue
+from kbcore.chunk import count_tokens
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
-from kbworker import consolidate, sessions
+from kbworker import allocator, consolidate, sessions
 
 
 def _group(uri: str, text: str, n_rows: int = 1) -> dict:
@@ -54,36 +55,34 @@ def _prose(kb_size: int) -> str:
 
 
 def test_the_budget_is_derived_from_num_ctx_and_is_conservative():
-    """The window budget is num_ctx/2 TOKENS (conservative: Ollama cuts only past num_ctx-1);
-    in bytes it must sit well under a naive tokens x 4 conversion or the split is theatre."""
+    """The window budget is num_ctx/2 TOKENS (conservative: Ollama cuts only past num_ctx-1)
+    minus the room of the system prompt."""
     assert settings.kb_llm_num_ctx == 16384, "default changed — recheck the numbers below"
-    budget = consolidate.window_budget_bytes()
-    assert 20_000 <= budget <= 30_000, f"{budget} is not the ~25 kB the 16K context affords"
-    assert budget < (settings.kb_llm_num_ctx // 2) * 4, "no margin for the system prompt"
+    assert consolidate.window_budget_tokens() == 7168
+    assert consolidate._token_ceiling() == 6233
 
 
 def test_a_bigger_context_buys_bigger_windows(monkeypatch):
     monkeypatch.setattr(settings, "kb_llm_num_ctx", 32768)
-    assert consolidate.window_budget_bytes() > 50_000
+    assert consolidate._token_ceiling() > 2 * 6233
 
 
 def test_a_tiny_context_cannot_produce_absurd_windows(monkeypatch):
     """num_ctx below the prompt overhead would compute a negative budget and
     shred every transcript into unusable slivers."""
     monkeypatch.setattr(settings, "kb_llm_num_ctx", 512)
-    assert consolidate.window_budget_bytes() == consolidate.MIN_WINDOW_BYTES
+    assert consolidate._token_ceiling() == int(512 / consolidate.TOKENIZER_SAFETY)
 
 
 # ------------------------------------------------------------- the windowing
 
 
 def test_a_coalesced_group_is_split_into_windows_that_fit():
-    budget = consolidate.window_budget_bytes()
     jobs = consolidate._assemble_jobs([_group("sess:big", _prose(200), n_rows=8)])
 
     assert len(jobs) > 1, "the group was submitted whole — this is the truncation bug"
     for job in jobs:
-        assert len(job["text"].encode("utf-8")) <= budget, "a window still overflows the context"
+        assert count_tokens(job["text"]) <= consolidate._token_ceiling(), "a window overflows"
 
 
 def test_the_whole_transcript_survives_the_split():
@@ -142,8 +141,6 @@ def test_dense_content_cannot_slip_under_the_token_ceiling():
     import base64
     import random
 
-    from kbcore.chunk import count_tokens
-
     rng = random.Random(42)
     dense = base64.b64encode(bytes(rng.randrange(256) for _ in range(90_000))).decode()
     windows = consolidate._fit_windows(dense)
@@ -172,8 +169,7 @@ def test_the_tripwire_is_silent_for_windows_the_splitter_produced(caplog):
 @pytest.fixture()
 def big_row(kb):
     """One queued submission far larger than a single extraction window."""
-    budget = consolidate.window_budget_bytes()
-    res = ingest_queue.enqueue("qwin", _prose((budget * 3) // 1000), kind="session")
+    res = ingest_queue.enqueue("qwin", _prose(100), kind="session")
     assert res.id is not None
     return res.id
 
@@ -239,6 +235,87 @@ def test_a_failing_window_fails_the_WHOLE_group_and_skips_the_rest(kb, big_row, 
     assert any(r["id"] == big_row for g in ingest_queue.pending_groups() for r in g["rows"]), (
         "one content failure retired the group instead of spending one attempt"
     )
+
+
+def _live_cohorts_of_two(monkeypatch) -> list[list[str]]:
+    """Real cohorts of two jobs; records the uri of every job the models would read."""
+    monkeypatch.setattr(settings, "kb_extract_ensemble", "qwen3:14b")
+    monkeypatch.setattr(settings, "kb_ensemble_shadow", False)
+    monkeypatch.setattr(settings, "kb_drain_cohort", 2)
+    prepared: list[list[str]] = []
+
+    def prepare(batch):
+        prepared.append([job["uri"] for job in batch])
+        return {}, {}
+
+    monkeypatch.setattr(consolidate, "_cohort_prepare", prepare)
+    return prepared
+
+
+def test_the_models_never_read_the_later_cohorts_of_a_failed_group(kb, monkeypatch):
+    """The extractors and judges run per cohort, before the per-job skip: after a failure
+    the rest of a big session was still read, up to hours, and thrown away. A session
+    behind it is read as usual."""
+    prepared = _live_cohorts_of_two(monkeypatch)
+    monkeypatch.setattr(consolidate, "should_stop", lambda: None)
+    monkeypatch.setattr(settings, "kb_tail_reserve_minutes", 0)
+    big = ingest_queue.enqueue("qfail", _prose(150), kind="session", source_uri="session:big")
+    small = ingest_queue.enqueue(
+        "qfail", "User: hi\nAssistant: yes", kind="session", source_uri="session:small"
+    )
+    jobs = consolidate._assemble_jobs(ingest_queue.pending_groups())
+    assert len(jobs) > 5, "setup: the big session must span several cohorts"
+
+    def fake(text, project, uri, **kw):
+        if uri == "session:big":
+            raise ExtractionFailed("unparseable model output")
+        return 1, 0
+
+    monkeypatch.setattr(sessions, "extract_and_ingest", fake)
+    drained, _saved = consolidate._drain_ingest_queue()
+
+    assert prepared == [["session:big"] * 2, ["session:small"]]
+    assert (drained, _status(small.id)[0]) == (1, "extracted")
+    assert _status(big.id)[0] == "failed"
+
+
+def test_only_open_windows_count_as_deferred_and_reach_the_tail_reserve(kb, monkeypatch):
+    """The windows of a failed group are not waiting for the next cohort."""
+    _live_cohorts_of_two(monkeypatch)
+    failed = ingest_queue.enqueue("qdef", _prose(70), kind="session", source_uri="session:a")
+    waiting = ingest_queue.enqueue("qdef", _prose(80), kind="session", source_uri="session:b")
+    with transaction() as conn:  # the failing session is the older one, so it goes first
+        conn.execute(
+            "UPDATE ingest_queue SET created_at = now() - interval '2 hours' WHERE id = %s",
+            (failed.id,),
+        )
+    jobs = consolidate._assemble_jobs(ingest_queue.pending_groups())
+    n_a = sum(job["uri"] == "session:a" for job in jobs)
+    n_b = len(jobs) - n_a
+    assert n_a > 2 and n_b > 2, "setup: both sessions must reach into later cohorts"
+
+    asked: list[list[int]] = []
+
+    class _Reserve:
+        def deny_reason(self, remaining):
+            asked.append([len(batch) for batch in remaining])
+            return "tail reserve"
+
+        def record(self, jobs, seconds):
+            pass
+
+    monkeypatch.setattr(allocator.TailReserve, "for_run", classmethod(lambda cls: _Reserve()))
+    monkeypatch.setattr(consolidate, "should_stop", lambda: None)
+
+    def fake(text, project, uri, **kw):
+        raise ExtractionFailed("unparseable model output")
+
+    monkeypatch.setattr(sessions, "extract_and_ingest", fake)
+    consolidate._drain_ingest_queue()
+
+    assert [sum(sizes) for sizes in asked] == [n_b] and 0 not in asked[0]
+    assert consolidate._COHORT_STATS["deadline_deferred_jobs"] == n_b
+    assert _status(waiting.id)[0] == "pending"
 
 
 def test_a_connectivity_failure_mid_group_defers_without_burning_an_attempt(

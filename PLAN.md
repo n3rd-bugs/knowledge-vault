@@ -199,7 +199,9 @@ hiding the others, over MCP and over REST alike. Only sessions of machines that 
 
 One run at a time (advisory lock). A step that fails does not stop the others. In this order:
 
-1. Read the queue, the session that has waited longest first.
+1. Read the queue, the session that has waited longest first. A session is read in windows filled to the token
+   limit. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads
+   only the others, also when the session grew. After a failed window the session's later windows wait too.
 2. Newer revisions of repository documents replace the older ones; near-duplicates are marked.
    Before each project the duplicate scan, like the contradiction scan in step 5, asks whether the run must stop;
    a project it does not reach is scanned on the next night.

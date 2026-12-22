@@ -424,3 +424,31 @@ def test_existing_age_settings_are_uploaded_unchanged_and_pruned_separately(tmp_
     assert proc.returncode == 0, proc.stderr
     assert (remote / artifact.name).read_bytes() == artifact.read_bytes()
     assert not old.exists() and other.exists()
+
+
+@pytest.mark.parametrize("bad", ["", "0", "366", "1000", "abc", "-1"])
+@pytest.mark.parametrize("source", ["env", "web"])
+def test_invalid_retention_never_calls_rclone(tmp_path, bad, source):
+    dump, remote, _, env = _setup(tmp_path)
+    old = remote / "kb-2026-07-17.sql.zst.age"
+    old.write_bytes(b"old")
+    if source == "env":
+        env["KB_OFFSITE_KEEP"] = bad
+    else:
+        conf = tmp_path / "offsite.env"
+        conf.write_text(f"KB_OFFSITE_KEEP={bad}\n")
+        env["KB_OFFSITE_CONF"] = str(conf)
+    res = _run_offsite(["push", str(dump)], env, tmp_path)
+    assert res.returncode != 0 and "KB_OFFSITE_KEEP" in res.stderr
+    assert list(remote.iterdir()) == [old]
+    assert not (tmp_path / "stub.log").exists()
+
+
+def test_prune_preserves_pushed_older_object(tmp_path):
+    dump, remote, _, env = _setup(tmp_path)
+    env["KB_OFFSITE_KEEP"] = "1"
+    newer = remote / "kb-2026-07-19.sql.zst.age"
+    newer.write_bytes(b"newer")
+    res = _run_offsite(["push", str(dump)], env, tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert (remote / (dump.name + ".age")).exists()

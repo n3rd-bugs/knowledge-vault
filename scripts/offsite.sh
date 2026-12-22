@@ -44,7 +44,7 @@ if [[ -f "${KB_OFFSITE_CONF}" ]]; then
       KB_OFFSITE_ENABLED) [[ "${_v}" =~ ^(true|false|1|0|yes|no)$ ]] && KB_OFFSITE_ENABLED="${_v}" ;;
       KB_RCLONE_REMOTE)   [[ "${_v}" =~ ^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9._/-]*$ ]] && KB_RCLONE_REMOTE="${_v}" ;;
       KB_AGE_RECIPIENT)   [[ "${_v}" =~ ^age1[0-9a-z]{58}$ ]] && KB_AGE_RECIPIENT="${_v}" ;;
-      KB_OFFSITE_KEEP)    [[ "${_v}" =~ ^[0-9]{1,3}$ ]] && KB_OFFSITE_KEEP="${_v}" ;;
+      KB_OFFSITE_KEEP)    KB_OFFSITE_KEEP="${_v}" ;;
     esac
   done < "${KB_OFFSITE_CONF}"
 fi
@@ -58,7 +58,7 @@ fi
 KB_OFFSITE_ENABLED="${KB_OFFSITE_ENABLED:-false}"
 KB_RCLONE_REMOTE="${KB_RCLONE_REMOTE:-}"
 KB_AGE_RECIPIENT="${KB_AGE_RECIPIENT:-}"
-KB_OFFSITE_KEEP="${KB_OFFSITE_KEEP:-30}"
+KB_OFFSITE_KEEP="${KB_OFFSITE_KEEP-30}"
 KB_AGE_IDENTITY="${KB_AGE_IDENTITY:-}"
 KB_AGE_IDENTITY="${KB_AGE_IDENTITY/#\~/${HOME}}"   # expand a leading ~
 AGE_BIN="${KB_AGE_BIN:-age}"
@@ -102,20 +102,22 @@ require_tools() {
 
 require_remote_config() {
   [[ -n "${KB_RCLONE_REMOTE}" ]] || die "KB_RCLONE_REMOTE is empty (set it in .env)"
-  [[ "${KB_OFFSITE_KEEP}" =~ ^[0-9]+$ ]] || die "KB_OFFSITE_KEEP must be an integer"
+  [[ "${KB_OFFSITE_KEEP}" =~ ^[0-9]{1,3}$ ]] && (( 10#${KB_OFFSITE_KEEP} >= 1 && 10#${KB_OFFSITE_KEEP} <= 365 )) || die "KB_OFFSITE_KEEP must be a whole number from 1 to 365"
+  KB_OFFSITE_KEEP=$((10#${KB_OFFSITE_KEEP}))
 }
 
 # Prune the remote to the KB_OFFSITE_KEEP newest kb-*.sql.zst.age objects
 # (dates sort lexically, mirroring the local prune in backup.sh). Only objects
 # matching NAME_RE are ever deleted — anything else on the remote is untouched.
 prune_remote() {
-  local family_re="${1:-${NAME_RE}}"
-  local listing f n=0
+  local family_re="${1:-${NAME_RE}}" pushed="$2"
+  local listing f n=1
   listing="$("${RCLONE_BIN}" lsf --files-only "${KB_RCLONE_REMOTE}")" \
     || die "rclone lsf failed during remote prune"
   while IFS= read -r f; do
     [[ -n "${f}" ]] || continue
     [[ "${f}" =~ ${family_re} ]] || continue
+    [[ "${f}" == "${pushed}" ]] && continue
     n=$((n + 1))
     if (( n > KB_OFFSITE_KEEP )); then
       "${RCLONE_BIN}" deletefile "${KB_RCLONE_REMOTE}/${f}" \
@@ -161,7 +163,7 @@ cmd_push() {
   log "pushed ${name} -> ${KB_RCLONE_REMOTE}"
 
   # Prune only THIS artifact's family (dumps and raw archives retain separately).
-  prune_remote "$(family_re_for "$(basename "${dump}")")"
+  prune_remote "$(family_re_for "$(basename "${dump}")")" "${name}"
 }
 
 cmd_fetch() {

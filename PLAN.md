@@ -254,9 +254,10 @@ earlier nights on the same set, and reports a drop. Changes to search, models or
 | `kb-restore-test.timer` | monthly, off by default | Restores the newest backup into a throwaway container |
 | `kb-cloudflared-refresh.timer` | monthly, off by default | Updates the tunnel |
 
-The nightly backup also keeps `.env`, encrypted with the dumps' age key (`kb-secrets-<date>.tar.age`),
-everywhere the dumps go: the backups folder, the archive disk and the offsite copy. No plain copy is
-written, and the private key is not on the server.
+The nightly backup also keeps `.env`, encrypted (`kb-secrets-<date>.tar.age`), everywhere the dumps go:
+the backups folder, the archive disk and the offsite copy. The key is `KB_SECRETS_RECIPIENT` in `.env`
+itself, never the one the web UI may write; without it the copy is skipped with a warning. No plain
+copy is written, and the private key is not on the server.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
 the nightly pass runs. Logs are in the journal.

@@ -43,6 +43,10 @@ case "$*" in
   "--user show -p ActiveState --value $C.service") echo "${STUB_NIGHTLY-inactive}" ;;
   "--user show -p LoadState --value $C-boot.service") echo "${STUB_BOOT_LOAD-loaded}" ;;
   "--user show -p ActiveState --value $C-boot.service") echo "${STUB_BOOT-inactive}" ;;
+  "--user show -p LoadState --value kb-backup"*.service) echo loaded ;;
+  "--user show -p ActiveState --value kb-backup.service") echo "${STUB_BACKUP-inactive}" ;;
+  "--user show -p ActiveState --value kb-backup-local.service")
+    echo "${STUB_BACKUP_LOCAL-inactive}" ;;
   "--user list-jobs --no-legend") printf '%s' "${STUB_QUEUED-}" ;;
   "--user show -p WorkingDirectory --value $W") echo "${STUB_WORKER_WD}" ;;
   "--user show --timestamp=unix -p ExecMainStartTimestamp --value $W") echo @1700000000 ;;
@@ -321,6 +325,8 @@ def test_a_symlinked_checkout_still_names_the_physical_tree(rig):
         ({"STUB_NIGHTLY": "deactivating"}, "kb-consolidate.service is deactivating"),
         ({"STUB_NIGHTLY": ""}, "kb-consolidate.service is unreadable"),
         ({"STUB_NIGHTLY_LOAD": "not-found"}, "kb-consolidate.service is inactive (not-found)"),
+        ({"STUB_BACKUP": "active"}, "kb-backup.service is active"),
+        ({"STUB_BACKUP_LOCAL": "activating"}, "kb-backup-local.service is activating"),
         ({"STUB_BOOT": "activating"}, "kb-consolidate-boot.service is activating"),
         ({"STUB_QUEUED": "42 kb-consolidate.service start waiting\n"}, "start job is queued"),
         ({"STUB_WORKER_WD": "/elsewhere"}, "is not the live tree"),

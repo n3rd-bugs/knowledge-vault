@@ -36,6 +36,7 @@ umask 077
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${KB_ENV_FILE:-${REPO_DIR}/.env}"
 
+unset KB_SECRETS_RECIPIENT
 # Pull config from .env without echoing it (secrets live here too).
 if [[ -f "${ENV_FILE}" ]]; then
   set -a
@@ -228,16 +229,22 @@ fi
 # --- settings: .env, encrypted (owner decision 2026-12-22, KB 113457) --------
 # The settings file holds the configuration, the owner's project groups and the
 # credentials, and nothing else backs it up. It is streamed from tar straight into
-# age with the dumps' recipient, so no plaintext copy is ever written; the private
-# key is not on this server. A third family, pruned on its own (14 daily + 8
+# age to KB_SECRETS_RECIPIENT, so no plaintext copy is ever written; the private
+# key is not on this server. That recipient comes ONLY from .env: kb-web can write
+# the offsite settings file (KB_AGE_RECIPIENT there), and the credentials must never
+# follow a key it chose (owner 2026-12-22, KB 113459). It is unset above, before
+# .env is read, so not even the unit's environment can supply it. A third family, pruned on its own (14 daily + 8
 # weekly), stored by archive.sh and pushed as-is by offsite.sh. Restore:
 #   age -d -i <identity> kb-secrets-DATE.tar.age | tar -xf - -C <dir>
 # A missing recipient or age only warns: the dump above is what must not fail.
 SECRETS_OUT="${KB_BACKUPS}/kb-secrets-${STAMP}.tar.age"
 AGE_BIN="${KB_AGE_BIN:-age}"
-if [[ -n "${KB_AGE_RECIPIENT:-}" ]] && command -v "${AGE_BIN}" >/dev/null 2>&1 && \
+if [[ ! "${KB_SECRETS_RECIPIENT:-}" =~ ^age1[0-9a-z]{58}$ ]]; then
+  echo "backup.sh: WARNING — KB_SECRETS_RECIPIENT unset or invalid; settings backup skipped" >&2
+  SECRETS_OUT=""
+elif command -v "${AGE_BIN}" >/dev/null 2>&1 && \
    tar --dereference -C "$(dirname "${ENV_FILE}")" -cf - -- "$(basename "${ENV_FILE}")" | \
-     "${AGE_BIN}" -r "${KB_AGE_RECIPIENT}" > "${SECRETS_OUT}.tmp" && \
+     "${AGE_BIN}" -r "${KB_SECRETS_RECIPIENT}" > "${SECRETS_OUT}.tmp" && \
    [[ -s "${SECRETS_OUT}.tmp" ]] && chmod 600 "${SECRETS_OUT}.tmp" && \
    mv -f "${SECRETS_OUT}.tmp" "${SECRETS_OUT}"; then
   :

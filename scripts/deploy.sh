@@ -71,7 +71,7 @@ SETTLE_S="${KB_DEPLOY_SETTLE:-8}"
 LOCK_FILE="${KB_DEPLOY_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/kb-deploy.lock}"
 SERVICES=(kb-mcp kb-mcp-public kb-rest kb-web)
 BUILD_INPUTS=(src migrations pyproject.toml uv.lock PLAN.md Dockerfile docker-compose.yml)
-NIGHTLY_UNITS=(kb-consolidate.service kb-consolidate-boot.service)
+NIGHTLY_UNITS=(kb-consolidate.service kb-consolidate-boot.service kb-backup.service kb-backup-local.service)
 WORKER=kb-worker.service
 # Well-formed, held by no store: it forces the DB-backed token lookup (a constant, not a secret).
 PROBE_TOKEN="kbg_0000000000000000000000000000000000000000"
@@ -145,13 +145,13 @@ check_nightly() {
     [[ "${load}" == "not-found" && "${unit}" != "${NIGHTLY_UNITS[0]}" ]] && continue
     active="$(unit_prop "${unit}" ActiveState)"
     if [[ "${load}" != "loaded" ]] || [[ "${active}" != "inactive" && "${active}" != "failed" ]]; then
-      refuse "${unit} is ${active:-unreadable} (${load:-no unit state}): the nightly runs from this tree on the one model slot; deploy after it"
+      refuse "${unit} is ${active:-unreadable} (${load:-no unit state}): deploy after the unit finishes"
     fi
   done
   # Captured first: `systemctl | grep -q` under pipefail reads a match as a failure.
   queued="$(systemctl --user list-jobs --no-legend 2>/dev/null || true)"
-  if grep -q 'kb-consolidate' <<<"${queued}"; then
-    refuse "a kb-consolidate start job is queued: deploy after the nightly"
+  if grep -Eq 'kb-consolidate|kb-backup' <<<"${queued}"; then
+    refuse "a nightly or backup start job is queued: deploy after it"
   fi
 }
 

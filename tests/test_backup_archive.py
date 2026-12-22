@@ -17,6 +17,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 BACKUP = REPO / "scripts" / "backup.sh"
 ARCHIVE = REPO / "scripts" / "archive.sh"
@@ -641,3 +643,51 @@ def test_settings_catch_up_checks_header(tmp_path):
     assert (rig["archive"] / good.name).read_bytes() == good.read_bytes()
     assert not (rig["archive"] / bad.name).exists()
     assert "not a whole age file" in proc.stderr
+
+
+def test_settings_recipient_only_from_host_env(tmp_path):
+    recipient = "age1" + "a" * 58
+    web_recipient = "age1" + "b" * 58
+    rig = _rig(tmp_path, extra_env=f"KB_SECRETS_RECIPIENT={recipient}\n")
+    web = tmp_path / "web.env"
+    web.write_text(f"KB_SECRETS_RECIPIENT={web_recipient}\nKB_AGE_RECIPIENT={web_recipient}\n")
+    with rig["envfile"].open("a") as envfile:
+        envfile.write(f"KB_OFFSITE_CONF={web}\n")
+    age = tmp_path / "bin" / "age"
+    age.write_text(f'#!/usr/bin/env bash\nprintf "%s" "$2" > "{tmp_path / "recipient"}"\ncat\n')
+    age.chmod(0o755)
+    proc = _run(BACKUP, rig["env"], "--local-only")
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "recipient").read_text() == recipient
+    assert list(rig["backups"].glob("kb-secrets-*.tar.age"))
+
+
+@pytest.mark.parametrize("value", ["", "invalid"])
+def test_missing_or_invalid_settings_recipient_warns_and_keeps_dump(tmp_path, value):
+    rig = _rig(tmp_path, extra_env=f"KB_SECRETS_RECIPIENT={value}\n")
+    rig["env"]["KB_SECRETS_RECIPIENT"] = "age1" + "a" * 58
+    proc = _run(BACKUP, rig["env"], "--local-only")
+    assert proc.returncode == 0, proc.stderr
+    assert len([line for line in proc.stderr.splitlines() if "KB_SECRETS_RECIPIENT" in line]) == 1
+    assert list(rig["backups"].glob("kb-*.sql.zst"))
+    assert not list(rig["backups"].glob("kb-secrets-*.tar.age"))
+
+
+@pytest.mark.parametrize("source", ["host", "web"])
+def test_backup_rejects_invalid_final_retention_before_offsite(tmp_path, source):
+    rig = _rig(tmp_path, offsite=True, extra_env="KB_RCLONE_REMOTE=example:backup\n")
+    if source == "host":
+        with rig["envfile"].open("a") as envfile:
+            envfile.write("KB_OFFSITE_KEEP=0\n")
+    else:
+        web = tmp_path / "web.env"
+        web.write_text("KB_OFFSITE_KEEP=invalid\n")
+        with rig["envfile"].open("a") as envfile:
+            envfile.write(f"KB_OFFSITE_CONF={web}\n")
+    marker = tmp_path / "rclone-called"
+    _stub(tmp_path / "bin", "rclone", f'touch "{marker}"')
+    proc = _run(BACKUP, rig["env"])
+    assert proc.returncode != 0 and "KB_OFFSITE_KEEP" in proc.stderr
+    assert not marker.exists()
+    # a bad offsite setting fails only the offsite leg: tonight's local dump is kept
+    assert list(rig["backups"].glob("kb-*.sql.zst"))

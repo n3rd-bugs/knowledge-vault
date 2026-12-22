@@ -190,7 +190,8 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 Hooks on each machine send new transcript text before a compaction and at the end of a session. It is scrubbed
 and queued at once, without the graphics card. At night language models extract items with a word-for-word quote;
 the survivors are stored as `unverified` and go to the review queue. The same hooks bring knowledge back: a
-briefing at the start and a search for each prompt. Only sessions of machines that were set up for it are read.
+briefing at the start and a search for each prompt; both float the session's own project (`boost_project`) without
+hiding the others, over MCP and over REST alike. Only sessions of machines that were set up for it are read.
 
 ### 7.3 The nightly pass (`consolidate.py`)
 

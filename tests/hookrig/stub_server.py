@@ -306,6 +306,7 @@ class Handler(BaseHTTPRequestHandler):
             "auth": self._auth(),
             "query": (qs.get("q") or [""])[0],
             "k": (qs.get("k") or [""])[0],
+            "boost_project": (qs.get("boost_project") or [""])[0],
         }
         if rec["auth"] != "ok":
             self._done(rec, 401, {"error": "unauthorized"})

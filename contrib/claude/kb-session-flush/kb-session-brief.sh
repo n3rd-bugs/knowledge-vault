@@ -919,6 +919,10 @@ elif [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
   if [ "$_kb_reached" = 1 ] ||
     kb_curl_auth_config | curl -sS -4 -K - -o /dev/null --max-time 3 "$KB_REST_URL" >/dev/null 2>&1; then
     ENC=$(printf '%s' "$QUERY" | kb_urlencode)
+    # Float this project's own knowledge without hiding the rest, exactly as the
+    # MCP branch's boost_project does (KB 41208: REST recall had no local float).
+    BOOST=""
+    [ -n "$PROJECT" ] && BOOST="&boost_project=$(printf '%s' "$PROJECT" | kb_urlencode)"
     # Bearer on STDIN (curl -K -), never on argv — see kb_curl_auth_config.
     # -w puts the status on its own LAST line, because `curl -sS` (no -f, which
     # would throw the body away) exits 0 on a 500 as happily as on a 200: without
@@ -927,7 +931,7 @@ elif [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
     # is the fail-silent bug itself. Status FIRST, then parse.
     RAW=$(kb_curl_auth_config \
       | curl -sS -K - -w '\n%{http_code}' --max-time "$ST" \
-        "$KB_REST_URL/api/search?q=$ENC&k=$K" 2>/dev/null)
+        "$KB_REST_URL/api/search?q=$ENC&k=$K$BOOST" 2>/dev/null)
     CRC=$?
     STATUS=$(printf '%s\n' "$RAW" | tail -n 1)
     # The trailer is OURS only when it looks like one. If curl died before

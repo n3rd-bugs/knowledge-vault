@@ -276,3 +276,18 @@ def test_a_submission_without_a_session_uri_still_works(client):
         headers=AUTH,
     )
     assert r.status_code == 202, r.text
+
+
+def test_rest_search_floats_the_boosted_project_without_hiding_the_others(client):
+    """The session hooks recall over REST on every remote box; without boost_project
+    there, a grantee's recall had no local float while MCP had one (KB 41208)."""
+    body = "The DRV8706 needs SPI mode 1; mode 0 reads zeros."
+    ingest("motor-ctl", "gotcha", "DRV8706 SPI polarity gotcha", body)
+    ingest("other-proj", "gotcha", "DRV8706 SPI polarity gotcha (copy)", body + " Seen again.")
+    q = {"q": "SPI polarity"}
+    for boost in ("other-proj", "motor-ctl"):
+        r = client.get("/api/search", params=q | {"boost_project": boost}, headers=AUTH)
+        assert r.status_code == 200
+        hits = r.json()
+        assert hits[0]["project"] == boost, "the boost floats the caller's project"
+        assert {h["project"] for h in hits} == {"motor-ctl", "other-proj"}, "and hides none"

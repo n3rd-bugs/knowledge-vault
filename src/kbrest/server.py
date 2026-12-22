@@ -120,13 +120,17 @@ def _register_read(app: FastAPI) -> None:
         as_of: str | None = None,
         expand: bool | None = None,
         k: int = 8,
+        boost_project: str | None = None,
     ) -> list[SearchHit]:
         # expand unset → server default; true → force the top hits' linked
-        # neighbors in (WP2); false → force expansion OFF.
+        # neighbors in (WP2); false → force expansion OFF. boost_project floats
+        # the caller's own project without hiding the others, as kb_search does
+        # over MCP: the session hooks' REST recall needs it too (KB 41208).
         as_of_dt = items.parse_instant(as_of, "as_of") if as_of else None
         return search.search(
             q,
             project=project,
+            boost_project=boost_project,
             domain=domain,
             type=type,
             tags=tags,

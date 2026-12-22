@@ -39,8 +39,8 @@ from psycopg.types.json import Jsonb
 from kbcore import notify, review_promote, search_misses
 from kbcore.config import settings
 from kbcore.db import connect
-from kbcore.drainsched import _DAYS  # the ONE mon..sun table (no second copy)
 from kbcore.ingest import ingest
+from kbworker import weekly_day
 from kbworker.digest_lines import window_bounds
 from kbworker.weekly_instruments import nights, typed_edge_diff, window_reports
 
@@ -80,7 +80,7 @@ PROMOTE_SCAN_LIMIT = 50  # candidate rows scanned to fill the eval-preferred tab
 
 
 def maybe_weekly(counts: dict[str, Any], now: datetime | None = None) -> bool:
-    """Run the weekly report iff tonight is the configured day. Never raises.
+    """Run the weekly report iff the configured day lies in this run. Never raises.
 
     Day/knob-gated INSIDE (the topup pattern): most nights this returns False
     having touched nothing and added NO counts key (positive-only, like the
@@ -89,7 +89,7 @@ def maybe_weekly(counts: dict[str, Any], now: datetime | None = None) -> bool:
     which still leaves the report ITEM in the KB. A same-week rerun (boot
     catch-up) skips without recording anything.
     """
-    if not settings.kb_weekly_report or not _is_weekly_day(now):
+    if not settings.kb_weekly_report or not weekly_day.in_run(counts.get("run_started_at"), now):
         return False
     try:
         pushed = _run(counts)
@@ -100,21 +100,6 @@ def maybe_weekly(counts: dict[str, Any], now: datetime | None = None) -> bool:
         return False
     counts["weekly_report_pushed"] = pushed
     return pushed
-
-
-def _is_weekly_day(now: datetime | None = None) -> bool:
-    """LOCAL weekday == ``kb_weekly_day``; a malformed knob is OFF, one warning.
-
-    Local time like every other day gate (kbcore.drainsched, the topup cutoff),
-    and it fails toward OFF because the failure mode of ON is a bogus weekly
-    item minted every single night.
-    """
-    spec = (settings.kb_weekly_day or "").strip().lower()
-    day = _DAYS.get(spec)
-    if day is None:
-        logger.warning("KB_WEEKLY_DAY %r is not one of mon..sun — the weekly report is OFF", spec)
-        return False
-    return (now or datetime.now()).weekday() == day
 
 
 def _nights_through(prior: tuple | None) -> date | None:
@@ -130,7 +115,8 @@ def _run(counts: dict[str, Any]) -> bool | None:
     """Assemble + persist + push one weekly report. None = already done this week."""
     now = datetime.now(UTC)
     prior = _prior_weekly()
-    if prior is not None and (now - prior[0]).days < WINDOW_DAYS - 1:
+    this_week = weekly_day.latest(now.astimezone())
+    if prior is not None and weekly_day.latest(prior[0].astimezone()) == this_week:
         logger.info(
             "weekly report already written %s (item %s) — skipping this run",
             prior[0].astimezone().date(),  # LOCAL, like the title (review #9a INS-9)

@@ -125,7 +125,8 @@ read is the number to compare before and after a change to the pass. The backlog
 out the windows of half-read sessions that are done; the seven-day drain deficit stays empty until
 the reports reach six days back.
 
-**Guards**: hard noon deadline on weekdays (weekends run unbounded), battery
+**Guards**: hard noon deadline on weekdays; a weekend is one long read that stops 10 hours before
+Monday (`KB_DRAIN_WEEKEND_TAIL_HOURS`), so that the steps after it end before Monday's pass; battery
 pause when grid < 200 V (any dip in last 5 readings), tail reserve, boot
 catch-up after power loss (a battery pause resumes only before the weekday
 deadline), 90-min liveness reaper. Stopping anywhere is safe: rows stay `pending`;

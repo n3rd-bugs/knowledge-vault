@@ -120,6 +120,13 @@ class LLMSettings(BaseSettings):
     # Widen 40 -> 200 ONLY while the CONTRADICTION seat (below) is a fast judge (~2.3 min at
     # 0.7 s/pair; 40-67 min at 12-20 s/pair) and put it back to 40 when it is not.
     kb_contradiction_pair_cap_weekday: int = 40
+    # A weekend is one long read. It stops this many hours before Monday, so that everything
+    # after it (about 7 h, plus a last cohort of up to 2 h) and the report are done before
+    # Monday's pass starts (kbcore.drainsched.weekend_read_end). 0 = no end.
+    kb_drain_weekend_tail_hours: float = 10.0
+    # Minutes an unattended pass may spend on topic summaries; the topics with the most new
+    # notes come first, the rest waits. After a long read 1,016 of them took 4.9 h. 0 = no limit.
+    kb_summary_minutes: int = 120
     # Pair-judge seat (review #8 H3, bench-gate rule): the model behind the TWO pairwise
     # judges — llm.items_contradict (nightly contradiction step) and
     # twin_judge.judge_same_fact (cross-project twin linker) — unless the contradiction

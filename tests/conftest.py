@@ -48,6 +48,7 @@ TEST_OVERRIDES = {
     "kb_db_connect_retry_secs": 0.0,
     "kb_embed_query_prefix": "",
     "kb_weekly_report": False,
+    "kb_drain_weekend_tail_hours": 0.0,  # else a drain test stops early on a Sunday afternoon
     "kb_notify_url": "",
     "kb_notify_topic": "",
     "kb_notify_token": "",

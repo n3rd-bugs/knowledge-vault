@@ -218,6 +218,80 @@ def test_the_summary_loop_stands_down(monkeypatch):
     assert consolidate._STOP_LOG["summaries_written"]["deferred"] == 3
 
 
+def test_summaries_get_a_share_and_the_busiest_topics_come_first(monkeypatch):
+    """A weekend's reading touched 1,016 topics: 4.9 hours, and the steps after them waited."""
+    from kbworker import tail_ops
+
+    topics = [("a", f"t{n:02}", 3) for n in range(9)] + [("z", "busy", 40)]
+    clock = {"now": 0.0}
+    seen: list[str] = []
+
+    def sources(project, tag):
+        seen.append(tag)
+        clock["now"] += 60.0  # one minute per topic
+        return []  # too few sources: nothing is written, the time is spent all the same
+
+    monkeypatch.setattr(tail_ops.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(tail_ops.consolidation, "tags_needing_summary", lambda since: list(topics))
+    monkeypatch.setattr(tail_ops.consolidation, "active_items_with_tag", sources)
+    monkeypatch.setattr(tail_ops.summary_stamps, "load", dict)
+    monkeypatch.setattr(tail_ops.summary_stamps, "record", lambda *a, **k: None)
+    monkeypatch.setattr(settings, "kb_summary_minutes", 5)
+    consolidate._STOP_LOG.clear()
+
+    consolidate._summaries(None, lambda: None)
+    assert seen == ["busy", "t00", "t01", "t02", "t03"], "most new notes first, then five minutes"
+    assert consolidate._STOP_LOG["summaries_written"] == {"reason": "summary-share", "deferred": 5}
+
+    for minutes, stop in ((0, lambda: None), (5, None)):  # no limit, or a run asked for by hand
+        seen.clear()
+        monkeypatch.setattr(settings, "kb_summary_minutes", minutes)
+        consolidate._summaries(None, stop)
+        assert len(seen) == 10
+
+
+def test_one_topic_that_always_fails_does_not_stop_the_others(monkeypatch):
+    """It gets no summary, so its new notes only grow and it stays first in line. In
+    alphabetical order the topics before it were still written."""
+    from kbcore.errors import ExtractorUnavailable
+    from kbworker import tail_ops
+
+    broken: set[str] = {"busy"}
+    stamped: list[tuple] = []
+    written: list[str] = []
+
+    def summarize(tag, _sources):
+        if tag in broken:
+            raise ExtractorUnavailable("ReadTimeout")
+        return f"summary of {tag}"
+
+    topics = [("p", "busy", 40), ("p", "aaa", 4), ("p", "bbb", 3), ("p", "ccc", 3)]
+    monkeypatch.setattr(tail_ops.consolidation, "tags_needing_summary", lambda since: list(topics))
+    monkeypatch.setattr(
+        tail_ops.consolidation,
+        "active_items_with_tag",
+        lambda p, t: [{"id": n, "title": "t", "body": "b"} for n in range(3)],
+    )
+    monkeypatch.setattr(
+        tail_ops.consolidation, "create_summary", lambda p, tag, *_: written.append(tag)
+    )
+    monkeypatch.setattr(tail_ops.llm, "summarize_items", summarize)
+    monkeypatch.setattr(tail_ops.summary_stamps, "load", dict)
+    monkeypatch.setattr(tail_ops.summary_stamps, "clear", lambda *a, **k: None)
+    monkeypatch.setattr(
+        tail_ops.summary_stamps, "record", lambda s, p, t, n, why, **k: stamped.append((t, why))
+    )
+
+    assert consolidate._summaries(None, lambda: None) == 3
+    assert written == ["aaa", "bbb", "ccc"] and stamped == [("busy", "error")]
+
+    stamped.clear()  # an outage: the step fails, and no topic is blamed for it
+    broken |= {"aaa", "bbb", "ccc"}
+    with pytest.raises(ExtractorUnavailable):
+        consolidate._summaries(None, lambda: None)
+    assert stamped == []
+
+
 def test_the_triage_share_guard_yields_to_the_run_guard_then_to_its_slice():
     """WAVE-2 reach: triage's INNER share of the tail reserve is a stand-down like
     every other tail loop's — the run's own deadline/battery STILL preempts inside

@@ -15,10 +15,13 @@ keep resolving there. Same logger name as the parent on purpose.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from datetime import datetime
 
 from kbcore import consolidation, llm, review_judge_gate
+from kbcore.config import settings
+from kbcore.errors import KBError
 from kbcore.review import close_contradiction_rows_for
 from kbcore.supersede import same_uri_active_pairs, supersede
 from kbworker import contradiction_blanks, prep, summary_budget, summary_stamps
@@ -40,6 +43,9 @@ _SUMMARY_STATS: dict[str, int] = {"summaries_capped": 0, "summary_sources_left_o
 
 # "lock lost" / "deadline" / "battery" / None — see ``consolidate.should_stop``.
 StopCheck = Callable[[], "str | None"]
+
+# So many topics in a row without a summary mean that the model is gone, not that they are hard.
+SUMMARY_FAILURES_MAX = 3
 
 # How often a per-item loop asks ``consolidate.should_stop``. The answer is
 # cached (_STOP_CACHE_SECONDS) so the cost is a modulo, not a SQLite read; the
@@ -110,6 +116,12 @@ def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
     (:mod:`kbworker.summary_budget`, newest first); the summary is written from and
     linked to ONLY the fitted ones, and a cut tag logs one WARNING and counts in
     ``_SUMMARY_STATS`` instead of being silently truncated by Ollama.
+
+    SHARE: an unattended pass stops after ``kb_summary_minutes``. The number of topics grows
+    with what was read, and a weekend's worth would push the steps after it, and the report,
+    past the next pass. So the topics with the most new items come first. One that fails
+    (the busiest may be too much for the model) does not hold up the others: the step goes
+    on, and ends as failed only after :data:`SUMMARY_FAILURES_MAX` in a row, an outage.
     """
     _SUMMARY_STATS.update(summaries_capped=0, summary_sources_left_out=0)
     written = 0
@@ -122,10 +134,15 @@ def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
             "no new item has arrived for them since",
             len(selected) - len(todo),
         )
+    todo.sort(key=lambda t: -t[2])  # stable: the alphabet decides among equals
+    share, started = settings.kb_summary_minutes * 60, time.monotonic()
+    failed: list[tuple[str, str, int]] = []  # in a row, up to here
     for n, (project, tag, new_count) in enumerate(todo):
-        if stop is not None and n % STOP_CHECK_EVERY == 0 and (reason := stop()):
-            _note_stop("summaries_written", reason, len(todo) - n)
-            break
+        if stop is not None and n % STOP_CHECK_EVERY == 0:
+            spent = share > 0 and time.monotonic() - started >= share
+            if reason := stop() or ("summary-share" if spent else None):
+                _note_stop("summaries_written", reason, len(todo) - n)
+                break
         sources = consolidation.active_items_with_tag(project, tag)
         total = len(sources)
         sources, left_out = summary_budget.fit_summary_sources(tag, sources)
@@ -143,7 +160,17 @@ def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
         if len(sources) < 3:
             summary_stamps.record(stamps, project, tag, new_count, "too_few_sources")
             continue
-        body = llm.summarize_items(tag, sources)
+        try:
+            body = llm.summarize_items(tag, sources)
+        except KBError:
+            failed.append((project, tag, new_count))
+            if len(failed) >= SUMMARY_FAILURES_MAX or (n == len(todo) - 1 and not written):
+                raise
+            logger.warning("summary of %s / %s failed; going on", project, tag, exc_info=True)
+            continue
+        for bad in failed:  # the model answers: it was these topics, so they wait for new items
+            summary_stamps.record(stamps, *bad, "error")
+        failed.clear()
         if not body.strip():
             summary_stamps.record(stamps, project, tag, new_count, "empty_body")
             continue

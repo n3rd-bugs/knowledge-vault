@@ -16,7 +16,7 @@ from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.ingest import ingest
 from kbworker import digest as digest_mod
-from kbworker import weekly
+from kbworker import weekly, weekly_day
 from tests.conftest import DB_SKIP_REASON, DB_UP
 
 pytestmark = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
@@ -55,6 +55,33 @@ def test_the_kill_switch_and_the_day_gate(kb, weekly_on, monkeypatch):
     assert weekly.maybe_weekly(counts, now=A_SUNDAY) is False, "kill switch"
     # Positive-only: a gated night adds NO counts key.
     assert counts == {}
+
+
+def test_a_run_that_spans_the_day_writes_the_weekly(monkeypatch):
+    """The weekend pass of 2026-12-20 finished on Monday at 02:54 and wrote none."""
+    monkeypatch.setattr(settings, "kb_weekly_day", "sun")
+
+    def began(*when) -> str:
+        return datetime(*when).astimezone().isoformat()  # noqa: DTZ001 — local, as the rule is
+
+    due = weekly_day.in_run
+    assert due(began(2026, 8, 15, 0, 45), datetime(2026, 8, 17, 2, 54)), "Saturday to Monday"
+    assert due(began(2026, 8, 16, 0, 45), datetime(2026, 8, 17, 1, 0)), "Sunday to Monday"
+    assert due(began(2026, 8, 15, 0, 45), datetime(2026, 8, 16, 23, 0)), "Saturday to Sunday"
+    assert not due(began(2026, 8, 17, 0, 45), datetime(2026, 8, 17, 11, 0)), "Monday's own run"
+    assert not due(began(2026, 8, 15, 0, 45), datetime(2026, 8, 15, 22, 0)), "Saturday only"
+    for unknown in (None, "", "yesterday"):
+        assert due(unknown, A_SUNDAY) and not due(unknown, A_MONDAY)
+
+
+def test_two_runs_belong_to_one_weekly_only_if_the_same_sunday_lies_behind_them(monkeypatch):
+    """A late report on Monday morning, then a pass that ends early on the next Sunday: less than
+    six days, and the second week had no report."""
+    monkeypatch.setattr(settings, "kb_weekly_day", "sun")
+    late = weekly_day.latest(datetime(2026, 8, 17, 2, 54))  # Monday
+    assert late == weekly_day.latest(datetime(2026, 8, 16, 1, 30)) == A_SUNDAY.date()
+    assert weekly_day.latest(datetime(2026, 8, 23, 1, 30)) != late, "the next Sunday"
+    assert weekly_day.latest(datetime(2026, 8, 22, 23, 0)) == late, "Saturday still belongs to it"
 
 
 def test_a_malformed_day_fails_toward_off(kb, weekly_on, monkeypatch, caplog):

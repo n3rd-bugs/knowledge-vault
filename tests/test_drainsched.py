@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -18,6 +19,7 @@ SUN = datetime(2026, 8, 2, 9, 0)
 def _defaults(monkeypatch):
     monkeypatch.setattr(settings, "kb_drain_deadline", "12:00")
     monkeypatch.setattr(settings, "kb_drain_deadline_days", "mon,tue,wed,thu,fri")
+    monkeypatch.setattr(settings, "kb_drain_weekend_tail_hours", 10.0)
 
 
 def test_weekdays_keep_the_deadline():
@@ -77,6 +79,44 @@ def test_is_unbounded_day_fails_toward_gpu_protection_on_a_typo(monkeypatch):
     'unbounded' — the top-up must not be what a typo silently switches on."""
     monkeypatch.setattr(settings, "kb_drain_deadline_days", "mon,tues,banana")
     assert drainsched.is_unbounded_day(SAT) is False
+
+
+def test_a_weekend_is_one_read_that_ends_before_monday(monkeypatch):
+    """With more text waiting than two days can read, the pass read into Monday: no report for
+    two days, and Monday's own start was lost because the unit was still running."""
+    started = time.monotonic() - 40 * 3600  # hours do not matter on a free day, only the clock
+    end = datetime(2026, 8, 2, 14, 0)  # Sunday, 10 hours before Monday
+    for now in (SAT, SUN):
+        assert drainsched.weekend_read_end(now) == end
+    ask = drainsched.drain_budget_reason
+    assert ask(started, datetime(2026, 8, 1, 23, 0)) is None, "Saturday night reads on"
+    assert ask(started, end - timedelta(minutes=1)) is None
+    assert ask(started, end) == drainsched.WEEKEND_TAIL_REASON
+    assert ask(started, datetime(2026, 8, 3, 0, 5)) == drainsched.DRAIN_BUDGET_REASON, "Monday"
+    assert drainsched.weekend_read_end(MON) is None
+
+    monkeypatch.setattr(settings, "kb_drain_weekend_tail_hours", 0)
+    assert ask(started, end) is None, "0 = no end"
+
+
+def test_a_pass_that_begins_after_the_weekends_end_is_mondays_pass_early():
+    """A power cut on Sunday afternoon, and the machine is back at 19:50. One cohort and then
+    the other steps would have run into Monday's start, and nothing was read until Tuesday."""
+    ask = drainsched.drain_budget_reason
+
+    def at(day: int, hour: int, spent_h: float) -> str | None:
+        return ask(time.monotonic() - spent_h * 3600, datetime(2026, 8, day, hour, 0))
+
+    assert at(2, 22, 2) is None, "Sunday 22:00, begun at 20:00: it reads on"
+    assert at(3, 1, 5) is None, "past midnight it is the same budget"
+    assert at(3, 3, 7) == drainsched.DRAIN_BUDGET_REASON
+    assert at(2, 22, 9) == drainsched.WEEKEND_TAIL_REASON, "begun at 13:00: the weekend's end"
+
+
+def test_without_any_deadline_a_read_has_no_end(monkeypatch):
+    monkeypatch.setattr(settings, "kb_drain_deadline", "")
+    assert drainsched.weekend_read_end(MON) is None
+    assert drainsched.drain_budget_reason(time.monotonic() - 1e6, SUN) is None
 
 
 def test_the_consolidate_guard_routes_through_the_schedule(monkeypatch):

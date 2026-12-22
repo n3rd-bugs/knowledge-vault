@@ -191,19 +191,33 @@ def google(monkeypatch):
     monkeypatch.setattr(settings, "google_client_secret", "client-secret")
 
 
-def test_store_drive_token_writes_rclone_conf_and_auto_sets_remote(env, google):
+def test_store_drive_token_writes_json_and_auto_sets_remote(env, google):
     assert offsite_config.drive_connected() is False
+    env.rclone_dir.mkdir(exist_ok=True)
+    (env.rclone_dir / "rclone.conf").write_text("legacy secret")
     ret = offsite_config.store_drive_token(GOOD_TOKEN, "owner@example.com")
     assert ret is None, "store_drive_token must never return the token"
-    conf_file = env.rclone_dir / "rclone.conf"
-    assert conf_file.exists() and _mode(conf_file) == 0o600, "credential is write-only, 0600"
+    conf_file = env.rclone_dir / "drive_token.json"
+    assert conf_file.exists() and _mode(conf_file) == 0o600
     text = conf_file.read_text()
-    assert "[gdrive]" in text and "scope = drive.file" in text, "least-privilege drive remote"
+    assert not (env.rclone_dir / "rclone.conf").exists()
+    assert "client-secret" not in text
+    assert set(json.loads(text)) == {"access_token", "token_type", "refresh_token", "expiry"}
     assert "RT-SECRET-abc123" in text, "the token JSON (with refresh_token) is stored"
     status = offsite_config.read_status()
     assert status["drive_connected"] is True
     assert status["drive_email"] == "owner@example.com"
     assert status["rclone_remote"] == "gdrive:kb-backups", "remote auto-set (owner never sees it)"
+
+
+def test_clear_drive_token_removes_account_and_legacy(env, google):
+    offsite_config.store_drive_token(GOOD_TOKEN, "owner@example.com")
+    (env.rclone_dir / "rclone.conf").write_text("legacy")
+    offsite_config.clear_rclone_cred()
+    assert not (env.rclone_dir / "drive_token.json").exists()
+    assert not (env.rclone_dir / "drive_account").exists()
+    assert not (env.rclone_dir / "rclone.conf").exists()
+    assert not offsite_config.drive_connected()
 
 
 def test_read_status_never_surfaces_the_refresh_token(env, google):
@@ -230,9 +244,8 @@ def test_store_drive_token_never_leaks_email_into_the_token_field(env, google):
     # Even if the token dict carries an 'email', it must not ride into the token JSON.
     tok = dict(GOOD_TOKEN, email="leak@example.com")
     offsite_config.store_drive_token(tok, "owner@example.com")
-    text = (env.rclone_dir / "rclone.conf").read_text()
-    token_line = next(ln for ln in text.splitlines() if ln.startswith("token = "))
-    assert "leak@example.com" not in token_line, "only OAuth fields belong in the token JSON"
+    text = (env.rclone_dir / "drive_token.json").read_text()
+    assert "leak@example.com" not in text, "only OAuth fields belong in the token JSON"
 
 
 def test_store_drive_token_preserves_existing_recipient(env, google):

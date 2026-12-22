@@ -228,7 +228,7 @@ def exchange_google_drive_code(code: str) -> dict | None:
 
     Returns ``{access_token, token_type, refresh_token, expiry, email}`` or None on
     ANY failure (never raises). The refresh_token is the crown-jewel backup secret —
-    the caller stores it WRITE-ONLY in rclone.conf; it is never logged here. A
+    the caller stores it WRITE-ONLY in drive_token.json; it is never logged here. A
     response WITHOUT a refresh_token (re-consent not forced) is treated as failure,
     since unattended backups need one. The email (from userinfo, via the 'openid
     email' scope) names WHICH account the UI displays."""

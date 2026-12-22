@@ -155,3 +155,11 @@ make deploy
 ```
 
 `make deploy` refuses while the nightly pass is running, or when something is not ready, and says why.
+
+The owner can connect an allowlisted Google Drive account on `/backups`. The web container stores
+the Drive token and account email under `~/kb/webconf/rclone`; the host reads the OAuth client ID
+and secret from the repository's `oauth.env` and renders its own configuration in the host-only
+`~/kb/offsite-rclone` directory. Existing web-written rclone configurations need no manual migration:
+the host reads only their Drive token until the account is reconnected. The Drive destination is
+`gdrive:kb-backups`. The page shows the recovery recipient fingerprint and asks for confirmation
+before replacing a recovery key.

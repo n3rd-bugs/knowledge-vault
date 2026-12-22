@@ -19,7 +19,7 @@ SECURITY POSTURE — the whole point of this module:
     kbcore.config.settings (no hardcoded paths). The age binary is invoked with a
     list argv, never shell=True.
   * store_drive_token (owner decision 2026-07-21, EMAIL-CENTRIC web surface)
-    writes the owner's Google Drive OAuth token WRITE-ONLY into rclone.conf and
+    writes the owner's Google Drive OAuth token WRITE-ONLY into drive_token.json and
     AUTO-SETS the remote so the owner never sees rclone/retention internals. The
     refresh_token in that token is the crown-jewel backup secret: never returned,
     never logged, never surfaced by read_status (which reports only the connected
@@ -85,6 +85,10 @@ def _conf_path() -> Path:
 
 def _cred_path() -> Path:
     return Path(settings.kb_rclone_conf_dir) / _RCLONE_CRED_NAME
+
+
+def _drive_token_path() -> Path:
+    return Path(settings.kb_rclone_conf_dir) / "drive_token.json"
 
 
 def _drive_email_path() -> Path:
@@ -185,7 +189,11 @@ def drive_connected() -> bool:
     the write-only rclone credential."""
     p = _drive_email_path()
     try:
-        return p.is_file() and p.stat().st_size > 0
+        return (
+            p.is_file()
+            and p.stat().st_size > 0
+            and (_drive_token_path().is_file() or _cred_path().is_file())
+        )
     except OSError:
         return False
 
@@ -337,7 +345,7 @@ def store_drive_token(token: dict, email: str) -> None:
     the one-click email-centric web surface).
 
     SECURITY: the refresh_token inside ``token`` is the crown-jewel backup secret.
-    It is written into rclone.conf (atomic, mode 0600) and is NEVER returned,
+    It is written into drive_token.json (atomic, mode 0600) and is NEVER returned,
     logged, or surfaced by read_status — which reports only the connected email
     (non-secret) and a connected bool. The token dict is VALIDATED to carry a
     refresh_token before ANY file is touched (a re-consent that returned none is
@@ -355,20 +363,12 @@ def store_drive_token(token: dict, email: str) -> None:
     email = (email or "").strip().lower()
     if not _EMAIL_RE.fullmatch(email):
         raise InvalidOperation("connected account email is not a valid address")
-    # rclone.conf: the drive.file remote + the offline token — write-only, 0600.
-    # The token JSON carries ONLY standard OAuth fields (email is NOT one of them).
-    token_json = json.dumps(
-        {k: token[k] for k in _RCLONE_TOKEN_KEYS if token.get(k)}, separators=(",", ":")
-    )
-    conf = (
-        f"[{_DRIVE_REMOTE_NAME}]\n"
-        "type = drive\n"
-        "scope = drive.file\n"
-        f"client_id = {settings.google_client_id}\n"
-        f"client_secret = {settings.google_client_secret}\n"
-        f"token = {token_json}\n"
-    )
-    _atomic_write(_cred_path(), conf)
+    fields = {k: token.get(k, "") for k in _RCLONE_TOKEN_KEYS}
+    if any(not isinstance(v, str) for v in fields.values()) or not fields["token_type"].strip():
+        raise InvalidOperation("drive token has invalid fields")
+    _atomic_write(_drive_token_path(), json.dumps(fields, separators=(",", ":")) + "\n")
+    with contextlib.suppress(FileNotFoundError):
+        _cred_path().unlink()
     # Auto-set the remote + retention, preserving enabled + any age recipient.
     current = _parse_conf()
     enabled = current.get(_KEY_ENABLED, "false").strip().lower() in ("true", "1", "yes")
@@ -384,6 +384,7 @@ def store_drive_token(token: dict, email: str) -> None:
 
 
 def clear_rclone_cred() -> None:
-    """Remove the stored rclone credential, if any (idempotent)."""
-    with contextlib.suppress(FileNotFoundError):
-        _cred_path().unlink()
+    """Remove stored Drive credentials and the account companion."""
+    for path in (_cred_path(), _drive_token_path(), _drive_email_path()):
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()

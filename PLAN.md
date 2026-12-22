@@ -254,6 +254,13 @@ earlier nights on the same set, and reports a drop. Changes to search, models or
 | `kb-restore-test.timer` | monthly, off by default | Restores the newest backup into a throwaway container |
 | `kb-cloudflared-refresh.timer` | monthly, off by default | Updates the tunnel |
 
+The owner connects an allowlisted Google account on `/backups`. The web container stores only the
+Drive token and account email; the host renders a private rclone configuration in `~/kb/offsite-rclone`
+from that token and the OAuth client settings in `oauth.env`. The destination is fixed to
+`gdrive:kb-backups`. Existing web-written rclone configurations are migrated automatically by reading
+only their Drive token. The page shows a recovery recipient fingerprint and requires confirmation to
+replace an existing recovery key.
+
 The nightly backup also keeps `.env`, encrypted (`kb-secrets-<date>.tar.age`), everywhere the dumps go:
 the backups folder, the archive disk and the offsite copy. The key is `KB_SECRETS_RECIPIENT` in `.env`
 itself, never the one the web UI may write; without it the copy is skipped with a warning. No plain

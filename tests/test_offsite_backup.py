@@ -16,6 +16,7 @@ is exercised via `bash -n` + static guard checks, never against the live DB.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -452,3 +453,69 @@ def test_prune_preserves_pushed_older_object(tmp_path):
     res = _run_offsite(["push", str(dump)], env, tmp_path)
     assert res.returncode == 0, res.stderr
     assert (remote / (dump.name + ".age")).exists()
+
+
+def test_web_drive_host_owned_config(tmp_path):
+    dump = tmp_path / "kb-2026-07-18.sql.zst.age"
+    dump.write_text("encrypted")
+    web = tmp_path / "web"
+    web.mkdir()
+    oauth = tmp_path / "oauth.env"
+    oauth.write_text(
+        "GOOGLE_CLIENT_ID=example.apps.googleusercontent.com\nGOOGLE_CLIENT_SECRET=GOCSPX-fake-token\n"
+    )
+    host = tmp_path / "host"
+    settings = tmp_path / "offsite.env"
+    settings.write_text("KB_RCLONE_REMOTE=evil:path\n")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    rclone = _write_stub(bindir, "rclone", '#!/usr/bin/env bash\necho "$*" >> "$STUB_LOG"\n')
+    env = {
+        "KB_OFFSITE_ENABLED": "true",
+        "KB_RCLONE_CONF_DIR": str(web),
+        "KB_HOST_RCLONE_DIR": str(host),
+        "KB_OAUTH_ENV_FILE": str(oauth),
+        "KB_OFFSITE_CONF": str(settings),
+        "KB_RCLONE_BIN": str(rclone),
+    }
+    token = {
+        "access_token": "access",
+        "token_type": "Bearer",
+        "refresh_token": "refresh",
+        "expiry": "",
+    }
+    path = web / "drive_token.json"
+    for bad in (
+        dict(token, extra="bad"),
+        dict(token, expiry=3),
+        {k: v for k, v in token.items() if k != "refresh_token"},
+    ):
+        path.write_text(json.dumps(bad))
+        result = _run_offsite(["push", str(dump)], env, tmp_path)
+        assert result.returncode != 0
+        assert not (tmp_path / "stub.log").exists()
+    path.unlink()
+    (web / "rclone.conf").write_text(
+        "[gdrive]\ntype = sftp\nssh = evil\ntoken = "
+        + json.dumps(token)
+        + "\n[hostile]\nssh = evil\n"
+    )
+    result = _run_offsite(["push", str(dump)], env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    rendered = host / "rclone.conf"
+    assert rendered.stat().st_mode & 0o777 == 0o600
+    text = rendered.read_text()
+    assert text.count("[") == 1 and "[gdrive]" in text
+    assert "ssh =" not in text and "type = drive" in text
+    assert "gdrive:kb-backups" in (tmp_path / "stub.log").read_text()
+    assert "ignoring web-written" in result.stderr
+    path.write_text(json.dumps(dict(token, refresh_token="new-refresh")))
+    (web / "rclone.conf").write_text("invalid legacy")
+    result = _run_offsite(["push", str(dump)], env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "new-refresh" in rendered.read_text()
+    oauth.write_text("GOOGLE_CLIENT_ID=example.apps.googleusercontent.com\n")
+    (tmp_path / "stub.log").unlink()
+    result = _run_offsite(["push", str(dump)], env, tmp_path)
+    assert result.returncode != 0 and "oauth.env" in result.stderr
+    assert not (tmp_path / "stub.log").exists()

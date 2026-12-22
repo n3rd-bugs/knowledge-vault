@@ -216,10 +216,10 @@ def test_connect_redirects_to_google_with_drive_scope(owner):
 def test_drive_connect_writes_token_and_sets_email(owner, env, monkeypatch):
     r = _connect_drive(owner, monkeypatch, OWNER_EMAIL)
     assert r.status_code == 303 and r.headers["location"] == "/backups?connected=1"
-    conf_file = env.rclone_dir / "rclone.conf"
-    assert conf_file.exists() and _mode(conf_file) == 0o600, "rclone.conf write-only, 0600"
+    conf_file = env.rclone_dir / "drive_token.json"
+    assert conf_file.exists() and _mode(conf_file) == 0o600
     text = conf_file.read_text()
-    assert "[gdrive]" in text and "scope = drive.file" in text, "the drive remote is written"
+    assert not (env.rclone_dir / "rclone.conf").exists()
     assert REFRESH_MARKER in text, "the token rides in the write-only rclone.conf"
     status = offsite_config.read_status()
     assert status["drive_connected"] is True
@@ -279,7 +279,8 @@ def test_keygen_returns_download_and_never_renders_key(owner, env):
     # ...never rendered into any HTML page (a later GET shows only 'set')
     page = owner.get("/backups").text
     assert STUB_IDENTITY not in page, "the private key must never be shown in the page"
-    assert "set (downloaded" in page, "the page reports the recovery key is set"
+    assert STUB_RECIPIENT[:10] in page and STUB_RECIPIENT[-6:] in page
+    assert "Replace recovery key" in page
     # ...and it was written to NO file (only the PUBLIC recipient is persisted)
     conf_text = env.conf.read_text()
     assert "AGE-SECRET-KEY" not in conf_text and STUB_IDENTITY not in conf_text
@@ -328,3 +329,20 @@ def test_no_secret_is_logged_during_flows(owner, env, monkeypatch, caplog):
     owner.post("/backups/keygen", data={"csrf": csrf}, follow_redirects=False)
     assert REFRESH_MARKER not in caplog.text, "the Drive refresh token must never be logged"
     assert STUB_IDENTITY not in caplog.text, "the age private key must never be logged"
+
+
+def test_drive_connect_rejects_unlisted_account_with_owner_cookie(owner, env, monkeypatch):
+    response = _connect_drive(owner, monkeypatch, "mallory@example.com")
+    assert response.status_code == 403
+    assert not (env.rclone_dir / "drive_token.json").exists()
+
+
+def test_replace_recovery_key_requires_confirmation(owner, env):
+    csrf = _csrf_from(owner.get("/backups").text)
+    assert owner.post("/backups/keygen", data={"csrf": csrf}).status_code == 200
+    before = env.conf.read_text()
+    response = owner.post("/backups/keygen", data={"csrf": csrf})
+    assert response.status_code == 400
+    assert env.conf.read_text() == before
+    response = owner.post("/backups/keygen", data={"csrf": csrf, "confirm": "REPLACE"})
+    assert response.status_code == 200

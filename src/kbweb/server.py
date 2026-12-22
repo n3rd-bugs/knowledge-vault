@@ -306,9 +306,8 @@ def _complete_drive_connect(request, code: str) -> Response | None:
     the owner in.
 
     SECURITY — a NON-OWNER must never connect a Drive. The gate is: the current
-    session is ALREADY the owner, OR the just-authenticated Google email is the
-    allowlisted owner (itself a valid owner sign-in). The token/refresh_token is
-    handed straight to offsite_config.store_drive_token (rclone.conf, 0600) and is
+    just-authenticated Google email is allowlisted (itself a valid owner sign-in).
+    The token/refresh_token is handed to offsite_config.store_drive_token (0600) and is
     never logged or rendered. Returns a redirect on success, or None to fall
     through to the callback's generic (secret-free) rejection page."""
     token = auth.exchange_google_drive_code(code)
@@ -316,8 +315,7 @@ def _complete_drive_connect(request, code: str) -> Response | None:
         log.warning("drive-connect rejected: token exchange failed")
         return None
     email = str(token.get("email") or "")
-    session_is_owner = auth.cookie_identity(request.cookies.get(auth.COOKIE)) == auth.OWNER_IDENTITY
-    if not (session_is_owner or auth.email_allowed(email)):
+    if not auth.email_allowed(email):
         log.warning("drive-connect rejected: connecting principal is not the owner")
         return None
     try:

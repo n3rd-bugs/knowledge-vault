@@ -226,9 +226,10 @@ services:
       # RW: a DIRECTORY mount (not a single-file mount — os.replace can't rename
       # over a bind-mounted FILE: EBUSY). Holds the non-secret offsite config, the
       # email companion, and rclone/ (the Drive credential). The age PRIVATE key
-      # is NEVER stored here (generate_age_keypair shows it once and discards it),
-      # so a kb-web compromise yields only ENCRYPTED-backup Drive access. The host
-      # SCRIPTS parse offsite.env with a strict allowlist (never `source` it).
+      # is NEVER stored here (generate_age_keypair shows it once and discards it).
+      # The host scripts validate the Drive token and render their own rclone
+      # config outside this mount, and parse offsite.env with a strict allowlist
+      # (never `source` it).
       - ${HOME}/kb/webconf:/config:rw
       # RO: status display only — the web never writes backups.
       - ${HOME}/kb/backups:/backups:ro

@@ -42,17 +42,24 @@ if [[ -f "${KB_OFFSITE_CONF}" ]]; then
   while IFS='=' read -r _k _v; do
     case "${_k}" in
       KB_OFFSITE_ENABLED) [[ "${_v}" =~ ^(true|false|1|0|yes|no)$ ]] && KB_OFFSITE_ENABLED="${_v}" ;;
-      KB_RCLONE_REMOTE)   [[ "${_v}" =~ ^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9._/-]*$ ]] && KB_RCLONE_REMOTE="${_v}" ;;
+      KB_RCLONE_REMOTE)   WEB_RCLONE_REMOTE="${_v}" ;;
       KB_AGE_RECIPIENT)   [[ "${_v}" =~ ^age1[0-9a-z]{58}$ ]] && KB_AGE_RECIPIENT="${_v}" ;;
       KB_OFFSITE_KEEP)    KB_OFFSITE_KEEP="${_v}" ;;
     esac
   done < "${KB_OFFSITE_CONF}"
 fi
-# Point rclone at the web-written credential dir (bind-mounted; kb-web wrote it).
+# A web token (including the legacy file) selects the web Drive flow.
 KB_RCLONE_CONF_DIR="${KB_RCLONE_CONF_DIR:-${HOME}/kb/webconf/rclone}"
 KB_RCLONE_CONF_DIR="${KB_RCLONE_CONF_DIR/#\~/${HOME}}"
-if [[ -f "${KB_RCLONE_CONF_DIR}/rclone.conf" ]]; then
-  export RCLONE_CONFIG="${KB_RCLONE_CONF_DIR}/rclone.conf"
+WEB_DRIVE=false
+if [[ -e "${KB_RCLONE_CONF_DIR}/drive_token.json" || -e "${KB_RCLONE_CONF_DIR}/rclone.conf" ]]; then
+  WEB_DRIVE=true
+  if [[ -n "${WEB_RCLONE_REMOTE:-}" && "${WEB_RCLONE_REMOTE}" != "gdrive:kb-backups" ]]; then
+    echo "offsite: ignoring web-written KB_RCLONE_REMOTE" >&2
+  fi
+  KB_RCLONE_REMOTE="gdrive:kb-backups"
+elif [[ -n "${WEB_RCLONE_REMOTE:-}" && "${WEB_RCLONE_REMOTE}" =~ ^[A-Za-z0-9_-]{1,64}:[A-Za-z0-9._/-]*$ ]]; then
+  KB_RCLONE_REMOTE="${WEB_RCLONE_REMOTE}"
 fi
 
 KB_OFFSITE_ENABLED="${KB_OFFSITE_ENABLED:-false}"
@@ -104,6 +111,14 @@ require_remote_config() {
   [[ -n "${KB_RCLONE_REMOTE}" ]] || die "KB_RCLONE_REMOTE is empty (set it in .env)"
   [[ "${KB_OFFSITE_KEEP}" =~ ^[0-9]{1,3}$ ]] && (( 10#${KB_OFFSITE_KEEP} >= 1 && 10#${KB_OFFSITE_KEEP} <= 365 )) || die "KB_OFFSITE_KEEP must be a whole number from 1 to 365"
   KB_OFFSITE_KEEP=$((10#${KB_OFFSITE_KEEP}))
+  if [[ "${WEB_DRIVE}" == true ]]; then
+    local host_dir="${KB_HOST_RCLONE_DIR:-${HOME}/kb/offsite-rclone}"
+    local oauth_file="${KB_OAUTH_ENV_FILE:-${REPO_DIR}/oauth.env}"
+    python3 -I "${REPO_DIR}/scripts/render_drive_config.py" \
+      "${KB_RCLONE_CONF_DIR}/drive_token.json" "${KB_RCLONE_CONF_DIR}/rclone.conf" \
+      "${oauth_file}" "${host_dir}" || exit 1
+    export RCLONE_CONFIG="${host_dir}/rclone.conf"
+  fi
 }
 
 # Prune the remote to the KB_OFFSITE_KEEP newest kb-*.sql.zst.age objects

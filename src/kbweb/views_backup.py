@@ -20,7 +20,7 @@ Enforcement (identical to views_admin, reused verbatim):
    Google redirect; the signed __Host- state cookie is the callback's CSRF guard,
    and the callback additionally re-checks the connecting principal is the owner.
 
-SECRETS ARE NEVER ECHOED. The Drive refresh token lives WRITE-ONLY in rclone.conf
+SECRETS ARE NEVER ECHOED. The Drive refresh token lives WRITE-ONLY in drive_token.json
 (never read back; read_status reports only the connected email + a connected
 bool). The age PRIVATE recovery key is DOWNLOADED as a file attachment on the
 keygen response — never rendered into a page, never stored, never logged; only its
@@ -140,10 +140,14 @@ async def backups_keygen(request: Request) -> Response:  # POST /backups/keygen
     recipient is merged into the config (so the other settings survive). Losing the
     downloaded file means the *.age backups cannot be restored — which is the whole
     point of keeping it off this box."""
-    await _authorized_form(request)  # owner + CSRF + same-origin
+    form = await _authorized_form(request)  # owner + CSRF + same-origin
+    status = offsite_config.read_status()
+    if status["age_recipient"] and form.get("confirm") != "REPLACE":
+        return _backups_page(
+            request, error="Type REPLACE to replace the recovery key.", status_code=400
+        )
     try:
         recipient, identity = offsite_config.generate_age_keypair()
-        status = offsite_config.read_status()
         offsite_config.write_config(
             enabled=status["enabled"],
             rclone_remote=status["rclone_remote"],

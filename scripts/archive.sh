@@ -153,6 +153,19 @@ valid_night() {
   [[ "${parsed}" == "${d}" && ! "${d}" > "$(date -u -d tomorrow +%F)" ]]
 }
 
+# The shape of an age file, checked without the private key (it is not on this
+# server): the version line, the "--- " MAC line that ends the header, and at
+# least a nonce and one sealed chunk (32 bytes) after it. A file cut short in its
+# header or before its payload fails; a cut inside the payload needs the key.
+age_shape_ok() {
+  local f="$1" hdr line off size
+  [[ -s "${f}" && "$(head -n 1 -- "${f}")" == "age-encryption.org/v1" ]] || return 1
+  hdr="$(LC_ALL=C grep -abm1 '^--- ' -- "${f}")" || return 1
+  off="${hdr%%:*}"; line="${hdr#*:}"
+  size="$(stat -c %s -- "${f}")" || return 1
+  (( size - (off + ${#line} + 1) >= 32 ))
+}
+
 # Every step checks its own result: store_catch_up runs this inside `if`, where
 # set -e is suspended.
 store_one() {
@@ -246,7 +259,7 @@ store_catch_up() {
   local src="$1" name
   name="$(basename "${src}")"
   if [[ "${name}" =~ ${SECRETS_RE} ]]; then
-    [[ "$(head -n 1 -- "${src}")" == "age-encryption.org/v1" ]] || { log "WARNING — catch-up skipped ${name}: invalid age header"; return 1; }
+    age_shape_ok "${src}" || { log "WARNING — catch-up skipped ${name}: not a whole age file"; return 1; }
   elif ! zstd -t -q -- "${src}" 2>/dev/null; then
     log "WARNING — catch-up skipped ${name}: it fails the zstd integrity check (a local problem)"
     return 1

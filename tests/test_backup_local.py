@@ -287,3 +287,22 @@ def test_failed_settings_encryption_removes_temp_and_preserves_prior_copy(tmp_pa
     assert prior.read_bytes() == b"prior ciphertext"
     assert not list(backups.glob("kb-secrets-*.tmp"))
     assert _dumps(backups) and list(backups.glob("kb-raw-*.tar.zst"))
+
+
+def test_settings_prune_ignores_names_that_are_no_real_night(tmp_path):
+    """Codex review 2026-12-22: future or impossible dates sorted first and took
+    daily slots, so real non-Monday copies were deleted."""
+    import datetime as dt
+
+    backups, env = _rig(tmp_path)
+    today = dt.datetime.now(dt.UTC).date()
+    real = [today - dt.timedelta(days=i) for i in range(1, 15)]
+    for day in real:
+        (backups / f"kb-secrets-{day}.tar.age").write_bytes(b"ciphertext")
+    for bogus in ("2099-01-01", "9999-12-31", "2026-13-45"):
+        (backups / f"kb-secrets-{bogus}.tar.age").write_bytes(b"ciphertext")
+    proc = _run(env, "--local-only")
+    assert proc.returncode == 0, proc.stderr
+    kept = {p.name[11:21] for p in backups.glob("kb-secrets-*.tar.age")}
+    assert {str(d) for d in real} <= kept
+    assert not kept & {"2099-01-01", "9999-12-31", "2026-13-45"}

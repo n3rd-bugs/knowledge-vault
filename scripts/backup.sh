@@ -251,7 +251,8 @@ sdaily=0; sweekly=0
 while IFS= read -r f; do
   [[ -n "${f}" ]] || continue
   d="${f#kb-secrets-}"; d="${d%.tar.age}"
-  [[ "${d}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+  # a real date no later than tomorrow, so a stray name can never take a slot
+  [[ "$(date -u -d "${d}" +%F 2>/dev/null)" == "${d}" && ! "${d}" > "$(date -u -d tomorrow +%F)" ]] || continue
   sdaily=$((sdaily + 1))
   if (( sdaily <= 14 )); then skeep["${f}"]=1; fi
   if [[ "$(date -u -d "${d}" +%u 2>/dev/null || echo 0)" == "1" ]]; then
@@ -261,7 +262,8 @@ while IFS= read -r f; do
 done < <(ls -1 kb-secrets-*.tar.age 2>/dev/null | sort -r)
 for f in kb-secrets-*.tar.age; do
   [[ -e "${f}" ]] || continue
-  [[ -n "${skeep[${f}]:-}" ]] || rm -f -- "${f}"
+  [[ -n "${skeep[${f}]:-}" ]] || rm -f -- "${f}" \
+    || echo "backup.sh: WARNING — could not prune ${f}" >&2
 done
 
 # --- archive tier: long-term history on a local backup disk ------------------

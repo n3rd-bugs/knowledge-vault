@@ -109,15 +109,67 @@ def test_the_month_is_the_local_calendars():
     assert body.index("drill mode=") < body.index("docker run"), "visibility line comes first"
 
 
-def test_settings_header_is_checked_before_restore(tmp_path):
-    env = _rig(tmp_path)
-    backups = tmp_path / "backups"
-    backups.mkdir()
-    artifact = backups / "kb-secrets-2026-07-18.tar.age"
-    artifact.write_text("invalid\n")
-    proc = _run(env)
-    assert proc.returncode == 1 and "invalid age header" in proc.stderr
-    artifact.write_text("age-encryption.org/v1\nciphertext\n")
-    proc = _run(env)
-    assert "encrypted settings header OK" in proc.stdout
-    assert "invalid age header" not in proc.stderr
+def _age_shape_ok(path: Path, script: Path = SCRIPT) -> bool:
+    """Run the script's own age_shape_ok on ``path`` (the drill itself needs docker)."""
+    body = script.read_text()
+    start = body.index("age_shape_ok() {")
+    func = body[start : body.index("\n}\n", start) + 3]
+    proc = subprocess.run(
+        ["bash", "-c", func + 'age_shape_ok "$1"', "check", str(path)], capture_output=True
+    )
+    return proc.returncode == 0
+
+
+FAKE_HEADER = b"age-encryption.org/v1\n-> X25519 c3R1Yg\nc3R1Yg\n--- c3R1Yg\n"
+
+
+def test_the_settings_backup_shape_check(tmp_path):
+    """Codex review 2026-12-22: a file cut short after its first line passed a
+    header-only check, so the drill now wants the MAC line and a payload too."""
+    f = tmp_path / "kb-secrets-2026-07-18.tar.age"
+    for data, ok in (
+        (FAKE_HEADER + b"\0" * 32, True),
+        (FAKE_HEADER + b"\0" * 31, False),  # less than a nonce and one sealed chunk
+        (b"age-encryption.org/v1\n", False),  # cut right after the version line
+        (b"age-encryption.org/v1\n-> X25519 c3R1Yg\nc3R1Yg\n", False),  # no MAC line
+        (b"invalid\n" + b"\0" * 64, False),
+        (b"", False),
+    ):
+        f.write_bytes(data)
+        assert _age_shape_ok(f) is ok, data
+
+
+def test_the_shape_check_is_the_same_in_the_archive_tier():
+    archive = REPO / "scripts" / "archive.sh"
+    one, two = SCRIPT.read_text(), archive.read_text()
+
+    def func(body: str) -> str:
+        start = body.index("age_shape_ok() {")
+        return body[start : body.index("\n}\n", start)]
+
+    assert func(one) == func(two)
+
+
+def test_the_settings_check_runs_after_the_dump_drill():
+    """Codex review 2026-12-22: checked first, a bad LOCAL settings file stopped an
+    --offsite drill before it fetched the dump."""
+    body = SCRIPT.read_text()
+    assert body.rindex('age_shape_ok "${SECRETS_NEWEST}"') > body.rindex("restore_test: PASS")
+
+
+def test_a_real_age_file_passes_the_shape_check(tmp_path):
+    import shutil
+
+    import pytest
+
+    if not shutil.which("age") or not shutil.which("age-keygen"):
+        pytest.skip("real age/age-keygen unavailable")
+    key = tmp_path / "id"
+    subprocess.run(["age-keygen", "-o", str(key)], check=True, capture_output=True)
+    rcpt = subprocess.check_output(["age-keygen", "-y", str(key)], text=True).strip()
+    out = tmp_path / "kb-secrets-2026-07-18.tar.age"
+    # a tar of .env is at least one 10 KiB block, so the payload is never tiny
+    subprocess.run(["age", "-r", rcpt, "-o", str(out)], input=b"KB_X=1\n" * 1500, check=True)
+    assert _age_shape_ok(out)
+    out.write_bytes(out.read_bytes()[:-20])  # cut inside the payload: only the key can tell
+    assert _age_shape_ok(out)

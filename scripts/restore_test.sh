@@ -105,14 +105,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-SECRETS_NEWEST="$(ls -1 "${KB_BACKUPS}"/kb-secrets-????-??-??.tar.age 2>/dev/null | sort -r | head -1)"
-if [[ -z "${SECRETS_NEWEST}" ]]; then
-  echo "restore_test: WARNING — no encrypted settings backup found" >&2
-else
-  [[ -s "${SECRETS_NEWEST}" ]] || fail "encrypted settings backup is empty"
-  [[ "$(head -n 1 -- "${SECRETS_NEWEST}")" == "age-encryption.org/v1" ]] || fail "encrypted settings backup has invalid age header"
-  echo "restore_test: encrypted settings header OK"
-fi
+# The shape of an age file, checked without the private key (it is not on this
+# server): the version line, the "--- " MAC line that ends the header, and at
+# least a nonce and one sealed chunk (32 bytes) after it. A file cut short in its
+# header or before its payload fails; a cut inside the payload needs the key.
+age_shape_ok() {
+  local f="$1" hdr line off size
+  [[ -s "${f}" && "$(head -n 1 -- "${f}")" == "age-encryption.org/v1" ]] || return 1
+  hdr="$(LC_ALL=C grep -abm1 '^--- ' -- "${f}")" || return 1
+  off="${hdr%%:*}"; line="${hdr#*:}"
+  size="$(stat -c %s -- "${f}")" || return 1
+  (( size - (off + ${#line} + 1) >= 32 ))
+}
 
 if [[ "${MODE}" == "offsite" ]]; then
   # offsite.sh fetch: rclone-pull the newest .age object + age-decrypt it; the
@@ -195,5 +199,17 @@ else
   within_1pct "${R_ITEMS}"  "${L_ITEMS}"  || fail "items count ${R_ITEMS} not within 1% of live ${L_ITEMS}"
   within_1pct "${R_CHUNKS}" "${L_CHUNKS}" || fail "chunks count ${R_CHUNKS} not within 1% of live ${L_CHUNKS}"
   echo "restore_test: PASS (items & chunks within 1% of live; sidecar unavailable; mode=${MODE})"
+fi
+
+# The encrypted settings backup (kb-secrets-*), checked AFTER the dump drill so a
+# bad local file never stops an offsite drill from running. Its shape only: the
+# private key is not on this server.
+SECRETS_NEWEST="$(ls -1 "${KB_BACKUPS}"/kb-secrets-????-??-??.tar.age 2>/dev/null | sort -r | head -1)"
+if [[ -z "${SECRETS_NEWEST}" ]]; then
+  echo "restore_test: WARNING — no encrypted settings backup found" >&2
+elif age_shape_ok "${SECRETS_NEWEST}"; then
+  echo "restore_test: encrypted settings $(basename "${SECRETS_NEWEST}") is a whole age file"
+else
+  fail "the dump drill passed, but $(basename "${SECRETS_NEWEST}") is not a whole age file"
 fi
 # cleanup runs via the EXIT trap

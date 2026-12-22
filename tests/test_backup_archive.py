@@ -607,10 +607,14 @@ def test_a_catch_up_copy_cut_off_by_the_bound_leaves_no_temp(tmp_path):
     assert not list(rig["archive"].glob(".*.tmp")), "a cut-off catch-up copy leaves no temp"
 
 
+# The shape of an age file (version line, "--- " MAC line, nonce + one sealed chunk).
+FAKE_AGE = b"age-encryption.org/v1\n-> X25519 c3R1Yg\nc3R1Yg\n--- c3R1Yg\n" + b"\0" * 32
+
+
 def test_settings_store_and_independent_retention(tmp_path):
     rig = _rig(tmp_path, extra_env="KB_ARCHIVE_KEEP_DAILY=1\nKB_ARCHIVE_KEEP_WEEKLY=1\n")
     first = rig["backups"] / "kb-secrets-2026-11-28.tar.age"
-    first.write_bytes(b"age-encryption.org/v1\nciphertext\n")
+    first.write_bytes(FAKE_AGE)
     proc = _run(ARCHIVE, rig["env"], "store", str(first))
     assert proc.returncode == 0, proc.stderr
     assert (rig["archive"] / first.name).read_bytes() == first.read_bytes()
@@ -628,12 +632,12 @@ def test_settings_catch_up_checks_header(tmp_path):
     rig = _rig(tmp_path)
     good = rig["backups"] / "kb-secrets-2026-11-27.tar.age"
     bad = rig["backups"] / "kb-secrets-2026-11-26.tar.age"
-    good.write_bytes(b"age-encryption.org/v1\nciphertext\n")
-    bad.write_bytes(b"broken\n")
+    good.write_bytes(FAKE_AGE)
+    bad.write_bytes(b"age-encryption.org/v1\n")  # cut right after the version line
     current = rig["backups"] / "kb-secrets-2026-11-28.tar.age"
-    current.write_bytes(b"age-encryption.org/v1\ncurrent\n")
+    current.write_bytes(FAKE_AGE + b"current")
     proc = _run(ARCHIVE, rig["env"], "store", str(current))
     assert proc.returncode == 0, proc.stderr
     assert (rig["archive"] / good.name).read_bytes() == good.read_bytes()
     assert not (rig["archive"] / bad.name).exists()
-    assert "invalid age header" in proc.stderr
+    assert "not a whole age file" in proc.stderr

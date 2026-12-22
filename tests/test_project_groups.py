@@ -1,6 +1,11 @@
 """Project group parsing, grant reconciliation and owner CLI."""
 
+import subprocess
+from io import StringIO
+from pathlib import Path
+
 import pytest
+from dotenv import dotenv_values
 from typer.testing import CliRunner
 
 from kbcli.main import app
@@ -60,6 +65,90 @@ def test_sync_and_unsync(kb, configured):
     assert project_groups.unsync("acme").rows
     project_groups.unsync("acme", apply=True)
     assert grants("acme-api@box") == before
+
+
+def test_the_template_and_its_example_survive_the_backup_scripts():
+    """backup.sh, offsite.sh, archive.sh and ac_restore.sh source .env under ``set -euo pipefail``.
+    Without quotes the `;` ended the assignment, and a second group whose name has a hyphen
+    stopped every backup before the database was copied."""
+    template = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
+    (example,) = [ln[2:] for ln in template.splitlines() if ln.startswith("# KB_PROJECT_GROUPS=")]
+    text = f"{template}\n{example}\n"
+    script = 'set -a; . /dev/stdin; set +a; printf %s "$KB_PROJECT_GROUPS"'
+    ran = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script], input=text, capture_output=True, text=True
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout == dotenv_values(stream=StringIO(text))["KB_PROJECT_GROUPS"]
+    groups = project_groups.parse(ran.stdout)
+    assert len(groups) == 2 and any("-" in name for name in groups)
+
+
+def _machine(name: str) -> None:
+    principals.create_principal(name)
+    principals.grant(name, name.split("@", 1)[0], rw=True)
+
+
+def test_reads_of_a_project_that_left_are_shown_and_removable(kb, configured, monkeypatch):
+    """Two clients must not go on reading each other because of a wrong name in the first list."""
+    tokens = ("acme-api@box", "acme-web@box", "acme-docs@box")
+    for name in tokens:
+        _machine(name)
+    project_groups.sync("acme", apply=True, include_dormant=True)
+    assert not project_groups.status("acme").leftovers and not project_groups.prune().rows
+
+    monkeypatch.setattr(settings, "kb_project_groups", "acme=acme-api,acme-web")
+    wrong = {
+        ("acme-api@box", "acme-docs"),
+        ("acme-docs@box", "acme-api"),
+        ("acme-docs@box", "acme-web"),
+        ("acme-web@box", "acme-docs"),
+    }
+    status = project_groups.status("acme")
+    assert {(r.principal, r.project) for r in status.leftovers} == wrong
+    assert not status.drift
+    assert {(r.principal, r.project) for r in project_groups.prune().rows} == wrong
+    left = {("acme-docs", True), ("acme-api", False), ("acme-web", False)}
+    assert grants("acme-docs@box") == left, "a dry run must change nothing"
+
+    runner = CliRunner()
+    shown = runner.invoke(app, ["project", "group", "show", "acme"]).output
+    assert "left over, not in this list: acme-docs@box -> acme-api" in shown
+    refused = runner.invoke(app, ["project", "group", "prune", "--apply"])
+    assert refused.exit_code == 1 and "--all" in refused.output
+    one = runner.invoke(app, ["project", "group", "prune", "acme-docs@box", "--apply"])
+    assert one.exit_code == 0 and "2 read grant(s) removed" in one.output
+    assert grants("acme-docs@box") == {("acme-docs", True)}
+    assert grants("acme-api@box") == {
+        ("acme-api", True),
+        ("acme-docs", False),
+        ("acme-web", False),
+    }
+    rest = runner.invoke(app, ["project", "group", "prune", "--all", "--apply"])
+    assert rest.exit_code == 0 and "2 read grant(s) removed" in rest.output
+    for name, other in (("acme-api@box", "acme-web"), ("acme-web@box", "acme-api")):
+        assert grants(name) == {(name.split("@")[0], True), (other, False)}
+
+
+def test_a_group_that_is_gone_and_a_read_given_by_hand_are_listed(kb, configured, monkeypatch):
+    _machine("acme-api@box")
+    project_groups.sync("acme", apply=True, include_dormant=True)
+    _machine("globex@pc")
+    principals.grant("globex@pc", "acme-web")  # by hand, no group has it
+    principals.create_principal("reader")
+    principals.grant("reader", "acme-web")  # a person: never a leftover
+    monkeypatch.setattr(settings, "kb_project_groups", "")
+    assert [(r.principal, r.project) for r in project_groups.prune().rows] == [
+        ("acme-api@box", "acme-docs"),
+        ("acme-api@box", "acme-web"),
+        ("globex@pc", "acme-web"),
+    ]
+    project_groups.prune(frozenset({"acme-api@box"}), apply=True)
+    assert grants("globex@pc") == {("globex", True), ("acme-web", False)}
+    assert grants("reader") == {("acme-web", False)}
+    with scope.use_principal(principals.resolve_name("reader")):
+        with pytest.raises(InvalidOperation):
+            project_groups.prune(apply=True)
 
 
 def test_dead_tokens_skipped(kb, configured):

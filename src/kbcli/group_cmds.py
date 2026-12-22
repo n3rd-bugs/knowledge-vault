@@ -28,7 +28,7 @@ def list_cmd() -> None:
 
 @group_app.command("show")
 def show_cmd(group: str) -> None:
-    """Members with their active items, member tokens, and reads still missing."""
+    """Members with their active items, member tokens, reads still missing and reads left over."""
     try:
         result = project_groups.status(group)
     except KBError as e:
@@ -42,6 +42,10 @@ def show_cmd(group: str) -> None:
         typer.echo(f"token: {token}{state}  last seen: {_seen(activity[token])}")
     for row in result.drift:
         typer.echo(f"missing: {row.principal} -> {row.project}")
+    for row in result.leftovers:
+        typer.echo(f"left over, not in this list: {row.principal} -> {row.project}")
+    if result.leftovers:
+        typer.echo("take them away with: kb project group prune")
 
 
 def _seen(seen: datetime | None) -> str:
@@ -81,3 +85,27 @@ def sync_cmd(
 def unsync_cmd(group: str, apply: bool = typer.Option(False, "--apply")) -> None:
     """Take those reads away again; rw grants are never touched (dry run first)."""
     _run(group, apply, remove=True)
+
+
+@group_app.command("prune")
+def prune_cmd(
+    tokens: list[str] = typer.Argument(None, help="only these tokens, as PROJECT@MACHINE"),
+    every: bool = typer.Option(False, "--all", help="every read that is listed"),
+    apply: bool = typer.Option(False, "--apply"),
+) -> None:
+    """Take away reads that KB_PROJECT_GROUPS no longer explains (dry run first).
+
+    They stay behind when a project leaves a group. A read that you gave by hand looks the
+    same, so --apply wants the tokens by name, or --all."""
+    if apply and not tokens and not every:
+        _fail(ValueError("name the tokens, or add --all"))
+    try:
+        rows = project_groups.prune(frozenset(tokens or ()), apply=apply).rows
+    except KBError as e:
+        _fail(e)
+    for row in rows:
+        typer.echo(f"{row.principal} -> {row.project}")
+    if apply:
+        typer.echo(f"{len(rows)} read grant(s) removed")
+    else:
+        typer.echo(f"dry run: {len(rows)} read grant(s) would be removed; add --apply")

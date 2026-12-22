@@ -294,6 +294,10 @@ other members; a new token gets them when it is issued. Writing stays with the t
 show what they would do unless `--apply` is given. Sync skips tokens with no sign of use in 60 days
 unless `--include-dormant` is given; `kb principal dormant` lists them for owner review. Activity
 is a hint: manifest fetches and searches returning no results may leave no trace.
+A change of the list takes nothing away by itself: when a project leaves a group, its reads stay, in both
+directions. `show` lists them as left over, and `kb project group prune` removes them. The containers read
+the list when they are created, so after a change run `docker compose up -d --no-deps kb-mcp kb-mcp-public
+kb-rest kb-web`, or a new machine gets the reads of the old list.
 
 A role decides which functions someone may use, a grant decides which projects; both must allow it. A page or a
 project that someone may not see answers exactly like one that does not exist.

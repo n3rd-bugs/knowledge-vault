@@ -369,7 +369,12 @@ def test_a_seat_that_cannot_answer_stands_the_step_down(kb, monkeypatch):
         judged=10, no_verdict=10, fresh_judged=10, fresh_blank=10
     )
     assert _judgements() == []
-    assert consolidate._STOP_LOG["contradictions_queued"] == {"reason": "no verdict", "deferred": 4}
+    assert consolidate._STOP_LOG["contradictions_queued"] == {"reason": "no verdict", "deferred": 2}
+    # The second project is not even queried once the step has stood down.
+    assert consolidate._STOP_LOG["contradiction_projects_deferred"] == {
+        "reason": "no verdict",
+        "deferred": 1,
+    }
 
 
 def test_a_block_of_retried_blanks_neither_trips_the_breaker_nor_stalls_the_step(kb, monkeypatch):

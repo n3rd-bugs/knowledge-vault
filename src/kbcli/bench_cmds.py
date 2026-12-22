@@ -14,11 +14,12 @@ is an explicit, owner-invoked GPU run, refused while a consolidation is in fligh
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import typer
 
-from kbcore import bench_judge
+from kbcore import bench_judge, ensemble_retrospective
 from kbcore.errors import KBError
 
 bench_app = typer.Typer(
@@ -137,8 +138,4 @@ def _archive(path: Path, decision: int | None) -> None:
 @bench_app.command("extractor-yield")
 def extractor_yield_cmd() -> None:
     """Read sole-extractor items and stored keep/reject review rates since the primary swap."""
-    import json
-
-    from kbcore.ensemble_retrospective import by_model
-
-    typer.echo(json.dumps(by_model(), indent=2))
+    typer.echo(json.dumps(ensemble_retrospective.by_model(), indent=2))

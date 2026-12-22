@@ -7,9 +7,11 @@ from typing import Any
 
 from kbcore import scope
 from kbcore.bench_pairs import _read_only
+from kbcore.triage_sql import sql_triage_field
 
 # The primary model changed on October 26; earlier labels are not comparable.
 PRIMARY_SWAP = datetime(2026, 10, 26, tzinfo=UTC)
+_ACTION = sql_triage_field("action")
 
 
 def by_model() -> list[dict[str, Any]]:
@@ -22,7 +24,7 @@ def by_model() -> list[dict[str, Any]]:
     scope.require_owner("ensemble retrospective")
     with _read_only() as conn:
         rows = conn.execute(
-            """
+            f"""
             WITH selected AS (
               SELECT i.id, i.meta->'extraction_pipeline'->'found_by'->>0 AS model,
                      i.status, s.trust
@@ -40,8 +42,8 @@ def by_model() -> list[dict[str, Any]]:
                        AND i.trust = 'verified' THEN 'keep'
                   WHEN rq.resolved AND rq.detail->'auto_resolution' IS NULL
                        AND i.status = 'archived' THEN 'reject'
-                  WHEN rq.detail->'triage'->>'action' IN ('keep', 'reject')
-                       THEN rq.detail->'triage'->>'action'
+                  WHEN {_ACTION} IN ('keep', 'reject')
+                       THEN {_ACTION}
                 END AS action
                 FROM review_queue rq WHERE rq.item_id = i.id AND rq.reason = 'unverified_extraction'
                 ORDER BY (rq.resolved AND rq.detail->'auto_resolution' IS NULL AND

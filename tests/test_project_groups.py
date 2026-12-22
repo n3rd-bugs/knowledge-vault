@@ -1,0 +1,127 @@
+"""Project group parsing, grant reconciliation and owner CLI."""
+
+import pytest
+from typer.testing import CliRunner
+
+from kbcli.main import app
+from kbcore import principals, project_groups, project_tokens, scope
+from kbcore.config import settings
+from kbcore.db import connect, transaction
+from kbcore.errors import InvalidOperation, NotFound
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    monkeypatch.setattr(settings, "kb_project_groups", "acme=acme-api,acme-web,acme-docs")
+    with scope.use_principal(scope.OWNER):
+        yield
+
+
+def grants(name):
+    with connect() as conn:
+        return set(
+            conn.execute(
+                "SELECT g.project, g.rw FROM principal_grants g "
+                "JOIN principals p ON p.id = g.principal_id WHERE p.name = %s",
+                (name,),
+            ).fetchall()
+        )
+
+
+def test_parse():
+    assert project_groups.parse(" ; acme = acme-api, acme-web ; globex=globex,globex-fw ;") == {
+        "acme": frozenset({"acme-api", "acme-web"}),
+        "globex": frozenset({"globex", "globex-fw"}),
+    }
+    assert project_groups.parse(" ; ") == {}
+    for raw in ("a=x,y;b=y,z", "a=x,BAD", "a=x", "a=x,y;a=z,w", "bad/name=x,y"):
+        with pytest.raises(InvalidOperation, match="segment") as error:
+            project_groups.parse(raw)
+        assert raw not in str(error.value)
+
+
+def test_sync_and_unsync(kb, configured):
+    principals.create_principal("acme-api@box")
+    principals.grant("acme-api@box", "acme-api", rw=True)
+    principals.grant("acme-api@box", "acme-web", rw=True)
+    before = grants("acme-api@box")
+    plan = project_groups.sync("acme")
+    assert [(r.principal, r.project) for r in plan.rows] == [("acme-api@box", "acme-docs")]
+    assert grants("acme-api@box") == before
+    assert project_groups.status("acme").drift == plan.rows
+    project_groups.sync("acme", apply=True)
+    assert grants("acme-api@box") == before | {("acme-docs", False)}
+    assert not project_groups.sync("acme").rows
+    assert project_groups.unsync("acme").rows
+    project_groups.unsync("acme", apply=True)
+    assert grants("acme-api@box") == before
+
+
+def test_dead_tokens_skipped(kb, configured):
+    for machine in ("dead", "expired"):
+        principals.create_principal(f"acme-api@{machine}")
+        principals.grant(f"acme-api@{machine}", "acme-api", rw=True)
+    principals.revoke("acme-api@dead")
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE principals SET expires_at = now() - interval '1 day' WHERE name = %s",
+            ("acme-api@expired",),
+        )
+    assert not project_groups.sync("acme", apply=True).rows
+    assert not project_groups.status("acme").tokens
+
+
+def test_issuance_and_listing(kb, configured):
+    issued = project_tokens.issue("acme-api", machine="box")
+    resolved = principals.resolve_token(issued.token)
+    assert resolved.read_projects == frozenset({"acme-api", "acme-web", "acme-docs"})
+    assert resolved.write_projects == frozenset({"acme-api"})
+    assert any(row["name"] == issued.name for row in project_tokens.list_for("acme-api"))
+    assert not any(row["name"] == issued.name for row in project_tokens.list_for("acme-web"))
+    principals.create_principal("grantee")
+    principals.grant("grantee", "acme-api", rw=True)
+    principals.grant("grantee", "acme-web")
+    with scope.use_principal(principals.resolve_name("grantee")):
+        other = project_tokens.issue("acme-api", machine="other")
+    resolved = principals.resolve_token(other.token)
+    assert resolved.read_projects == frozenset({"acme-api", "acme-web"})
+    assert resolved.write_projects == frozenset({"acme-api"})
+
+
+def test_unknown_and_owner_guard(kb, configured):
+    for function in (project_groups.status, project_groups.sync, project_groups.unsync):
+        with pytest.raises(NotFound) as error:
+            function("secret-unknown")
+        assert str(error.value) == project_groups.UNKNOWN_GROUP
+    principals.create_principal("grantee")
+    with scope.use_principal(principals.resolve_name("grantee")):
+        for function in (project_groups.sync, project_groups.unsync):
+            with pytest.raises(InvalidOperation):
+                function("acme", apply=True)
+
+
+def test_cli(kb, configured):
+    runner = CliRunner()
+    for args, expected in (
+        (["list"], "acme-api"),
+        (["show", "acme"], "active items"),
+        (["sync", "acme"], "--apply"),
+    ):
+        result = runner.invoke(app, ["project", "group", *args])
+        assert result.exit_code == 0, result.output
+        assert expected in result.output
+    result = runner.invoke(app, ["project", "group", "show", "secret-unknown"])
+    assert result.exit_code == 1
+    assert result.output.strip() == "error: " + project_groups.UNKNOWN_GROUP
+
+
+def test_a_malformed_map_never_stops_a_machine_being_set_up(kb, monkeypatch, caplog):
+    """A typo in KB_PROJECT_GROUPS is logged; the token is issued without sibling reads."""
+    monkeypatch.setattr(settings, "kb_project_groups", "acme=acme-api")
+    with scope.use_principal(scope.OWNER):
+        issued = project_tokens.issue("acme-api", machine="box")
+        result = CliRunner().invoke(app, ["project", "group", "list"])
+    assert principals.resolve_token(issued.token).read_projects == frozenset({"acme-api"})
+    assert "malformed" in caplog.text
+    assert result.exit_code == 1
+    assert "segment 1" in result.output and "acme" not in result.output

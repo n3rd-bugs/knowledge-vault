@@ -64,3 +64,8 @@ class FleetSettings(BaseSettings):
     # without a pool (owner decision 2026-12-20). Meant for one without a session, which the
     # owner uses from claude.ai: new mail for it is always announced. Empty = there is none.
     kb_mail_hub: str = ""
+
+    # Projects of one client that read each other: "acme=acme-api,acme-web;globex=...".
+    # Only tells kbcore which read grants to write (kb project group sync, and new
+    # tokens); the grants are the authority. Empty = no groups (kbcore.project_groups).
+    kb_project_groups: str = ""

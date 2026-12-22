@@ -159,6 +159,9 @@ def issue(
         note=note or f"project token for {proj} on {mach} (issued to {me.name})",
     )
     principals.grant(name, proj, rw=True)
+    from kbcore import project_groups
+
+    project_groups.grant_sibling_reads(name, proj, None if me.is_owner else me.read_projects)
     principals._clear_cache()
 
     log.info("project token issued: %s (replaced=%s, expires=%s)", name, replaced, expires_at)
@@ -195,7 +198,7 @@ def list_for(project: str | None = None) -> list[dict]:
             """
             SELECT p.name, p.created_at, p.expires_at, g.project
               FROM principals p
-              JOIN principal_grants g ON g.principal_id = p.id
+              JOIN principal_grants g ON g.principal_id = p.id AND g.rw
              WHERE p.kind = 'token' AND p.revoked_at IS NULL AND p.name LIKE '%%@%%'
              ORDER BY g.project, p.name
             """

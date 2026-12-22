@@ -13,11 +13,12 @@ into a read grant.
 """
 
 import logging
+from datetime import datetime
 from functools import lru_cache
 
 from pydantic import BaseModel
 
-from kbcore import principals, project_tokens, scope
+from kbcore import principal_activity, principals, project_tokens, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
@@ -30,6 +31,7 @@ UNKNOWN_GROUP = "project group not found"
 class GrantRow(BaseModel):
     principal: str
     project: str
+    last_seen: datetime | None = None
 
 
 class GroupPlan(BaseModel):
@@ -40,6 +42,8 @@ class GroupStatus(BaseModel):
     members: dict[str, int]
     tokens: list[str]
     drift: list[GrantRow]
+    dormant: list[principal_activity.Activity]
+    activity: list[principal_activity.Activity]
 
 
 def parse(raw: str) -> dict[str, frozenset[str]]:
@@ -129,11 +133,14 @@ def _plan(conn, members: frozenset[str], *, remove: bool) -> list[tuple[int, str
     return sorted(rows, key=lambda row: (row[1], row[2]))
 
 
-def _change(group: str, *, apply: bool, remove: bool) -> GroupPlan:
+def _change(group: str, *, apply: bool, remove: bool, include_dormant: bool = False) -> GroupPlan:
     scope.require_owner("project groups")
     members = _members(group)
     with transaction() as conn:
         rows = _plan(conn, members, remove=remove)
+        activity = {} if remove else principal_activity.last_seen(conn)
+        if not remove and not include_dormant:
+            rows = [row for row in rows if not principal_activity.is_dormant(activity.get(row[1]))]
         if apply:
             for pid, _, project in rows:
                 if remove:
@@ -150,12 +157,17 @@ def _change(group: str, *, apply: bool, remove: bool) -> GroupPlan:
                     )
     if apply and rows:
         principals._clear_cache()
-    return GroupPlan(rows=[GrantRow(principal=name, project=project) for _, name, project in rows])
+    return GroupPlan(
+        rows=[
+            GrantRow(principal=name, project=project, last_seen=activity.get(name))
+            for _, name, project in rows
+        ]
+    )
 
 
-def sync(group: str, *, apply: bool = False) -> GroupPlan:
+def sync(group: str, *, apply: bool = False, include_dormant: bool = False) -> GroupPlan:
     """Plan or add missing sibling reads for live member tokens."""
-    return _change(group, apply=apply, remove=False)
+    return _change(group, apply=apply, remove=False, include_dormant=include_dormant)
 
 
 def unsync(group: str, *, apply: bool = False) -> GroupPlan:
@@ -182,11 +194,25 @@ def status(group: str) -> GroupStatus:
             ).fetchall()
         )
         tokens = sorted(name for _, name in _token_grants(conn, members))
-        drift = _plan(conn, members, remove=False)
+        activity = principal_activity.last_seen(conn)
+        dormant = [
+            principal_activity.Activity(name=name, last_seen=activity.get(name))
+            for name in tokens
+            if principal_activity.is_dormant(activity.get(name))
+        ]
+        skipped = {row.name for row in dormant}
+        drift = [row for row in _plan(conn, members, remove=False) if row[1] not in skipped]
     return GroupStatus(
         members={member: counts.get(member, 0) for member in sorted(members)},
         tokens=tokens,
-        drift=[GrantRow(principal=name, project=project) for _, name, project in drift],
+        dormant=dormant,
+        activity=[
+            principal_activity.Activity(name=name, last_seen=activity.get(name)) for name in tokens
+        ],
+        drift=[
+            GrantRow(principal=name, project=project, last_seen=activity.get(name))
+            for _, name, project in drift
+        ],
     )
 
 

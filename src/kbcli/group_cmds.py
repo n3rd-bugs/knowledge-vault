@@ -1,5 +1,7 @@
 """Owner CLI for project group grants."""
 
+from datetime import datetime
+
 import typer
 
 from kbcore import project_groups, scope
@@ -33,19 +35,31 @@ def show_cmd(group: str) -> None:
         _fail(e)
     for member, count in result.members.items():
         typer.echo(f"{member}: {count} active items")
+    dormant = {row.name for row in result.dormant}
+    activity = {row.name: row.last_seen for row in result.activity}
     for token in result.tokens:
-        typer.echo(f"token: {token}")
+        state = " (dormant, skipped)" if token in dormant else ""
+        typer.echo(f"token: {token}{state}  last seen: {_seen(activity[token])}")
     for row in result.drift:
         typer.echo(f"missing: {row.principal} -> {row.project}")
 
 
-def _run(group: str, apply: bool, *, remove: bool) -> None:
+def _seen(seen: datetime | None) -> str:
+    return seen.isoformat() if seen else "never used"
+
+
+def _run(group: str, apply: bool, *, remove: bool, include_dormant: bool = False) -> None:
     try:
-        result = (project_groups.unsync if remove else project_groups.sync)(group, apply=apply)
+        result = (
+            project_groups.unsync(group, apply=apply)
+            if remove
+            else project_groups.sync(group, apply=apply, include_dormant=include_dormant)
+        )
     except KBError as e:
         _fail(e)
     for row in result.rows:
-        typer.echo(f"{row.principal} -> {row.project}")
+        suffix = "" if remove else f"  last seen: {_seen(row.last_seen)}"
+        typer.echo(f"{row.principal} -> {row.project}{suffix}")
     done = "removed" if remove else "added"
     if apply:
         typer.echo(f"{len(result.rows)} read grant(s) {done}")
@@ -54,9 +68,13 @@ def _run(group: str, apply: bool, *, remove: bool) -> None:
 
 
 @group_app.command("sync")
-def sync_cmd(group: str, apply: bool = typer.Option(False, "--apply")) -> None:
+def sync_cmd(
+    group: str,
+    apply: bool = typer.Option(False, "--apply"),
+    include_dormant: bool = typer.Option(False, "--include-dormant"),
+) -> None:
     """Give every member token read access to the other members (dry run first)."""
-    _run(group, apply, remove=False)
+    _run(group, apply, remove=False, include_dormant=include_dormant)
 
 
 @group_app.command("unsync")

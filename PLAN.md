@@ -267,10 +267,12 @@ the nightly pass runs. Logs are in the journal.
 | New machine | `kbe_` code, valid once and for minutes | Only its own token |
 
 Projects of one client can read each other. The owner lists them in `KB_PROJECT_GROUPS`, and
-`kb project group sync <group> --apply` gives every machine token of a member a read grant on the
+`kb project group sync <group> --apply` gives recently used machine tokens of a member a read grant on the
 other members; a new token gets them when it is issued. Writing stays with the token's own project.
 `kb project group show <group>` lists the reads still missing, `unsync` takes them away again; both
-show what they would do unless `--apply` is given.
+show what they would do unless `--apply` is given. Sync skips tokens with no sign of use in 60 days
+unless `--include-dormant` is given; `kb principal dormant` lists them for owner review. Activity
+is a hint: manifest fetches and searches returning no results may leave no trace.
 
 A role decides which functions someone may use, a grant decides which projects; both must allow it. A page or a
 project that someone may not see answers exactly like one that does not exist.

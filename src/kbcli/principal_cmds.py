@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import typer
 
-from kbcore import principals
+from kbcore import principal_activity, principals
 from kbcore.errors import KBError
 from kbcore.items import parse_instant
 
@@ -155,3 +155,15 @@ def list_cmd() -> None:
         typer.echo(f"    grants: {grants}")
         if p.note:
             typer.echo(f"    note: {p.note}")
+
+
+@principal_app.command("dormant")
+def dormant_cmd(days: int = typer.Option(60, "--days", min=0)) -> None:
+    """List live machine tokens without recent signs of use, oldest first."""
+    try:
+        rows = principal_activity.dormant(days)
+    except (KBError, ValueError) as e:
+        _fail(e)
+    for row in rows:
+        seen = row.last_seen.isoformat() if row.last_seen else "never used"
+        typer.echo(f"{row.name}  last seen: {seen}")

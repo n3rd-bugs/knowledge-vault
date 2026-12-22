@@ -44,6 +44,11 @@ def test_sync_and_unsync(kb, configured):
     principals.create_principal("acme-api@box")
     principals.grant("acme-api@box", "acme-api", rw=True)
     principals.grant("acme-api@box", "acme-web", rw=True)
+    with transaction() as conn:
+        conn.execute(
+            "INSERT INTO mail_boxes (address, project, machine) VALUES (%s, %s, %s)",
+            ("acme-api/box", "acme-api", "box"),
+        )
     before = grants("acme-api@box")
     plan = project_groups.sync("acme")
     assert [(r.principal, r.project) for r in plan.rows] == [("acme-api@box", "acme-docs")]
@@ -150,3 +155,37 @@ def test_a_failed_sibling_grant_still_hands_out_the_token(kb, configured, monkey
     assert issued.token
     assert principals.resolve_token(issued.token).read_projects == frozenset({"acme-api"})
     assert "issued without them" in caplog.text
+
+
+def test_dormant_sync_override_and_show(kb, configured):
+    for machine in ("active", "old", "never"):
+        name = f"acme-api@{machine}"
+        principals.create_principal(name)
+        principals.grant(name, "acme-api", rw=True)
+    with transaction() as conn:
+        for machine, age in (("active", 1), ("old", 90)):
+            conn.execute(
+                "INSERT INTO mail_boxes (address, project, machine, last_seen_at) "
+                "VALUES (%s, %s, %s, now() - make_interval(days => %s))",
+                (f"acme-api/{machine}", "acme-api", machine, age),
+            )
+    plan = project_groups.sync("acme")
+    assert {row.principal for row in plan.rows} == {"acme-api@active"}
+    assert all(row.last_seen is not None for row in plan.rows)
+    status = project_groups.status("acme")
+    assert {row.name for row in status.dormant} == {"acme-api@old", "acme-api@never"}
+    assert {row.principal for row in status.drift} == {"acme-api@active"}
+    runner = CliRunner()
+    shown = runner.invoke(app, ["project", "group", "show", "acme"])
+    assert shown.exit_code == 0, shown.output
+    assert "dormant, skipped" in shown.output and "never used" in shown.output
+    assert "missing: acme-api@old" not in shown.output
+    dry = runner.invoke(app, ["project", "group", "sync", "acme", "--include-dormant"])
+    assert dry.exit_code == 0, dry.output
+    planned = [line for line in dry.output.splitlines() if " -> " in line]
+    assert len(planned) == 6 and all("last seen:" in line for line in planned)
+    assert "never used" in dry.output
+    project_groups.sync("acme", apply=True, include_dormant=True)
+    assert ("acme-web", False) in grants("acme-api@never")
+    project_groups.unsync("acme", apply=True)
+    assert ("acme-web", False) not in grants("acme-api@never")

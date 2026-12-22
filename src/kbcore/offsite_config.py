@@ -141,34 +141,24 @@ def _parse_conf() -> dict[str, str]:
     return out
 
 
-def _newest_backup(pattern: str) -> dict | None:
-    """{name, mtime(UTC), size} of the newest match in settings.backups, or None.
-
-    Dates sort lexically (mirrors backup.sh's prune), so newest-by-name is
-    newest-by-date. Any OSError (dir absent/unreadable) collapses to None — the
-    web page simply shows 'none' rather than erroring."""
+def _backup_status() -> dict:
+    """Read the host's small status snapshot; malformed snapshots mean none yet."""
     try:
-        files = sorted(Path(settings.backups).glob(pattern), key=lambda p: p.name, reverse=True)
-    except OSError:
-        return None
-    for f in files:
-        try:
-            st = f.stat()
-        except OSError:
-            continue
-        return {
-            "name": f.name,
-            "mtime": datetime.fromtimestamp(st.st_mtime, tz=UTC),
-            "size": st.st_size,
-        }
-    return None
-
-
-def _backup_count(pattern: str) -> int:
-    try:
-        return sum(1 for _ in Path(settings.backups).glob(pattern))
-    except OSError:
-        return 0
+        data = json.loads((_conf_path().parent / "backup-status.json").read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or type(data.get("dump_count")) is not int:
+            return {}
+        if data["dump_count"] < 0:
+            return {}
+        for key in ("last_dump_at", "last_offsite_at"):
+            value = data.get(key)
+            if value is not None:
+                parsed = datetime.fromisoformat(value)
+                if parsed.tzinfo is None:
+                    return {}
+                data[key] = parsed.astimezone(UTC)
+        return data
+    except (OSError, ValueError, TypeError, UnicodeError):
+        return {}
 
 
 def rclone_cred_present() -> bool:
@@ -214,7 +204,7 @@ def read_status() -> dict:
     enabled / rclone_remote (name) / age_recipient (the PUBLIC key — safe to
     show) / keep are read from the conf file; drive_connected + drive_email report
     the one-click Drive connect (the refresh token is NEVER read back); the
-    last_* / backup_count fields describe the local dump directory. The rclone
+    last_* / backup_count fields come from the host status snapshot. The rclone
     credential and the age private key are absent by construction."""
     conf = _parse_conf()
     enabled = conf.get(_KEY_ENABLED, "false").strip().lower() in ("true", "1", "yes")
@@ -222,6 +212,7 @@ def read_status() -> dict:
         keep = int(conf.get(_KEY_KEEP, str(settings.kb_offsite_keep)))
     except ValueError:
         keep = settings.kb_offsite_keep
+    backup = _backup_status()
     return {
         "enabled": enabled,
         "rclone_remote": conf.get(_KEY_REMOTE, ""),
@@ -230,9 +221,12 @@ def read_status() -> dict:
         "rclone_cred_present": rclone_cred_present(),
         "drive_connected": drive_connected(),
         "drive_email": drive_email(),  # non-secret; NEVER the token/refresh_token
-        "last_local_backup": _newest_backup("kb-*.sql.zst"),
-        "last_raw_archive": _newest_backup("kb-raw-*.tar.zst"),
-        "backup_count": _backup_count("kb-*.sql.zst"),
+        "last_local_backup": {"mtime": backup["last_dump_at"]}
+        if backup.get("last_dump_at")
+        else None,
+        "last_offsite_backup": backup.get("last_offsite_at"),
+        "backup_count": backup.get("dump_count", 0),
+        "backup_destination": backup.get("destination", {}),
     }
 
 

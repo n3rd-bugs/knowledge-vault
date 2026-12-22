@@ -9,6 +9,7 @@ because ``_run_step``'s ">= 60 s" WARNING is a journald recipe.
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import time
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from kbcore import (
+    backup_report,
     consolidation,
     evidence,
     judge_fit,
@@ -186,6 +188,20 @@ def _write_report(counts: dict[str, Any]) -> int:
         counts["evidence_no_verdict"] = unjudged
     counts["ensemble_yield"] = ensemble_yield.snapshot()
     _capacity(counts)
+    for key, filename in (("backup", "backup-last.json"), ("restore_drill", "restore-drill.json")):
+        try:
+            value = json.loads((settings.kb_state_dir.expanduser() / filename).read_text())
+            if isinstance(value, dict):
+                counts[key] = value
+        except FileNotFoundError:
+            if key == "backup":
+                counts[key] = {"missing": True}
+        except (OSError, ValueError, UnicodeError):
+            pass  # Optional telemetry must never prevent a report.
+    try:
+        counts["backup_previous"] = backup_report.previous_backup()
+    except Exception:  # noqa: BLE001 -- optional telemetry
+        logger.warning("previous backup status unavailable", exc_info=True)
     ts = datetime.now(UTC)
     # BODY = scalar counts ONLY (review #9a follow-up, 2026-09-09). The body is
     # chunked + embedded like any item; nested telemetry (per-case ranks keyed by

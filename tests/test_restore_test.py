@@ -173,3 +173,46 @@ def test_a_real_age_file_passes_the_shape_check(tmp_path):
     assert _age_shape_ok(out)
     out.write_bytes(out.read_bytes()[:-20])  # cut inside the payload: only the key can tell
     assert _age_shape_ok(out)
+
+
+def test_failed_drill_records_status_without_dump_contents(tmp_path):
+    import json
+
+    env = _rig(tmp_path)
+    proc = _run(env)
+    assert proc.returncode != 0
+    status = json.loads((tmp_path / "home/kb/state/restore-drill.json").read_text())
+    assert status["result"] == "failed"
+    assert status["mode"] == "local"
+    assert status["identity"] == "absent"
+    assert status["dump"] == ""
+    assert status["settings_shape"] == "not_checked"
+
+
+def test_drill_fails_when_existing_settings_member_is_missing(tmp_path):
+    import json
+
+    env = _rig(tmp_path)
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    dump = backups / "kb-2026-07-18.sql.zst"
+    dump.write_text("invented dump")
+    Path(f"{dump}.counts").write_text("items=0\nchunks=0\nrelations=0\nchunks_null_embedding=0\n")
+    (backups / "kb-secrets-2026-07-18.tar.age").write_bytes(FAKE_HEADER + b"x" * 32)
+    (backups / "kb-secrets-2026-07-18.members").write_text("1\tunrelated.txt\n")
+    with (tmp_path / "test.env").open("a") as stream:
+        stream.write('KB_SETTINGS_BACKUP_PATHS="settings-member.txt"\n')
+    (tmp_path / "settings-member.txt").write_text("invented")
+    docker = tmp_path / "bin/docker"
+    docker.write_text(
+        '#!/bin/sh\ncase "$*" in *"SELECT count"*) echo 0;; "exec -i "*) cat >/dev/null;; esac\n'
+        "exit 0\n"
+    )
+    zstd = tmp_path / "bin/zstd"
+    zstd.write_text('#!/bin/sh\ncat "$2"\n')
+    zstd.chmod(0o755)
+    proc = _run(env)
+    assert proc.returncode != 0
+    assert "missing settings member: settings-member.txt" in proc.stderr
+    status = json.loads((tmp_path / "home/kb/state/restore-drill.json").read_text())
+    assert status["settings_members"] == "failed"

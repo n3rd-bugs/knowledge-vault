@@ -33,6 +33,7 @@ from typing import Any
 # test resolves through (tail_steps re-imports from digest in turn). The retired
 # expiry helper (DIGEST_EXPIRY_HORIZON_DAYS / _expiring_soon) still resolves here.
 from kbworker import digest_fleet_lines
+from kbworker.digest_backup_lines import backup_alert_lines, backup_fact_lines
 from kbworker.digest_capacity import capacity_lines
 from kbworker.digest_lines import (  # noqa: F401
     DIGEST_EXPIRY_HORIZON_DAYS,
@@ -72,7 +73,7 @@ def digest_lines(counts: Mapping[str, Any]) -> list[str]:
 
 def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     """The lines that must survive a truncated phone preview, rendered first."""
-    lines: list[str] = []
+    lines: list[str] = backup_alert_lines(counts)
     if counts.get("eval_regression"):  # E2: + one EVAL CASE line per persistent golden case
         lines += [_eval_red_line(counts), *eval_case_lines(counts)]
     if counts.get("eval_trust_status") == "watch":
@@ -126,7 +127,7 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
         ("auto-applied", "auto_applied"),
     )
     lines += [f"{label}: {counts[key]}" for label, key in spec if counts.get(key) is not None]
-    lines += capacity_lines(counts)  # queue in/out and model time (PLAN.md §7.3)
+    lines += backup_fact_lines(counts) + capacity_lines(counts)
     if judged := judged_line(counts):  # "judged pairs: N", + trimmed / no verdict (KB 55589)
         lines.append(judged)
     if held := auto_resolve_held_line(counts):  # recency guard: pairs awaiting the owner

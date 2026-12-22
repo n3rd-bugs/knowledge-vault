@@ -134,6 +134,15 @@ def test_owner_sees_simplified_email_centric_page(owner):
     assert "age recipient" not in r.text.lower()
 
 
+def test_page_uses_backup_status_snapshot(owner, env):
+    (env.conf.parent / "backup-status.json").write_text(
+        '{"last_dump_at":"2026-07-20T12:34:00+00:00","last_offsite_at":null,"dump_count":1}'
+    )
+    assert "2026-07-20 12:34 UTC" in owner.get("/backups").text
+    (env.conf.parent / "backup-status.json").write_text("not json")
+    assert "none yet" in owner.get("/backups").text
+
+
 def test_backups_nav_link_is_owner_only(app):
     ingest("proj-a", "note", "seed", "seed body")
     o = TestClient(app, base_url="https://testserver")

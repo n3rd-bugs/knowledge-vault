@@ -27,8 +27,8 @@
 # touching docker or the remote — the test seam, and a cheap rehearsal before
 # the 10-01 drill (which MUST run with the identity supplied: KB 28833).
 #
-# Every drill prints ONE visibility line first, so the journal (and the digest
-# that reads it) can tell a local drill from an offsite one at a glance — an
+# Every drill prints ONE visibility line first, so the journal can tell a local
+# drill from an offsite one at a glance — an
 # offsite drill that silently fell back to local proves nothing about the
 # offsite path:
 #   restore_test: drill mode=<local|offsite> identity=<present|absent> month=<MM> (...)
@@ -89,7 +89,33 @@ if (( DRY_RUN == 1 )); then
 fi
 
 TMP_FETCH=""
-fail() { echo "restore_test: FAIL — $*" >&2; cleanup; exit 1; }
+NEWEST=""
+SETTINGS_SHAPE="not_checked"
+SETTINGS_MEMBERS="not_checked"
+KB_STATE_DIR="${KB_STATE_DIR:-${HOME}/kb/state}"
+KB_STATE_DIR="${KB_STATE_DIR/#\~/${HOME}}"
+write_drill_status() {
+  local result="$1"
+  mkdir -p "${KB_STATE_DIR}" || return 1
+  python3 - "${KB_STATE_DIR}" "${MODE}" "${IDENTITY_STATE}" "${result}" "${NEWEST##*/}" "${SETTINGS_SHAPE}" "${SETTINGS_MEMBERS}" <<'PY_STATUS'
+import datetime, json, os, sys, tempfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+data = dict(time=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            mode=sys.argv[2], identity=sys.argv[3], result=sys.argv[4],
+            dump=sys.argv[5], settings_shape=sys.argv[6], settings_members=sys.argv[7])
+fd, name = tempfile.mkstemp(prefix='.restore-drill-', dir=root)
+try:
+    with os.fdopen(fd, 'w') as out:
+        json.dump(data, out)
+    os.replace(name, root / 'restore-drill.json')
+finally:
+    if os.path.exists(name):
+        os.unlink(name)
+PY_STATUS
+}
+fail() { echo "restore_test: FAIL — $*" >&2; write_drill_status failed || true; cleanup; exit 1; }
 # Two scopes on purpose. The mid-script call below must clear only a LEFTOVER
 # CONTAINER from a previous run — the first offsite drill (2026-08-03) failed
 # because the single cleanup() also removed TMP_FETCH, deleting the freshly
@@ -206,10 +232,34 @@ fi
 # private key is not on this server.
 SECRETS_NEWEST="$(ls -1 "${KB_BACKUPS}"/kb-secrets-????-??-??.tar.age 2>/dev/null | sort -r | head -1)"
 if [[ -z "${SECRETS_NEWEST}" ]]; then
+  SETTINGS_SHAPE="missing"
   echo "restore_test: WARNING — no encrypted settings backup found" >&2
 elif age_shape_ok "${SECRETS_NEWEST}"; then
+  SETTINGS_SHAPE="ok"
   echo "restore_test: encrypted settings $(basename "${SECRETS_NEWEST}") is a whole age file"
+  MEMBERS="${SECRETS_NEWEST%.tar.age}.members"
+  SETTINGS_MEMBERS=failed
+  [[ -r "${MEMBERS}" ]] || fail "settings members sidecar missing: ${MEMBERS}"
+  if ! python3 - "${REPO_DIR}" "${MEMBERS}" "$(dirname "${ENV_FILE}")" <<'PY_MEMBERS'
+import os, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
+from settings_bundle import paths
+try:
+    listed = {line.rstrip("\n").split("\t", 1)[1] for line in Path(sys.argv[2]).read_text().splitlines()}
+    for name in paths():
+        if (Path(sys.argv[3]) / name).exists() and name.removeprefix("./") not in listed:
+            print(f"restore_test: missing settings member: {name}", file=sys.stderr)
+            sys.exit(1)
+except (OSError, ValueError, IndexError):
+    print("restore_test: invalid settings members sidecar or paths", file=sys.stderr)
+    sys.exit(1)
+PY_MEMBERS
+  then fail "settings members check failed"; fi
+  SETTINGS_MEMBERS=ok
 else
+  SETTINGS_SHAPE="failed"
   fail "the dump drill passed, but $(basename "${SECRETS_NEWEST}") is not a whole age file"
 fi
+write_drill_status pass || echo "restore_test: WARNING — could not write status" >&2
 # cleanup runs via the EXIT trap

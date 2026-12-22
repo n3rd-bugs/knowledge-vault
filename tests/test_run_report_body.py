@@ -67,3 +67,19 @@ def test_e2_adds_no_body_line(kb):
     assert body.splitlines()[2:] == ["- eval_mrr: 0.865", "- eval_regression: False"]
     assert "probe-model" not in body and "10.9.8.7" not in body and "ollama" not in body
     assert {k: meta[k] for k in counts} == counts, "meta keeps every one of them"
+
+
+def test_backup_status_is_nested_metadata(kb, tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setattr(run_report.settings, "kb_state_dir", tmp_path)
+    (tmp_path / "backup-last.json").write_text(json.dumps({"mode": "nightly"}))
+    (tmp_path / "restore-drill.json").write_text(json.dumps({"result": "pass"}))
+    report_id = run_report._write_report({})
+    with connect() as conn:
+        body, meta = conn.execute(
+            "SELECT body, meta FROM items WHERE id = %s", (report_id,)
+        ).fetchone()
+    assert meta["backup"] == {"mode": "nightly"}
+    assert meta["restore_drill"] == {"result": "pass"}
+    assert "backup" not in body and "restore_drill" not in body

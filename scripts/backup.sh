@@ -76,6 +76,29 @@ for arg in "$@"; do
   esac
 done
 
+# Capture a result even when a later command fails. The helper writes only
+# allowlisted telemetry and uses atomic replacements in each destination.
+BACKUP_STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+BACKUP_MODE=nightly
+(( LOCAL_ONLY == 0 )) || BACKUP_MODE=local-only
+(( NO_ARCHIVE == 0 )) || BACKUP_MODE="${BACKUP_MODE}+no-archive"
+[[ "${BACKUP_MODE}" != nightly+no-archive ]] || BACKUP_MODE=no-archive
+SETTINGS_STATE=skipped; SETTINGS_SECONDS=0
+ARCHIVE_STATE=skipped; ARCHIVE_SECONDS=0
+OFFSITE_STATE=skipped; OFFSITE_SECONDS=0
+SIDECAR_OK=false
+OUT=""; RAW_OUT=""
+backup_status() {
+  local result=$?
+  trap - EXIT
+  export BACKUP_STARTED BACKUP_MODE SETTINGS_STATE SETTINGS_SECONDS ARCHIVE_STATE ARCHIVE_SECONDS
+  export OFFSITE_STATE OFFSITE_SECONDS SIDECAR_OK OUT RAW_OUT KB_BACKUPS KB_OFFSITE_CONF
+  export KB_AGE_RECIPIENT KB_RCLONE_REMOTE KB_RCLONE_CONF_DIR KB_STATE_DIR KB_OFFSITE_ENABLED
+  python3 "${REPO_DIR}/scripts/backup_status.py" "${result}" || echo "backup.sh: could not write status" >&2
+  exit "${result}"
+}
+trap backup_status EXIT
+
 KB_BACKUPS="${KB_BACKUPS:-${HOME}/kb/backups}"
 KB_BACKUPS="${KB_BACKUPS/#\~/${HOME}}"   # expand a leading ~
 mkdir -p "${KB_BACKUPS}"
@@ -153,6 +176,7 @@ if ! zstd -dc "${OUT}" | awk '
 fi
 mv -f "${OUT}.counts.tmp" "${OUT}.counts"
 chmod 600 "${OUT}.counts"
+SIDECAR_OK=true
 echo "backup.sh: sidecar $(tr '\n' ' ' < "${OUT}.counts")"
 
 # --- prune: keep the 14 newest daily + the 8 newest Monday dumps -------------
@@ -226,7 +250,7 @@ else
   RAW_OUT=""
 fi
 
-# --- settings: .env, encrypted (owner decision 2026-12-22, KB 113457) --------
+# --- settings: allowlisted files and container stores, encrypted -------------
 # The settings file holds the configuration, the owner's project groups and the
 # credentials, and nothing else backs it up. It is streamed from tar straight into
 # age to KB_SECRETS_RECIPIENT, so no plaintext copy is ever written; the private
@@ -235,24 +259,41 @@ fi
 # follow a key it chose (owner 2026-12-22, KB 113459). It is unset above, before
 # .env is read, so not even the unit's environment can supply it. A third family, pruned on its own (14 daily + 8
 # weekly), stored by archive.sh and pushed as-is by offsite.sh. Restore:
-#   age -d -i <identity> kb-secrets-DATE.tar.age | tar -xf - -C <dir>
+#   age -d -i <identity> kb-secrets-DATE.tar.age | tar -xif - -C <dir>
 # A missing recipient or age only warns: the dump above is what must not fail.
+settings_start=${SECONDS}
 SECRETS_OUT="${KB_BACKUPS}/kb-secrets-${STAMP}.tar.age"
 AGE_BIN="${KB_AGE_BIN:-age}"
 if [[ ! "${KB_SECRETS_RECIPIENT:-}" =~ ^age1[0-9a-z]{58}$ ]]; then
   echo "backup.sh: WARNING — KB_SECRETS_RECIPIENT unset or invalid; settings backup skipped" >&2
   SECRETS_OUT=""
-elif command -v "${AGE_BIN}" >/dev/null 2>&1 && \
-   tar --dereference -C "$(dirname "${ENV_FILE}")" -cf - -- "$(basename "${ENV_FILE}")" | \
-     "${AGE_BIN}" -r "${KB_SECRETS_RECIPIENT}" > "${SECRETS_OUT}.tmp" && \
-   [[ -s "${SECRETS_OUT}.tmp" ]] && chmod 600 "${SECRETS_OUT}.tmp" && \
-   mv -f "${SECRETS_OUT}.tmp" "${SECRETS_OUT}"; then
-  :
+elif command -v "${AGE_BIN}" >/dev/null 2>&1; then
+  MEMBERS_OUT="${SECRETS_OUT%.tar.age}.members"
+  set +e
+  python3 "${REPO_DIR}/scripts/settings_bundle.py" "$(dirname "${ENV_FILE}")" "${MEMBERS_OUT}.tmp" | \
+    "${AGE_BIN}" -r "${KB_SECRETS_RECIPIENT}" > "${SECRETS_OUT}.tmp"
+  bundle_result=(${PIPESTATUS[@]})
+  set -e
+  if (( bundle_result[0] <= 2 && bundle_result[0] != 1 && bundle_result[1] == 0 )) && \
+      [[ -s "${SECRETS_OUT}.tmp" && -f "${MEMBERS_OUT}.tmp" ]]; then
+    chmod 600 "${SECRETS_OUT}.tmp" "${MEMBERS_OUT}.tmp"
+    rm -f -- "${MEMBERS_OUT}"
+    mv -f "${SECRETS_OUT}.tmp" "${SECRETS_OUT}"
+    mv -f "${MEMBERS_OUT}.tmp" "${MEMBERS_OUT}"
+    SETTINGS_STATE=ok
+    (( bundle_result[0] != 2 )) || SETTINGS_STATE=partial
+  else
+    SETTINGS_STATE=failed
+    rm -f -- "${SECRETS_OUT}.tmp" "${MEMBERS_OUT}.tmp"
+    echo "backup.sh: WARNING — settings bundle or encryption failed" >&2
+    SECRETS_OUT=""
+  fi
 else
-  rm -f -- "${SECRETS_OUT}.tmp"
-  echo "backup.sh: WARNING — settings encryption failed or recipient/age unavailable" >&2
+  SETTINGS_STATE=failed
+  echo "backup.sh: WARNING — age unavailable" >&2
   SECRETS_OUT=""
 fi
+SETTINGS_SECONDS=$((SECONDS - settings_start))
 declare -A skeep=()
 sdaily=0; sweekly=0
 while IFS= read -r f; do
@@ -269,7 +310,7 @@ while IFS= read -r f; do
 done < <(ls -1 kb-secrets-*.tar.age 2>/dev/null | sort -r)
 for f in kb-secrets-*.tar.age; do
   [[ -e "${f}" ]] || continue
-  [[ -n "${skeep[${f}]:-}" ]] || rm -f -- "${f}" \
+  [[ -n "${skeep[${f}]:-}" ]] || rm -f -- "${f}" "${f%.tar.age}.members" \
     || echo "backup.sh: WARNING — could not prune ${f}" >&2
 done
 
@@ -297,16 +338,19 @@ if [[ -n "${KB_ARCHIVE_DIR:-}" ]] && (( NO_ARCHIVE == 0 )); then
     ARCHIVE_TIMEOUT=900
   fi
   leg_start=${SECONDS}
+  ARCHIVE_STATE=failed
   KB_ARCHIVE_LOCK_WAIT=60 timeout -k 60 "$((10#${ARCHIVE_TIMEOUT}))" \
     bash "${REPO_DIR}/scripts/archive.sh" store "${OUT}" ${RAW_OUT:+"${RAW_OUT}"} ${SECRETS_OUT:+"${SECRETS_OUT}"} 9>&- &
   archive_pid=$!
   if wait "${archive_pid}"; then
+    ARCHIVE_STATE=ok
     echo "backup.sh: archive tier OK in $((SECONDS - leg_start))s"
   else
     echo "backup.sh: local backup OK but the ARCHIVE COPY FAILED after $((SECONDS - leg_start))s;" \
       "the next run catches the missed night up" >&2
     archive_fail=1
   fi
+  ARCHIVE_SECONDS=$((SECONDS - leg_start))
   # timeout(1) leads its own process group (pgid = its pid). On this host its -k
   # KILL reaches only its direct child, so sweep the whole group: nothing of the
   # archive call may outlive it holding the archive lock.
@@ -334,6 +378,7 @@ fi
 KB_OFFSITE_ENABLED="${KB_OFFSITE_ENABLED:-false}"
 if [[ "${KB_OFFSITE_ENABLED,,}" =~ ^(true|1|yes)$ ]]; then
   offsite_fail=0
+  OFFSITE_STATE=failed
   offsite_start=${SECONDS}
   leg_start=${SECONDS}
   if bash "${REPO_DIR}/scripts/offsite.sh" push "${OUT}"; then
@@ -360,6 +405,8 @@ if [[ "${KB_OFFSITE_ENABLED,,}" =~ ^(true|1|yes)$ ]]; then
       offsite_fail=1
     fi
   fi
+  OFFSITE_SECONDS=$((SECONDS - offsite_start))
+  (( offsite_fail != 0 )) || OFFSITE_STATE=ok
   echo "backup.sh: offsite leg took $((SECONDS - offsite_start))s in total"
   (( offsite_fail == 0 )) || exit 1
 fi

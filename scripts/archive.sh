@@ -184,6 +184,12 @@ store_one() {
     ctmp="${KB_ARCHIVE_DIR}/.${name}.counts.tmp"
     stage_verified "${src}.counts" "${ctmp}"
   fi
+  local msrc="${src%.tar.age}.members" mdst="${dst%.tar.age}.members" mtmp=""
+  if [[ "${name}" =~ ${SECRETS_RE} && -f "${msrc}" && ! "${msrc}" -ot "${src}" ]]; then
+    mtmp="${KB_ARCHIVE_DIR}/.${name}.members.tmp"
+    stage_verified "${msrc}" "${mtmp}"
+  fi
+  if [[ "${name}" =~ ${SECRETS_RE} ]]; then rm -f -- "${mdst}"; fi
   # Both staged: now swap. The old sidecar goes first, so a crash between the two
   # renames leaves at worst a dump without counts, never a wrong pair.
   rm -f -- "${dst}.counts" || die "removing the old ${name}.counts failed"
@@ -191,6 +197,7 @@ store_one() {
   if [[ -n "${ctmp}" ]]; then
     mv -f -- "${ctmp}" "${dst}.counts" || die "renaming the copy of ${name}.counts into place failed"
   fi
+  if [[ -n "${mtmp}" ]]; then mv -f -- "${mtmp}" "${mdst}" || die "renaming members failed"; fi
   INFLIGHT=()
   log "stored ${name} ($(du -h "${dst}" | cut -f1)) in ${KB_ARCHIVE_DIR}"
 }
@@ -267,7 +274,7 @@ store_catch_up() {
   # The subshell's own INFLIGHT never reaches this shell, and a subshell runs no
   # EXIT trap, so register its temp names HERE: if the time bound's TERM lands
   # mid-copy, this shell's EXIT trap removes them.
-  INFLIGHT=("${KB_ARCHIVE_DIR}/.${name}.tmp" "${KB_ARCHIVE_DIR}/.${name}.counts.tmp")
+  INFLIGHT=("${KB_ARCHIVE_DIR}/.${name}.tmp" "${KB_ARCHIVE_DIR}/.${name}.counts.tmp" "${KB_ARCHIVE_DIR}/.${name}.members.tmp")
   if ! ( store_one "${src}" ); then
     rm -f -- "${INFLIGHT[@]}"
     INFLIGHT=()
@@ -323,7 +330,7 @@ prune_family() {
   local pruned=0
   for f in "${newest_first[@]}"; do
     [[ -n "${keep[${f}]:-}" ]] && continue
-    rm -f -- "${KB_ARCHIVE_DIR}/${f}" "${KB_ARCHIVE_DIR}/${f}.counts"
+    rm -f -- "${KB_ARCHIVE_DIR}/${f}" "${KB_ARCHIVE_DIR}/${f}.counts" "${KB_ARCHIVE_DIR}/${f%.tar.age}.members"
     pruned=$((pruned + 1))
     log "pruned ${f}"
   done

@@ -214,7 +214,6 @@ services:
       # kb-mcp-public) per the 2026-07-21 security review.
       KB_OFFSITE_CONF: /config/offsite.env
       KB_RCLONE_CONF_DIR: /config/rclone
-      KB_BACKUPS: /backups
     # Loopback only, like kb-mcp and kb-rest: the page on the server itself, or through
     # `ssh -L 8323:127.0.0.1:8323`, also when there is no public address.
     ports: ["127.0.0.1:8323:8323"]
@@ -231,8 +230,6 @@ services:
       # config outside this mount, and parse offsite.env with a strict allowlist
       # (never `source` it).
       - ${HOME}/kb/webconf:/config:rw
-      # RO: status display only — the web never writes backups.
-      - ${HOME}/kb/backups:/backups:ro
     # Google sign-in makes outbound calls to oauth2.googleapis.com; kbnet's
     # embedded resolver can't reach the internet, so give it public DNS (same as
     # kb-cloudflared). Without this the code exchange fails with

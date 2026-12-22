@@ -18,6 +18,7 @@ SKIPPED with it.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import subprocess
@@ -75,7 +76,7 @@ def _rig(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     envfile.write_text(
         f"KB_BACKUPS={backups}\nKB_RAW={raw}\n"
         "KB_OFFSITE_ENABLED=true\n"  # the env file SAYS push — the flag must win
-        "KB_OFFSITE_CONF=/dev/null\n"  # not a regular file: the web overlay is skipped
+        f"KB_OFFSITE_CONF={tmp_path / 'webconf' / 'offsite.env'}\n"
         f"KB_RCLONE_CONF_DIR={tmp_path / 'no-rclone'}\n"
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("KB_")}
@@ -242,7 +243,15 @@ def test_settings_real_age_round_trip(tmp_path):
     recipient = subprocess.check_output(["age-keygen", "-y", str(identity)], text=True).strip()
     envfile = Path(env["KB_ENV_FILE"])
     with envfile.open("a") as fh:
-        fh.write("KB_SECRETS_RECIPIENT=" + recipient + "\nFAKE_TOKEN=ghp_" + "0" * 36 + "\n")
+        fh.write(
+            "KB_SECRETS_RECIPIENT="
+            + recipient
+            + "\nKB_SETTINGS_BACKUP_PATHS="
+            + envfile.name
+            + "\nFAKE_TOKEN=ghp_"
+            + "0" * 36
+            + "\n"
+        )
     proc = _run(env, "--local-only")
     assert proc.returncode == 0, proc.stderr
     (artifact,) = backups.glob("kb-secrets-*.tar.age")
@@ -251,7 +260,7 @@ def test_settings_real_age_round_trip(tmp_path):
     tar_data = subprocess.check_output(["age", "-d", "-i", str(identity), str(artifact)])
     restored = tmp_path / "restored"
     restored.mkdir()
-    subprocess.run(["tar", "-xf", "-", "-C", str(restored)], input=tar_data, check=True)
+    subprocess.run(["tar", "-xif", "-", "-C", str(restored)], input=tar_data, check=True)
     assert (restored / envfile.name).read_bytes() == envfile.read_bytes()
 
 
@@ -263,12 +272,16 @@ def test_settings_retention_is_independent(tmp_path):
     dates = [today - dt.timedelta(days=i) for i in range(100)]
     for day in dates:
         (backups / f"kb-secrets-{day}.tar.age").write_bytes(b"ciphertext")
+        (backups / f"kb-secrets-{day}.members").write_text("0\tfile\n")
     other = backups / f"kb-raw-{today}.tar.zst"
     proc = _run(env, "--local-only")
     assert proc.returncode == 0, proc.stderr
     expected = set(dates[:14]) | set([d for d in dates if d.weekday() == 0][:8])
     actual = {dt.date.fromisoformat(p.name[11:21]) for p in backups.glob("kb-secrets-*.tar.age")}
     assert actual == expected
+    assert {
+        dt.date.fromisoformat(p.name[11:21]) for p in backups.glob("kb-secrets-*.members")
+    } == expected
     assert other.exists() and _dumps(backups)
 
 
@@ -306,3 +319,56 @@ def test_settings_prune_ignores_names_that_are_no_real_night(tmp_path):
     kept = {p.name[11:21] for p in backups.glob("kb-secrets-*.tar.age")}
     assert {str(d) for d in real} <= kept
     assert not kept & {"2099-01-01", "9999-12-31", "2026-13-45"}
+
+
+def test_backup_status_and_destination_changes(tmp_path):
+    backups, env = _rig(tmp_path)
+    envfile = Path(env["KB_ENV_FILE"])
+    recipient = "age1" + "q" * 58
+    with envfile.open("a") as f:
+        f.write(f"KB_AGE_RECIPIENT={recipient}\nKB_RCLONE_REMOTE=acme:backup\n")
+    rclone = tmp_path / "no-rclone"
+    rclone.mkdir()
+    (rclone / "drive_account").write_text("owner@example.com\n")
+    assert _run(env, "--local-only").returncode == 0
+    path = Path(env["HOME"]) / "kb/state/backup-last.json"
+    first = json.loads(path.read_text())
+    assert first["mode"] == "local-only" and first["result"] == "ok"
+    assert first["dump_bytes"] > 0 and first["raw_bytes"] > 0 and first["sidecar_ok"]
+    assert first["offsite"]["state"] == "skipped"
+    assert first["destination"] == {
+        "fingerprint": recipient[:10] + "..." + recipient[-6:],
+        "remote": "acme:backup",
+        "account": "owner@example.com",
+    }
+    web = json.loads((tmp_path / "webconf/backup-status.json").read_text())
+    assert web["dump_count"] == len(_dumps(backups)) and web["last_dump_at"]
+    assert web["destination"] == first["destination"]
+    (rclone / "drive_token.json").write_text("{}")
+    assert _run(env, "--local-only").returncode == 0
+    assert json.loads(path.read_text())["destination"]["remote"] == "gdrive:kb-backups"
+    (rclone / "drive_token.json").unlink()
+    (rclone / "rclone.conf").write_text("[gdrive]\n")
+    assert _run(env, "--local-only").returncode == 0
+    assert json.loads(path.read_text())["destination"]["remote"] == "gdrive:kb-backups"
+    (rclone / "rclone.conf").unlink()
+    (rclone / "drive_account").write_text("other@example.com\n")
+    assert _run(env, "--local-only").returncode == 0
+    changed = json.loads(path.read_text())
+    assert changed["dest_previous"]["remote"] == "gdrive:kb-backups" and changed["dest_changed_at"]
+    assert _run(env, "--local-only").returncode == 0
+    assert json.loads(path.read_text())["dest_changed_at"] == changed["dest_changed_at"]
+
+
+def test_backup_status_records_failed_offsite_leg(tmp_path):
+    _, env = _rig(tmp_path)
+    assert _run(env).returncode != 0
+    record = json.loads((Path(env["HOME"]) / "kb/state/backup-last.json").read_text())
+    assert record["result"] == "failed" and record["offsite"]["state"] == "failed"
+    assert record["offsite"]["seconds"] >= 0 and record["sidecar_ok"]
+
+
+def test_web_compose_does_not_mount_backups():
+    compose = (REPO / "docker-compose.yml").read_text()
+    web = compose.split("  kb-web:", 1)[1].split("\n  kb-", 1)[0]
+    assert ":/backups" not in web and "KB_BACKUPS:" not in web

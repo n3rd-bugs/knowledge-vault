@@ -261,10 +261,18 @@ from that token and the OAuth client settings in `oauth.env`. The destination is
 only their Drive token. The page shows a recovery recipient fingerprint and requires confirmation to
 replace an existing recovery key.
 
-The nightly backup also keeps `.env`, encrypted (`kb-secrets-<date>.tar.age`), everywhere the dumps go:
-the backups folder, the archive disk and the offsite copy. The key is `KB_SECRETS_RECIPIENT` in `.env`
+The nightly backup also keeps the settings, encrypted (`kb-secrets-<date>.tar.age`), everywhere the dumps go:
+the backups folder, the archive disk and the offsite copy. It holds the files that `KB_SETTINGS_BACKUP_PATHS` lists
+(by default `.env`, the other `*.env` files and the private eval files), the ntfy user database and the MCP sign-in
+store; a `.members` file beside it lists names and sizes only. The key is `KB_SECRETS_RECIPIENT` in `.env`
 itself, never the one the web UI may write; without it the copy is skipped with a warning. No plain
-copy is written, and the private key is not on the server.
+copy is written, and the private key is not on the server. `docs/INSTALL.md` says how to rebuild from it.
+
+Each backup and each restore drill writes what it did into the state directory (`backup-last.json`,
+`restore-drill.json`), and the morning push shows it in one line. It raises an ALERT for what a failed unit
+does not show: no dump in 30 hours, a settings copy that was skipped or incomplete, no offsite copy in 3 days,
+a drill older than 35 days or failed, and a change of where offsite copies go or which key encrypts them. The
+web page reads a small status file instead of the backups folder, which is no longer mounted into it.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
 the nightly pass runs. Logs are in the journal.

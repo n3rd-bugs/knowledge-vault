@@ -652,7 +652,8 @@ def test_settings_recipient_only_from_host_env(tmp_path):
     web = tmp_path / "web.env"
     web.write_text(f"KB_SECRETS_RECIPIENT={web_recipient}\nKB_AGE_RECIPIENT={web_recipient}\n")
     with rig["envfile"].open("a") as envfile:
-        envfile.write(f"KB_OFFSITE_CONF={web}\n")
+        # The bundle reads only files beside the settings file: here, that file itself.
+        envfile.write(f"KB_OFFSITE_CONF={web}\nKB_SETTINGS_BACKUP_PATHS={rig['envfile'].name}\n")
     age = tmp_path / "bin" / "age"
     age.write_text(f'#!/usr/bin/env bash\nprintf "%s" "$2" > "{tmp_path / "recipient"}"\ncat\n')
     age.chmod(0o755)

@@ -137,6 +137,10 @@ prune_remote() {
     if (( n > KB_OFFSITE_KEEP )); then
       "${RCLONE_BIN}" deletefile "${KB_RCLONE_REMOTE}/${f}" \
         || die "rclone deletefile ${f} failed during remote prune"
+      if [[ "${f}" =~ ^kb-secrets-.*\.tar\.age$ ]] && \
+          printf '%s\n' "${listing}" | grep -Fxq -- "${f%.tar.age}.members"; then
+        "${RCLONE_BIN}" deletefile "${KB_RCLONE_REMOTE}/${f%.tar.age}.members" || die "rclone delete members failed"
+      fi
       log "pruned remote ${f}"
     fi
   done < <(printf '%s\n' "${listing}" | sort -r)
@@ -175,6 +179,9 @@ cmd_push() {
 
   "${RCLONE_BIN}" copy "${enc}" "${KB_RCLONE_REMOTE}" \
     || die "rclone copy failed (local backup is intact)"
+  if [[ "${name}" =~ ^kb-secrets-.*\.tar\.age$ && -f "${dump%.tar.age}.members" ]]; then
+    "${RCLONE_BIN}" copy "${dump%.tar.age}.members" "${KB_RCLONE_REMOTE}" || die "rclone copy members failed"
+  fi
   log "pushed ${name} -> ${KB_RCLONE_REMOTE}"
 
   # Prune only THIS artifact's family (dumps and raw archives retain separately).

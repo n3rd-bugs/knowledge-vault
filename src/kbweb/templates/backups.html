@@ -15,7 +15,7 @@
   <table class="endpoints">
     <tr><td>Backups</td><td><span class="badge {{ 'verified' if status.enabled else '' }}">{{ 'ON' if status.enabled else 'OFF' }}</span></td></tr>
     <tr><td>Google account</td><td>{% if status.drive_email %}<span class="mono">{{ status.drive_email }}</span>{% else %}<span class="prov">—</span>{% endif %}</td></tr>
-    <tr><td>Recovery key</td><td>{% if status.age_recipient %}set · {{ status.age_recipient[:10] }}…{{ status.age_recipient[-6:] }} (downloaded — keep it safe, off this box){% else %}<span class="prov">not set</span>{% endif %}</td></tr>
+    <tr><td>Recovery key</td><td>{% if status.age_recipient %}set · {{ status.age_recipient[:10] }}...{{ status.age_recipient[-6:] }} (downloaded — keep it safe, off this box){% else %}<span class="prov">not set</span>{% endif %}</td></tr>
     <tr><td>Last backup</td><td>{% if status.last_local_backup %}{{ status.last_local_backup.mtime.strftime('%Y-%m-%d %H:%M UTC') }}{% else %}<span class="prov">none yet</span>{% endif %}</td></tr>
   </table>
 </div>

@@ -295,22 +295,29 @@ def test_generate_age_keypair_missing_binary_is_clean_error(env, monkeypatch):
 # --- read_status local-backup reporting ---------------------------------------
 
 
-def test_read_status_reports_local_backups(env):
-    env.backups.mkdir(parents=True)
-    (env.backups / "kb-2026-07-19.sql.zst").write_bytes(b"dump-a")
-    (env.backups / "kb-2026-07-20.sql.zst").write_bytes(b"dump-b-newer")
-    (env.backups / "kb-raw-2026-07-20.tar.zst").write_bytes(b"raw")
+def test_read_status_reports_snapshot(env):
+    snapshot = env.conf.parent / "backup-status.json"
+    snapshot.write_text(
+        json.dumps(
+            {
+                "last_dump_at": "2026-07-20T12:00:00+00:00",
+                "dump_count": 2,
+                "last_offsite_at": "2026-07-20T13:00:00+00:00",
+            }
+        )
+    )
     status = offsite_config.read_status()
     assert status["backup_count"] == 2
-    assert status["last_local_backup"]["name"] == "kb-2026-07-20.sql.zst"
-    assert status["last_local_backup"]["size"] == len(b"dump-b-newer")
-    assert status["last_raw_archive"]["name"] == "kb-raw-2026-07-20.tar.zst"
+    assert status["last_local_backup"]["mtime"].isoformat() == "2026-07-20T12:00:00+00:00"
+    assert status["last_offsite_backup"].hour == 13
+    snapshot.write_text('{"dump_count": "bad"}')
+    assert offsite_config.read_status()["last_local_backup"] is None
+    assert offsite_config.read_status()["backup_count"] == 0
 
 
-def test_read_status_missing_backups_dir_is_none(env):
-    status = offsite_config.read_status()  # backups dir does not exist
+def test_read_status_missing_snapshot_is_none(env):
+    status = offsite_config.read_status()
     assert status["last_local_backup"] is None
-    assert status["last_raw_archive"] is None
     assert status["backup_count"] == 0
 
 

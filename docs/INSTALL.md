@@ -163,3 +163,21 @@ and secret from the repository's `oauth.env` and renders its own configuration i
 the host reads only their Drive token until the account is reconnected. The Drive destination is
 `gdrive:kb-backups`. The page shows the recovery recipient fingerprint and asks for confirmation
 before replacing a recovery key.
+
+### Rebuild from the offsite copy
+
+Fetch the newest `kb-secrets-*.tar.age`, `kb-*.sql.zst.age`, and, if used,
+`kb-raw-*.tar.zst.age` from the configured offsite remote. With the owner's
+off-box age identity, decrypt the settings bundle into a private scratch directory:
+
+```sh
+mkdir -m 700 restore-scratch
+age -d -i /path/to/owner-key kb-secrets-DATE.tar.age | tar -xif - -C restore-scratch
+age -d -i /path/to/owner-key -o kb-DATE.sql.zst kb-DATE.sql.zst.age
+```
+
+Restore the settings files to the repository and the ntfy and FastMCP stores to
+their original container volume paths, start the services with `docker compose up -d`,
+then restore the dump with `zstd -dc kb-DATE.sql.zst | docker exec -i kb-db psql -U kb -d kb`.
+Restore the raw archive to `KB_RAW` as well if present. The `-i` tar option is
+required because the encrypted stream contains concatenated tar archives.

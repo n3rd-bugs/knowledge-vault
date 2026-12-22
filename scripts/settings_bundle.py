@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Stream allowlisted settings and container tar archives to stdout."""
+
+import os
+import subprocess
+import sys
+import tarfile
+from pathlib import Path, PurePosixPath
+
+DEFAULT = (
+    ".env oauth.env cloudflared.env ntfy.env "
+    "eval/golden.yaml eval/golden.proposed.yaml eval/EPOCHS.md"
+)
+
+
+def paths() -> list[str]:
+    values = os.environ.get("KB_SETTINGS_BACKUP_PATHS", DEFAULT).split()
+    for value in values:
+        path = PurePosixPath(value)
+        if path.is_absolute() or ".." in path.parts or value.startswith("-") or value in (".", ""):
+            raise ValueError("invalid settings backup path")
+    return values
+
+
+def main() -> int:
+    root, sidecar = Path(sys.argv[1]), Path(sys.argv[2])
+    try:
+        names = paths()
+    except ValueError as exc:
+        print(f"settings backup: {exc}", file=sys.stderr)
+        return 1
+    partial = False
+    members = []
+    present = [name for name in names if (root / name).exists()]
+    # Each input is itself a tar. Append its bytes directly; GNU tar -i reads
+    # past the end markers when restoring the resulting concatenated stream.
+    commands = []
+    if present:
+        commands.append(
+            (
+                [
+                    "tar",
+                    "--ignore-failed-read",
+                    "--dereference",
+                    "-C",
+                    str(root),
+                    "-cf",
+                    "-",
+                    "--",
+                    *present,
+                ],
+                False,
+                "host settings",
+            )
+        )
+    for container, path, optional in (
+        ("kb-ntfy", "/var/lib/ntfy/user.db", False),
+        ("kb-ntfy", "/var/lib/ntfy/user.db-wal", True),
+        ("kb-mcp-public", "/home/app/.local/share/fastmcp", False),
+    ):
+        commands.append(
+            (["docker", "cp", f"{container}:{path}", "-"], optional, f"{container}:{path}")
+        )
+    for command, optional, label in commands:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        assert proc.stdout is not None
+
+        # Parse while forwarding every byte, including end padding, without a
+        # plaintext temporary file. Container members retain docker cp names.
+        class Forward:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def read(self, size: int = -1) -> bytes:
+                data = self.stream.read(size)
+                sys.stdout.buffer.write(data)
+                return data
+
+        malformed = False
+        try:
+            with tarfile.open(fileobj=Forward(proc.stdout), mode="r|*") as archive:
+                for member in archive:
+                    members.append((member.name.removeprefix("./").rstrip("/"), member.size))
+            while chunk := proc.stdout.read(65536):
+                sys.stdout.buffer.write(chunk)
+        except (tarfile.TarError, OSError):
+            malformed = True
+        proc.stdout.close()
+        code = proc.wait()
+        if code or malformed:
+            if not optional:
+                partial = True
+                print(f"settings backup: WARNING — could not read {label}", file=sys.stderr)
+    listed = {name for name, _ in members}
+    for name in present:
+        if str(PurePosixPath(name)) not in listed:
+            partial = True
+            print(f"settings backup: WARNING — could not read {name}", file=sys.stderr)
+    with sidecar.open("w", encoding="utf-8") as out:
+        for name, size in members:
+            out.write(f"{size}\t{name}\n")
+    return 2 if partial else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

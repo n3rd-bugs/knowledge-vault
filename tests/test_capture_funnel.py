@@ -3954,10 +3954,16 @@ def test_every_tail_into_head_pipeline_drops_tails_stderr():
             assert "2>/dev/null |" in site, f"{path.name}: tail's stderr reaches the log in: {site}"
 
 
-def _label_message(tmp_path: Path, cwds: list[str], now: str) -> str:
+def _label_message(tmp_path: Path, cwds: list[str], now: str, *, label: str | None = None) -> str:
     """The notification for a session whose transcript records <cwds> in order and
-    whose Stop event stands in <now>; no KB state, so no kb segment."""
+    whose Stop event stands in <now>; no KB state, so no kb segment. A ``label``
+    becomes NTFY_LABEL, and "~" in a cwd stands for the throwaway HOME."""
     home, rec_dir, binp = _notify_home(tmp_path)
+    cwds = [c.replace("~", str(home)) for c in cwds]
+    now = now.replace("~", str(home))
+    if label is not None:
+        with (home / ".claude" / "notify.env").open("a") as fh:
+            fh.write(f"NTFY_LABEL='{label}'\n")
     transcript = tmp_path / "projects" / "p" / "s-label.jsonl"
     transcript.parent.mkdir(parents=True)
     rows = [{"type": "summary", "summary": "no cwd on this line"}]
@@ -3979,6 +3985,29 @@ def test_the_notify_message_names_the_session_by_the_folder_it_started_in(tmp_pa
     msg = _label_message(tmp_path, [str(start), str(moved)], str(moved))
     assert msg == "Claude finished - acme (in panel-app) @ testbox", msg
     assert msg.isascii()
+
+
+def test_a_session_started_in_the_home_folder_is_not_named_after_it(tmp_path):
+    """Owner 2026-12-22: on dev10 a session started in ~ was announced as
+    "owner (in demo-rewriter-project)"; home says nothing about it."""
+    msg = _label_message(tmp_path, ["~", "~/demo-rewriter-project"], "~/demo-rewriter-project")
+    assert msg == "Claude finished - demo-rewriter-project @ testbox", msg
+
+
+def test_ntfy_label_names_every_session_of_the_machine(tmp_path):
+    """Owner 2026-12-22: "Change this to hooli" -- NTFY_LABEL in notify.env
+    leads, the current folder follows; only plain ASCII of it reaches the body."""
+    proj = "~/demo-rewriter-project"
+    assert _label_message(tmp_path / "a", ["~", proj], proj, label="hooli") == (
+        "Claude finished - hooli (in demo-rewriter-project) @ testbox"
+    )
+    # a session standing in a folder of that very name is not doubled
+    inside = "~/hooli"
+    assert _label_message(tmp_path / "b", [inside], inside, label="hooli") == (
+        "Claude finished - hooli @ testbox"
+    )
+    odd = _label_message(tmp_path / "c", [proj], proj, label="H\u00f3oli$(id)`x`")
+    assert odd.isascii() and "$(" not in odd and "`" not in odd, odd
 
 
 def test_a_session_in_its_own_folder_keeps_the_plain_name(tmp_path):

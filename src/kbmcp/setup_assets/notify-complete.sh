@@ -389,13 +389,24 @@ MACHINE="${NTFY_MACHINE:-$(hostname 2>/dev/null || echo unknown)}"
 # brackets when that is another one: "acme (in panel-app)". Bounded
 # read (the head of the transcript only); no transcript or no cwd record keeps
 # the folder alone, as before.
+# A session started in the HOME folder says nothing by that name (on dev10 the
+# ping read "owner (in demo-rewriter-project)"), so home is never used
+# as the name. NTFY_LABEL in ~/.claude/notify.env names every session of this
+# machine instead, e.g. NTFY_LABEL=hooli on a machine that serves one
+# client (owner 2026-12-22): "hooli (in demo-rewriter-project)".
 kb_session_label() {
+  _llabel=$(printf '%s' "${NTFY_LABEL:-}" | LC_ALL=C tr -cd 'A-Za-z0-9 ._+-' | cut -c1-40)
+  if [ -n "$_llabel" ]; then
+    if [ "$_llabel" != "$WHERE" ]; then WHERE="$_llabel (in $WHERE)"; fi
+    return 0
+  fi
   _ltp=$(printf '%s' "$INPUT" | grep -o '"transcript_path"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
   _ltp=$(kb_posixpath "$_ltp")
   [ -n "$_ltp" ] && [ -r "$_ltp" ] || return 0
   _lfirst=$(head -c 262144 "$_ltp" 2>/dev/null | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
   _lfirst=$(kb_posixpath "$_lfirst")
   [ -n "$_lfirst" ] || return 0
+  [ "${_lfirst%/}" = "${HOME%/}" ] && return 0
   _lstart=$(basename "$_lfirst")
   if [ -n "$_lstart" ] && [ "$_lstart" != "$WHERE" ]; then WHERE="$_lstart (in $WHERE)"; fi
   return 0

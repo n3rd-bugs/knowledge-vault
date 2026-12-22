@@ -14,11 +14,14 @@ CONTRIB = Path(__file__).resolve().parents[1] / "contrib" / "claude" / "kb-sessi
 
 @pytest.fixture(autouse=True)
 def _no_configured_rest_url(monkeypatch):
-    """Hermetic default: ignore the machine's real .env KB_PUBLIC_REST_URL so
-    the placeholder-path tests are deterministic (the fallback test sets it)."""
+    """Hermetic default: ignore the machine's real .env KB_PUBLIC_REST_URL and
+    KB_PUBLIC_URL so the placeholder-path tests are deterministic (the fallback
+    test sets the first). With the owner's .env the guide named the real public
+    MCP address and the no-site-host check failed on that box only."""
     from kbcore.config import settings
 
     monkeypatch.setattr(settings, "kb_public_rest_url", "")
+    monkeypatch.setattr(settings, "kb_public_url", "")
 
 
 def test_setup_assets_match_contrib():

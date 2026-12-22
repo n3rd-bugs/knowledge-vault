@@ -125,6 +125,8 @@ class SearchHit(BaseModel):
     # pre-collapse payloads still validate; [] whenever the dial is off or no
     # cross-project 'alternative_to' twin landed in the same result set.
     collapsed: list[int] = Field(default_factory=list)
+    # Set when the search ran without its vector leg (kbcore.search_text_only).
+    search_note: str | None = None
 
     def provenance_header(self) -> str:
         """SEC-3 wrapper line callers must render above the content."""

@@ -197,6 +197,8 @@ READ_ALLOWLIST = {
     "scope.require_owner",
     "scope.use_principal",
     "search.search",
+    # The note a page shows above text-only results: a pure read of a finished hit list.
+    "search_text_only.note",
     "stats.stats",
     # Phase 3: access_log-derived analytics for the owner-only /stats section —
     # a require_owner-walled pure read over access_log (never grantee-visible).

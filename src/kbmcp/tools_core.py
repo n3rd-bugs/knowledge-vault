@@ -20,7 +20,7 @@ import logging
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from kbcore import graph, items, render, save_nudge, scope, search_expand
+from kbcore import graph, items, render, save_nudge, scope, search_expand, search_text_only
 from kbcore import ingest as ingest_mod
 from kbcore import search as search_mod
 from kbcore.errors import KBError
@@ -202,7 +202,9 @@ def kb_search(
             tool="mcp.kb_search",
         )
         log.info("kb_search q=%r project=%s hits=%d", query, project, len(hits))
-        return _render_hits_with_folds(hits)
+        note = search_text_only.note(hits)
+        text = _render_hits_with_folds(hits)
+        return f"{note}\n\n{text}" if note else text
     except KBError as e:
         raise _wrap(e) from e
 

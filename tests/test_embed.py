@@ -58,7 +58,9 @@ def test_the_read_path_does_not_inherit_the_drain_timeout(monkeypatch):
     from kbcore import embed
 
     assert embed._TIMEOUT.read == 600.0, "the drain lost its longer budget"
-    assert embed._QUERY_TIMEOUT.read == 30.0
+    assert embed._TIMEOUT.connect == 10.0
+    assert embed._QUERY_TIMEOUT.read == 15.0
+    assert embed._QUERY_TIMEOUT.connect == 1.5
 
     seen: list = []
     # Capture at embed_texts, the single point both paths funnel through. The

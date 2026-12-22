@@ -13,6 +13,7 @@ import pytest
 
 from kbcore import embed
 from kbcore.config import settings
+from kbcore.errors import EmbedderUnavailable
 
 # conftest autouse-mocks embed.embed_texts for every test (mock only Ollama).
 # This suite is ABOUT that function's host selection, so it needs the real one —
@@ -97,3 +98,156 @@ def test_the_last_host_is_never_skipped(monkeypatch):
 
     _REAL_EMBED_TEXTS(["x"])
     assert LOCAL in tried, "the only remaining host was skipped"
+
+
+# --- queries: their own limits and their own memory of a dead host ---------------
+
+
+class _Clock:
+    """embed.py's clock, moved by hand: no test here waits."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture()
+def clock(monkeypatch) -> _Clock:
+    c = _Clock()
+    monkeypatch.setattr(embed, "time", c)
+    return c
+
+
+def _install_failing(monkeypatch, clock: _Clock, fails: dict[str, type]) -> list[tuple]:
+    """Record (host, timeout) per dial. A host in ``fails`` raises that error after the
+    whole time its limit allows, as a real one does."""
+    dials: list[tuple] = []
+
+    def fake_post(url, *, timeout, **kw):
+        host = url.rsplit("/api/", 1)[0]
+        dials.append((host, timeout))
+        if host in fails:
+            clock.now += timeout.connect
+            if fails[host] is httpx.ReadTimeout:
+                clock.now += timeout.read
+            raise fails[host]("no answer")
+        vec = [0.1] * settings.kb_embed_dim
+        return httpx.Response(200, json={"embeddings": [vec]}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    return dials
+
+
+def test_a_query_leaves_a_host_it_cannot_connect_to_out_for_15_minutes(monkeypatch, clock):
+    dials = _install_failing(monkeypatch, clock, {REMOTE: httpx.ConnectTimeout})
+    start = clock.now
+
+    embed.embed_query("first")
+    assert clock.now - start == 1.5, "a dead host costs a query its connect limit, no more"
+    clock.now = start + 850
+    embed.embed_query("a prompt 14 minutes later")
+    assert [h for h, _ in dials] == [REMOTE, LOCAL, LOCAL]
+
+    clock.now = start + 910
+    embed.embed_query("after 15 minutes the host gets another chance")
+    assert [h for h, _ in dials][3:] == [REMOTE, LOCAL]
+
+
+def test_a_query_that_waited_for_an_answer_leaves_the_host_out_for_90_s(monkeypatch, clock):
+    """It did connect, so the machine is there and may answer the next one."""
+    dials = _install_failing(monkeypatch, clock, {REMOTE: httpx.ReadTimeout})
+    embed.embed_query("first")
+    clock.now += 95
+    embed.embed_query("second")
+    assert [h for h, _ in dials] == [REMOTE, LOCAL, REMOTE, LOCAL]
+
+
+def test_a_querys_mark_does_not_take_the_host_from_the_drain(monkeypatch, clock):
+    """And the drain keeps its own limits and its own 90 s."""
+    dials = _install_failing(monkeypatch, clock, {REMOTE: httpx.ConnectTimeout})
+    embed.embed_query("a query fails first")
+    dials.clear()
+
+    _REAL_EMBED_TEXTS(["a chunk"])
+    assert dials == [(REMOTE, embed._TIMEOUT), (LOCAL, embed._TIMEOUT)]
+    clock.now += 95
+    dials.clear()
+    _REAL_EMBED_TEXTS(["a later chunk"])
+    assert [h for h, _ in dials] == [REMOTE, LOCAL], "the drain re-probes after 90 s"
+
+
+def test_a_drain_call_that_gets_through_clears_the_querys_mark(monkeypatch, clock):
+    fails = {REMOTE: httpx.ConnectTimeout}
+    dials = _install_failing(monkeypatch, clock, fails)
+    embed.embed_query("the box is asleep")
+    fails.clear()  # it comes back, and the drain finds it first
+    _REAL_EMBED_TEXTS(["a chunk"])
+    dials.clear()
+
+    embed.embed_query("well inside the 15 minutes")
+    assert [h for h, _ in dials] == [REMOTE]
+
+
+def test_two_hosts_that_never_answer_cost_a_query_less_than_25_s(monkeypatch, clock):
+    """The session hook gives up on the whole search after 30 s."""
+    hung = httpx.ReadTimeout
+    dials = _install_failing(monkeypatch, clock, {REMOTE: hung, LOCAL: hung})
+    start = clock.now
+    with pytest.raises(EmbedderUnavailable):
+        embed.embed_query("nobody answers")
+
+    assert clock.now - start < 25
+    assert dials[0][1] == embed._QUERY_TIMEOUT, "the first host gets the full limits"
+    assert dials[1][1].read >= 5, "a warm fallback still has time to answer"
+
+
+@pytest.mark.parametrize("local", [httpx.ReadTimeout, httpx.ConnectError])
+def test_queries_do_not_wait_again_for_hosts_that_just_failed(monkeypatch, clock, local):
+    """The remote is off and the local model slot is busy: without this, every prompt of every
+    session waits 15 s for the last host before its text matches come."""
+    dials = _install_failing(monkeypatch, clock, {REMOTE: httpx.ConnectTimeout, LOCAL: local})
+    with pytest.raises(EmbedderUnavailable):
+        embed.embed_query("the first prompt pays")
+    dials.clear()
+
+    clock.now += 20
+    before = clock.now
+    with pytest.raises(EmbedderUnavailable):
+        embed.embed_query("the next one")
+    assert dials == [] and clock.now == before
+
+    clock.now += 75  # 95 s after the failure
+    with pytest.raises(EmbedderUnavailable):
+        embed.embed_query("and the last host gets its next chance after 90 s, never 15 minutes")
+    assert [h for h, _ in dials] == [LOCAL]
+
+
+def test_the_drain_still_asks_the_last_host_while_queries_leave_it_out(monkeypatch, clock):
+    fails = {REMOTE: httpx.ConnectTimeout, LOCAL: httpx.ReadTimeout}
+    dials = _install_failing(monkeypatch, clock, fails)
+    with pytest.raises(EmbedderUnavailable):
+        embed.embed_query("nobody answers")
+    del fails[LOCAL]
+    _REAL_EMBED_TEXTS(["a chunk"])
+    dials.clear()
+
+    embed.embed_query("the drain got through, so queries may ask again")
+    assert [h for h, _ in dials] == [LOCAL]
+
+
+def test_the_nightly_measurements_keep_their_patience(monkeypatch, clock):
+    """One failed query ends the measurement of a night, and nobody waits for it: the search
+    test and the fingerprint ask the last host whatever a query found, and give each host
+    time for a cold model load."""
+    fails = {REMOTE: httpx.ReadTimeout, LOCAL: httpx.ReadTimeout}
+    dials = _install_failing(monkeypatch, clock, fails)
+    with pytest.raises(EmbedderUnavailable):
+        embed.embed_query("a prompt just failed on both")
+    del fails[LOCAL]
+    dials.clear()
+
+    embed.query_fingerprint()
+    assert dials == [(REMOTE, embed._PATIENT_TIMEOUT), (LOCAL, embed._PATIENT_TIMEOUT)]
+    assert embed._PATIENT_TIMEOUT.read == 30.0

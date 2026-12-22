@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.middleware.cors import CORSMiddleware
 
@@ -29,6 +29,7 @@ from kbcore import (
     scope,
     search,
     search_expand,
+    search_text_only,
     setup_manifest,
     stats,
     supersede,
@@ -112,6 +113,7 @@ def create_app() -> FastAPI:
 def _register_read(app: FastAPI) -> None:
     @app.get("/api/search")
     def api_search(
+        response: Response,
         q: str,
         project: str | None = None,
         domain: str | None = None,
@@ -127,7 +129,7 @@ def _register_read(app: FastAPI) -> None:
         # the caller's own project without hiding the others, as kb_search does
         # over MCP: the session hooks' REST recall needs it too (KB 41208).
         as_of_dt = items.parse_instant(as_of, "as_of") if as_of else None
-        return search.search(
+        hits = search.search(
             q,
             project=project,
             boost_project=boost_project,
@@ -139,6 +141,9 @@ def _register_read(app: FastAPI) -> None:
             k=k,
             tool="rest.search",
         )
+        if note := search_text_only.note(hits):  # an empty answer has no hit to carry it
+            response.headers["X-KB-Search-Note"] = note
+        return hits
 
     @app.get("/api/items/{item_id}")
     def api_get_item(item_id: int, with_relations: bool = True) -> ItemDetail:

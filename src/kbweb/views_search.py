@@ -14,6 +14,7 @@ from kbcore.browse import items_with_tag, list_tags
 from kbcore.items import list_projects
 from kbcore.models import ITEM_TYPES
 from kbcore.search import search
+from kbcore.search_text_only import note
 from kbweb.ui import int_param, str_param, templates
 
 
@@ -53,6 +54,7 @@ def index(request: Request) -> Response:  # GET /
         {
             "q": q,
             "hits": hits,
+            "search_note": note(hits),
             "submitted_empty": submitted_empty,
             # Landing state: offer top tags as starting points instead of a blank page.
             "top_tags": list_tags(limit=24) if not q else [],

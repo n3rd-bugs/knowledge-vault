@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any
 
 from kbcore import rerank as rerank_mod
-from kbcore import scope, search_expand, search_rank, search_trace
+from kbcore import scope, search_expand, search_rank, search_text_only, search_trace
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.ingest import _as_utc
@@ -151,7 +151,9 @@ def search(
     id_tokens = _identifier_tokens(query)[:MAX_ID_TOKENS]
     dominant = _id_dominant(query, id_tokens)
     with connect() as conn:
-        vec_rows = _vector_leg(conn, query, where, params)
+        vec_rows, text_only = search_text_only.vector_rows(
+            lambda: _vector_leg(conn, query, where, params, patient=tool is None), tool
+        )
         kw_rows = _keyword_leg(conn, query, where, params)
         # The identifier leg only fires for identifier-DOMINANT queries (bare
         # symbols, part numbers) — for prose that merely mentions an acronym it
@@ -220,11 +222,11 @@ def search(
 
         q_clean, _ = scrub(query)
         top_id = hits[0].item_id if hits else None
-        search_misses.observe(
-            q_clean, project, tool, top_id, (vec_rows, kw_rows, id_rows + rare_rows)
-        )
+        if not text_only:  # what only the vectors would have found is no gap in the KB
+            legs = (vec_rows, kw_rows, id_rows + rare_rows)
+            search_misses.observe(q_clean, project, tool, top_id, legs)
         _log_access(hits, tool, q_clean)
-    return hits
+    return search_text_only.mark(hits) if text_only else hits
 
 
 # Moved to search_rank (dial-gated helper; size ratchet); aliased for the

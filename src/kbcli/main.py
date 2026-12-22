@@ -25,7 +25,7 @@ from kbcli import (
     review_cmds,
     seeds,
 )
-from kbcore import graph, items, search
+from kbcore import graph, items, search, search_text_only
 from kbcore import ingest as ingest_mod
 from kbcore import migrate as migrate_mod
 from kbcore import reembed as reembed_mod
@@ -184,6 +184,8 @@ def search_cmd(
         )
     except KBError as e:
         _fail(e)
+    if note := search_text_only.note(hits):
+        typer.echo(note)
     if not hits:
         typer.echo("no results")
         return

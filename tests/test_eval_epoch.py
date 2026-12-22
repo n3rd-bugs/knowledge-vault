@@ -628,11 +628,11 @@ def test_the_epoch_close_runs_first_even_on_a_fallback_night(kb):
 
 def test_the_fingerprint_canonical_form_is_pinned(monkeypatch):
     """TA-7: rounded to 4 decimals, -0.0 folded into 0.0, comma-joined, sha256[:12]."""
-    monkeypatch.setattr(embed, "embed_query", lambda text: [0.123449, -0.00001, 0.5])
+    monkeypatch.setattr(embed, "embed_query", lambda text, **kw: [0.123449, -0.00001, 0.5])
     canon = b"0.1234,0.0000,0.5000"  # -0.00001 rounds to -0.0, which must read 0.0000
     assert hashlib.sha256(canon).hexdigest()[:12] == "6e119499b7c8"
     assert embed.query_fingerprint() == "6e119499b7c8"
-    monkeypatch.setattr(embed, "embed_query", lambda text: [0.12344, 0.00001, 0.50004])
+    monkeypatch.setattr(embed, "embed_query", lambda text, **kw: [0.12344, 0.00001, 0.50004])
     assert embed.query_fingerprint() == "6e119499b7c8", "sub-grid noise: the same value"
 
 

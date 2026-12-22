@@ -22,10 +22,11 @@ from typing import Any
 from kbcore import llm
 from kbcore.config import settings
 from kbcore.db import connect
-from kbcore.errors import ExtractionFailed, ExtractorUnavailable
+from kbcore.errors import EmbedderUnavailable, ExtractionFailed, ExtractorUnavailable
 from kbcore.ingest import ingest
 from kbcore.models import DeepSearchResult, SearchHit
 from kbcore.search import search
+from kbcore.search_text_only import note
 
 log = logging.getLogger("kbcore.deepsearch")
 
@@ -87,7 +88,12 @@ def _retrieve(queries: list[str], project: str | None, k_per_query: int) -> list
     """
     best: dict[int, SearchHit] = {}
     for q in queries:
-        for h in search(q, project=project, k=k_per_query, tool="deepsearch"):
+        hits = search(q, project=project, k=k_per_query, tool="deepsearch")
+        if down := note(hits):
+            # Stop here: minutes of synthesis over half a search would end in a report
+            # that cannot be saved, because saving embeds it.
+            raise EmbedderUnavailable(f"deep search needs the embedder: {down}")
+        for h in hits:
             if h.type == "report":
                 continue
             prev = best.get(h.item_id)

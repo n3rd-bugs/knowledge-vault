@@ -35,6 +35,7 @@ import re
 from typing import Any
 
 from kbcore import embed as embed_mod
+from kbcore import search_words
 from kbcore.config import settings
 
 RRF_K = 60
@@ -47,15 +48,11 @@ KW_OR_FALLBACK_MIN = 5
 # is one unindexed word-regex scan, so an unbounded token count (a 500-token
 # pasted query) would amplify into 500 scans (review finding).
 MAX_ID_TOKENS = 8
-# Cap parsed lexemes fed to the OR fallback (bounds the per-row coverage count
-# for pasted walls of text; lexemes beyond this are simply not OR'd).
-# Each lexeme costs its own full scan of `chunks` to compute df, so this is a
-# LATENCY cap, not a quality one. 64 was reachable in practice: the pre-brief
-# hook seeds its query with recent git commit SUBJECTS, and a handful of
-# conventional-commit lines tokenises to ~30 lexemes and took 18.8s — past the
-# hook's 20s budget, so the brief silently returned nothing (sungrow, KB 1111).
-# 12 is well above what carries signal: the IDF weighting means the few rarest
-# terms dominate the ranking, and the tail of common words cannot outweigh them.
+# Cap on the lexemes the OR fallback searches: its cost grows with every row they
+# match. 64 took 18.8s for a brief seeded with git commit SUBJECTS (~30 lexemes),
+# past the hook's 20s budget, so the brief silently returned nothing (KB 1111).
+# 12 is well above what carries signal, PROVIDED they are the rarest ones: a longer
+# query is ranked by search_words, and the count below keeps the 12 rarest.
 MAX_OR_LEXEMES = 12
 # Fallback HNSW candidate window when pgvector is too old for iterative scans
 # (< 0.8). Must stay comfortably ABOVE CANDIDATES — that headroom IS the fix
@@ -169,13 +166,15 @@ def _tune_vector_scan(conn) -> str:
     return "none"
 
 
-def _vector_leg(conn, query: str, where: str, params: list[Any]) -> list[tuple[int, str]]:
+def _vector_leg(
+    conn, query: str, where: str, params: list[Any], *, patient: bool = False
+) -> list[tuple[int, str]]:
     # Widen the HNSW candidate window BEFORE the scan: the WHERE wall below is
     # applied after it, so a default-width window returns short (_tune_vector_scan).
     _tune_vector_scan(conn)
     # embed_query, not embed_one: the QUERY side carries the instruction prefix
     # required by instruction-aware embedders (asymmetric contract, embed.py).
-    qvec = json.dumps(embed_mod.embed_query(query), separators=(",", ":"))
+    qvec = json.dumps(embed_mod.embed_query(query, patient=patient), separators=(",", ":"))
     rows = conn.execute(
         f"""
         SELECT c.item_id, c.text
@@ -222,9 +221,10 @@ def _keyword_leg(conn, query: str, where: str, params: list[Any]) -> list[tuple[
         for r in conn.execute(
             "SELECT unnest(tsvector_to_array(to_tsvector('simple', %s)))", (query,)
         ).fetchall()
-    ][:MAX_OR_LEXEMES]
+    ]
     if len(lexemes) < 2:
         return rows
+    lexemes = search_words.or_candidates(conn, lexemes, MAX_OR_LEXEMES)
     or_rows = _or_coverage_rows(conn, lexemes, where, params)
     and_items = {item_id for item_id, _text in rows}
     merged = rows + [(i, t) for i, t in or_rows if i not in and_items]
@@ -257,8 +257,9 @@ def _or_coverage_rows(
         WITH tok AS (
             SELECT websearch_to_tsquery('simple', t) AS tq,
                    (SELECT count(DISTINCT c.item_id) FROM chunks c
-                    WHERE c.tsv @@ websearch_to_tsquery('simple', t)) AS df
-            FROM unnest(%s::text[]) t
+                    WHERE c.tsv @@ websearch_to_tsquery('simple', t)) AS df,
+                   ord
+            FROM unnest(%s::text[]) WITH ORDINALITY AS u(t, ord)
         ),
         stats AS (SELECT count(*)::float AS n_items FROM items),
         -- DROP THE STOPWORDS. The 'simple' config keeps them (deliberately —
@@ -271,17 +272,20 @@ def _or_coverage_rows(
         -- it needs no stopword list and adapts to whatever this corpus finds
         -- common. Keep the rarest few if EVERY lexeme is common, so a query made
         -- entirely of frequent words still returns something.
+        -- When there are more words than places, one that occurs nowhere (a typo,
+        -- an unknown name) must not take a place; ties keep the caller's order.
         sel AS (
             SELECT tq, df FROM tok
              WHERE df <= GREATEST(8, ((SELECT n_items FROM stats) / 3)::bigint)
-             ORDER BY df
+                   AND (df > 0 OR NOT %s)
+             ORDER BY df, ord
              LIMIT %s
         ),
         selected AS (
             SELECT * FROM sel
             UNION ALL
             SELECT tq, df FROM (
-                SELECT tq, df FROM tok ORDER BY df LIMIT 3
+                SELECT tq, df FROM tok ORDER BY df = 0, df, ord LIMIT 3
             ) fallback
             WHERE NOT EXISTS (SELECT 1 FROM sel)
         ),
@@ -319,7 +323,7 @@ def _or_coverage_rows(
         FROM top JOIN chunks c ON c.id = top.chunk_id
         ORDER BY top.wsum DESC, top.r DESC, top.item_id DESC
         """,
-        [lexemes, MAX_OR_LEXEMES, *params],
+        [lexemes, len(lexemes) > MAX_OR_LEXEMES, MAX_OR_LEXEMES, *params],
     ).fetchall()
 
 

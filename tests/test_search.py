@@ -21,10 +21,12 @@ def test_a_long_commit_subject_query_stays_fast(kb):
 
 def test_the_or_fallback_still_finds_a_rare_term_in_a_noisy_query(kb):
     """The cap must bound COST, not signal: a rare anchor buried in a long,
-    punctuation-heavy commit-subject blob must still retrieve its item."""
+    punctuation-heavy commit-subject blob must still retrieve its item. The item has no
+    embedding: with one, the vector leg returns the only item here whatever the words."""
+    from kbcore import db
     from kbcore.ingest import ingest
 
-    ingest(
+    item_id = ingest(
         "eval-proj",
         "gotcha",
         "Zylophonic tunnelling regression",
@@ -38,6 +40,8 @@ def test_the_or_fallback_still_finds_a_rare_term_in_a_noisy_query(kb):
     )
     from kbcore import search as search_mod
 
+    with db.transaction() as conn:
+        conn.execute("UPDATE chunks SET embedding = NULL WHERE item_id = %s", (item_id,))
     hits = search_mod.search(noisy, k=8)
     assert any("Zylophonic" in h.title for h in hits), (
         "the rare anchor was lost — the lexeme cap is discarding signal, not noise"

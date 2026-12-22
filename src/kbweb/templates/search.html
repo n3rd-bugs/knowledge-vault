@@ -61,6 +61,7 @@
 <p class="status">Enter a search phrase — or pick a tag below.</p>
 {% endif %}
 {% endif %}
+{% if search_note %}<p class="status">{{ search_note }}</p>{% endif %}
 {% if q and not hits %}<p>No results for "{{ q }}".</p>{% endif %}
 {# Export of the CURRENT result set — link gated by the SAME ROUTE_CAPS table
    that walls the zone (nav honesty): no CAP_EXPORT, no link AND ghost-404. #}

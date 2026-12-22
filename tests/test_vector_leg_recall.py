@@ -102,7 +102,7 @@ def _seed(decoys: int, actives: int) -> None:
 @pytest.fixture()
 def _stub_query_vector(monkeypatch) -> None:
     """Pin the query embedding to e0 — these tests need CONTROLLED geometry."""
-    monkeypatch.setattr(embed, "embed_query", lambda text: _query_vector())
+    monkeypatch.setattr(embed, "embed_query", lambda text, **kw: _query_vector())
 
 
 @pytest.fixture()

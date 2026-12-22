@@ -1,8 +1,25 @@
 """Extractor contribution telemetry and the read-only retrospective."""
 
-from psycopg.types.json import Jsonb
+import uuid
+from datetime import UTC, datetime
 
-from kbcore import ensemble_retrospective, report_meta
+import pytest
+from psycopg.types.json import Jsonb
+from typer.testing import CliRunner
+
+from kbcli.main import app
+from kbcore import (
+    ensemble_retrospective,
+    llm,
+    report_meta,
+    review,
+    review_apply,
+    review_apply_rows,
+    review_auto,
+    review_expire,
+    review_promote,
+    review_triage,
+)
 from kbcore.db import transaction
 from kbworker import ensemble_yield
 from kbworker.digest_capacity import capacity_lines
@@ -50,35 +67,160 @@ def test_yield_arithmetic_and_digest():
     ensemble_yield.reset()
 
 
-def test_retrospective_reviews(kb):
+OLD = "2026-11-01T00:00:00+00:00"  # after the primary swap, past every waiting time
+
+
+def _found(action: str | None, *, trust: str = "unverified") -> tuple[int, int]:
+    """One item that only model-a found, with its open review row and stored verdict."""
+    title = uuid.uuid4().hex
     with transaction() as conn:
-        for name, action in [("one", "keep"), ("two", "reject"), ("three", "duplicate")]:
-            item_id = conn.execute(
-                "INSERT INTO items (project, type, title, body, meta, created_at) "
-                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-                (
-                    "acme",
-                    "note",
-                    name,
-                    name,
-                    Jsonb({"extraction_pipeline": {"found_by": ["model-a"]}}),
-                    "2026-11-01T00:00:00Z",
-                ),
-            ).fetchone()[0]
-            conn.execute(
-                "INSERT INTO review_queue (item_id, reason, detail) VALUES (%s, %s, %s)",
-                (item_id, "unverified_extraction", Jsonb({"triage": {"action": action}})),
-            )
+        source_id = conn.execute(
+            "INSERT INTO sources (kind, uri, project, content_hash, trust) "
+            "VALUES ('chat', %s, 'acme', %s, %s) RETURNING id",
+            (title, title, trust),
+        ).fetchone()[0]
+        item_id = conn.execute(
+            "INSERT INTO items (project, type, title, body, meta, created_at, source_id) "
+            "VALUES ('acme', 'note', %s, %s, %s, %s, %s) RETURNING id",
+            (
+                title,
+                title,
+                Jsonb({"extraction_pipeline": {"found_by": ["model-a"]}}),
+                OLD,
+                source_id,
+            ),
+        ).fetchone()[0]
+        detail = {"triage": {"action": action, "at": OLD}} if action else {}
+        qid = conn.execute(
+            "INSERT INTO review_queue (item_id, reason, detail) "
+            "VALUES (%s, 'unverified_extraction', %s) RETURNING id",
+            (item_id, Jsonb(detail)),
+        ).fetchone()[0]
+    return item_id, qid
+
+
+def _counts(side: str) -> tuple[int, ...]:
+    """Keep and reject, for the machine also duplicate."""
+    (row,) = ensemble_retrospective.by_model()
+    keys = ("keep", "reject", "duplicate") if side == "machine" else ("keep", "reject")
+    return tuple(row[side][key] for key in keys)
+
+
+def test_every_action_triage_stores_has_a_column():
+    assert set(ensemble_retrospective.LABELS) == set(llm.TRIAGE_ACTIONS)
+
+
+def test_open_triage_verdicts_count_under_their_stored_names(kb):
+    for action in llm.TRIAGE_ACTIONS:
+        _found(action)
+    _found(None)  # nobody has looked at it: no verdict, but an item
+    none = {"keep": 0, "reject": 0, "keep_rate": None, "reject_rate": None}
+    seen = {"keep": 1, "reject": 1, "duplicate": 1, "keep_rate": 0.5, "reject_rate": 0.5}
     assert ensemble_retrospective.by_model() == [
-        {
-            "model": "model-a",
-            "items": 3,
-            "keep": 1,
-            "reject": 1,
-            "keep_rate": 0.5,
-            "reject_rate": 0.5,
-        }
+        {"model": "model-a", "items": 4, "owner": none, "machine": seen}
     ]
+
+
+def test_a_rejection_the_pass_applied_counts_until_it_is_undone(kb):
+    item_id, _ = _found("reject_noise")
+    assert review_apply.auto_apply_rejects()["applied_noise"] == 1
+    with transaction() as conn:
+        status = conn.execute("SELECT status FROM items WHERE id = %s", (item_id,)).fetchone()[0]
+    assert status == "archived"
+    assert _counts("machine") == (0, 1, 0)
+    assert _counts("owner") == (0, 0), "archived by the machine is not the owner's word"
+    assert review_apply.undo_auto_applied(datetime(2026, 1, 1, tzinfo=UTC))
+    assert _counts("machine") == (0, 0, 0) and _counts("owner") == (0, 0)
+
+
+@pytest.mark.parametrize("retired_as", ["superseded", "archived"])
+def test_an_undone_rejection_stays_undone_when_the_item_retires_later(kb, retired_as):
+    item_id, qid = _found("reject_noise")
+    review_apply.auto_apply_rejects()
+    review_apply.undo_auto_applied(datetime(2026, 1, 1, tzinfo=UTC))
+    with transaction() as conn:
+        conn.execute("UPDATE items SET status = %s WHERE id = %s", (retired_as, item_id))
+    assert review_auto.close_moot_rows() == 1
+    with transaction() as conn:
+        stamp = conn.execute(
+            "SELECT detail->'auto_resolution' FROM review_queue WHERE id = %s", (qid,)
+        ).fetchone()[0]
+    assert stamp["kind"] == "item_retired" and stamp["undone_at"]
+    assert _counts("machine") == (0, 0, 0) and _counts("owner") == (0, 0)
+
+
+def test_what_a_person_decided_stands_apart_and_overrules_the_machine(kb):
+    review.promote(_found("reject_noise")[1])  # overruled: a keep, and no rejection
+    review.reject(_found("reject_noise")[1])  # both say so
+    review.dismiss(_found("reject_noise")[1])  # set aside: no rejection, no verdict
+    review.dismiss(_found("reject_duplicate")[1])
+    review.reject(_found(None)[1])  # the machine never saw it
+    review.promote(_found("keep")[1])
+    assert _counts("owner") == (2, 2)
+    assert _counts("machine") == (1, 1, 0)
+
+
+def test_suggestions_applied_in_bulk_stay_the_machines_opinion(kb):
+    canonical, _ = _found(None)
+    _found("keep")
+    _found("reject_noise")
+    _, qid = _found("reject_duplicate")
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE review_queue SET detail = jsonb_set(detail, '{triage,dup_of}', %s) "
+            "WHERE id = %s",
+            (Jsonb(canonical), qid),
+        )
+    assert not [o for _, o in review_triage.apply_triage() if o.startswith("error")]
+    assert _counts("owner") == (0, 0)
+    assert _counts("machine") == (1, 1, 1)
+
+
+def test_the_bulk_reject_command_leaves_the_same_mark(kb):
+    _found("reject_noise")
+    done = CliRunner().invoke(
+        app, ["review", "bulk", "--suggested-rejects", "--apply"], input="y\n"
+    )
+    assert done.exit_code == 0 and "1 archived" in done.output
+    assert _counts("owner") == (0, 0)
+    assert _counts("machine") == (0, 1, 0)
+
+
+def test_a_later_promotion_does_not_hide_the_machines_keep(kb):
+    item_id, _ = _found("keep")
+    with transaction() as conn:
+        conn.execute("UPDATE review_queue SET created_at = %s", (OLD,))
+    assert review_expire.expire_quiet_rows(1)["expired"] == 1
+    assert _counts("machine") == (1, 0, 0) and _counts("owner") == (0, 0)
+    assert "minted" in review_promote.promote_batch([item_id])[0][1]
+    assert _counts("machine") == (1, 0, 0) and _counts("owner") == (1, 0)
+
+
+def test_the_queue_is_read_once_however_many_items_there_are(kb):
+    """review_queue has no index on item_id, so a lookup per item is a full scan per item."""
+    for _ in range(3):
+        _found("keep")
+    with transaction() as conn:
+        rows = ensemble_retrospective._query(conn, "EXPLAIN (ANALYZE, FORMAT JSON) ")
+    plan = rows[0][0][0]["Plan"]
+
+    def scans(node):
+        if node.get("Relation Name") == "review_queue":
+            yield node["Actual Loops"]
+        for child in node.get("Plans", []):
+            yield from scans(child)
+
+    assert list(scans(plan)) == [1]
+
+
+def test_a_cluster_winner_is_a_keep_and_a_waiting_mark_is_not_a_closure(kb):
+    review_apply_rows.close_cluster_winner(_found("reject_duplicate")[1])
+    assert _counts("machine") == (1, 0, 0)
+    qid = _found("reject_duplicate")[1]
+    review_apply_rows.mark_triage_unresolvable(qid, "dup_target_dead")
+    assert _counts("machine") == (1, 0, 1)
+    review.reject(qid)  # the stamp stays on the row that the owner then closes
+    assert _counts("owner") == (0, 1)
 
 
 def test_report_keeps_yield_in_meta(kb):

@@ -8,8 +8,16 @@ import importlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from psycopg.types.json import Jsonb
 
-from kbcore import llm_caps, llm_meter, queue_flow, report_meta
+from kbcore import (
+    extraction_stats,
+    ingest_queue,
+    llm_caps,
+    llm_meter,
+    queue_flow,
+    report_meta,
+)
 from kbcore.db import transaction
 from kbcore.ingest import ingest
 from kbworker import capacity_stats, digest, run_report
@@ -287,13 +295,16 @@ def test_partial_and_resumed_group_attribution():
     stats = {}
     capacity_stats.landed(state, {"window_tokens": 1000}, stats)
     first = queue_flow.capacity_metrics(
-        {"drain_model_s": 100, "pending_bytes": 2000000}, stats["capacity_work"], 1
+        {"drain_model_s": 100, "pending_bytes": 2000000, "banked_windows": 1},
+        stats["capacity_work"],
+        1,
     )
     assert first["attributed_bytes"] == 500000
     assert first["drain_s_per_mb"] == 200
     assert first["windows_per_raw_mb"] == 2
     assert first["windows_per_raw_mb_groups"] == 1
-    assert first["backlog_windows"] == 4
+    assert first["backlog_windows"] == 3, "one of the four waiting windows is already read"
+    assert first["backlog_drain_h"] == 0.1, "3 x 100 s"
     capacity_stats.landed(state, {"window_tokens": 1000}, stats)
     assert stats["capacity_work"]["groups"] == 1
     resumed = {"capacity": capacity_stats.group([{"content": "é" * 1000000}], 4)}
@@ -310,24 +321,129 @@ def test_capacity_without_windows_has_no_rates():
     assert result["backlog_windows"] is None
 
 
-def test_the_seven_day_deficit_reads_the_reports_of_the_week(kb):
-    def report(day: int, cap: object) -> None:
-        ingest(
-            "kb-system",
-            "report",
-            f"Consolidation report test {day}",
-            f"Nightly consolidation report {day}",
-            kind="chat",
-            uri=f"report:test-{day}",
-            trust="verified",
-            meta={"consolidation": True, "capacity": cap},
+def test_a_half_read_session_counts_only_its_unread_windows(kb):
+    day = timedelta(days=1)
+    with transaction() as conn:
+        for _ in range(5):
+            _row(conn, 1_000_000, "pending", day)
+        _row(conn, 1_000_000, "extracted", day, read_ago=day / 2)
+        ids = [r[0] for r in conn.execute("SELECT id FROM ingest_queue ORDER BY id").fetchall()]
+        for qid, done in zip(ids, ([0, 1, 2], ["0", "1"], "3", None, {"0": 1}, [0]), strict=True):
+            conn.execute(
+                "UPDATE ingest_queue SET meta = %s WHERE id = %s",
+                (Jsonb({"extract_checkpoint": {"done": done}}), qid),
+            )
+        conn.execute(  # a session that failed for good waits for nothing
+            "INSERT INTO ingest_queue (project, kind, content, content_hash, status, attempts,"
+            " meta) VALUES ('acme', 'session', 'x', 'h', 'failed', 3, %s)",
+            (Jsonb({"extract_checkpoint": {"done": [0, 1]}}),),
         )
+    flow = queue_flow.queue_flow(datetime.now(UTC))
+    assert flow["pending_rows"] == 5 and flow["banked_windows"] == 5
+    work = {"sample_bytes": 1_000_000, "sample_windows": 2}
+    figures = queue_flow.capacity_metrics(flow | {"drain_model_s": 60}, work, 1)
+    assert figures["backlog_windows"] == 5, "5 MB x 2 windows, 5 of them read"
+    small = flow | {"drain_model_s": 60, "pending_bytes": 1_000_000}
+    assert queue_flow.capacity_metrics(small, work, 1)["backlog_windows"] == 0, "never below 0"
 
-    report(1, {"drain_model_s": 3600})
-    report(2, {"drain_model_s": 1800})
-    report(3, "not an object")  # an odd old report is skipped, not fatal
-    flow = {"windows_per_raw_mb": 10, "drain_s_per_window": 60, "in_mb_per_day": 2}
-    flow["drain_model_s"] = 1800
+
+FLOW = {
+    "windows_per_raw_mb": 10,
+    "drain_s_per_window": 60,
+    "in_mb_per_day": 2,
+    "drain_model_s": 1800,
+}
+
+
+def _report(days_ago: float, cap: object, run_h: float | None = None) -> None:
+    """A nightly report written ``days_ago``, of a run that took ``run_h`` hours."""
+    written = datetime.now(UTC) - timedelta(days=days_ago)
+    meta = {"consolidation": True, "capacity": cap}
+    if run_h is not None:
+        meta["run_started_at"] = (written - timedelta(hours=run_h)).isoformat()
+    item_id = ingest(
+        "kb-system",
+        "report",
+        f"Consolidation report test {days_ago}",
+        f"Nightly consolidation report {days_ago}",
+        kind="chat",
+        uri=f"report:test-{days_ago}",
+        trust="verified",
+        meta=meta,
+    )
+    with transaction() as conn:
+        conn.execute("UPDATE items SET created_at = %s WHERE id = %s", (written, item_id))
+
+
+def test_the_seven_day_deficit_reads_the_reports_of_the_week(kb):
+    _report(6.1, {"drain_model_s": 3600})
+    _report(2, {"drain_model_s": 1800})
+    _report(3, "not an object")  # an odd old report is skipped, not fatal
     # 2 MB/d x 7 d x 10 windows/MB x 60 s = 8400 s in; 3600 + 1800 + 1800 s drained.
-    assert queue_flow.drain_deficit(flow) == 0.3
-    assert queue_flow.drain_deficit(flow | {"windows_per_raw_mb": None}) is None
+    assert queue_flow.drain_deficit(FLOW) == 0.3
+    assert queue_flow.drain_deficit(FLOW | {"windows_per_raw_mb": None}) is None
+
+
+def test_the_deficit_is_not_known_before_the_reports_reach_six_days_back(kb):
+    assert queue_flow.drain_deficit(FLOW) is None
+    for day in (1, 2, 3, 5.9):
+        _report(day, {"drain_model_s": 1800})
+    assert queue_flow.drain_deficit(FLOW) is None, "seven days of intake, five of drain"
+    _report(6.5, "written before the figures existed")
+    assert queue_flow.drain_deficit(FLOW) is None
+
+
+def test_an_eighth_run_never_stands_against_seven_days_of_intake(kb):
+    """Last week's report was written later in the day than tonight's."""
+    for day in range(1, 7):
+        _report(day, {"drain_model_s": 600}, run_h=6)
+    seven = queue_flow.drain_deficit(FLOW)
+    assert seven == round((8400 - 6 * 600 - 1800) / 3600, 1)
+    _report(6.9, {"drain_model_s": 36000}, run_h=6)
+    assert queue_flow.drain_deficit(FLOW) == seven
+
+
+def test_a_report_without_a_usable_start_counts_from_its_writing():
+    written = datetime.now(UTC)
+    for bad in (None, "", "yesterday", "2026-12-20T01:30:00"):
+        assert queue_flow._run_start(bad, written) == written
+
+
+def test_the_rejection_rate_counts_each_window_once(kb):
+    """One session of two windows (4 saved, 1 refused), one that saved nothing, one half read."""
+    now = datetime.now(UTC)
+    with transaction() as conn:
+        for _ in range(5):
+            _row(conn, 10, "pending", timedelta(days=1))
+        _row(conn, 10, "extracted", timedelta(days=9), read_ago=timedelta(days=8))
+        ids = [r[0] for r in conn.execute("SELECT id FROM ingest_queue ORDER BY id").fetchall()]
+        conn.execute(
+            "UPDATE ingest_queue SET saved_count = 1, rejected_count = 99 WHERE id = %s", (ids[5],)
+        )
+        for n in range(4):  # what each saved item's review row carries
+            item_id = conn.execute(
+                "INSERT INTO items (project, type, title, body) VALUES ('acme', 'note', %s, %s)"
+                " RETURNING id",
+                (f"n{n}", f"n{n}"),
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO review_queue (item_id, reason, detail)"
+                " VALUES (%s, 'unverified_extraction', %s)",
+                (item_id, Jsonb({"rejected_count": 1})),
+            )
+    assert run_report._rejection_rate() is None, "nothing read this week, and no division by 0"
+    ingest_queue.mark_group_extracted(ids[:2], 4, 1)
+    assert run_report._rejection_rate() == 0.2
+    ingest_queue.mark_group_extracted([ids[2]], 0, 3)
+    banked = [ingest_queue.window_hash("a window")]
+    ingest_queue.save_window_checkpoint(ids[3], done=banked, saved=2, rejected=2)
+    assert extraction_stats.extraction_stats() == (6, 6)
+    old = {"at": (now - timedelta(days=8)).isoformat(), "saved": 50, "rejected": 50}
+    odd = {"at": now.isoformat(), "saved": "many", "rejected": None}
+    for cp in (old, odd, "not an object"):
+        with transaction() as conn:
+            conn.execute(
+                "UPDATE ingest_queue SET meta = %s WHERE id = %s",
+                (Jsonb({"extract_checkpoint": cp}), ids[4]),
+            )
+        assert extraction_stats.extraction_stats() == (6, 6), cp

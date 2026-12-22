@@ -230,10 +230,14 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    is empty), and how long Ollama worked per step and model, by its own timing of every reply. It books the
    drain's model time per window, per thousand tokens and per MB; a group's bytes count in step with the windows
    read, so a run that reads half of a group books half of its bytes. From the windows per MB of the groups it
-   read, it estimates the backlog in windows and hours, and whether the last seven days of drain kept up with
-   what came in. Both estimates move with the mix of groups. For each extractor it counts what the model
+   read, it estimates the backlog in windows and hours, without the windows of half-read groups that are done,
+   and whether the last seven days of drain kept up with what came in; that figure stays empty until the
+   reports reach six days back. Both estimates move with the mix of groups. It also gives the share of extracted
+   notes that were refused in the last seven days. For each extractor it counts what the model
    added: items only it found that survived, and the primary's single finds it confirmed, which saves a judge
-   call. `kb bench extractor-yield` asks the same of older items, from their review verdicts.
+   call. `kb bench extractor-yield` asks the same of older items, from their review verdicts: what people
+   decided and what the triage model said stand apart, a suggestion applied in bulk stays the model's, and
+   duplicates are not counted as rejections.
 
 On weekdays it starts nothing new after noon, at the weekend it runs until it is done. It pauses on battery. What is
 left waits for the next night. The report says why a step stopped early and how much it left, triage

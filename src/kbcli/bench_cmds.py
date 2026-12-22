@@ -137,5 +137,8 @@ def _archive(path: Path, decision: int | None) -> None:
 
 @bench_app.command("extractor-yield")
 def extractor_yield_cmd() -> None:
-    """Read sole-extractor items and stored keep/reject review rates since the primary swap."""
+    """Keep, reject and duplicate counts of the items only one extractor found, since the
+    primary swap: what people decided (owner) apart from the triage verdicts (machine).
+    Suggestions applied in bulk count as the machine's; those rejected in bulk before
+    2026-12-23 carry no mark and still count as the owner's."""
     typer.echo(json.dumps(ensemble_retrospective.by_model(), indent=2))

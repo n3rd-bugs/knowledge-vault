@@ -19,8 +19,8 @@ from typing import Any
 
 from kbcore import (
     backup_report,
-    consolidation,
     evidence,
+    extraction_stats,
     judge_fit,
     llm_caps,
     llm_meter,
@@ -70,7 +70,8 @@ def _host_memory(meminfo: Path = Path("/proc/meminfo")) -> tuple[float, float]:
 
 
 def _rejection_rate() -> float | None:
-    rejected, saved = consolidation.extraction_stats()
+    """Share of the extracted notes of the last seven days that were refused."""
+    rejected, saved = extraction_stats.extraction_stats()
     total = rejected + saved
     return round(rejected / total, 3) if total else None
 

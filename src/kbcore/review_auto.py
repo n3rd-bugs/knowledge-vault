@@ -50,7 +50,8 @@ def close_moot_rows() -> int:
     the review question is moot; keeping the row open only buries real work.
     One parameterized UPDATE in one transaction, idempotent (a second run finds
     nothing open). Each closed row's ``detail`` is stamped via jsonb merge with
-    ``auto_resolution = {kind: 'item_retired', item_status, at}`` for audit.
+    ``auto_resolution = {kind: 'item_retired', item_status, at}`` for audit; an
+    ``undone_at`` stays, because it says the owner took a verdict back.
     Returns the number of rows closed. Contradiction rows are the next nightly
     step's (:func:`kbcore.review_moot.close_moot_contradictions`, KB 57973), under
     their own report key, so this one keeps its meaning night over night.
@@ -65,7 +66,9 @@ def close_moot_rows() -> int:
                     'auto_resolution', jsonb_build_object(
                         'kind', 'item_retired',
                         'item_status', i.status,
-                        'at', %s::text))
+                        'at', %s::text)
+                        || jsonb_strip_nulls(jsonb_build_object(
+                            'undone_at', rq.detail->'auto_resolution'->'undone_at')))
             FROM items i
             WHERE i.id = rq.item_id
               AND rq.resolved = false

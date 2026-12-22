@@ -318,18 +318,6 @@ def open_review_count() -> int:
     return int(row[0])
 
 
-def extraction_stats() -> tuple[int, int]:
-    """(rejected_total, saved_total) across session extractions, for the rejection rate."""
-    with connect() as conn:
-        row = conn.execute(
-            """
-            SELECT COALESCE(SUM((detail->>'rejected_count')::int), 0), count(*)
-            FROM review_queue WHERE reason = 'unverified_extraction'
-            """
-        ).fetchone()
-    return int(row[0]), int(row[1])
-
-
 def item_pair_texts(a_id: int, b_id: int) -> tuple[tuple[str, str], tuple[str, str]]:
     """(title, body) for two items — fed to the contradiction judge."""
     with connect() as conn:

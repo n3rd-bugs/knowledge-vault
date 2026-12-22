@@ -61,6 +61,9 @@ STOP_CHECK_EVERY = 5
 # A batch in which at least this many rows raised and no other row got through has a bug, not a
 # bad row: it fails as a whole. Fewer rows stay "one bad row must not abort the batch".
 ALL_RAISED_MIN = 3
+#: ``detail.resolution`` of a rejection a person applied in bulk from the stored suggestions:
+#: ``review.reject`` leaves no mark, and it must not read as the person's own judgement.
+APPLIED_NOTE = "triage suggestion applied"
 
 
 def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
@@ -189,6 +192,7 @@ def _apply_one(qid: int, item_id: int, action: str) -> str:
         _close_row(qid, "triage_keep")
         return "kept (row closed; item stays active + unverified)"
     review.reject(qid)  # archives the item + resolves the row (status flips)
+    review.resolve_review(qid, note=APPLIED_NOTE)
     return f"rejected item {item_id} (archived)"
 
 

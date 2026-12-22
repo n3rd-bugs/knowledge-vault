@@ -16,13 +16,15 @@ attributed to landed windows, independently of when their rows leave the queue.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from kbcore.db import connect
 from kbcore.ingest_queue import MAX_ATTEMPTS
+from kbcore.queue_checkpoint import CHECKPOINT_KEY
 
 WINDOW_DAYS = 7
+MIN_HISTORY_DAYS = 6  # with the current run, a nightly service then covers the week
 _MB = 1_000_000
 
 # 'duplicate' rows are never read, so they do not count as text coming in either.
@@ -40,7 +42,11 @@ SELECT
     WHERE status <> 'duplicate' AND created_at >= now() - make_interval(days => %(days)s)), 0)
     AS in_b,
   COALESCE(sum(octet_length(content)) FILTER (
-    WHERE {_LEFT} AND processed_at >= now() - make_interval(days => %(days)s)), 0) AS read_b
+    WHERE {_LEFT} AND processed_at >= now() - make_interval(days => %(days)s)), 0) AS read_b,
+  COALESCE(sum(CASE
+    WHEN jsonb_typeof(meta->%(cpkey)s::text->'done') = 'array'
+    THEN jsonb_array_length(meta->%(cpkey)s::text->'done') END)
+    FILTER (WHERE {_WAITING}), 0) AS banked
 FROM ingest_queue
 """
 
@@ -48,11 +54,13 @@ FROM ingest_queue
 def queue_flow(since: datetime) -> dict[str, Any]:
     """The queue's figures: what waits now, what was read since ``since`` (the run's
     start), the daily rates in and out, and the days until the queue is empty at those
-    rates — None while text comes in at least as fast as it is read."""
+    rates — None while text comes in at least as fast as it is read. ``banked_windows``
+    are windows already read of sessions that still wait: their rows leave the queue only
+    with the last window, so ``pending_bytes`` holds them in full."""
     with connect() as conn:
-        args = {"since": since, "days": WINDOW_DAYS, "maxa": MAX_ATTEMPTS}
+        args = {"since": since, "days": WINDOW_DAYS, "maxa": MAX_ATTEMPTS, "cpkey": CHECKPOINT_KEY}
         row = conn.execute(_SQL, args).fetchone()
-    pending_b, pending_rows, oldest_h, run_b, run_rows, in_b, read_b = row
+    pending_b, pending_rows, oldest_h, run_b, run_rows, in_b, read_b, banked = row
     in_day, read_day = in_b / _MB / WINDOW_DAYS, read_b / _MB / WINDOW_DAYS
     pending_mb = pending_b / _MB
     clears = pending_mb / (read_day - in_day) if read_day > in_day else None
@@ -62,6 +70,7 @@ def queue_flow(since: datetime) -> dict[str, Any]:
         "pending_bytes": pending_b,
         "pending_mb": round(pending_mb, 2),
         "pending_rows": pending_rows,
+        "banked_windows": int(banked),
         "oldest_pending_h": None if oldest_h is None else round(float(oldest_h), 1),
         "read_run_bytes": run_b,
         "read_run_mb": round(run_b / _MB, 2),
@@ -74,14 +83,18 @@ def queue_flow(since: datetime) -> dict[str, Any]:
 
 
 def capacity_metrics(flow: dict[str, Any], work: dict[str, Any], jobs: int) -> dict[str, Any]:
-    """Rates from landed windows; raw-byte samples are weighted by group size."""
+    """Rates from landed windows; raw-byte samples are weighted by group size. The backlog
+    is what waits minus the windows of it that are already read."""
     seconds = flow["drain_model_s"]
     tokens = work.get("tokens", 0)
     attributed = work.get("attributed_bytes", 0)
     sample_bytes = work.get("sample_bytes", 0)
     density = work.get("sample_windows", 0) * _MB / sample_bytes if sample_bytes else None
     per_window = seconds / jobs if jobs else None
-    backlog = flow["pending_bytes"] * density / _MB if density is not None else None
+    backlog = None
+    if density is not None:
+        waiting = flow["pending_bytes"] * density / _MB
+        backlog = max(0.0, waiting - flow.get("banked_windows", 0))
     return {
         "window_tokens": tokens,
         "attributed_bytes": round(attributed, 1),
@@ -97,26 +110,41 @@ def capacity_metrics(flow: dict[str, Any], work: dict[str, Any], jobs: int) -> d
     }
 
 
+def _run_start(started: str | None, written: datetime) -> datetime:
+    """When a report's run began; a report without a usable start counts from its writing."""
+    try:
+        at = datetime.fromisoformat(started or "")
+    except ValueError:
+        return written
+    return at if at.tzinfo else written
+
+
 def drain_deficit(flow: dict[str, Any]) -> float | None:
     """Seven-day incoming work minus model drain hours, including the current run.
 
-    Requires a current density and per-window cost and at least one historical report;
-    old reports without capacity are ignored. Negative means a surplus of drain time.
+    Negative means a surplus of drain time. None means NOT KNOWN, never "no shortage": the
+    current run gave no density or cost per window, or the runs with capacity figures do
+    not reach :data:`MIN_HISTORY_DAYS` days back, so seven days of intake would stand
+    against fewer days of drain. Only runs that began inside the seven days count, else
+    last week's run of the same night could be an eighth.
     """
     density, cost = flow.get("windows_per_raw_mb"), flow.get("drain_s_per_window")
     if density is None or cost is None:
         return None
     with connect() as conn:
         rows = conn.execute(
-            "SELECT meta->'capacity' FROM items WHERE project = %s AND type = %s "
+            "SELECT meta->'capacity', meta->>'run_started_at', created_at "
+            "FROM items WHERE project = %s AND type = %s "
             "AND meta->>'consolidation' = 'true' "
             "AND created_at >= now() - make_interval(days => %s) "
             "AND jsonb_typeof(meta->'capacity') = 'object'",
             ("kb-system", "report", WINDOW_DAYS),
         ).fetchall()
-    previous = [row[0] for row in rows if isinstance(row[0], dict)]
-    if not previous:
+    now = datetime.now(UTC)
+    runs = [(_run_start(started, written), cap) for cap, started, written in rows]
+    runs = [run for run in runs if run[0] >= now - timedelta(days=WINDOW_DAYS)]
+    if not runs or min(at for at, _ in runs) > now - timedelta(days=MIN_HISTORY_DAYS):
         return None
-    spent = sum(float(cap.get("drain_model_s") or 0) for cap in previous)
+    spent = sum(float(cap.get("drain_model_s") or 0) for _, cap in runs)
     incoming = flow["in_mb_per_day"] * WINDOW_DAYS * density * cost
     return round((incoming - spent - flow["drain_model_s"]) / 3600, 1)

@@ -208,13 +208,15 @@ One run at a time (advisory lock). A step that fails does not stop the others. I
    owner when the evidence is clearly one-sided on two nights in a row.
 6. Archive what nobody has used for a long time. On days without a time limit also re-embed after a model change
    and use the remaining time for the review queue.
-7. Test search against the golden set (§8), write the report, push a short summary to the owner. The report also
+7. Test search against the golden set (§8), write the report, push a short summary to the owner. The report
    measures capacity: how much text came into the queue and how much was read (7-day rates, days until the queue
    is empty), and how long Ollama worked per step and model, by its own timing of every reply. It books the
    drain's model time per window, per thousand tokens and per MB; a group's bytes count in step with the windows
    read, so a run that reads half of a group books half of its bytes. From the windows per MB of the groups it
    read, it estimates the backlog in windows and hours, and whether the last seven days of drain kept up with
-   what came in. Both estimates move with the mix of groups.
+   what came in. Both estimates move with the mix of groups. For each extractor it counts what the model
+   added: items only it found that survived, and the primary's single finds it confirmed, which saves a judge
+   call. `kb bench extractor-yield` asks the same of older items, from their review verdicts.
 
 On weekdays it starts nothing new after noon, at the weekend it runs until it is done. It pauses on battery. What is
 left waits for the next night. Limits, models and

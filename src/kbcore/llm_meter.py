@@ -13,8 +13,8 @@ take over) need the time each model actually worked, and wall time also holds
 database work, waits and the other models of the same step.
 
 The step is whatever :func:`kbworker.run_report._run_step` is running. It is a
-module global and not a contextvar, because the drain's worker threads must see
-it too; a call outside any step counts as ``"other"`` (the eval sentinel, which runs
+module global shared by the single-threaded drain; a call outside any step counts
+as ``"other"`` (the eval sentinel, which runs
 outside ``_run_step``, books itself). A request that gets no reply (a timeout, a
 refused connection) carries no timings and is not counted, and neither is the
 embedding of the report itself: it is written after the table is taken.

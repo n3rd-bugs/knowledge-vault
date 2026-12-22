@@ -49,6 +49,7 @@ from typing import Any
 from kbcore import llm
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
+from kbworker import ensemble_yield
 
 # Deliberately the ENSEMBLE logger: the judge-group line is the ensemble stage's
 # observability contract (journald filters and tests select that name). Moving
@@ -248,4 +249,8 @@ def judge_cohort(plans: Sequence[EnsemblePlan]) -> list[int]:
             aborted,
             len(plans),
         )
+    try:
+        ensemble_yield.record(plans)
+    except Exception:  # noqa: BLE001 — telemetry must not change judging
+        logger.exception("ensemble yield accounting failed")
     return [p.judge_errors for p in plans]

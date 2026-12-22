@@ -132,3 +132,13 @@ def _archive(path: Path, decision: int | None) -> None:
         raise AssertionError from None  # unreachable: _fail raised typer.Exit
     linked = f", derived_from #{decision}" if decision is not None else ""
     typer.echo(f"archived: {doc.uri} (source {doc.source_id}{linked})")
+
+
+@bench_app.command("extractor-yield")
+def extractor_yield_cmd() -> None:
+    """Read sole-extractor items and stored keep/reject review rates since the primary swap."""
+    import json
+
+    from kbcore.ensemble_retrospective import by_model
+
+    typer.echo(json.dumps(by_model(), indent=2))

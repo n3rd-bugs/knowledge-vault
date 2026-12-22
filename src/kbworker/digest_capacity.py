@@ -31,9 +31,21 @@ def _time(seconds: float) -> str:
 def capacity_lines(counts: Mapping[str, Any]) -> list[str]:
     """The queue line and the model line, each only when the run carries its figures."""
     cap = counts.get("capacity")
-    if not isinstance(cap, Mapping):
-        return []
-    return [line for line in (_queue_line(cap), _model_line(cap)) if line]
+    lines = (
+        [line for line in (_queue_line(cap), _model_line(cap)) if line]
+        if isinstance(cap, Mapping)
+        else []
+    )
+    yields = counts.get("ensemble_yield")
+    if isinstance(yields, Mapping) and yields:
+        parts = [
+            f"{model} {data['sole_survivors'] / data['windows']:.1f}"
+            for model, data in yields.items()
+            if data.get("windows")
+        ]
+        if parts:
+            lines.append("yield: " + ", ".join(parts) + " sole kept/window")
+    return lines
 
 
 def _queue_line(cap: Mapping[str, Any]) -> str | None:

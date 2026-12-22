@@ -29,6 +29,7 @@ from kbcore import (
 from kbcore.config import settings
 from kbcore.db import check_lock, lock_retaken
 from kbcore.ingest import ingest
+from kbworker import ensemble_yield
 
 logger = logging.getLogger("kbworker.consolidate")
 
@@ -105,6 +106,7 @@ def reset_run_stats() -> None:
     (evidence, KB 68380). kb-worker is long-lived — its deep-search jobs and a run that died
     before its report leave counts (or a tripped breaker) behind, and a report must carry
     only its own run's."""
+    ensemble_yield.reset()
     judge_fit.FIT_STATS.update(dict.fromkeys(judge_fit.FIT_STATS, 0))
     llm_caps.take_counts()
     triage_rest.take_counts()
@@ -182,6 +184,7 @@ def _write_report(counts: dict[str, Any]) -> int:
         counts["triage_rest"] = rest
     if unjudged := evidence.take_counts():  # KB 68380: judge replies that named no side
         counts["evidence_no_verdict"] = unjudged
+    counts["ensemble_yield"] = ensemble_yield.snapshot()
     _capacity(counts)
     ts = datetime.now(UTC)
     # BODY = scalar counts ONLY (review #9a follow-up, 2026-09-09). The body is

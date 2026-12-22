@@ -17,9 +17,9 @@ from kbcore.db import connect, transaction
 from kbcore.ingest import ingest
 from kbworker import digest as digest_mod
 from kbworker import eval_sentinel, eval_trust, weekly
-from tests.conftest import DB_UP
+from tests.conftest import DB_SKIP_REASON, DB_UP
 
-pytestmark = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+pytestmark = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 
 A_SUNDAY = datetime(2026, 8, 16, 1, 30)  # local; weekday() == 6 == _DAYS['sun']
 

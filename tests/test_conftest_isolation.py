@@ -12,7 +12,7 @@ import pytest
 
 from kbcore import db
 from kbcore.config import settings
-from tests.conftest import DB_UP
+from tests.conftest import DB_SKIP_REASON, DB_UP
 
 
 def test_schema_is_kb_test_without_any_db_fixture():
@@ -27,7 +27,7 @@ def test_connect_refuses_a_missing_non_public_schema(monkeypatch):
     # conftest's probe: an own one is refused by the live-data guard, and this test then
     # skipped itself on every run.
     if not DB_UP:
-        pytest.skip("compose Postgres not reachable")
+        pytest.skip(DB_SKIP_REASON)
     monkeypatch.setattr(settings, "kb_db_schema", "kb_test_absent_schema_xyz")
     with pytest.raises(RuntimeError, match="does not resolve"):
         db.connect()

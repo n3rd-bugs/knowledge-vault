@@ -5,33 +5,87 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import math
 import os
 import random
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 
-from kbcore import db, embed, llm_caps, triage_rest
-from kbcore.config import settings
-from kbcore.migrate import migrate
-
-# Arm the connection-layer live-data guard for the WHOLE test process, at import
-# time before any fixture or DB check runs: db.connect() now REFUSES any 'public'
-# connection unless allow_public=True. This is the hard backstop that makes it
-# impossible for a stray/misordered test to TRUNCATE live data (it truncated the
-# live corpus twice via the schema-pointer window). Only the kb_test setup DDL
-# below is allowed to touch public, and it only creates/drops the kb_test schema.
+# A test run may name its own throwaway database (a parallel runner gives each process
+# one). Test-only, and read before the scrub below removes every KB_* name.
+_TEST_DB_URL = os.environ.get("KB_TEST_DB_URL", "")
+# Clear every Settings environment name before importing kbcore. All fields are
+# KB_* except these three; the guard test checks this assumption as fields evolve.
+for _name in tuple(os.environ):
+    if _name.upper().startswith("KB_") or _name.upper() in {
+        "OLLAMA_URL",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+    }:
+        del os.environ[_name]
+os.environ["KB_ENV_FILE"] = ""
+# Preserve the process-wide live-data guard before importing the DB layer.
 os.environ["KB_TEST_GUARD"] = "1"
-# A refused connection must fail FAST in tests (the DB_UP probe, a deliberately closed
-# port): the production retry budget (kbcore.db._connect_retrying) is a nightly courtesy.
-settings.kb_db_connect_retry_secs = 0.0
+
+from kbcore.config import Settings, settings  # noqa: E402
+
+TEST_OVERRIDES = {
+    "kb_db_connect_retry_secs": 0.0,
+    "kb_embed_query_prefix": "",
+    "kb_weekly_report": False,
+    "kb_notify_url": "",
+    "kb_notify_topic": "",
+    "kb_notify_token": "",
+    "kb_token": "kbtest-" + "0" * 32,
+}
+_repo_settings = Settings(_env_file=Path(__file__).resolve().parents[1] / ".env")
+DB_CREDENTIALS = (
+    all(
+        name in _repo_settings.model_fields_set and bool(getattr(_repo_settings, name))
+        for name in ("kb_db_url", "kb_db_password")
+    )
+    and _repo_settings.kb_db_password != "change-me"
+)
+for _name, _value in TEST_OVERRIDES.items():
+    setattr(settings, _name, _value)
+if DB_CREDENTIALS:
+    settings.kb_db_url = _TEST_DB_URL or _repo_settings.kb_db_url
+    settings.kb_db_password = _repo_settings.kb_db_password
+
+# Child processes inherit only the file path, never the password itself.
+_test_env_dir = tempfile.TemporaryDirectory(prefix="kb-test-env-")
+atexit.register(_test_env_dir.cleanup)
+_test_env_path = Path(_test_env_dir.name) / "settings.env"
+_fd = os.open(_test_env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(_fd, "w", encoding="utf-8") as _env:
+    _values = dict(TEST_OVERRIDES)
+    if DB_CREDENTIALS:
+        _values.update(kb_db_url=settings.kb_db_url, kb_db_password=settings.kb_db_password)
+    for _name, _value in _values.items():
+        # Single quotes: python-dotenv takes the value literally (no ${...} expansion).
+        _text = str(_value).lower() if isinstance(_value, bool) else str(_value)
+        if "'" in _text or "\n" in _text:
+            raise RuntimeError(f"test setting {_name} cannot be written to the child env file")
+        _env.write(f"{_name.upper()}='{_text}'\n")
+os.environ["KB_ENV_FILE"] = str(_test_env_path)
+SESSION_SETTINGS = settings.model_dump()
+SESSION_DEFAULTS = Settings(_env_file=None).model_dump()
+DB_SKIP_REASON = "compose Postgres not reachable" if DB_CREDENTIALS else "no DB credentials"
+
+from kbcore import db, embed, llm_caps, triage_rest  # noqa: E402
+from kbcore.migrate import migrate  # noqa: E402
 
 
 def _db_available() -> bool:
     # The import-time reachability probe legitimately hits public (SELECT 1), so
     # it opts in explicitly; it never writes.
+    if not DB_CREDENTIALS:
+        return False
     try:
         conn = db.connect(schema="public", allow_public=True)
         try:
@@ -60,43 +114,6 @@ def fake_vector(text: str) -> list[float]:
 
 
 @pytest.fixture(autouse=True)
-def _ranking_dials_at_code_defaults(monkeypatch):
-    """Tests must not inherit the box's .env ranking dials (same hermeticity
-    gotcha as _no_real_notifications). Validation week 2026-08-14 flipped
-    KB_ID_LEG_RARE_TOKENS / KB_TRUST_FACTOR / KB_COLLAPSE_ALTERNATIVES /
-    KB_TAIL_TRIAGE_SHARE live on this box, and three dial tests' "off" phases
-    promptly failed by inheriting them. Every test sees the CODE defaults; a
-    test that wants a dial on sets it deliberately (as the wave-3 suite does).
-    """
-    from kbcore.config import settings as _s
-
-    monkeypatch.setattr(_s, "kb_id_leg_rare_tokens", False)
-    monkeypatch.setattr(_s, "kb_trust_factor", 1.0)
-    monkeypatch.setattr(_s, "kb_collapse_alternatives", False)
-    monkeypatch.setattr(_s, "kb_tail_triage_share", 0.0)
-    monkeypatch.setattr(_s, "kb_miss_relevance_floor", 0.0)
-
-
-@pytest.fixture(autouse=True)
-def _no_real_notifications(monkeypatch):
-    """Tests must NEVER reach the owner's real ntfy channel.
-
-    consolidate.main() ends with a digest push, and settings load the REAL .env
-    (the known test-hermeticity gotcha) — so every integration test driving
-    main() published an all-zero 'KB nightly' digest to the owner's phone. A
-    parallel agent wave re-running those suites produced 101 pushes in 6 hours
-    at one per ~6s (2026-08-03). Blank the channel config for every test; the
-    push helper then no-ops. Tests that WANT to exercise push_digest set their
-    own fake URL explicitly.
-    """
-    from kbcore.config import settings as _s
-
-    monkeypatch.setattr(_s, "kb_notify_url", "")
-    monkeypatch.setattr(_s, "kb_notify_topic", "")
-    monkeypatch.setattr(_s, "kb_notify_token", "")
-
-
-@pytest.fixture(autouse=True)
 def _no_leaked_log_record_factory(monkeypatch):
     """kbcore.logsafe.install() swaps the PROCESS-WIDE LogRecord factory, and
     consolidate.main() — which ~40 tests drive — calls it. Left installed, every
@@ -112,33 +129,6 @@ def _no_leaked_log_record_factory(monkeypatch):
     monkeypatch.setattr(logsafe, "_max_message", logsafe._MAX_MESSAGE)
     yield
     logging.setLogRecordFactory(original)
-
-
-@pytest.fixture(autouse=True)
-def _sentinel_floors_at_code_defaults(monkeypatch):
-    """Tests must not inherit the box's .env eval floors (same hermeticity gotcha
-    as _ranking_dials_at_code_defaults). Review #4's P0 fix anchored
-    KB_EVAL_MIN_HIT5=0.97 / KB_EVAL_MIN_MRR=0.85 in the live .env (2026-08-16),
-    and the eval_sentinel suite's epsilon/floor fixtures promptly failed by
-    inheriting them. Every test sees the CODE defaults; a test probing the floor
-    sets it deliberately."""
-    from kbcore.config import settings as _s
-
-    monkeypatch.setattr(_s, "kb_eval_min_hit5", 0.75)
-    monkeypatch.setattr(_s, "kb_eval_min_mrr", 0.5)
-
-
-@pytest.fixture(autouse=True)
-def _no_weekly_report(monkeypatch):
-    """The weekly trend report (kbworker.weekly) is day-gated on the REAL calendar
-    (kb_weekly_day), so on its configured day every test driving push_run_digest
-    would suddenly read the DB and mint a kb-system report item — the same
-    hermeticity class as _no_real_notifications. OFF for every test; the weekly
-    suite flips the knob (and pins `now`) explicitly.
-    """
-    from kbcore.config import settings as _s
-
-    monkeypatch.setattr(_s, "kb_weekly_report", False)
 
 
 @pytest.fixture(autouse=True)
@@ -181,26 +171,7 @@ def _no_embed_identity_network(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _neutral_feature_flags(monkeypatch):
-    """Pin production feature flags to their code DEFAULTS for every test.
-
-    settings reads .env, so a live deployment flag (ensemble live-mode, rerank
-    sidecar URL, embedder query prefix) would silently reroute the code paths
-    under test — the ensemble .env flip broke 13 v1-path tests exactly this
-    way. Tests that exercise a flag set it explicitly via monkeypatch.
-    """
-    monkeypatch.setattr(settings, "kb_extract_ensemble", "")
-    monkeypatch.setattr(settings, "kb_ensemble_shadow", True)
-    monkeypatch.setattr(settings, "kb_rerank_url", "")
-    monkeypatch.setattr(settings, "kb_embed_query_prefix", "")
-    monkeypatch.setattr(settings, "kb_ensemble_secondary_judge", "")
-    monkeypatch.setattr(settings, "kb_contradiction_judge_model", "")
-    monkeypatch.setattr(settings, "kb_contradiction_judge_think", None)
-    monkeypatch.setattr(settings, "kb_auto_resolve_judge_gate", False)
-    # KB 68363: the output cap at its CODE default (0 = the window; a test pins the default
-    # itself), and no length-cut count leaking from one test into the next.
-    monkeypatch.setattr(
-        settings, "kb_llm_num_predict", type(settings).model_fields["kb_llm_num_predict"].default
-    )
+    """Clear process-wide counters between tests."""
     llm_caps.CUT_COUNTERS.clear()
     triage_rest.take_counts()  # KB 68379: nor a rested-row count
 
@@ -289,7 +260,7 @@ def kb_schema(_kb_test_session_lock):
     """Session-scoped isolated schema kb_test with the full migrated layout —
     always created and dropped UNDER the session lock above."""
     if not DB_UP:
-        pytest.skip("compose Postgres not reachable")
+        pytest.skip(DB_SKIP_REASON)
     # kb_test must exist before any kb_test-targeted connect (db.connect refuses a
     # missing non-public schema). Created via the sanctioned admin DDL path — the
     # process-wide schema pointer stays 'kb_test' (set by _force_test_schema)

@@ -22,11 +22,11 @@ from threading import Thread
 import httpx
 import pytest
 
-from tests.conftest import DB_UP, fake_vector
+from tests.conftest import DB_SKIP_REASON, DB_UP, fake_vector
 
 TEST_TOKEN = "kbtest-" + "0" * 32
 
-pytestmark = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+pytestmark = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 
 
 def _free_port() -> int:

@@ -84,7 +84,8 @@ This file says how the system is built and which rules it must keep. All phases 
 
 ## 3. Runtime config
 
-Everything comes from `.env` through `kbcore.config`. [.env.example](.env.example) is the documented template;
+Everything comes from `.env` through `kbcore.config`; `KB_ENV_FILE` names another file, and empty means none (the tests
+start from the code defaults this way). [.env.example](.env.example) is the documented template, and a test checks that it names every setting;
 `COMPOSE_PROFILES` in it decides what runs besides the database and the three local services.
 
 ## 4. Schema

@@ -29,8 +29,6 @@ DUP_BODY = {"queue_id": None, "duplicate": True, "requeued": False, "permanently
 @pytest.fixture(autouse=True)
 def _guard_on(monkeypatch):
     """Pin the knobs to their CODE defaults (never the box's .env) and clear the ledger."""
-    monkeypatch.setattr(settings, "kb_ingest_resend_guard", True)
-    monkeypatch.setattr(settings, "kb_ingest_xsession_guard", True)
     _truncate_ledger()
     yield
 

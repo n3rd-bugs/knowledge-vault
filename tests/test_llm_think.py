@@ -60,10 +60,8 @@ def capture(monkeypatch) -> dict:
 
 
 @pytest.fixture
-def incumbent(monkeypatch):
-    """The knob EMPTY — how H3 lands — whatever this box's .env says."""
-    monkeypatch.setattr(settings, "kb_pair_judge_model", "")
-    monkeypatch.setattr(settings, "kb_pair_judge_think", None)
+def incumbent():
+    """The pair judge starts at its empty code default."""
 
 
 @pytest.fixture

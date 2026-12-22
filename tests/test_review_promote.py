@@ -110,12 +110,6 @@ def _snapshot() -> tuple:
     return items, sources, queue
 
 
-@pytest.fixture(autouse=True)
-def _promote_defaults(monkeypatch):
-    """Pin the knob so a live .env cannot decide what these tests measure."""
-    monkeypatch.setattr(settings, "kb_promote_candidate_min_recalls", 3)
-
-
 # --- 1. candidate enumeration: threshold / ordering / exclusions --------------
 
 

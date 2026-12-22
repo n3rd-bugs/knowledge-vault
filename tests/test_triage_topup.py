@@ -42,8 +42,6 @@ def _topup_defaults(monkeypatch):
     """Pin every knob the step reads: the live .env must not decide these tests."""
     monkeypatch.setattr(settings, "kb_drain_deadline", "")  # -> unbounded EVERY day
     monkeypatch.setattr(settings, "kb_drain_deadline_days", ALL_DAYS)
-    monkeypatch.setattr(settings, "kb_triage_topup_until", "23:00")
-    monkeypatch.setattr(settings, "kb_triage_topup_slice", 200)
     consolidate._STOP_LOG.clear()
     yield
     consolidate._STOP_LOG.clear()

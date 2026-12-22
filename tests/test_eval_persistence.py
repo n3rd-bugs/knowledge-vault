@@ -27,9 +27,9 @@ from kbcore import db, eval_baseline, eval_epoch, eval_harness, notify
 from kbcore import review as review_mod
 from kbcore.ingest import ingest
 from kbworker import digest, eval_persistence, eval_regression, eval_sentinel, run_report
-from tests.conftest import DB_UP
+from tests.conftest import DB_SKIP_REASON, DB_UP
 
-needs_db = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+needs_db = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 PKT = timezone(timedelta(hours=5))  # the deployment's zone, pinned (never the box's)
 E2 = "e2e2e2e2e2e2"
 E1 = "e1e1e1e1e1e1"

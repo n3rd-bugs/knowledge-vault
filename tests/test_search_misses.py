@@ -18,9 +18,9 @@ from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.ingest import ingest
 from kbcore.search import search
-from tests.conftest import DB_UP
+from tests.conftest import DB_SKIP_REASON, DB_UP
 
-pytestmark = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+pytestmark = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 
 # Captured at import time, BEFORE conftest's autouse hermeticity stub pins the
 # ambient count to 0 (that stub protects OTHER suites' digest assertions).

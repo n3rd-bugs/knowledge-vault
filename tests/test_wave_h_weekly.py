@@ -24,9 +24,9 @@ from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.ingest import ingest
 from kbworker import weekly, weekly_instruments, weekly_reads, weekly_render
-from tests.conftest import DB_UP
+from tests.conftest import DB_SKIP_REASON, DB_UP
 
-needs_db = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+needs_db = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 PKT = timezone(timedelta(hours=5))  # the deployment's zone, pinned
 A_SUNDAY = datetime(2026, 8, 16, 1, 30)  # local; weekday() == 6 == _DAYS['sun']
 MISS_STATS = {"total": 0, "distinct": 0, "empty": 0, "thin": 0}

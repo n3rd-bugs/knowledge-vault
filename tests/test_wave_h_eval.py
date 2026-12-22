@@ -27,9 +27,9 @@ from kbcore import eval_harness, rerank, supersede
 from kbcore.ingest import ingest
 from kbworker import digest as digest_mod
 from kbworker import digest_lines, eval_composition, eval_sentinel, eval_trust
-from tests.conftest import DB_UP
+from tests.conftest import DB_SKIP_REASON, DB_UP
 
-needs_db = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+needs_db = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 PKT = timezone(timedelta(hours=5))  # the deployment's zone, pinned (never the box's)
 
 

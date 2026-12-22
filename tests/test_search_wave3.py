@@ -241,9 +241,7 @@ def test_cross_project_alternative_twins_collapse_under_the_flag(monkeypatch):
     _twins(a, b)
     q = "widgetsync approach"
 
-    # PIN the off phase: the box's .env carries KB_COLLAPSE_ALTERNATIVES=true
-    # since validation week (2026-08-14) — the A/B must not inherit it.
-    monkeypatch.setattr(settings, "kb_collapse_alternatives", False)
+    # The off phase starts from the hermetic code default.
     off_hits = search(q, k=10)
     off_ids = [h.item_id for h in off_hits]
     assert a in off_ids and b in off_ids, "without the flag both twins appear"

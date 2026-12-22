@@ -44,14 +44,14 @@ from kbworker import (
     weekly_render,
 )
 from kbworker.digest_lines import night_of
-from tests.conftest import DB_UP, fake_vector
+from tests.conftest import DB_SKIP_REASON, DB_UP, fake_vector
 
 # conftest autouse-mocks embed.embed_texts; the serving-host tests need the real
 # one (host selection lives there) — captured at import, before the fixture runs.
 _REAL_EMBED_TEXTS = embed.embed_texts
 _REAL_IDENTITY_GET = embed_identity._get  # conftest refuses it per test; restored on purpose
 
-needs_db = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+needs_db = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 PKT = timezone(timedelta(hours=5))  # the deployment's zone, pinned (never the box's)
 MISS_STATS = {"total": 0, "distinct": 0, "empty": 0, "thin": 0}
 NOW = datetime(2026, 9, 20, 1, 4, tzinfo=PKT)  # a Sunday weekly instant; night_of == 09-19

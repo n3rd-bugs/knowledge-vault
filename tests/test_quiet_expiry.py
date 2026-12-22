@@ -76,13 +76,6 @@ def _aged_triaged(tag: str, days: int, action: str = "keep") -> tuple[int, int]:
     return item_id, qid
 
 
-@pytest.fixture(autouse=True)
-def _expiry_defaults(monkeypatch):
-    """Pin the knobs so a live .env cannot decide what these tests measure."""
-    monkeypatch.setattr(settings, "kb_review_expire_days", 30)
-    monkeypatch.setattr(settings, "kb_review_expire_cap", 500)
-
-
 # --- rail 1: the cap turns the cliff into a ramp ------------------------------
 
 

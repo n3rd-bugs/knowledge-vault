@@ -242,7 +242,6 @@ def test_prose_query_does_not_pull_identifier_only_matches(monkeypatch):
     2026-08-14) the rare-token path may legitimately admit the lurker — the
     environment-leak test-flake class the repo has recorded before. The
     dial-ON behaviour has its own pins in tests/test_search_wave3.py."""
-    monkeypatch.setattr(settings, "kb_id_leg_rare_tokens", False)
     lurker = ingest("p", "note", "acronym lurker", "Wiring notes live at /src/SPI/ctrl.c only.")
     ingest("p", "gotcha", "real answer", "motor driver polarity problem notes with SPI details")
     _blind(lurker)  # invisible to the vector leg; the path lexeme hides it from tsquery

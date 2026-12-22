@@ -53,9 +53,9 @@ from kbworker import (
     weekly_render,
 )
 from kbworker.digest_lines import night_of
-from tests.conftest import DB_UP
+from tests.conftest import DB_SKIP_REASON, DB_UP
 
-needs_db = pytest.mark.skipif(not DB_UP, reason="compose Postgres not reachable")
+needs_db = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 PKT = timezone(timedelta(hours=5))  # the deployment's zone, pinned (never the box's)
 MISS_STATS = {"total": 0, "distinct": 0, "empty": 0, "thin": 0}
 NOW = datetime(2026, 9, 6, 1, 4, tzinfo=PKT)  # the Sunday weekly instant; night_of == 09-05

@@ -105,15 +105,6 @@ def _dead_item(tag: str = "dead-canon") -> int:
     return item_id
 
 
-@pytest.fixture(autouse=True)
-def _auto_apply_defaults(monkeypatch):
-    """Pin the knobs so a live .env cannot decide what these tests measure."""
-    monkeypatch.setattr(settings, "kb_auto_apply_enabled", True)
-    monkeypatch.setattr(settings, "kb_auto_apply_cooling_days", 3)
-    monkeypatch.setattr(settings, "kb_auto_apply_cap", 300)
-    monkeypatch.setattr(settings, "kb_triage_invalidate_cap", 200)
-
-
 # --- rail 1: cooling-off -----------------------------------------------------
 
 

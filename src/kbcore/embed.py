@@ -24,6 +24,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from kbcore import llm_meter
 from kbcore.config import settings
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed
 from kbcore.unicode_safe import clean_obj
@@ -191,6 +192,7 @@ def embed_texts(texts: list[str], *, timeout: httpx.Timeout | None = None) -> li
     # CONNECTIVITY falls back; a 4xx is about the content and would fail
     # identically anywhere, so retrying it elsewhere just doubles the cost.
     hosts = configured_hosts()
+    preferred = hosts[0] if hosts else None  # the meter tells it from a fallback
     # Skip a host known to be down. Failover WITHOUT memory retries the dead box on
     # every single call and pays the connect timeout each time: measured 2026-07-29,
     # 73 consecutive fallbacks x 10s = 12 minutes of a drain spent waiting on a
@@ -235,7 +237,12 @@ def embed_texts(texts: list[str], *, timeout: httpx.Timeout | None = None) -> li
     # EmbedderUnavailable — a garbage 200 is a server-side anomaly → defer/retry,
     # matching the classification _classify_embed_error already claims (finding).
     try:
-        vectors = resp.json()["embeddings"]
+        body = resp.json()
+        # The embedder's time, apart from the local models' (PLAN.md §7.3): the first
+        # configured host may be another machine; a later one is the fallback.
+        kind = "embed" if host == preferred else "embed-fallback"
+        llm_meter.record(payload.get("model"), body, kind)
+        vectors = body["embeddings"]
         for v in vectors:
             if len(v) != settings.kb_embed_dim:
                 raise ValueError(

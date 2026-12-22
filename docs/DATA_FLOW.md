@@ -87,9 +87,14 @@ cross-project twin linker already joined; cluster-winner closes share the same
 cap; everything undoable); contradiction pairs are judged (budget-fitted prompts) with a
 per-pair memory (never re-pay a verdict; no verdict = re-asked); stable suggestions auto-resolve at
 streak 2; summaries, evidence, dedupe, doc-refresh supersede, 30-day quiet
-expiry (capped at 500/night, oldest first; untriaged and reject-suggested rows
-never expire, and the batch is undoable), re-embed, then the eval sentinel and a
-one-line **ntfy digest** to the owner.
+expiry (capped at 500/night by default, `KB_REVIEW_EXPIRE_CAP`, oldest first; untriaged and
+reject-suggested rows never expire, and the batch is undoable), re-embed, then the eval sentinel
+and a short **ntfy digest** to the owner.
+
+**Capacity** (in the report and two digest lines): the queue's text in and out (7-day rates,
+days until it is empty, MB read tonight) and Ollama's own timing of every reply, per step and
+model (`kbcore.llm_meter`; meta `capacity` and `llm_time`). The drain's model seconds per MB
+read is the number to compare before and after a change to the pass.
 
 **Guards**: hard noon deadline on weekdays (weekends run unbounded), battery
 pause when grid < 200 V (any dip in last 5 readings), tail reserve, boot

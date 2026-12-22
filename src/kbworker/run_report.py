@@ -16,7 +16,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kbcore import consolidation, evidence, judge_fit, llm_caps, report_meta, triage_rest
+from kbcore import (
+    consolidation,
+    evidence,
+    judge_fit,
+    llm_caps,
+    llm_meter,
+    queue_flow,
+    report_meta,
+    triage_rest,
+)
 from kbcore.config import settings
 from kbcore.db import check_lock, lock_retaken
 from kbcore.ingest import ingest
@@ -100,6 +109,7 @@ def reset_run_stats() -> None:
     llm_caps.take_counts()
     triage_rest.take_counts()
     evidence.take_counts()
+    llm_meter.take()  # the model time (PLAN.md §7.3): this run's only
 
 
 def _run_step(counts: dict[str, Any], key: str, fn) -> None:
@@ -116,17 +126,47 @@ def _run_step(counts: dict[str, Any], key: str, fn) -> None:
     if retaken := lock_retaken():  # ...and one that took it back says so in its report
         counts["advisory_lock_retaken"] = retaken
     t0 = time.monotonic()
+    outer = llm_meter.set_step(key)  # model time is booked to the step that spent it
     try:
         counts[key] = fn()
     except Exception:  # noqa: BLE001 — one step must not abort the pass
         logger.exception("consolidation step %r failed", key)
     finally:
+        llm_meter.set_step(outer)
         secs = round(time.monotonic() - t0, 1)
         counts.setdefault("step_secs", {})[key] = secs
         # WARNING so it survives the unit's default level: an INFO line here was
         # invisible in journald and cost hours of archaeology.
         if secs >= 60:
             logger.warning("consolidation step %r took %.0fs", key, secs)
+
+
+#: The step that reads the queue (kbworker.consolidate); its model time per MB read is
+#: the cost of the queue, the other steps' time is the cost of the rest of the night.
+DRAIN_STEP = "queued_drained"
+
+
+def _capacity(counts: dict[str, Any]) -> None:
+    """The capacity figures (PLAN.md §7.3), into ``counts`` for the report and the digest:
+    ``llm_time`` (kbcore.llm_meter, one row per step, kind and model) and ``capacity``
+    (kbcore.queue_flow plus the model time in all and per MB read). Both are nested,
+    so meta only. Fail-open: a report without them is still written."""
+    if timing := llm_meter.take():
+        counts["llm_time"] = timing
+    try:
+        started = counts.get("run_started_at")
+        flow = queue_flow.queue_flow(
+            datetime.fromisoformat(started) if started else datetime.now(UTC)
+        )
+    except Exception:  # noqa: BLE001 — telemetry must not cost the report
+        logger.exception("capacity figures failed")
+        return
+    flow |= llm_meter.figures(timing, DRAIN_STEP)
+    per_mb = (
+        flow["drain_model_s"] / (flow["read_run_bytes"] / 1e6) if flow["read_run_bytes"] else None
+    )
+    flow["drain_s_per_mb"] = None if per_mb is None else round(per_mb, 1 if per_mb < 10 else None)
+    counts["capacity"] = flow
 
 
 def _write_report(counts: dict[str, Any]) -> int:
@@ -138,6 +178,7 @@ def _write_report(counts: dict[str, Any]) -> int:
         counts["triage_rest"] = rest
     if unjudged := evidence.take_counts():  # KB 68380: judge replies that named no side
         counts["evidence_no_verdict"] = unjudged
+    _capacity(counts)
     ts = datetime.now(UTC)
     # BODY = scalar counts ONLY (review #9a follow-up, 2026-09-09). The body is
     # chunked + embedded like any item; nested telemetry (per-case ranks keyed by

@@ -28,14 +28,12 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-# MECHANICAL SPLIT (2026-09-03, review #8 H0): the composed one-line renderers
-# moved to kbworker.digest_lines when this file reached the 300-line cap. They
-# are re-imported HERE because this module is the seam every caller and test
-# resolves through (tail_steps re-imports from digest in turn) — _alert_lines /
-# _fact_lines below keep calling them by their bare names. The RETIRED expiry
-# helper (DIGEST_EXPIRY_HORIZON_DAYS / _expiring_soon, review #6) moved with
-# them in H7 to keep this file under its cap; both names still resolve here.
+# The one-line renderers live in kbworker.digest_lines (split at the 300-line cap,
+# review #8 H0) and are re-imported HERE: this module is the seam every caller and
+# test resolves through (tail_steps re-imports from digest in turn). The retired
+# expiry helper (DIGEST_EXPIRY_HORIZON_DAYS / _expiring_soon) still resolves here.
 from kbworker import digest_fleet_lines
+from kbworker.digest_capacity import capacity_lines
 from kbworker.digest_lines import (  # noqa: F401
     DIGEST_EXPIRY_HORIZON_DAYS,
     NIGHT_ROLLOVER_HOUR,
@@ -128,6 +126,7 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
         ("auto-applied", "auto_applied"),
     )
     lines += [f"{label}: {counts[key]}" for label, key in spec if counts.get(key) is not None]
+    lines += capacity_lines(counts)  # queue in/out and model time (PLAN.md §7.3)
     if judged := judged_line(counts):  # "judged pairs: N", + trimmed / no verdict (KB 55589)
         lines.append(judged)
     if held := auto_resolve_held_line(counts):  # recency guard: pairs awaiting the owner

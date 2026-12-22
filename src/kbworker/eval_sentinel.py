@@ -54,7 +54,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from kbcore import eval_epoch, eval_harness, search_expand
+from kbcore import eval_epoch, eval_harness, llm_meter, search_expand
 from kbcore.config import settings
 
 # `search` is the composition instrument's patch surface (tests patch
@@ -109,6 +109,7 @@ def run_sentinel(counts: dict[str, Any]) -> None:
     mirrors ``_run_step``'s >=60s WARNING so a slow eval is visible in journald.
     """
     t0 = time.monotonic()
+    outer = llm_meter.set_step("eval_sentinel")  # its query embeddings, as _run_step would
     try:
         if not settings.kb_eval_in_consolidation:
             counts["eval_status"] = "disabled"  # kill switch: skip the eval entirely
@@ -119,6 +120,7 @@ def run_sentinel(counts: dict[str, Any]) -> None:
             logger.exception("search-quality sentinel errored; consolidation unaffected")
             counts["eval_status"] = "error"
     finally:
+        llm_meter.set_step(outer)
         secs = round(time.monotonic() - t0, 1)
         counts.setdefault("step_secs", {})["eval_sentinel"] = secs
         if secs >= 60:

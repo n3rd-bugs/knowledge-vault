@@ -205,7 +205,9 @@ One run at a time (advisory lock). A step that fails does not stop the others. I
    owner when the evidence is clearly one-sided on two nights in a row.
 6. Archive what nobody has used for a long time. On days without a time limit also re-embed after a model change
    and use the remaining time for the review queue.
-7. Test search against the golden set (§8), write the report, push a one-line summary.
+7. Test search against the golden set (§8), write the report, push a short summary to the owner. The report also
+   measures capacity: how much text came into the queue and how much was read (7-day rates, days until the queue
+   is empty), and how long Ollama worked per step and model, by its own timing of every reply.
 
 On weekdays it starts nothing new after noon, at the weekend it runs until it is done. It pauses on battery. What is
 left waits for the next night. Limits, models and

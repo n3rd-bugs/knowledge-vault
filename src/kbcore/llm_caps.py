@@ -40,6 +40,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from kbcore import llm_meter
 from kbcore.config import settings
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ def reply(payload: dict[str, Any], data: Any, kind: str) -> Any:
     Raises KeyError/TypeError on a malformed body exactly as the inline
     ``data["message"]["content"]`` it replaced did, so the callers' handlers still apply.
     """
+    llm_meter.record(payload.get("model"), data, kind)  # the run's model time (PLAN.md §7.3)
     content = data["message"]["content"]
     if data.get("done_reason") != "length":
         return content

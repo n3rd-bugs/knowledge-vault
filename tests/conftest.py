@@ -34,6 +34,16 @@ os.environ["KB_TEST_GUARD"] = "1"
 
 from kbcore.config import Settings, settings  # noqa: E402
 
+# One private directory per test session: the child settings file and the four data
+# directories. A child process (kb-mcp in the smoke test, a script) reads the settings
+# file and so never falls back to the live ~/kb/raw, ~/kb/state, ~/kb/inbox or
+# ~/kb/backups. The autouse fixtures below still give each test its own raw/state dirs.
+_test_env_dir = tempfile.TemporaryDirectory(prefix="kb-test-env-")
+atexit.register(_test_env_dir.cleanup)
+_test_tmp = Path(_test_env_dir.name)
+for _dir in ("inbox", "raw", "backups", "state"):
+    (_test_tmp / _dir).mkdir()
+
 TEST_OVERRIDES = {
     "kb_db_connect_retry_secs": 0.0,
     "kb_embed_query_prefix": "",
@@ -42,6 +52,10 @@ TEST_OVERRIDES = {
     "kb_notify_topic": "",
     "kb_notify_token": "",
     "kb_token": "kbtest-" + "0" * 32,
+    "kb_inbox": _test_tmp / "inbox",
+    "kb_raw": _test_tmp / "raw",
+    "kb_backups": _test_tmp / "backups",
+    "kb_state_dir": _test_tmp / "state",
 }
 _repo_settings = Settings(_env_file=Path(__file__).resolve().parents[1] / ".env")
 DB_CREDENTIALS = (
@@ -58,9 +72,7 @@ if DB_CREDENTIALS:
     settings.kb_db_password = _repo_settings.kb_db_password
 
 # Child processes inherit only the file path, never the password itself.
-_test_env_dir = tempfile.TemporaryDirectory(prefix="kb-test-env-")
-atexit.register(_test_env_dir.cleanup)
-_test_env_path = Path(_test_env_dir.name) / "settings.env"
+_test_env_path = _test_tmp / "settings.env"
 _fd = os.open(_test_env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 with os.fdopen(_fd, "w", encoding="utf-8") as _env:
     _values = dict(TEST_OVERRIDES)

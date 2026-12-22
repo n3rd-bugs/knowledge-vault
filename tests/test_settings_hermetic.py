@@ -67,3 +67,15 @@ def test_child_settings_file_is_private():
     child_settings = Settings(_env_file=path)
     assert child_settings.kb_db_password == SESSION_SETTINGS["kb_db_password"]
     assert child_settings.kb_db_url == SESSION_SETTINGS["kb_db_url"]
+
+
+def test_children_never_reach_the_live_data_dirs():
+    """A child process (kb-mcp in the smoke test, a script) reads only the test settings
+    file, so its data directories must come from there, never from the ~/kb defaults."""
+    child_settings = Settings(_env_file=Path(os.environ["KB_ENV_FILE"]))
+    live = Path("~/kb").expanduser().resolve()
+    for name in ("kb_inbox", "kb_raw", "kb_backups", "kb_state_dir"):
+        path = getattr(child_settings, name).expanduser().resolve()
+        assert path == Path(TEST_OVERRIDES[name]).resolve()
+        assert path.is_dir()
+        assert live not in path.parents and path != live

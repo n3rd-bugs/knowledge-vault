@@ -3952,3 +3952,39 @@ def test_every_tail_into_head_pipeline_drops_tails_stderr():
         assert len(sites) >= 4, f"{path.name}: expected the four window pipelines, found {sites}"
         for site in sites:
             assert "2>/dev/null |" in site, f"{path.name}: tail's stderr reaches the log in: {site}"
+
+
+def _label_message(tmp_path: Path, cwds: list[str], now: str) -> str:
+    """The notification for a session whose transcript records <cwds> in order and
+    whose Stop event stands in <now>; no KB state, so no kb segment."""
+    home, rec_dir, binp = _notify_home(tmp_path)
+    transcript = tmp_path / "projects" / "p" / "s-label.jsonl"
+    transcript.parent.mkdir(parents=True)
+    rows = [{"type": "summary", "summary": "no cwd on this line"}]
+    rows += [{"type": "user", "cwd": c, "message": {"content": "go"}} for c in cwds]
+    transcript.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    event = {"session_id": "s-label", "cwd": now, "hook_event_name": "Stop"}
+    res = _run_notify(home, binp, rec_dir, event | {"transcript_path": str(transcript)})
+    assert res.returncode == 0, res.stderr
+    return _notify_message(rec_dir)
+
+
+def test_the_notify_message_names_the_session_by_the_folder_it_started_in(tmp_path):
+    """Owner 2026-12-22: a session started in ~/work/acme that had moved
+    into a worktree was announced as "panel-app", so the ping did not say
+    which session finished. The first recorded cwd leads; the current folder
+    follows in brackets, and the body stays ASCII."""
+    start = tmp_path / "work" / "acme"
+    moved = start / "docker-mount" / "wt" / "panel-app"
+    msg = _label_message(tmp_path, [str(start), str(moved)], str(moved))
+    assert msg == "Claude finished - acme (in panel-app) @ testbox", msg
+    assert msg.isascii()
+
+
+def test_a_session_in_its_own_folder_keeps_the_plain_name(tmp_path):
+    start = tmp_path / "trader"
+    assert _label_message(tmp_path, [str(start)], str(start)) == (
+        "Claude finished - trader @ testbox"
+    )
+    # no cwd record at all (an old or foreign transcript): the folder alone, as before
+    assert _label_message(tmp_path / "b", [], str(start)) == "Claude finished - trader @ testbox"

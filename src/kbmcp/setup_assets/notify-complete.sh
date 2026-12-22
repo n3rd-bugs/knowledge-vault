@@ -380,6 +380,27 @@ MACHINE="${NTFY_MACHINE:-$(hostname 2>/dev/null || echo unknown)}"
 # the push (400, code 40014) — silently, because this hook exits 0 by contract.
 # This was patched locally on the Windows box four times and reintroduced by
 # every release; tests now assert every published body is ASCII, so keep it so.
+# ------------------------------------------- the session, not only its folder
+# A session is named by the folder it was STARTED in (owner 2026-12-22): one
+# started in ~/work/acme that had moved into docker-mount/wt/panel-app
+# was announced as "panel-app", one in Logs/.../ccs as "ccs", so the ping
+# did not say which session finished. The transcript's first "cwd" is where the
+# session started; it leads, and the folder it stands in now follows in
+# brackets when that is another one: "acme (in panel-app)". Bounded
+# read (the head of the transcript only); no transcript or no cwd record keeps
+# the folder alone, as before.
+kb_session_label() {
+  _ltp=$(printf '%s' "$INPUT" | grep -o '"transcript_path"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+  _ltp=$(kb_posixpath "$_ltp")
+  [ -n "$_ltp" ] && [ -r "$_ltp" ] || return 0
+  _lfirst=$(head -c 262144 "$_ltp" 2>/dev/null | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+  _lfirst=$(kb_posixpath "$_lfirst")
+  [ -n "$_lfirst" ] || return 0
+  _lstart=$(basename "$_lfirst")
+  if [ -n "$_lstart" ] && [ "$_lstart" != "$WHERE" ]; then WHERE="$_lstart (in $WHERE)"; fi
+  return 0
+}
+kb_session_label
 MSG="Claude finished - ${WHERE} @ ${MACHINE}${DETAIL}"
 
 if [ -n "${NTFY_TOPIC:-}" ]; then

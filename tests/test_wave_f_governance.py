@@ -11,12 +11,13 @@ status flip: nothing is deleted, no trust changes, and the project wall itself
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from typer.testing import CliRunner
 
-from kbcore import db, review_auto, review_rejects, review_triage
+from kbcore import db, review_auto, review_bulk_rejects, review_rejects, review_triage
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
@@ -195,6 +196,75 @@ def test_cli_suggested_rejects_apply_confirms_then_archives(kb):
     assert res.exit_code == 0
     assert "1 archived, 0 error(s)" in res.output
     assert _status(item) == "archived" and _row(qid)[0] is True
+
+
+def _dup_pair(tag: str, project_b: str = "p") -> tuple[tuple[int, int], tuple[int, int]]:
+    """Two items whose stored verdicts name each other as the original."""
+    a, qa = _unverified(f"{tag}-a", project="p")
+    b, qb = _unverified(f"{tag}-b", project=project_b)
+    _triage(qa, "reject_duplicate", dup_of=b)
+    _triage(qb, "reject_duplicate", dup_of=a)
+    return (a, qa), (b, qb)
+
+
+def test_cli_suggested_rejects_keeps_one_copy_of_a_pair_and_can_be_taken_back(kb):
+    """Each of a pair was archived because of the other, so search had none left."""
+    from kbcli.main import app
+
+    (a, qa), (b, qb) = _dup_pair("both")
+    noise, qn = _unverified("both-noise", project="p")
+    _triage(qn, "reject_noise")
+    for item in (a, b):  # read lately: why the nightly leaves such pairs in this list
+        log_access(item, "kb_search")
+    seen = runner.invoke(app, ["review", "bulk", "--suggested-rejects"])
+    assert "1 item(s) would be archived, 1 folded into the copy that stays" in seen.output
+    assert f"(item {a} stays) [read in the last 30 days]" in seen.output
+    assert [_status(i) for i in (a, b, noise)] == ["active"] * 3
+
+    res = runner.invoke(app, ["review", "bulk", "--suggested-rejects", "--apply"], input="y\n")
+    assert res.exit_code == 0, res.output
+    assert "1 archived, 0 error(s), 1 folded, 1 closed as the copy that stays" in res.output
+    assert [_status(i) for i in (a, b, noise)] == ["active", "duplicate", "archived"]
+    assert [_row(q)[0] for q in (qa, qb, qn)] == [True, True, True]
+    assert _row(qb)[1]["auto_resolution"]["by"] == "owner bulk"
+
+    undo = re.search(r"kb (review undo-auto --since \S+)", res.output).group(1).split()
+    back = runner.invoke(app, undo)
+    assert back.exit_code == 0, back.output
+    assert [_status(i) for i in (a, b, noise)] == ["active"] * 3
+    assert [_row(q)[0] for q in (qa, qb, qn)] == [False, False, False]
+
+
+def test_suggested_rejects_leave_open_what_has_no_safe_answer(kb):
+    """No copy may leave a project whose only other copy sits in another one, and an item whose
+    twin is already gone is the last copy."""
+    (a, qa), (b, qb) = _dup_pair("wall", project_b="other")
+    gone, _q = _unverified("wall-gone", project="p")
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'archived' WHERE id = %s", (gone,))
+    last, q_last = _unverified("wall-last", project="p")
+    _triage(q_last, "reject_duplicate", dup_of=gone)
+    todo = review_bulk_rejects.plan()
+    assert todo.retire == [] and len(todo.winners) == 1
+    assert todo.left_open == {
+        "the other copy is in another project": 1,
+        "the other copy is already gone": 1,
+    }
+    done = review_bulk_rejects.apply(todo)
+    assert (done.archived, done.folded, done.kept, done.failed) == (0, 0, 1, 0)
+    assert [_status(i) for i in (a, b, last)] == ["active"] * 3
+    assert _row(q_last)[0] is False and {_row(qa)[0], _row(qb)[0]} == {True, False}
+
+
+def test_a_copy_stays_when_its_original_is_archived_in_the_same_run(kb):
+    original, q_original = _unverified("chain-original", project="p")
+    copy, q_copy = _unverified("chain-copy", project="p")
+    _triage(q_original, "reject_noise")
+    _triage(q_copy, "reject_duplicate", dup_of=original)
+    done = review_bulk_rejects.apply(review_bulk_rejects.plan())
+    assert (done.archived, done.folded, done.failed) == (1, 0, 1)
+    assert (_status(original), _status(copy)) == ("archived", "active")
+    assert _row(q_copy)[0] is False
 
 
 def test_cli_bulk_flag_fences(kb):

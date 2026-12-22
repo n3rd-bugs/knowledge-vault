@@ -37,6 +37,7 @@ review_app.command("promote-runs")(promote_cmds.review_promote_runs)
 # `kb review bulk` moved to kbcli.bulk_cmds (review #5 strat-8) when it grew the
 # --suggested-rejects dry-run/confirm mode; same ratchet seam as the two above.
 review_app.command("bulk")(bulk_cmds.review_bulk)
+review_app.command("apply-triage")(bulk_cmds.review_apply_triage)
 
 
 def _fail(err: Exception) -> None:
@@ -117,41 +118,6 @@ def review_triage_run(
         _fail(e)
     rest = triage_rest.take_counts()  # rows rested, later-draw verdicts, a breaker trip
     typer.echo(f"stored {stored} triage suggestion(s)" + (f" ({rest})" if rest else ""))
-
-
-@review_app.command("apply-triage")
-def review_apply_triage(
-    actions: str = typer.Option(
-        "",
-        "--actions",
-        help='filter suggestion kinds, e.g. "keep,reject_noise" (default: all three)',
-    ),
-    project: str | None = typer.Option(None, "--project", help="only this project's rows"),
-    ids: str = typer.Option("", "--ids", help='comma-separated queue ids, e.g. "1,2,3"'),
-) -> None:
-    """Apply stored LLM triage suggestions in bulk (the explicit human step).
-
-    keep → row closes, item untouched; reject_noise → item archived;
-    reject_duplicate → item marked duplicate of the suggested canonical. All
-    status flips (Invariant 5); a row with a bad suggestion stays open.
-    """
-    try:
-        queue_ids = [int(x) for x in ids.split(",") if x.strip()] or None
-    except ValueError:
-        _fail(KBError(f"--ids must be comma-separated integers, got {ids!r}"))
-    action_set = {a.strip() for a in actions.split(",") if a.strip()} or None
-    try:
-        results = review_triage.apply_triage(
-            actions=action_set, project=project, queue_ids=queue_ids
-        )
-    except KBError as e:
-        _fail(e)
-    for qid, outcome in results:
-        typer.echo(f"[{qid}] {outcome}")
-    errs = sum(1 for _, o in results if o.startswith("error"))
-    typer.echo(
-        f"apply-triage: {len(results) - errs} applied, {errs} error(s), {len(results)} row(s)"
-    )
 
 
 @review_app.command("auto-apply")

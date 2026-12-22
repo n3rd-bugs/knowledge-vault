@@ -112,7 +112,7 @@ def _unclaim(qid: int) -> None:
         )
 
 
-def _apply_one(row: Row, cooling_days: int, batch: str) -> bool:
+def _apply_one(row: Row, cooling_days: int, batch: str, *, by: str | None = None) -> bool:
     """Claim + flip ONE row. True when the item was actually retired.
 
     Everything for this row happens in its OWN transaction(s) — never one giant
@@ -125,6 +125,8 @@ def _apply_one(row: Row, cooling_days: int, batch: str) -> bool:
         "cooling_days": cooling_days,
         "batch": batch,
     }
+    if by:  # not the nightly
+        stamp["by"] = by
     if row.action == "reject_duplicate":
         stamp["dup_of"] = row.dup_of
     if not _claim(row.qid, stamp):

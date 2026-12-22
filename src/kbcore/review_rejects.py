@@ -158,15 +158,16 @@ def list_suggested_rejects(
     Open ``unverified_extraction`` rows whose stored triage verdict asks for
     the item to be RETIRED and whose item is still active+unverified — the same
     liveness guard auto-apply's candidates carry, because a retired item's row
-    is the moot sweep's job and ``review.reject`` on a non-active item would
-    clobber a status some other disposition set. Oldest-first by queue id.
-    READ-ONLY: the write path is ``review_auto.bulk_resolve('reject', ...)``,
-    each row riding the owner chokepoint ``review.reject`` (Invariant-5 status
-    flips, per-row isolation). Rows carrying an ``undone_at`` veto ARE listed —
-    the veto denies AUTOMATION, never a human path, and the CLI previews and
-    confirms before writing.
+    is the moot sweep's job. Oldest-first by queue id. READ-ONLY: the write path
+    is :mod:`kbcore.review_bulk_rejects`. ``accessed`` = read in the last 30 days,
+    which stops the nightly but not the owner. Rows carrying an ``undone_at`` veto
+    ARE listed — the veto denies AUTOMATION, never a human path, and the CLI
+    previews and confirms before writing.
     """
-    params: dict[str, Any] = {"reject": list(REJECT_TRIAGE_ACTIONS)}
+    params: dict[str, Any] = {
+        "reject": list(REJECT_TRIAGE_ACTIONS),
+        "win": review_apply_rails.ACCESS_WINDOW_DAYS,
+    }
     proj = ""
     if project is not None:
         proj = "AND i.project = %(project)s"
@@ -178,7 +179,11 @@ def list_suggested_rejects(
     with connect() as conn:
         rows = conn.execute(
             f"""
-            SELECT rq.id, rq.item_id, i.project, {sql_triage_field("action")}, i.title
+            SELECT rq.id, rq.item_id, i.project, {sql_triage_field("action")}, i.title,
+                   {sql_triage_field("dup_of")},
+                   EXISTS (SELECT 1 FROM access_log al
+                           WHERE al.item_id = rq.item_id
+                             AND al.ts > now() - make_interval(days => %(win)s))
             FROM review_queue rq
             JOIN items i ON i.id = rq.item_id
             LEFT JOIN sources s ON s.id = i.source_id
@@ -200,6 +205,8 @@ def list_suggested_rejects(
             "project": r[2],
             "action": r[3],
             "title": r[4],
+            "dup_of": review_apply_rails._as_id(r[5]),
+            "accessed": bool(r[6]),
         }
         for r in rows
     ]

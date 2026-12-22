@@ -250,7 +250,10 @@ def apply_triage(
     :func:`_apply_duplicate_clusters`. An invalid ``dup_of`` — or any raise —
     becomes an ``'error: …'`` outcome and LEAVES THE ROW OPEN for a human
     (per-row isolation). Returns ``[(queue_id, outcome)]`` ordered by queue id.
+    An EMPTY ``queue_ids`` is refused: it once meant every row there is.
     """
+    if queue_ids is not None and not queue_ids:
+        raise InvalidOperation("queue_ids is empty; name the rows")
     if actions is not None:
         unknown = set(actions) - set(llm.TRIAGE_ACTIONS)
         if unknown:

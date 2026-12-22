@@ -150,12 +150,15 @@ def register(mcp) -> None:
         action='apply_triage' applies the stored nightly LLM triage suggestions
         (owner decision 2026-07-18: the LLM only suggests — applying is this
         explicit human action; every apply is a status flip, never a delete).
-        For apply_triage, 'actions' optionally filters which suggestion kinds
-        apply, comma-separated from keep,reject_noise,reject_duplicate; rows
-        with bad suggestions stay open with an error outcome."""
+        apply_triage needs queue_ids and/or project too; 'actions' optionally
+        filters which suggestion kinds apply, comma-separated from
+        keep,reject_noise,reject_duplicate; rows with bad suggestions stay open
+        with an error outcome."""
         try:
             scope.require_owner("kb_review_bulk")  # owner-only, see kb_review_list
             if action == "apply_triage":
+                if not queue_ids and not project:
+                    raise ValueError("say which rows: pass queue_ids and/or project")
                 kinds = {a.strip() for a in (actions or "").split(",") if a.strip()} or None
                 results = review_triage.apply_triage(
                     actions=kinds, project=project, queue_ids=queue_ids

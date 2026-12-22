@@ -1,4 +1,4 @@
-"""kbcli.bulk_cmds — `kb review bulk`: batch-drain + the --suggested-rejects path.
+"""kbcli.bulk_cmds — `kb review bulk` and `kb review apply-triage`, the batch paths.
 
 Moved out of :mod:`kbcli.review_cmds` (that file sits against the 300-line
 ratchet — the promote_cmds/expire_cmds seam) when the ``--suggested-rejects``
@@ -8,15 +8,15 @@ exactly what it would archive, and asks for confirmation before writing — the
 promote_cmds pattern. The legacy selector mode (``--action`` + ``--ids`` /
 ``--project``) is byte-identical to what review_cmds shipped: it writes
 immediately, as existing scripts rely on. Thin shell over kbcore (Invariant 2):
-selection is :func:`kbcore.review_rejects.list_suggested_rejects`, every write
-rides :func:`kbcore.review_auto.bulk_resolve` -> ``review.reject`` per row.
+:mod:`kbcore.review_bulk_rejects` selects, keeps one copy of every duplicate and
+stamps each change, so that ``kb review undo-auto`` can take the run back.
 """
 
 from __future__ import annotations
 
 import typer
 
-from kbcore import review_auto, review_rejects
+from kbcore import review_auto, review_bulk_rejects, review_triage
 from kbcore.errors import KBError
 
 #: Rows shown in full in the dry-run/apply preview; the rest are summarized.
@@ -53,9 +53,9 @@ def review_bulk(
 
     Two modes. ``--action`` + ``--ids``/``--project`` applies one action
     immediately (WP-1 behavior, unchanged). ``--suggested-rejects`` selects the
-    open rows whose stored triage verdict is reject_* and ARCHIVES their items
-    through the same per-row owner primitives — dry run unless ``--apply``, and
-    ``--apply`` asks for confirmation first (Invariant-5 status flips only).
+    open rows whose stored triage verdict is reject_*: noise is archived, a
+    duplicate is folded into the copy that stays, and one copy always stays. Dry
+    run unless ``--apply``, which asks first; ``kb review undo-auto`` takes it back.
     """
     if suggested_rejects:
         if action is not None or ids:
@@ -85,30 +85,77 @@ def review_bulk(
 def _suggested_rejects(project: str | None, limit: int, *, write: bool) -> None:
     """Preview (always) then optionally apply the pending reject suggestions."""
     try:
-        rows = review_rejects.list_suggested_rejects(project=project, limit=limit or None)
+        todo = review_bulk_rejects.plan(project=project, limit=limit or None)
     except KBError as e:
         _fail(e)
-    if not rows:
+    if not (todo.retire or todo.winners or todo.left_open):
         typer.echo("no pending reject suggestions")
         return
-    for r in rows[:PREVIEW_ROWS]:
-        typer.echo(
-            f"[{r['queue_id']}] item {r['item_id']} {r['project']} {r['action']}: {r['title']}"
-        )
-    if len(rows) > PREVIEW_ROWS:
-        typer.echo(f"... and {len(rows) - PREVIEW_ROWS} more row(s)")
+    for r in todo.retire[:PREVIEW_ROWS]:
+        proj, title = todo.titles[r.qid]
+        fold = f" (item {r.dup_of} stays)" if r.action == "reject_duplicate" else ""
+        read = " [read in the last 30 days]" if r.accessed else ""
+        typer.echo(f"[{r.qid}] item {r.item_id} {proj} {r.action}{fold}{read}: {title}")
+    if len(todo.retire) > PREVIEW_ROWS:
+        typer.echo(f"... and {len(todo.retire) - PREVIEW_ROWS} more row(s)")
+    noise = sum(1 for r in todo.retire if r.action == "reject_noise")
+    folds = len(todo.retire) - noise
+    if todo.winners:
+        typer.echo(f"{len(todo.winners)} row(s) name the copy that stays: they close, it is kept")
+    for why, n in sorted(todo.left_open.items()):
+        typer.echo(f"{n} row(s) stay open: {why}")
     if not write:
-        typer.echo(f"dry run: {len(rows)} item(s) would be archived - re-run with --apply to write")
+        typer.echo(
+            f"dry run: {noise} item(s) would be archived, {folds} folded into the copy that "
+            "stays - re-run with --apply to write"
+        )
         return
-    typer.confirm(f"archive {len(rows)} item(s) (status flip, reversible)?", abort=True)
+    typer.confirm(f"archive {noise} item(s) and fold {folds} duplicate(s)?", abort=True)
+    done = review_bulk_rejects.apply(todo)
+    typer.echo(
+        f"bulk reject: {done.archived} archived, {done.failed} error(s), {done.folded} folded, "
+        f"{done.kept} closed as the copy that stays"
+    )
+    typer.echo(f"take it back with: kb review undo-auto --since {done.started_at.isoformat()}")
+
+
+def review_apply_triage(
+    actions: str = typer.Option(
+        "",
+        "--actions",
+        help='filter suggestion kinds, e.g. "keep,reject_noise" (default: all three)',
+    ),
+    project: str | None = typer.Option(None, "--project", help="only this project's rows"),
+    ids: str = typer.Option("", "--ids", help='comma-separated queue ids, e.g. "1,2,3"'),
+    every: bool = typer.Option(False, "--all", help="every row that has a suggestion"),
+) -> None:
+    """Apply stored LLM triage suggestions in bulk (the explicit human step).
+
+    keep → row closes, item untouched; reject_noise → item archived;
+    reject_duplicate → item marked duplicate of the suggested canonical. All
+    status flips (Invariant 5); a row with a bad suggestion stays open. Say which
+    rows: --ids applies at once, --project and --all ask first, because only
+    `kb review bulk --suggested-rejects` leaves a trace that can be undone.
+    """
     try:
-        results = review_auto.bulk_resolve("reject", queue_ids=[r["queue_id"] for r in rows])
+        queue_ids = [int(x) for x in ids.split(",") if x.strip()] or None
+    except ValueError:
+        _fail(KBError(f"--ids must be comma-separated integers, got {ids!r}"))
+    if not (queue_ids or project or every):
+        _fail(KBError("say which rows: --ids, --project or --all"))
+    if not queue_ids:
+        where = f"project {project}" if project else "ALL projects"
+        typer.confirm(f"apply every stored suggestion of {where}? There is no undo", abort=True)
+    action_set = {a.strip() for a in actions.split(",") if a.strip()} or None
+    try:
+        results = review_triage.apply_triage(
+            actions=action_set, project=project, queue_ids=queue_ids
+        )
     except KBError as e:
         _fail(e)
-    errs = [(qid, o) for qid, o in results if o.startswith("error")]
-    for qid, outcome in errs:
+    for qid, outcome in results:
         typer.echo(f"[{qid}] {outcome}")
+    errs = sum(1 for _, o in results if o.startswith("error"))
     typer.echo(
-        f"bulk reject: {len(results) - len(errs)} archived, {len(errs)} error(s), "
-        f"{len(results)} row(s)"
+        f"apply-triage: {len(results) - errs} applied, {errs} error(s), {len(results)} row(s)"
     )

@@ -207,7 +207,7 @@ def render_review(entries: list[ReviewEntry]) -> str:
             why = tri.get("rationale") or ""
             lines.append(
                 f"    triage: {tri.get('action', '?')}{dup} — {why} "
-                f"(apply: kb review apply-triage / kb_review_bulk)"
+                f"(apply: kb review apply-triage --ids {e.queue_id} / kb_review_bulk)"
             )
         failed = d.get(TRIAGE_FAILED_KEY)  # kbcore.triage_rest (KB 68379): why it waits
         if isinstance(failed, dict) and not isinstance(tri, dict):

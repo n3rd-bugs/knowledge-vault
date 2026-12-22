@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from fastmcp.exceptions import ToolError
 from typer.testing import CliRunner
 
 from kbcore import db, llm, review_triage
@@ -198,6 +199,14 @@ def test_apply_triage_duplicate_edge_paths(kb):
     # invalid dup_of: error outcome and the row STAYS OPEN for a human
     assert out[q_bad].startswith("error:")
     assert _row(q_bad)[0] is False
+
+
+def test_apply_triage_refuses_an_empty_selection(kb):
+    _item, q = _unverified("p", "empty-sel")
+    _store(q, "keep")
+    with pytest.raises(InvalidOperation, match="empty"):
+        review_triage.apply_triage(queue_ids=[])
+    assert _row(q)[0] is False
 
 
 def test_apply_triage_filters(kb):
@@ -419,7 +428,14 @@ def test_cli_triage_and_apply(kb, monkeypatch):
     res = runner.invoke(app, ["review", "triage", "--batch", "10"])
     assert res.exit_code == 0 and "stored 1 triage suggestion" in res.stdout
 
-    res = runner.invoke(app, ["review", "apply-triage"])
+    # naming no row is refused, and so is an empty --ids: both once applied every suggestion
+    for argv in ([], ["--ids", ""], ["--ids", ","], ["--actions", "keep"]):
+        res = runner.invoke(app, ["review", "apply-triage", *argv])
+        assert res.exit_code == 1 and "say which rows" in res.output, argv
+        assert _row(q)[0] is False
+    res = runner.invoke(app, ["review", "apply-triage", "--all"], input="n\n")
+    assert res.exit_code != 0 and _row(q)[0] is False, "declining writes nothing"
+    res = runner.invoke(app, ["review", "apply-triage", "--ids", str(q)])
     assert res.exit_code == 0
     assert f"[{q}] kept" in res.stdout
     assert "1 applied, 0 error(s), 1 row(s)" in res.stdout
@@ -454,7 +470,12 @@ def test_mcp_dismiss_itemless_row_and_bulk_apply_triage(kb):
     _store(q, "keep")
     listing = _call(mcp, "kb_review_list", {})
     assert "triage: keep" in listing  # the suggestion line renders on open rows
-    out = _call(mcp, "kb_review_bulk", {"action": "apply_triage"})
+    assert f"apply-triage --ids {q}" in listing, "the hint under a row is about that row"
+    for selection in ({}, {"queue_ids": []}):
+        with pytest.raises(ToolError, match="say which rows"):
+            _call(mcp, "kb_review_bulk", {"action": "apply_triage", **selection})
+    assert _row(q)[0] is False
+    out = _call(mcp, "kb_review_bulk", {"action": "apply_triage", "queue_ids": [q]})
     assert f"[{q}] kept" in out
     assert "1 ok, 0 error(s), 1 row(s)" in out
     assert _row(q)[0] is True

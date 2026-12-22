@@ -20,7 +20,7 @@ import psycopg
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import db, principals, scope
+from kbcore import db, enrolment, principals, scope
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable
 from kbmcp import bearer, principal_ctx
@@ -137,6 +137,28 @@ def test_the_oauth_instance_logs_its_rejections_the_same_way(caplog):
     assert [r.getMessage() for r in caplog.records if r.name == "kbmcp"] == [
         "401 unauthorized client=198.51.100.4 peer=172.26.0.8:44934 GET /mcp ua=zgrab/0.x"
     ]
+
+
+def test_master_refused_through_tunnel_with_same_401(caplog):
+    gate = bearer.BearerAuthMiddleware(_ok_app)
+    with caplog.at_level(logging.WARNING, logger="kbmcp"):
+        assert asyncio.run(_call(gate, _scope(f"Bearer {MASTER}", cf=b"invalid"))) == LEGACY_401
+    assert "401 master token refused on the tunnel client=" in caplog.text
+    assert MASTER not in caplog.text
+    ray = _scope(f"Bearer {MASTER}")
+    ray["headers"].append((b"CF-Ray", b""))
+    assert asyncio.run(_call(gate, ray)) == LEGACY_401
+    assert asyncio.run(_call(gate, _scope(f"Bearer {MASTER}")))[0]["status"] == 200
+
+
+def test_live_machine_and_enrolment_credentials_pass_tunnel(kb):
+    with scope.use_principal(scope.OWNER):
+        _, token = principals.create_principal("tunnel-machine", kind="token")
+        code = enrolment.create_code(project="tunnel-project").code
+    gate = bearer.BearerAuthMiddleware(_ok_app)
+    for credential in (token, code):
+        result = asyncio.run(_call(gate, _scope(f"Bearer {credential}", cf=b"203.0.113.9")))
+        assert result[0]["status"] == 200
 
 
 # --- a down database ---------------------------------------------------------

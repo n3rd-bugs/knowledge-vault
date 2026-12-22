@@ -254,30 +254,30 @@ def test_stats_dashboard_smoke(client):
     assert "width:" in r.text.replace(" ", "")  # server-computed fill widths
 
 
-def test_setup_page_shows_steps_and_token_for_authed(client, monkeypatch):
+def test_setup_page_shows_steps_without_token_for_authed(client, monkeypatch):
     from kbcore.config import settings as cfg
 
     monkeypatch.setattr(cfg, "kb_public_url", "https://kb.demo.test")
     monkeypatch.setattr(cfg, "kb_public_rest_url", "https://api.demo.test")
     r = client.get("/setup")
     assert r.status_code == 200
-    # correct MCP host in the register command (not the REST host)
-    assert "claude mcp add" in r.text
-    assert "https://kb.demo.test/mcp" in r.text
+    # no bearer registration for another machine: the master works only on the server
+    assert "claude mcp add" not in r.text
+    assert "enrolment code" in r.text  # a new machine gets its own token
+    assert "https://kb.demo.test/mcp" in r.text  # the claude.ai connector URL
     assert "https://api.demo.test/mcp" not in r.text  # must NOT use the REST host for MCP
     assert "kb_setup" in r.text  # the hooks-install step
-    # the token is present for an authed session, behind a reveal control
-    assert TEST_TOKEN in r.text
-    assert 'id="token-reveal"' in r.text and "data-secret" in r.text
+    assert TEST_TOKEN not in r.text
+    assert 'id="token-reveal"' not in r.text and "data-secret" not in r.text
 
 
-def test_setup_page_has_consolidate_button_when_rest_configured(client, monkeypatch):
+def test_setup_page_has_no_consolidate_button_when_rest_configured(client, monkeypatch):
     from kbcore.config import settings as cfg
 
     monkeypatch.setattr(cfg, "kb_public_rest_url", "https://api.demo.test")
     r = client.get("/setup")
-    assert 'id="consolidate-btn"' in r.text
-    assert 'data-rest="https://api.demo.test"' in r.text  # posts to the REST host
+    assert 'id="consolidate-btn"' not in r.text
+    assert "https://api.demo.test" in r.text
 
 
 def test_setup_page_hides_consolidate_button_without_rest(client, monkeypatch):

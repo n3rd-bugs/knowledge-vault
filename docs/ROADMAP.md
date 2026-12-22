@@ -11,6 +11,7 @@ built or dropped; finished work is in the git history.
 | **GitHub Copilot sessions** | Copilot sessions become knowledge on their own, as Claude Code sessions do ([COPILOT.md](COPILOT.md)) | GitHub documents its hooks and the format of its transcripts |
 | **Sign-in with a password** | Access to the web page for a person without a Google account | Someone needs it |
 | **Splitting source snippets with Tree-sitter** | Better pieces of longer source files (verdict V8) | The golden set shows misses on code |
+| **Signed hook releases, optional automatic updates** | Each hook release is signed with a key only the owner holds; machines check it before they install, and a machine that opts in updates itself after a waiting period, with a way back (owner decision 2026-12-22) | Its design is agreed with the owner (planned for the week of 01-04) |
 
 
 An RTX 5080 extractor saves roughly the shorter of its remote lane and the local lanes only

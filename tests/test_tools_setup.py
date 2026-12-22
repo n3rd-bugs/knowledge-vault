@@ -276,13 +276,15 @@ def test_guide_withholds_token_by_default(monkeypatch):
     monkeypatch.setattr(settings, "kb_public_rest_url", "https://api.demo.test")
     guide = tools_setup.build_setup_guide()  # no token arg
     assert "KB_TOKEN=<your KB bearer token>" in guide
-    assert "OAuth identity" in guide  # explains why + points at alternatives
+    # explains why + points at the machine's own token and the alternatives
+    assert "the master token works only on the KB server itself" in guide
+    assert "CONNECTOR mode" in guide
 
 
 def test_kb_setup_gates_token_on_caller_principal(kb, monkeypatch):
-    """kb_setup echoes the caller's OWN presented bearer: the master for the owner,
-    a grantee's own kbg_ token for a grantee (NEVER the master — escalation guard),
-    and nothing for OAuth callers (no static bearer to echo)."""
+    """kb_setup echoes only a grantee's OWN kbg_ token. Never the master: it works
+    only on the KB server itself (the tunnel refuses it) and the guide is for another
+    machine. Nothing for OAuth callers (no static bearer to echo)."""
     import asyncio
 
     from fastmcp import Client, FastMCP
@@ -292,6 +294,7 @@ def test_kb_setup_gates_token_on_caller_principal(kb, monkeypatch):
     master = "kbtest-" + "7" * 32
     grantee = "kbg_" + "a" * 43
     monkeypatch.setattr(settings, "kb_token", master)
+    monkeypatch.setattr(settings, "kb_public_rest_url", "https://api.demo.test")
 
     class _Tok:
         def __init__(self, cid):
@@ -314,18 +317,20 @@ def test_kb_setup_gates_token_on_caller_principal(kb, monkeypatch):
 
         return asyncio.run(call())
 
-    # local instance (FastMCP auth off -> None): the presented master header is echoed
-    assert f"KB_TOKEN={master}" in run_with(None, f"Bearer {master}")
-    # public static-bearer principal (client_id 'bearer'): the master is echoed
-    assert f"KB_TOKEN={master}" in run_with(_Tok("bearer"), f"Bearer {master}")
+    # the owner on the local instance (FastMCP auth off -> None): the master is withheld
+    local = run_with(None, f"Bearer {master}")
+    assert master not in local and "KB_TOKEN=<your KB bearer token>" in local
+    assert "the master token works only on the KB server itself" in local
+    # a static-bearer principal (client_id 'bearer') presenting the master: withheld too
+    assert master not in run_with(_Tok("bearer"), f"Bearer {master}")
     # grantee on the local/bearer surface: gets THEIR OWN token, never the master
     g = run_with(None, f"Bearer {grantee}")
     assert f"KB_TOKEN={grantee}" in g
     assert master not in g, "master key must NEVER be handed to a grantee (escalation)"
     # OAuth principal: withheld regardless of any header, with the explanation
     oauth_guide = run_with(_Tok("google-oauth-client-abc"), "Bearer some-google-access-token")
-    assert master not in oauth_guide
-    assert "OAuth" in oauth_guide
+    assert master not in oauth_guide and "some-google-access-token" not in oauth_guide
+    assert "a Google sign-in carries no token to copy" in oauth_guide
 
 
 def test_scrub_redacts_own_kb_token(kb, monkeypatch):

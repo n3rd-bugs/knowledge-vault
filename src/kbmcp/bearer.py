@@ -1,5 +1,6 @@
 """kbmcp.bearer — the pure-ASGI bearer gate shared by kb-mcp and kb-rest (SEC-1).
 
+The master token is refused on requests through the Cloudflare tunnel.
 Every HTTP request needs ``Authorization: Bearer <credential>``; auth is never
 disabled, not even "temporarily" (Invariant 6). Moved out of kbmcp.server on
 2026-10-28 with two fixes from that day's log review:
@@ -32,6 +33,14 @@ log = logging.getLogger("kbmcp")
 
 _PATH_MAX = 200
 _UA_MAX = 80
+
+
+def is_tunneled(asgi_scope) -> bool:
+    """Detect a Cloudflare request by either stamped header, regardless of value."""
+    return any(
+        name.lower() in (b"cf-connecting-ip", b"cf-ray")
+        for name, _ in asgi_scope.get("headers", [])
+    )
 
 
 def client_ip(asgi_scope) -> str:
@@ -128,6 +137,12 @@ class BearerAuthMiddleware:
                 return
             if principal is None:
                 log.warning("401 unauthorized %s", describe(asgi_scope))
+                await _reply(
+                    send, 401, b'{"error": "unauthorized"}', [(b"www-authenticate", b"Bearer")]
+                )
+                return
+            if principal.is_owner and is_tunneled(asgi_scope):
+                log.warning("401 master token refused on the tunnel %s", describe(asgi_scope))
                 await _reply(
                     send, 401, b'{"error": "unauthorized"}', [(b"www-authenticate", b"Bearer")]
                 )

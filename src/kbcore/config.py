@@ -79,7 +79,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, BaseSettings):
     # a revocation for long.
     kb_principal_cache_ttl: int = 60
     # OAuth (for claude.ai web/mobile connectors). When enabled the public MCP
-    # instance accepts BOTH Google OAuth and the static bearer (MultiAuth).
+    # instance accepts Google OAuth (MultiAuth).
     kb_oauth_enabled: bool = False
     # base URL for OAuth metadata/redirects. No hardcoded hosts (CLAUDE.md): the
     # real value comes from .env / docker-compose. Empty is safe-and-loud — the

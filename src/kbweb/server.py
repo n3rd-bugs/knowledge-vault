@@ -37,6 +37,7 @@ from starlette.staticfiles import StaticFiles
 from kbcore import logsafe, offsite_config, principals, scope
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable, InvalidOperation, KBError, NotFound
+from kbmcp.bearer import describe, is_tunneled
 from kbmcp.server import _validate_runtime_config
 from kbweb import (
     auth,
@@ -87,7 +88,7 @@ ROUTE_CAPS: dict[str, str] = {
     # /review is now a reviewer zone: the review_queue.detail scrub landed in
     # kbcore.review (A11-3 deliverable 4), so a non-owner reviewer may LIST safely.
     "/review": scope.CAP_REVIEW_READ,
-    "/setup": OWNER_ONLY,  # renders the MASTER bearer — permanently owner-only
+    "/setup": OWNER_ONLY,
     "/admin": OWNER_ONLY,  # the Inv. 11 authz carve-out (same wall as before)
     # Owner-only web backup-setup surface (owner decision 2026-07-21): an owner
     # override of the read-only-web posture — writes HOST CONFIG (offsite backups),
@@ -204,6 +205,14 @@ async def login(request):  # GET shows form, POST checks token
         form = await request.form()
         supplied = str(form.get("token") or "")
         if auth.token_ok(supplied):
+            if is_tunneled(request.scope):
+                log.warning("401 master token refused on the tunnel %s", describe(request.scope))
+                return templates.TemplateResponse(
+                    request,
+                    "login.html",
+                    {"error": "This token works only on the server itself. Sign in with Google."},
+                    status_code=401,
+                )
             return _signed_in(request, auth.OWNER_IDENTITY)  # master → owner
         try:
             grantee = await lookups.off_loop(principals.resolve_token, supplied)  # kbg_ → grantee

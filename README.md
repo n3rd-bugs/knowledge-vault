@@ -18,7 +18,7 @@ step) · Docker Compose for the HTTP tier, systemd for the GPU/filesystem worker
 
 | Surface | URL | Auth |
 |---|---|---|
-| MCP (public) | `https://kb.example.com/mcp` | OAuth (claude.ai) **or** bearer |
+| MCP (public) | `https://kb.example.com/mcp` | Google OAuth (claude.ai) |
 | MCP (local) | `http://127.0.0.1:8321/mcp` | bearer |
 | REST API | `https://api.example.com/api` | bearer |
 | Web page | `https://kb.example.com` (shares the MCP address) or `http://127.0.0.1:8323` | OAuth sign-in (allow-list) or bearer form |
@@ -27,26 +27,25 @@ Publish the public surfaces however you like — a reverse proxy or an outbound 
 a tunnel needs no inbound port. **Kill switch:** stop whatever fronts the public hostnames and all
 external exposure is gone instantly (the data is untouched; local/loopback access is unaffected).
 
-**Auth:** one bearer token (`KB_TOKEN` in `.env`, never committed) works on every surface; the
-public MCP additionally speaks OAuth for claude.ai. Rotate by editing `.env` and restarting the HTTP
-services. Get the token with `grep '^KB_TOKEN=' .env`.
-
-> ⚠️ **A public endpoint serves the entire KB — including any client/NDA projects — behind this one
-> token.** Anyone with the token has full access. See §11 for the security model and the recommended
-> per-project public allow-list.
+**Auth:** `KB_TOKEN` is the master token. It works only on the server itself: every surface
+refuses it on a request that came through the tunnel. Each other machine uses its own `kbg_`
+token, which a one-time enrolment code from `kb_setup` gets it. The public MCP endpoint takes
+Google sign-in (OAuth) only. Treat every token like a password.
 
 ---
 
 ## 1. Claude Code (CLI / IDE)
 
 ```bash
-# local, on the server:
+# on the server itself:
 claude mcp add --transport http --scope user kb http://127.0.0.1:8321/mcp \
   --header "Authorization: Bearer $KB_TOKEN"
-# any other machine, over the public endpoint:
-claude mcp add --transport http --scope user kb https://kb.example.com/mcp \
-  --header "Authorization: Bearer <KB_TOKEN>"
 ```
+
+On any other machine, sign Claude Code in to your claude.ai account and add the claude.ai
+connector (§2): its `kb_*` tools show up in Claude Code too. For the session hooks, ask Claude
+Code there to run `kb_setup`: the one-time enrolment code in its reply gets the machine its own
+`kbg_` token, which the hooks use over the REST API.
 
 Then just ask: *"search kb for SPI polarity"*, *"have we handled MQTT OTA anywhere?"* — the model
 calls the `kb_*` tools. Remove with `claude mcp remove kb -s user`.
@@ -56,7 +55,7 @@ calls the `kb_*` tools. Remove with `claude mcp remove kb -s user`.
 claude.ai → **Settings → Connectors → Add custom connector** → URL `https://kb.example.com/mcp`.
 
 The public MCP endpoint speaks **OAuth 2.0** (a sign-in flow restricted to an allow-list of
-addresses) in addition to the static bearer, so the claude.ai connector authorises normally. OAuth
+addresses), so the claude.ai connector authorises normally. OAuth
 state is persisted server-side, so a connected session survives restarts and redeploys; issued
 tokens are long-lived and refresh silently.
 
@@ -100,9 +99,9 @@ neighbors (their fixes, dependencies, …) into the results **ranked below the d
 
 ## 4. REST API (for scripts, cron, non-MCP agents)
 
-Same bearer, JSON:
+Over the public address, use the machine's own `kbg_` token:
 ```bash
-H='Authorization: Bearer <KB_TOKEN>'
+H='Authorization: Bearer <your kbg_ token>'
 curl -H "$H" "https://api.example.com/api/search?q=SPI+polarity"
 curl -H "$H" "https://api.example.com/api/items/2"
 curl -H "$H" "https://api.example.com/api/stats"
@@ -142,7 +141,7 @@ quote-grounded, in the review queue for you to promote.
 
 MCP: `kb_ingest_session(project="myproj", transcript="<text>", kind="session"|"memory", repo?, branch?, commit?)`
 ```bash
-curl -H "Authorization: Bearer <KB_TOKEN>" -H 'Content-Type: application/json' -X POST \
+curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/json' -X POST \
   "https://api.example.com/api/ingest-session" \
   -d '{"project":"myproj","kind":"session","transcript":"User: ... Assistant: ..."}'
 # → 202 {"queue_id": N, "duplicate": false}
@@ -357,8 +356,9 @@ watcher + daily repo-docs scan, and the nightly consolidation on a timer).
 
 ## 11. Security model (summary)
 
-- One static bearer on every surface; the public MCP additionally accepts OAuth (allow-listed
-  sign-in). Only loopback and the outbound proxy/tunnel are paths in — no host port need be exposed.
+- The master bearer works on the server itself only; anything that comes through the tunnel is
+  refused. Other machines use their own `kbg_` tokens over REST, or the claude.ai connector
+  (Google sign-in) for MCP.
 - Secrets scrubbed on every ingest (cloud/API keys, private keys, JWTs, `password=…`).
 - Automatic/remote extraction is `trust='unverified'`, quote-grounded, and review-gated — it can
   contribute knowledge but never poison the `verified` tier.

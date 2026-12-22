@@ -11,6 +11,7 @@ A drift-guard test keeps the shipped copies identical to ``contrib/``.
 from __future__ import annotations
 
 import logging
+import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -45,17 +46,13 @@ def _read(name: str) -> str:
 
 
 def _presented_bearer_token() -> str | None:
-    """The exact bearer the CALLER presented on THIS request, or None.
+    """The caller's OWN machine token presented on THIS request, or None.
 
-    Per-project sharing makes this ECHO the caller's own token — never
-    ``settings.kb_token`` unconditionally. Cases:
-    - **OAuth identity** (Google, ``client_id != 'bearer'``) → None: an
-      identity-authed session presented no static bearer; echoing one would
-      ESCALATE it (the pre-fix bug handed such callers the MASTER key).
-    - **Public master** (``client_id == 'bearer'``) or **local bearer**
-      (``get_access_token()`` is None; the ASGI middleware already validated it) →
-      echo the presented Authorization header. For the owner that is the master;
-      for a ``kbg_`` grantee that is THEIR OWN token — disclosing nothing new.
+    - **OAuth identity** (Google, ``client_id != 'bearer'``) → None: echoing a bearer
+      would ESCALATE it (the pre-fix bug handed such callers the MASTER key).
+    - **The master token** → None: it works only on the KB server itself (the tunnel
+      refuses it), and the guide is for ANOTHER machine, which enrols for its own.
+    - **A ``kbg_`` grantee** on the local bearer surface → its OWN token: nothing new.
     """
     try:
         tok = get_access_token()
@@ -64,9 +61,10 @@ def _presented_bearer_token() -> str | None:
     if tok is not None and getattr(tok, "client_id", "") != "bearer":
         return None
     header = get_http_headers().get("authorization", "")
-    if header[:7].lower() == "bearer ":
-        return header[7:].strip() or None
-    return None
+    presented = header[7:].strip() if header[:7].lower() == "bearer " else ""
+    if not presented or secrets.compare_digest(presented.encode(), settings.kb_token.encode()):
+        return None
+    return presented
 
 
 def build_setup_guide(
@@ -82,9 +80,9 @@ def build_setup_guide(
     The REMOTE config's ``KB_REST_URL`` is filled from (in order) the ``rest_url``
     argument, the server's configured ``kb_public_rest_url``, else a generic
     placeholder. ``token`` is the caller's OWN presented bearer (see
-    ``_presented_bearer_token``) — the master for the owner, a grantee's own kbg_
-    token for a grantee, and None for OAuth-authed callers (who get an explanation
-    + tokenless alternatives instead).
+    ``_presented_bearer_token``) — a grantee's own kbg_ token, and None for the
+    owner and for OAuth-authed callers (who get an explanation + tokenless
+    alternatives instead).
     """
     # rest_url is a fetch-and-execute target (curl|bash at install time), so it is
     # validated + host-gated in the kbcore chokepoint, never merely .strip()'d here.
@@ -107,10 +105,10 @@ def build_setup_guide(
     elif configured:
         remote_hint = (
             "Your KB's REST endpoint is filled in below — you only need to add "
-            "`KB_TOKEN` (the same bearer you registered the MCP server with). "
-            "(Token not embedded: this call was authenticated via OAuth identity, "
-            "not the bearer — use the web UI /setup page to copy it, or skip "
-            "tokens entirely with CONNECTOR mode.)"
+            "`KB_TOKEN`: this machine's OWN token (the enrolment code above gets "
+            "one). No token is embedded here: the master token works only on the "
+            "KB server itself, and a Google sign-in carries no token to copy. Or "
+            "skip tokens entirely with CONNECTOR mode."
         )
         token_line = "<your KB bearer token>"
     else:
@@ -281,8 +279,9 @@ heavy sessions.
    KB_TOKEN={token_line}
    ```
 
-   **MCP** (the same KB, over its MCP endpoint — note this is a DIFFERENT host
-   from the REST base above; the REST service has no `/mcp` route):
+   **MCP** (an MCP endpoint that takes a bearer; a DIFFERENT host from the REST base
+   above). The public MCP endpoint takes Google sign-in only, so from another
+   machine use REMOTE or CONNECTOR instead:
    ```
    KB_MCP_URL={mcp_url}
    KB_TOKEN={token_line}
@@ -404,9 +403,9 @@ def register(mcp) -> None:
         )
         return f"{head}\n{_consolidation_status_line()}"
 
-    # NOT read-only despite writing nothing: kb_setup can return the caller's bearer
-    # (the master for the owner), so it must keep full approval friction (a lighter,
-    # read-only badge would let a prompt-injected session pull the token silently).
+    # NOT read-only: kb_setup mints an enrolment code and can return a grantee's own
+    # bearer (never the master), so it keeps full approval friction (a lighter,
+    # read-only badge would let a prompt-injected session pull either silently).
     @mcp.tool(annotations=ANNOTATIONS_WRITE)
     def kb_setup(
         rest_url: str | None = None,
@@ -426,8 +425,8 @@ def register(mcp) -> None:
         is ever pasted by hand. The code is single-use and expires in minutes —
         it is safe to emit into a conversation precisely because it stops being
         a credential the moment it is used. A caller with no access to enrol
-        anything gets the manual guide instead. If this call is authenticated
-        with the static bearer, that token is also embedded directly.
+        anything gets the manual guide instead. A caller's own kbg_ token is
+        embedded directly; the master token never is (it works only on the server).
 
         Pass `project` to scope the machine's first credential (usually the repo
         you are in). The machine gets a NARROW, revocable token for that project

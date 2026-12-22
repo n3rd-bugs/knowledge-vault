@@ -3,62 +3,36 @@
 {% block content %}
 <h2>Connect a target machine</h2>
 
-<div class="callout warn">
-  <h4>⚠ Bearer token — full read/write access</h4>
-  <p class="prov">This single token grants complete access to the entire KB
-    (including any private/NDA projects). Treat it like a password: don't paste it
-    into shared chats, commit it, or screenshot it. Rotate it in <span class="mono">.env</span>
-    if it ever leaks.</p>
-  <div class="token-box">
-    <code id="kb-token" class="mono" data-secret="{{ token }}">{{ '•' * 24 }}</code>
-    <button id="token-reveal" class="copy-btn" type="button">reveal</button>
-    <button id="token-copy" class="copy-btn" type="button">copy</button>
-  </div>
-</div>
-
-{% if rest_url %}
-<div class="card">
-  <h4 style="margin:.1rem 0 .3rem">Run consolidation now</h4>
-  <p class="prov">Kicks the nightly refine pass (dedupe, summaries, contradiction
-    detection + evidence + auto-resolution, archive, re-embed) on demand. It runs
-    on the host worker and takes a few minutes; repeated clicks fold into the
-    in-flight run. Uses the bearer above to reach the REST API.</p>
-  <button id="consolidate-btn" class="copy-btn" type="button" data-rest="{{ rest_url }}">Run now</button>
-  <span id="consolidate-status" class="prov"></span>
-</div>
-{% endif %}
+<p>A new machine never gets the master token: it works only on this server, and
+   anything that comes through the tunnel is refused. Ask a KB session (or claude.ai)
+   to run <span class="mono">kb_setup</span> for the machine. The one-time enrolment
+   code in its reply gets the machine its own <span class="mono">kbg_</span> token.</p>
 
 <h3>In Claude Code (CLI / IDE)</h3>
-<p>This gives that machine the <span class="mono">kb_*</span> tools <em>and</em>
-   lets the session hooks capture your work automatically.</p>
 <ol class="steps">
-  <li><strong>Register the connector</strong> (uses the bearer above — reveal &amp; paste it):
-    <pre class="hl">claude mcp add --transport http kb {{ mcp_url }} \
-  --header "Authorization: Bearer &lt;PASTE-TOKEN&gt;"</pre>
-    <span class="prov">Note the host is <span class="mono">{{ mcp_url }}</span> — the MCP
-      endpoint, not the REST host.</span>
-  </li>
-  <li><strong>Install the session hooks</strong> — simplest, just ask Claude Code:
+  <li><strong>The <span class="mono">kb_*</span> tools</strong>: sign Claude Code in to
+    your claude.ai account. The claude.ai connector below shows up there as the
+    Knowledge Base tools.</li>
+  <li><strong>Install the session hooks</strong> — ask Claude Code on that machine:
     <pre class="hl">run kb_setup and install the KB session hooks</pre>
-    With the registration above present, the installer auto-detects <em>MCP mode</em>
-    and needs no further token entry (flush-out on compaction + KB pre-brief on new
-    sessions).
+    The enrolment code in the guide gets the machine its own token, and the hooks
+    use it over the REST endpoint.
   </li>
   <li><strong>Smoke-test</strong> the flush hook:
     <pre class="hl">T=$(ls -t "$HOME"/.claude/projects/*/*.jsonl | head -1)
 printf '{"transcript_path":"%s","cwd":"%s","session_id":"smoke"}' "$T" "$PWD" \
   | ~/.claude/hooks/flush-session-to-kb.sh
-sleep 2 &amp;&amp; tail -3 ~/.claude/hooks/flush-session.log   # expect: mcp … ok</pre>
+sleep 2 &amp;&amp; tail -3 ~/.claude/hooks/flush-session.log   # expect: ok</pre>
   </li>
 </ol>
 
 <h3>In claude.ai (web / mobile)</h3>
 <p>Settings → Connectors → <strong>Add custom connector</strong> → URL:</p>
 <pre class="hl">{{ mcp_url }}</pre>
-<p class="prov">Signs in with OAuth (no token needed there). Capture sessions
-   on-demand by asking Claude to <span class="mono">kb_ingest_session</span> /
-   <span class="mono">kb_save</span> — a headless hook can't drive OAuth, so the
-   automatic hooks above are for Claude Code machines with the bearer registration.</p>
+<p class="prov">Signs in with Google (no token needed there). Capture sessions
+   on demand by asking Claude to <span class="mono">kb_ingest_session</span> /
+   <span class="mono">kb_save</span>; the automatic hooks above are for Claude Code
+   machines.</p>
 
 <h3>Endpoints</h3>
 <table class="endpoints">

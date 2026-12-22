@@ -189,7 +189,15 @@ def test_a_machine_token_does_not_get_in_here(app, world):
     run(app, scenario)
 
 
-@pytest.mark.parametrize("token", [GUEST, UNKNOWN, MASTER], ids=["guest", "unknown", "master"])
+def test_public_mcp_refuses_master(app):
+    async def scenario(mcp):
+        hello = {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {}}
+        assert (await mcp.request(MASTER, "initialize", hello))[0] == 401
+
+    run(app, scenario)
+
+
+@pytest.mark.parametrize("token", [GUEST, UNKNOWN], ids=["guest", "unknown"])
 def test_other_identities_cannot_use_mail(app, token):
     async def scenario(mcp):
         assert_refused(await mcp.call(token, "kb_mail_ids"))
@@ -206,7 +214,8 @@ def test_identity_changes_on_the_same_session(app):
         assert_ok(await mcp.call(OWNER, "kb_mail_send", send_args("first")), "sent to")
         assert_refused(await mcp.call(GUEST, "kb_mail_send", send_args("forbidden")))
         assert_ok(await mcp.call(OWNER, "kb_mail_send", send_args("second")), "sent to")
-        assert_refused(await mcp.call(MASTER, "kb_mail_send", send_args("forbidden master")))
+        hello = {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {}}
+        assert (await mcp.request(MASTER, "initialize", hello))[0] == 401
 
     run(app, scenario)
     messages, _ = state()

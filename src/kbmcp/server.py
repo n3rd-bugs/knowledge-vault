@@ -2,9 +2,9 @@
 
 The v1 tool bodies live in :mod:`kbmcp.tools_core` / :mod:`kbmcp.tools_items`
 (mechanical split, review #8 H0) and register on this module's ``mcp``.
-Streamable HTTP at ``${KB_BIND}:${KB_PORT}/mcp``. A pure-ASGI middleware
-rejects any request without ``Authorization: Bearer ${KB_TOKEN}`` (SEC-1) —
-auth is never disabled, not even "temporarily" (Invariant 6). kbcore domain
+Streamable HTTP at ``${KB_BIND}:${KB_PORT}/mcp``. The local instance uses a
+pure-ASGI bearer gate; the public instance uses Google OAuth. Authentication is
+never disabled, not even "temporarily" (Invariant 6). kbcore domain
 errors become clean tool errors; full tracebacks stay in journald (stderr).
 """
 
@@ -69,13 +69,7 @@ def _install_verify_cache(provider, ttl_seconds: int = 300) -> None:
 
 
 def _build_auth():
-    """Google OAuth + static-bearer (MultiAuth) for the public instance, else None.
-
-    When KB_OAUTH_ENABLED, the public MCP accepts BOTH a claude.ai OAuth session
-    (Google, restricted to the consent screen's test users) AND the static bearer
-    (Claude Code / scripts). When off, auth is the pure-ASGI BearerAuthMiddleware
-    (below). Google's OAuth app in Testing mode limits login to its test users.
-    """
+    """Google OAuth for the public instance, else the local bearer gate."""
     if not settings.kb_oauth_enabled:
         return None
     if not settings.kb_public_url.strip():
@@ -86,7 +80,7 @@ def _build_auth():
             "refusing to start: KB_OAUTH_ENABLED but KB_PUBLIC_URL is empty — "
             "set the public base URL (e.g. https://kb.example.com) in .env"
         )
-    from fastmcp.server.auth import MultiAuth, StaticTokenVerifier
+    from fastmcp.server.auth import MultiAuth
     from fastmcp.server.auth.providers.google import GoogleProvider
 
     google = GoogleProvider(
@@ -119,18 +113,7 @@ def _build_auth():
     # Cache token verification so we don't hit Google's rate-limited tokeninfo on
     # every request (the source of the intermittent 502s under claude.ai's bursts).
     _install_verify_cache(google)
-    verifiers = []
-    if settings.kb_token and len(settings.kb_token) >= _MIN_TOKEN_LEN:
-        # The static token must carry the SAME scopes the resource enforces, or
-        # MultiAuth rejects the bearer path with insufficient_scope. Read them off
-        # the provider rather than hardcoding — GoogleProvider normalizes "email"
-        # to "https://www.googleapis.com/auth/userinfo.email", so a literal list
-        # would silently drift out of match.
-        required = list(getattr(google, "required_scopes", None) or ["openid", "email"])
-        verifiers.append(
-            StaticTokenVerifier({settings.kb_token: {"client_id": "bearer", "scopes": required}})
-        )
-    return MultiAuth(server=google, verifiers=verifiers, base_url=settings.kb_public_url)
+    return MultiAuth(server=google, verifiers=[], base_url=settings.kb_public_url)
 
 
 mcp = FastMCP(
@@ -253,7 +236,7 @@ def build_app():
     # avoids that. We are a request/response tool server — no server->client streaming
     # is needed. (curl tolerates the open stream, so it only bites the proxied client.)
     app = mcp.http_app(path="/mcp", json_response=True)
-    # With OAuth on, FastMCP's own auth middleware (MultiAuth: Google + bearer)
+    # With OAuth on, FastMCP's own auth middleware (MultiAuth: Google OAuth)
     # handles every request — do NOT also wrap with the pure-ASGI bearer check,
     # which would 401 the OAuth discovery/callback paths; its rejections are only
     # LOGGED here, with the real client. Otherwise the bearer middleware is the sole gate.

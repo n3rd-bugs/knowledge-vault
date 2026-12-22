@@ -16,8 +16,9 @@ Hostnames below are placeholders — substitute your own deployment:
 
 - **Owner** — not a database row. The master `KB_TOKEN` and any email on
   `KB_WEB_ALLOWED_EMAILS` resolve to the implicit owner principal with
-  unrestricted read/write over everything. Nothing about the owner changes when
-  you add grantees; zero grantees behaves exactly like the pre-sharing system.
+  unrestricted read/write over everything. `KB_TOKEN` works only on the KB
+  server itself: every surface refuses it on a request that came through the
+  tunnel, so away from the server the owner signs in with Google.
 - **Grantee** — a row in `principals` plus explicit rows in `principal_grants`.
   A grantee sees *only* the projects granted to it, everywhere (MCP tools, REST,
   web UI). Requests touching a non-granted project get the same `NotFound` a
@@ -236,8 +237,8 @@ guessed at.
 `~/.claude/kb-tokens.env`. If there is no token for that project it does not
 fail obscurely — it writes a `NEEDS TOKEN` line naming the variable to add and
 the exact call to make, and the next session's pre-brief puts it in front of
-you. A machine with only the shared `KB_TOKEN` keeps working unchanged: that
-stays the fallback.
+you. The shared `KB_TOKEN` is a fallback only on the KB server itself; another
+machine that still uses it is refused (it came through the tunnel).
 
 ## 2.5 Enrolment codes
 

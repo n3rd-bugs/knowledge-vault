@@ -96,6 +96,36 @@ def test_web_wrong_token_is_rejected(client):
     assert "Invalid token" in r.text
 
 
+def test_tunnel_login_refuses_master_but_accepts_machine(client, caplog):
+    from kbcore import principals, scope
+    from kbweb import auth
+
+    refused = client.post(
+        "/login", data={"token": TEST_TOKEN}, headers={"CF-Ray": ""}, follow_redirects=False
+    )
+    assert refused.status_code == 401
+    assert "This token works only on the server itself. Sign in with Google." in refused.text
+    assert auth.COOKIE not in refused.cookies and "set-cookie" not in refused.headers
+    assert "401 master token refused on the tunnel client=" in caplog.text
+    assert TEST_TOKEN not in caplog.text
+    local = client.post("/login", data={"token": TEST_TOKEN}, follow_redirects=False)
+    assert local.status_code == 303
+    assert auth.cookie_identity(local.cookies[auth.COOKIE]) == auth.OWNER_IDENTITY
+    client.cookies.clear()
+    with scope.use_principal(scope.OWNER):
+        _, token = principals.create_principal("web-tunnel-machine", kind="token")
+    accepted = client.post(
+        "/login",
+        data={"token": token},
+        headers={"CF-Connecting-IP": "203.0.113.9"},
+        follow_redirects=False,
+    )
+    assert accepted.status_code == 303
+    assert auth.cookie_identity(accepted.cookies[auth.COOKIE]) == auth.grantee_identity(
+        "web-tunnel-machine"
+    )
+
+
 def test_web_login_then_search_renders_hit_with_anchor(client):
     ingest(
         "motor-ctl",

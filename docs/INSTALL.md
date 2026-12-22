@@ -44,8 +44,8 @@ EOF
 
 The last three are the addresses that the vault gives to people and programs. They change with step 6.
 
-`KB_TOKEN` is the master key: it opens everything. Keep it on this server, and give every other machine or
-program a token of its own (step 4). The database password is fixed at the first start; changing it in `.env`
+`KB_TOKEN` is the master key: it opens everything, and it works only on this server (every surface refuses it on
+a request that came through the tunnel). Give every other machine or program a token of its own (step 4). The database password is fixed at the first start; changing it in `.env`
 later does not change it in the database.
 
 ## 3. Ollama

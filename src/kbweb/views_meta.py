@@ -102,19 +102,13 @@ def review_view(request: Request) -> Response:  # GET /review — cockpit (list 
 
 
 def setup_view(request: Request) -> Response:  # GET /setup — connect a target machine
-    """Target-machine setup: the connector token + copy-paste steps.
-
-    Owner-only: this page renders the MASTER bearer — a grantee must never see it
-    (they use their own kbg_ token / Google identity). Auth-gated by
-    SessionAuthMiddleware; still a pure read — Invariant 11 (no write imports) holds.
-    """
+    """Owner-only instructions for connecting a target machine."""
     scope.require_owner("the setup page")
     base = settings.kb_public_url.rstrip("/")
     return templates.TemplateResponse(
         request,
         "setup.html",
         {
-            "token": settings.kb_token,
             # Empty base (KB_PUBLIC_URL unset) must not render a bare, misleading
             # "/mcp" — leave it blank so the page degrades instead of lying.
             "mcp_url": f"{base}/mcp" if base else "",

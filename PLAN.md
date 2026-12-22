@@ -168,8 +168,9 @@ supersede and link; a reviewer may also reject and dismiss. Nobody promotes ther
 ### 6c. Public address (optional)
 
 A Cloudflare tunnel dials out, so no port is open. It leads to a second MCP server with Google sign-in for
-claude.ai, to REST and to the web page ([docs/PUBLIC_ADDRESS.md](docs/PUBLIC_ADDRESS.md)). **Kill switch:**
-`docker compose stop kb-cloudflared`. The data and local access are not affected.
+claude.ai, to REST and to the web page ([docs/PUBLIC_ADDRESS.md](docs/PUBLIC_ADDRESS.md)). A request that came
+through it carries Cloudflare's `CF-Connecting-IP`/`CF-Ray` headers, and every surface refuses `KB_TOKEN` on such a
+request (§10). **Kill switch:** `docker compose stop kb-cloudflared`. The data and local access are not affected.
 
 ### 6d. Encrypted copies elsewhere (optional)
 
@@ -260,7 +261,7 @@ the nightly pass runs. Logs are in the journal.
 
 | Who | Credential | Reaches |
 |---|---|---|
-| Owner | `KB_TOKEN`, or a Google account in `KB_WEB_ALLOWED_EMAILS` | Everything |
+| Owner | `KB_TOKEN` on the server itself; Google account in `KB_WEB_ALLOWED_EMAILS` remotely | Everything |
 | Person | Google account | The projects granted to them, with a role |
 | Program or machine | `kbg_` token, one project per machine for the hooks | The same |
 | New machine | `kbe_` code, valid once and for minutes | Only its own token |
@@ -270,7 +271,9 @@ project that someone may not see answers exactly like one that does not exist.
 
 Roles: `guest` (search), `reader` (+ browse), `contributor` (+ save), `reviewer` (+ review). Saving also needs the
 right to write in that project. No role includes deep search or reading stored originals, so both are for the owner
-only. `KB_TOKEN` never leaves the server.
+only. `KB_TOKEN` never leaves the server, and it works only there: REST, both MCP servers and the web sign-in refuse
+it on any request that came through the tunnel, the public MCP server takes Google sign-in only, `kb_setup` never puts
+it in a guide, and the web `/setup` page does not show it.
 
 **Accepted risk:** the public address serves the whole KB to whoever holds the owner's credentials. `KB_PUBLIC_ONLY`
 limits an instance to projects marked public; it is off here on the owner's decision.

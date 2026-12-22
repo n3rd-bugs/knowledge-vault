@@ -86,11 +86,22 @@ def main() -> None:
         if drill.get("mode") == "offsite" and drill.get("result") == "pass"
         else previous.get("offsite_proven_at")
     )
+    # A leg that a flag skipped says nothing about the copies that exist, so its last result
+    # stays, with its time. A result for another destination does not.
+    by_flag = {
+        "archive": "no-archive" in record["mode"] and bool(env.get("KB_ARCHIVE_DIR")),
+        "offsite": "local-only" in record["mode"]
+        and record["offsite_enabled"]
+        and previous.get("destination") == dest,
+    }
     for leg in ("settings", "archive", "offsite"):
-        record[leg] = {
-            "state": env[leg.upper() + "_STATE"],
-            "seconds": int(env[leg.upper() + "_SECONDS"]),
-        }
+        state_word, before = env[leg.upper() + "_STATE"], previous.get(leg)
+        if by_flag.get(leg) and isinstance(before, dict) and before.get("state") in ("ok", "failed"):
+            record[leg] = {**before, "at": before.get("at") or previous.get("ended_at")}
+            continue
+        record[leg] = {"state": state_word, "seconds": int(env[leg.upper() + "_SECONDS"])}
+        if state_word != "skipped":
+            record[leg]["at"] = now
     if isinstance(previous.get("destination"), dict) and previous["destination"] != dest:
         record["dest_previous"] = previous["destination"]
         record["dest_changed_at"] = now

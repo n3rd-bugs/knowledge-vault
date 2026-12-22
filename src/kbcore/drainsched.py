@@ -52,6 +52,22 @@ def effective_deadline(now: datetime | None = None) -> str:
     return raw if today in {_DAYS[d] for d in days} else ""
 
 
+def deadline_passed(now: datetime | None = None) -> bool:
+    """True once today's cutoff has passed; never on a day without one. A malformed cutoff
+    is ignored, so a typo cannot stop every run."""
+    now = now or datetime.now()
+    raw = effective_deadline(now)
+    if not raw:
+        return False
+    try:
+        hh, mm = (int(x) for x in raw.split(":", 1))
+        cutoff = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    except (ValueError, TypeError):
+        logger.warning("KB_DRAIN_DEADLINE %r is not HH:MM — ignoring", raw)
+        return False
+    return now >= cutoff
+
+
 def is_unbounded_day(now: datetime | None = None) -> bool:
     """True when NO wall-clock deadline applies today, so the window is open-ended.
 
@@ -115,3 +131,8 @@ def drain_budget_reason(started_monotonic: float, now: datetime | None = None) -
     if time.monotonic() - started_monotonic < minutes * 60.0:
         return None
     return DRAIN_BUDGET_REASON
+
+
+if __name__ == "__main__":
+    # scripts/ac_restore.sh asks here. It reads the word, so a crash is not an answer.
+    print("passed" if deadline_passed() else "open")

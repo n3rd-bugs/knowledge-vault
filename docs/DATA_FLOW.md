@@ -109,19 +109,23 @@ sends the alert instead.
 **Capacity** (in the report and two digest lines): the queue's text in and out (7-day rates,
 days until it is empty, MB read tonight) and Ollama's own timing of every reply, per step and
 model (`kbcore.llm_meter`; meta `capacity` and `llm_time`). The drain's model seconds per MB
-read is the number to compare before and after a change to the pass.
+read is the number to compare before and after a change to the pass. The backlog estimate leaves
+out the windows of half-read sessions that are done; the seven-day drain deficit stays empty until
+the reports reach six days back.
 
 **Guards**: hard noon deadline on weekdays (weekends run unbounded), battery
 pause when grid < 200 V (any dip in last 5 readings), tail reserve, boot
-catch-up after power loss, 90-min liveness reaper. Stopping anywhere is safe:
-rows stay `pending`; the queue **is** the checkpoint.
+catch-up after power loss (a battery pause resumes only before the weekday
+deadline), 90-min liveness reaper. Stopping anywhere is safe: rows stay `pending`;
+the queue **is** the checkpoint.
 
 ## 4 · Store
 
 Items are immutable — corrections go through `supersede()`, automation only
 flips `status`, nothing is ever deleted (that rule recovered 114 MB once). Trust
 lives on sources: `verified` (human) vs `unverified` (machine). Raw transcripts
-and documents are archived on disk and pushed offsite nightly (age-encrypted),
+and documents are archived on disk and pushed offsite nightly (age-encrypted, by the 00:30
+backup; the one after the pass stays on the server),
 so any extraction can be re-run by a better pipeline later.
 
 ## 5 · Serve

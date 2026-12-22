@@ -88,3 +88,11 @@ def test_the_consolidate_guard_routes_through_the_schedule(monkeypatch):
     assert consolidate._past_deadline() is False
     monkeypatch.setattr("kbcore.drainsched.effective_deadline", lambda now=None: "00:00")
     assert consolidate._past_deadline() is True
+
+
+def test_the_deadline_passes_at_its_minute_on_weekdays_only(monkeypatch):
+    assert drainsched.deadline_passed(MON.replace(hour=11, minute=59)) is False
+    assert drainsched.deadline_passed(MON.replace(hour=12, minute=0)) is True
+    assert drainsched.deadline_passed(SAT.replace(hour=15)) is False
+    monkeypatch.setattr(settings, "kb_drain_deadline", "noon")
+    assert drainsched.deadline_passed(MON.replace(hour=15)) is False, "a typo stops nothing"

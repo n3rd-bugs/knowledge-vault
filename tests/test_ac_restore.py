@@ -272,13 +272,15 @@ def _rig(
     debounce: int = 60,
     unit_state: str = "inactive",
     backup_state: str = "inactive",
+    deadline: str = "open",
 ):
     """A hermetic script rig: fake HOME + state dir, a stubbed probe via the
     script's documented PYTHON_BIN seam, a recording systemctl stub on PATH, and
     KB_ENV_FILE pointing at a test env file so the real .env is never sourced.
 
     ``unit_state`` is what the stub answers for `is-active kb-consolidate.service`
-    and ``backup_state`` for either backup unit (review #8 H10b/d rigs)."""
+    and ``backup_state`` for either backup unit (review #8 H10b/d rigs). ``deadline`` is
+    the word of `python -m kbcore.drainsched`."""
     home = tmp_path / "home"
     state = tmp_path / "state"
     bindir = tmp_path / "bin"
@@ -286,7 +288,10 @@ def _rig(
         d.mkdir()
     calls = tmp_path / "systemctl.calls"
     pystub = bindir / "probe-python"
-    pystub.write_text(f"#!/usr/bin/env bash\necho {state_word}\n")
+    pystub.write_text(
+        "#!/usr/bin/env bash\n"
+        f'case "$*" in *kbcore.drainsched*) echo {deadline};; *) echo {state_word};; esac\n'
+    )
     pystub.chmod(0o755)
     sysctl = bindir / "systemctl"
     # Record only MUTATING verbs: the already-running guard issues a read-only
@@ -516,3 +521,69 @@ def test_record_battery_pause_returns_the_prior_marker_it_consumed(tmp_path):
     counts = {"stopped": {"queued_drained": {"reason": "battery", "deferred": 9}}}
     assert powerguard.record_battery_pause(counts, marker=marker) == {"at": "x", "deferred": 1}
     assert json.loads(marker.read_text())["deferred"] == 9, "a fresh pause re-arms the marker"
+
+
+# ------------------------------------------------------- the weekday deadline
+
+
+def _tomorrow(env):
+    """The same rig on a day whose deadline is still ahead."""
+    stub = Path(env["PATH"].split(os.pathsep)[0]) / "probe-python"
+    stub.write_text(stub.read_text().replace("echo passed", "echo open"))
+
+
+def test_after_the_deadline_nothing_starts_and_the_marker_stays(tmp_path):
+    state, calls, env = _rig(tmp_path, deadline="passed")
+    stamp = _armed(state)
+    dry = _run(env, "--dry-run")
+    assert "deadline has passed" in dry.stdout and stamp.exists(), "a dry run changes nothing"
+    first = _run(env)
+    assert first.returncode == 0 and "leaving the paused night to the nightly" in first.stdout
+    assert not calls.exists() and (state / "battery-pause.json").exists()
+    assert not stamp.exists(), "the next pause must debounce from zero"
+    assert not (state / "resume-attempts").exists(), "no attempt was made, none is counted"
+    assert _run(env).stdout == "", "said once"
+
+
+def test_midnight_does_not_resume_what_was_left_to_the_nightly(tmp_path):
+    state, calls, env = _rig(tmp_path, deadline="passed")
+    _armed(state)
+    _run(env)
+    _tomorrow(env)
+    (state / "grid-ok.stamp").touch()
+    os.utime(state / "grid-ok.stamp", (1, 1))
+    assert _run(env).stdout == "" and not calls.exists()
+    assert "left to the nightly" in _run(env, "--dry-run").stdout
+    # The nightly ran and paused on battery again: that pause is its own.
+    later = datetime.now(UTC).timestamp() + 60
+    os.utime(state / "battery-pause.json", (later, later))
+    assert "resuming the battery-paused nightly" in _run(env).stdout and calls.exists()
+    (state / "battery-pause.json").unlink()
+    _run(env)
+    assert not (state / "left-to-nightly.stamp").exists(), "swept with the marker"
+
+
+@pytest.mark.parametrize("word", ["open", "Traceback", "''"])
+def test_only_a_clear_answer_stops_the_resume(tmp_path, word):
+    state, calls, env = _rig(tmp_path, deadline=word)
+    _armed(state)
+    assert "resuming the battery-paused nightly" in _run(env).stdout and calls.exists()
+
+
+@pytest.mark.parametrize(
+    ("deadline", "today", "word"), [("00:00", True, "passed"), ("00:00", False, "open")]
+)
+def test_the_script_asks_the_drains_own_rule(deadline, today, word):
+    """`python -m kbcore.drainsched` for real; a day outside the list has no deadline."""
+    names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    now = datetime.now().weekday()
+    days = names if today else [names[(now + 2) % 7], names[(now + 3) % 7]]
+    proc = subprocess.run(
+        [sys.executable, "-m", "kbcore.drainsched"],
+        env={**os.environ, "KB_DRAIN_DEADLINE": deadline, "KB_DRAIN_DEADLINE_DAYS": ",".join(days)},
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert (proc.stdout.strip(), proc.returncode) == (word, 0), proc.stderr

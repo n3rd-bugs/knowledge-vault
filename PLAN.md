@@ -268,9 +268,9 @@ earlier nights on the same set, and reports a drop. Changes to search, models or
 | `kb-worker` | always | Inbox, daily document scan, requested jobs, the alarm for a missing nightly report |
 | `kb-ollama-bridge` | always | Lets the containers reach the local Ollama, which stays on loopback |
 | `kb-backup.timer` | 00:30 | Database and originals; keeps 14 days and 8 weeks |
-| `kb-consolidate.timer` | 01:30 | The nightly pass, then a fresh backup |
+| `kb-consolidate.timer` | 01:30 | The nightly pass, then a fresh backup on this disk only |
 | `kb-consolidate-boot.timer` | after a start | Catches up when a night was cut off |
-| `kb-ac-restore.timer` | every 5 minutes, enabled by hand | Resumes a night that paused on battery |
+| `kb-ac-restore.timer` | every 5 minutes, enabled by hand | Resumes a night that paused on battery; after the weekday deadline it leaves the rest to the next night |
 | `kb-boot-check`, `kb-notify-fail@` | on an event | Report an unclean shutdown or a failed unit |
 | `kb-restore-test.timer` | monthly, off by default | Restores the newest backup into a throwaway container |
 | `kb-cloudflared-refresh.timer` | monthly, off by default | Updates the tunnel |
@@ -292,7 +292,9 @@ copy is written, and the private key is not on the server. `docs/INSTALL.md` say
 Each backup and each restore drill writes what it did into the state directory (`backup-last.json`,
 `restore-drill.json`), and the morning push shows it in one line. It raises an ALERT for what a failed unit
 does not show: no dump in 30 hours, a settings copy that was skipped or incomplete, no offsite copy in 3 days,
-a drill older than 35 days or failed, and a change of where offsite copies go or which key encrypts them. The
+a drill older than 35 days or failed, and a change of where offsite copies go or which key encrypts them. A backup
+that skips the archive disk or the offsite push on purpose, such as the one after the pass, keeps their last result
+in the file; the night's new notes reach both with the next 00:30 backup. The
 web page reads a small status file instead of the backups folder, which is no longer mounted into it.
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one

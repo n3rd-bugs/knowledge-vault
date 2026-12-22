@@ -100,3 +100,22 @@ def test_bad_records_are_ignored():
         counts = {"backup": value, "restore_drill": value}
         assert backup_alert_lines(counts, NOW) == []
         assert backup_fact_lines(counts) == []
+
+
+def test_an_old_copy_result_shows_its_date():
+    """A backup that skips the push keeps the last result; an old one must not look new."""
+    counts = record()
+    counts["backup"]["offsite"] = {"state": "ok", "at": stamp(hours=9)}
+    counts["backup"]["archive"] = {"state": "ok", "at": stamp(days=2, hours=2)}
+    line = backup_fact_lines(counts, NOW)[0]
+    assert "archive ok on 2026-12-18, offsite ok (gdrive:kb-backups), drill" in line
+
+
+def test_a_whole_record_from_yesterday_shows_the_dates():
+    """The 00:30 backup did not run: the age counts from now, not from the last record."""
+    counts = record()
+    counts["backup"]["ended_at"] = stamp(hours=22)
+    counts["backup"]["offsite"] = {"state": "ok", "at": stamp(hours=29)}
+    counts["backup"]["archive"] = {"state": "ok", "at": stamp(hours=29)}
+    line = backup_fact_lines(counts, NOW)[0]
+    assert "archive ok on 2026-12-19, offsite ok (gdrive:kb-backups) on 2026-12-19" in line

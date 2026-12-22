@@ -43,11 +43,12 @@ ExecStart=%h/kb/repo/.venv/bin/python -m kbworker.consolidate
 # that at 00:30, before this starts at 01:30. This one only means "a lot of rows
 # just changed, take a fresh dump" — and, unlike the timer, it cannot run at all
 # if the 4.5–7h pass is interrupted, which is why it stopped being the only one.
-# --no-archive (2026-11-29): this run's UTC stamp is the same as the next 00:30
-# run's, which archives the night to the backup disk anyway. An archive-disk
-# outage must not mark this drain failed (a second page, and ac_restore.sh stops
-# resuming battery-paused drains).
-ExecStartPost=%h/kb/repo/scripts/backup.sh --no-archive
+# It stays on this disk: --no-archive skips the backup disk and --local-only the
+# offsite push. A disk or line that is down must not mark this pass failed (a second
+# page, and ac_restore.sh stops resuming battery-paused nights), and a slow upload
+# must not keep the unit busy. GIVEN UP: the night's new notes reach the backup disk
+# and the offsite copy only with the next 00:30 backup, which dumps everything again.
+ExecStartPost=%h/kb/repo/scripts/backup.sh --no-archive --local-only
 NoNewPrivileges=true
 
 [Install]

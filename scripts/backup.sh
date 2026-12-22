@@ -15,17 +15,20 @@
 # local backup. It fails the run at the end, after the offsite push has still run.
 #
 # --no-archive: skip the archive tier. kb-consolidate.service's post-drain backup
-# passes it. That run's UTC stamp is the same as the next 00:30 run's, which
-# archives the night anyway, and a failure there must not fail the drain's unit
-# (OnFailure page, ac_restore.sh standing down).
+# passes it together with --local-only: a failed copy or upload there must not fail
+# the drain's unit (OnFailure page, ac_restore.sh standing down). The price is that the
+# night's new notes reach the backup disk and the offsite copy with the next 00:30 run.
 #
 # --local-only (review #8 H10a): do everything above EXCEPT the offsite push.
-# This is the boot path's switch (systemd/kb-backup-local.service): on
+# The boot path (systemd/kb-backup-local.service) and the post-drain backup pass it: on
 # 2026-09-01 the boot catch-up drain waited 2h59m behind the offsite push on
 # modem WAN. It is a FLAG, not an env override, on purpose — a unit's
 # Environment= is overridden by EnvironmentFile=, and this script re-sources
 # .env under `set -a` below, so KB_OFFSITE_ENABLED=false from a unit would be
 # silently undone. The flag is parsed AFTER that sourcing.
+#
+# A leg that a flag skipped keeps its last result in the status file
+# (scripts/backup_status.py), so this run cannot hide the nightly's copies.
 #
 # Test seams: KB_ENV_FILE overrides the env file sourced (default: the repo
 # .env, as in offsite.sh/ac_restore.sh); KB_BACKUP_LOCK_WAIT bounds the lock
@@ -93,7 +96,7 @@ backup_status() {
   trap - EXIT
   export BACKUP_STARTED BACKUP_MODE SETTINGS_STATE SETTINGS_SECONDS ARCHIVE_STATE ARCHIVE_SECONDS
   export OFFSITE_STATE OFFSITE_SECONDS SIDECAR_OK OUT RAW_OUT KB_BACKUPS KB_OFFSITE_CONF
-  export KB_AGE_RECIPIENT KB_RCLONE_REMOTE KB_RCLONE_CONF_DIR KB_STATE_DIR KB_OFFSITE_ENABLED
+  export KB_AGE_RECIPIENT KB_RCLONE_REMOTE KB_RCLONE_CONF_DIR KB_STATE_DIR KB_OFFSITE_ENABLED KB_ARCHIVE_DIR
   python3 "${REPO_DIR}/scripts/backup_status.py" "${result}" || echo "backup.sh: could not write status" >&2
   exit "${result}"
 }
@@ -366,7 +369,7 @@ flock -u 9
 exec 9>&-
 
 if (( LOCAL_ONLY == 1 )); then
-  echo "backup.sh: --local-only: offsite push skipped (boot-path dump; kb-backup.timer's nightly run pushes offsite)"
+  echo "backup.sh: --local-only: offsite push skipped (kb-backup.timer's nightly run pushes offsite)"
   exit "${archive_fail}"
 fi
 

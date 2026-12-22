@@ -7,6 +7,7 @@ from typing import Any
 DUMP_MAX_HOURS = 30  # A missed nightly backup needs attention.
 OFFSITE_MAX_DAYS = 3  # Boot-only backups do not push offsite.
 DRILL_MAX_DAYS = 35  # Allow a monthly drill a few days of slack.
+LEG_FRESH = timedelta(days=1)  # An archive or offsite result older than this shows its date.
 
 
 def _instant(value: Any) -> datetime | None:
@@ -85,8 +86,9 @@ def backup_alert_lines(counts: Mapping[str, Any], now: datetime | None = None) -
     return lines
 
 
-def backup_fact_lines(counts: Mapping[str, Any]) -> list[str]:
+def backup_fact_lines(counts: Mapping[str, Any], now: datetime | None = None) -> list[str]:
     """One compact fact line for valid backup and drill snapshots."""
+    now = now or datetime.now(UTC)
     backup, drill = counts.get("backup"), counts.get("restore_drill")
     parts: list[str] = []
     if _valid(backup):
@@ -111,6 +113,10 @@ def backup_fact_lines(counts: Mapping[str, Any]) -> list[str]:
                     and dest["remote"]
                 ):
                     text += f" ({_safe(dest['remote'])})"
+                # A backup that skips this leg keeps its last result: say so once it is old.
+                done = _instant(value.get("at"))
+                if done and now - done > LEG_FRESH:
+                    text += f" on {done.date()}"
                 parts.append(text)
         if proven := _instant(backup.get("offsite_proven_at")):
             parts.append(f"offsite path last proven {proven.date()}")

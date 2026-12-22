@@ -8,6 +8,8 @@
 #   busy unit            -> exit 0, stand down (see STAND-DOWN below).
 #   no marker            -> exit 0 silently (the common case; costs one stat), sweeping
 #                           the debounce stamp and the resume-attempt counter.
+#   marker + deadline     -> on a weekday after the drain deadline a pass may do no work, so
+#                           it is not started; the next nightly takes the rest.
 #   marker + battery     -> clear any grid-ok stamp (a flap restarts the debounce), wait.
 #   marker + unknown     -> same as battery: a trigger that RESTARTS the GPU never acts
 #                           on ignorance (stale/absent sungrow reading).
@@ -36,6 +38,11 @@
 # ONE line says 'leaving leftovers to the nightly' and the trigger stands down until a
 # clean run clears the marker (the no-marker path sweeps the counter with the stamp).
 #
+# DEADLINE. The rule (time, days, weekends without one) is kbcore.drainsched's; this
+# script only asks. $KB_STATE_DIR/left-to-nightly.stamp remembers the answer past
+# midnight, when a new day starts with its deadline ahead: a resume at 00:05 would only
+# run just before the nightly. A pause recorded later (a newer marker) counts afresh.
+#
 # The pause MARKER is deliberately NOT removed here: only a consolidation run that
 # finishes with no battery pause clears it (powerguard.record_battery_pause), so a
 # resume cut short by another outage re-arms this trigger by itself.
@@ -45,7 +52,7 @@
 #
 # Test seams (tests/test_ac_restore.py): KB_ENV_FILE overrides which env file is
 # sourced (default: the repo .env, same pattern as backup.sh), PYTHON_BIN overrides
-# the interpreter used for the probe (default: the repo venv), and systemctl resolves
+# the interpreter used for both probes (default: the repo venv), and systemctl resolves
 # on PATH (a recording stub in the rig). Never prints secrets — only state words,
 # ages, counts and paths.
 set -euo pipefail
@@ -66,6 +73,7 @@ KB_STATE_DIR="${KB_STATE_DIR/#\~/${HOME}}"   # expand a leading ~
 MARKER="${KB_STATE_DIR}/battery-pause.json"
 STAMP="${KB_STATE_DIR}/grid-ok.stamp"
 ATTEMPTS="${KB_STATE_DIR}/resume-attempts"
+LEFT="${KB_STATE_DIR}/left-to-nightly.stamp"
 GRID_DEBOUNCE_SECONDS="${GRID_DEBOUNCE_SECONDS:-240}"
 RESUME_MAX_ATTEMPTS="${RESUME_MAX_ATTEMPTS:-3}"
 PYTHON_BIN="${PYTHON_BIN:-${REPO_DIR}/.venv/bin/python}"
@@ -100,7 +108,28 @@ if [[ ! -f "${MARKER}" ]]; then
   if [[ "${DRY_RUN}" == "1" ]]; then
     echo "ac_restore: dry-run: no pause marker at ${MARKER} — nothing to do"
   else
-    rm -f -- "${STAMP}" "${ATTEMPTS}"
+    rm -f -- "${STAMP}" "${ATTEMPTS}" "${LEFT}"
+  fi
+  exit 0
+fi
+
+if [[ -f "${LEFT}" && ! "${MARKER}" -nt "${LEFT}" ]]; then
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    echo "ac_restore: dry-run: this pause was left to the nightly at a deadline — standing down"
+  fi
+  exit 0
+fi
+
+# Only the word 'passed' stops the resume: if the question fails, a needless pass is a
+# smaller loss than a night that is never resumed. The debounce stamp goes, so that the
+# next pause starts its debounce from zero.
+if [[ "$("${PYTHON_BIN}" -m kbcore.drainsched || true)" == "passed" ]]; then
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    echo "ac_restore: dry-run: today's drain deadline has passed — would leave the rest to the nightly"
+  else
+    rm -f -- "${STAMP}"
+    touch "${LEFT}"
+    echo "ac_restore: today's drain deadline has passed — leaving the paused night to the nightly"
   fi
   exit 0
 fi

@@ -10,6 +10,7 @@
 # resumes), debounces the first healthy reading with a grid-ok stamp, and once
 # the grid has held GRID_DEBOUNCE_SECONDS starts kb-consolidate.service
 # (--no-block; the drain's advisory lock makes a redundant start a cheap no-op).
+# After the weekday drain deadline it starts nothing; the next nightly takes the rest.
 # The marker is cleared only by a run that finishes with NO battery pause
 # (powerguard.record_battery_pause), so a flapped resume re-arms the trigger.
 #

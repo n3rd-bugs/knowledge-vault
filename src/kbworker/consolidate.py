@@ -173,18 +173,9 @@ def _past_deadline() -> bool:
     of its own; the queue IS the checkpoint (Invariant 3: ingest is idempotent).
     """
     # Day-aware: weekends run unbounded (kbcore.drainsched — owner 2026-08-02).
-    from kbcore.drainsched import effective_deadline
+    from kbcore.drainsched import deadline_passed
 
-    raw = effective_deadline()
-    if not raw:
-        return False
-    try:
-        hh, mm = (int(x) for x in raw.split(":", 1))
-        cutoff = datetime.now().replace(hour=hh, minute=mm, second=0, microsecond=0)
-    except (ValueError, TypeError):
-        logger.warning("KB_DRAIN_DEADLINE %r is not HH:MM — ignoring", raw)
-        return False
-    return datetime.now() >= cutoff
+    return deadline_passed()
 
 
 _STOP_CACHE_SECONDS = 5.0

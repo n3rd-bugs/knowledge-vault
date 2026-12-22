@@ -13,6 +13,7 @@ synthetic nights, with gaps in them.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -506,10 +507,10 @@ def test_the_no_archive_flag_skips_the_tier(tmp_path):
     assert not rig["archive"].exists()
 
 
-def test_the_post_drain_backup_skips_the_archive():
+def test_the_post_drain_backup_skips_the_archive_and_the_push():
     text = (REPO / "systemd" / "kb-consolidate.service").read_text()
     posts = [ln for ln in text.splitlines() if ln.startswith("ExecStartPost=")]
-    assert posts == ["ExecStartPost=%h/kb/repo/scripts/backup.sh --no-archive"]
+    assert posts == ["ExecStartPost=%h/kb/repo/scripts/backup.sh --no-archive --local-only"]
 
 
 # ------------------------------------------------ final-check fixes (2026-11-29)
@@ -706,3 +707,61 @@ def test_backup_rejects_invalid_final_retention_before_offsite(tmp_path, source)
     assert not marker.exists()
     # a bad offsite setting fails only the offsite leg: tonight's local dump is kept
     assert list(rig["backups"].glob("kb-*.sql.zst"))
+
+
+# --------------------------------------------- the status file after a second run
+
+POST_PASS = ("--no-archive", "--local-only")  # what kb-consolidate.service passes
+
+
+def _status(rig: dict) -> tuple[Path, dict]:
+    path = Path(rig["env"]["HOME"]) / "kb/state/backup-last.json"
+    return path, json.loads(path.read_text())
+
+
+def test_the_backup_after_the_pass_keeps_the_nights_copies_in_the_status(tmp_path):
+    """The 00:30 run archived the night, and its push failed (no key in this rig). The
+    second run does neither: what the morning push shows must still be the 00:30 result."""
+    rig = _rig(tmp_path, offsite=True)
+    assert _run(BACKUP, rig["env"]).returncode == 1
+    _, night = _status(rig)
+    assert (night["archive"]["state"], night["offsite"]["state"]) == ("ok", "failed")
+    assert _run(BACKUP, rig["env"], *POST_PASS).returncode == 0
+    _, after = _status(rig)
+    assert after["mode"] == "local-only+no-archive" and after["result"] == "ok"
+    assert after["archive"] == night["archive"] and after["offsite"] == night["offsite"]
+    assert after["last_dump_at"] > night["last_dump_at"], "the dump is this run's own"
+
+
+def test_a_good_push_survives_the_second_run_and_reads_the_same_in_the_push(tmp_path):
+    from kbworker.digest_backup_lines import backup_alert_lines, backup_fact_lines
+
+    rig = _rig(tmp_path, offsite=True)
+    _run(BACKUP, rig["env"], *POST_PASS)
+    path, record = _status(rig)
+    assert record["offsite"] == {"state": "skipped", "seconds": 0}, "nothing known, nothing claimed"
+    pushed = record["ended_at"]
+    record["offsite"] = record["archive"] = {"state": "ok", "seconds": 60}
+    record["last_offsite_at"] = pushed  # written before the results carried their time
+    path.write_text(json.dumps(record))
+    for _ in range(2):
+        assert _run(BACKUP, rig["env"], *POST_PASS).returncode == 0
+    _, after = _status(rig)
+    assert after["offsite"] == after["archive"] == {"state": "ok", "seconds": 60, "at": pushed}
+    assert after["last_offsite_at"] == pushed
+    (line,) = backup_fact_lines({"backup": after})
+    assert "archive ok, offsite ok" in line and "skipped" not in line.replace(
+        "settings skipped", ""
+    )
+    assert not [a for a in backup_alert_lines({"backup": after}) if "offsite" in a]
+
+
+def test_a_result_is_not_kept_for_a_copy_that_no_longer_exists_there(tmp_path):
+    """A leg that was switched off, or that now goes elsewhere, has no result to keep."""
+    rig = _rig(tmp_path, offsite=True)
+    _run(BACKUP, rig["env"])
+    env_text = rig["envfile"].read_text()
+    rig["envfile"].write_text(env_text + "KB_RCLONE_REMOTE=acme:other\nKB_ARCHIVE_DIR=\n")
+    assert _run(BACKUP, rig["env"], *POST_PASS).returncode == 0
+    _, moved = _status(rig)
+    assert moved["offsite"]["state"] == "skipped" and moved["archive"]["state"] == "skipped"

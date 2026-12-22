@@ -11,7 +11,8 @@ import pytest
 
 from kbcore import llm_caps, llm_meter, queue_flow, report_meta
 from kbcore.db import transaction
-from kbworker import digest, run_report
+from kbcore.ingest import ingest
+from kbworker import capacity_stats, digest, run_report
 from kbworker.digest_capacity import capacity_lines
 
 S = 1_000_000_000  # Ollama reports durations in nanoseconds
@@ -184,11 +185,23 @@ def test_the_report_keeps_the_figures_in_meta_and_out_of_the_body(kb):
     llm_meter.set_step(None)
     with transaction() as conn:
         _row(conn, 2_000_000, "extracted", timedelta(days=1), read_ago=timedelta(minutes=5))
-    counts = {"run_started_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
+    counts = {
+        "run_started_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+        "cohort_jobs": 2,
+        "capacity_work": {
+            "tokens": 4000,
+            "attributed_bytes": 2000000,
+            "sample_bytes": 4000000,
+            "sample_windows": 4,
+            "groups": 1,
+        },
+    }
     run_report._capacity(counts)
     cap = counts["capacity"]
     assert cap["read_run_mb"] == 2.0 and cap["drain_model_s"] == 120.0
     assert cap["drain_s_per_mb"] == 60 and cap["by_model"] == {"a": 120.0}
+    assert cap["drain_s_per_window"] == 60 and cap["drain_s_per_ktok"] == 30
+    assert "capacity_work" not in counts
     assert counts["llm_time"][0]["model"] == "a"
     body = report_meta.body_scalars(counts)
     assert "capacity" not in body and "llm_time" not in body, "the body is search vocabulary"
@@ -214,7 +227,9 @@ CAP = {
     "model_s": 22320.0,
     "load_s": 540.0,
     "drain_model_s": 17640.0,
-    "drain_s_per_mb": 41,
+    "drain_s_per_window": 41,
+    "backlog_windows": 100,
+    "backlog_drain_h": 1.1,
     "embed_s": 1080.0,
     "by_model": {"g4": 7560.0, "q3": 6480.0, "g3": 5400.0, "j": 1800.0, "s": 1080.0},
 }
@@ -223,21 +238,22 @@ CAP = {
 def test_the_digest_says_how_the_queue_and_the_models_did():
     queue, models = capacity_lines({"capacity": CAP})
     assert queue == (
-        "queue: 227 MB waiting, oldest 3.1 d; 7-day in 95 MB/d, read 80 MB/d -> grows 15 MB/d"
+        "queue: 227 MB waiting, oldest 3.1 d; backlog ~100 windows ~1.1 h; "
+        "7-day in 95 MB/d, read 80 MB/d -> grows 15 MB/d"
     )
     assert models == (
-        "models: 6.2 h, drain 41 s/MB read, loading 9 min; "
+        "models: 6.2 h, drain 41 s/window, loading 9 min; "
         "g4 2.1 h, q3 1.8 h, g3 1.5 h, +2 more 48 min; embed 18 min"
     )
     assert (queue + models).isascii(), "the push goes to a phone"
     emptying = capacity_lines({"capacity": CAP | {"days_to_clear": 4.04}})[0]
     assert emptying.endswith("-> empty in 4.0 d")
     empty = capacity_lines({"capacity": CAP | {"pending_mb": 0.0, "pending_rows": 0}})[0]
-    assert empty == "queue: empty; 7-day in 95 MB/d, read 80 MB/d"
+    assert empty == "queue: empty; backlog ~100 windows ~1.1 h; 7-day in 95 MB/d, read 80 MB/d"
     tiny = CAP | {"pending_mb": 0.04, "pending_rows": 1, "days_to_clear": 0.1}
     assert capacity_lines({"capacity": tiny})[0].startswith("queue: 0.04 MB waiting")
-    short = {"model_s": 20.0, "load_s": 0, "by_model": {"g4": 20.0}, "drain_s_per_mb": 2.5}
-    assert capacity_lines({"capacity": short}) == ["models: 20 s, drain 2.5 s/MB read; g4 20 s"]
+    short = {"model_s": 20.0, "load_s": 0, "by_model": {"g4": 20.0}, "drain_s_per_window": 2.5}
+    assert capacity_lines({"capacity": short}) == ["models: 20 s, drain 2.5 s/window; g4 20 s"]
 
 
 def test_a_run_without_the_figures_renders_no_capacity_line():
@@ -264,3 +280,54 @@ def test_the_eval_sentinel_books_its_own_model_time(monkeypatch):
     llm_meter.record("e", _reply(2), "embed")
     got = {r["step"]: r["total_s"] for r in llm_meter.take()}
     assert got == {"eval_sentinel": 1.0, "before": 2.0}
+
+
+def test_partial_and_resumed_group_attribution():
+    state = {"capacity": capacity_stats.group([{"content": "é" * 1000000}], 4)}
+    stats = {}
+    capacity_stats.landed(state, {"window_tokens": 1000}, stats)
+    first = queue_flow.capacity_metrics(
+        {"drain_model_s": 100, "pending_bytes": 2000000}, stats["capacity_work"], 1
+    )
+    assert first["attributed_bytes"] == 500000
+    assert first["drain_s_per_mb"] == 200
+    assert first["windows_per_raw_mb"] == 2
+    assert first["windows_per_raw_mb_groups"] == 1
+    assert first["backlog_windows"] == 4
+    capacity_stats.landed(state, {"window_tokens": 1000}, stats)
+    assert stats["capacity_work"]["groups"] == 1
+    resumed = {"capacity": capacity_stats.group([{"content": "é" * 1000000}], 4)}
+    next_run = {}
+    capacity_stats.landed(resumed, {"window_tokens": 1000}, next_run)
+    assert next_run["capacity_work"]["attributed_bytes"] == 500000
+
+
+def test_capacity_without_windows_has_no_rates():
+    result = queue_flow.capacity_metrics({"drain_model_s": 20, "pending_bytes": 100}, {}, 0)
+    assert result["drain_s_per_window"] is None
+    assert result["drain_s_per_ktok"] is None
+    assert result["drain_s_per_mb"] is None
+    assert result["backlog_windows"] is None
+
+
+def test_the_seven_day_deficit_reads_the_reports_of_the_week(kb):
+    def report(day: int, cap: object) -> None:
+        ingest(
+            "kb-system",
+            "report",
+            f"Consolidation report test {day}",
+            f"Nightly consolidation report {day}",
+            kind="chat",
+            uri=f"report:test-{day}",
+            trust="verified",
+            meta={"consolidation": True, "capacity": cap},
+        )
+
+    report(1, {"drain_model_s": 3600})
+    report(2, {"drain_model_s": 1800})
+    report(3, "not an object")  # an odd old report is skipped, not fatal
+    flow = {"windows_per_raw_mb": 10, "drain_s_per_window": 60, "in_mb_per_day": 2}
+    flow["drain_model_s"] = 1800
+    # 2 MB/d x 7 d x 10 windows/MB x 60 s = 8400 s in; 3600 + 1800 + 1800 s drained.
+    assert queue_flow.drain_deficit(flow) == 0.3
+    assert queue_flow.drain_deficit(flow | {"windows_per_raw_mb": None}) is None

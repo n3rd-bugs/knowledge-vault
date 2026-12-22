@@ -5,7 +5,7 @@ Rendering only, like every digest line: the numbers are the run's ``capacity`` f
 ASCII, because the push goes to a phone. For example::
 
     queue: 227 MB waiting, oldest 3.1 d; 7-day in 95 MB/d, read 80 MB/d -> grows 15 MB/d
-    models: 6.2 h, drain 41 s/MB read, loading 9 min; gemma4:12b 2.1 h, qwen3:14b 1.8 h,
+    models: 6.2 h, drain 41 s/window, loading 9 min; gemma4:12b 2.1 h, qwen3:14b 1.8 h,
     gemma3:12b 1.5 h, +2 more 48 min; embed 18 min    (the models line is one line)
 """
 
@@ -45,6 +45,10 @@ def _queue_line(cap: Mapping[str, Any]) -> str | None:
     text = f"queue: {_mb(pending)} waiting" if waiting else "queue: empty"
     if waiting and (hours := cap.get("oldest_pending_h")) is not None:
         text += f", oldest {hours / 24:.1f} d"
+    if (windows := cap.get("backlog_windows")) is not None and (
+        hours := cap.get("backlog_drain_h")
+    ) is not None:
+        text += f"; backlog ~{windows} windows ~{hours:g} h"
     rate_in, rate_out = cap.get("in_mb_per_day"), cap.get("read_mb_per_day")
     if rate_in is None or rate_out is None:
         return text
@@ -62,8 +66,8 @@ def _model_line(cap: Mapping[str, Any]) -> str | None:
     if total <= 0 and embed <= 0:
         return None
     head = f"models: {_time(total)}"
-    if (per_mb := cap.get("drain_s_per_mb")) is not None:
-        head += f", drain {per_mb} s/MB read"
+    if (per_window := cap.get("drain_s_per_window")) is not None:
+        head += f", drain {per_window:g} s/window"
     if (load := cap.get("load_s") or 0) > 0:
         head += f", loading {_time(load)}"
     models = list((cap.get("by_model") or {}).items())

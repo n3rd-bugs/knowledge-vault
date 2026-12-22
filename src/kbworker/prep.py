@@ -15,7 +15,7 @@ from typing import Any
 
 from kbcore import ingest_queue
 from kbcore.config import settings
-from kbworker import sessions
+from kbworker import capacity_stats, sessions
 from kbworker.cohort import _COHORT_STATS
 
 logger = logging.getLogger("kbworker.consolidate")
@@ -70,12 +70,9 @@ def _token_ceiling() -> int:
 def _fit_windows(text: str) -> list[str]:
     """Split assembled text into windows GUARANTEED to fit one extraction call.
 
-    Two passes. Byte windows first (line-boundary aware, cheap); then every
+    Byte windows first (line-boundary aware, cheap); then every
     window is measured with the real tokenizer, and any that exceeds the ceiling
-    — dense content like base64, hex dumps or diff hunks runs as low as 1.2
-    bytes/token — is re-split by TOKEN SLICES, which cannot overshoot by
-    construction. The verifier reproduced exactly this failure against the
-    byte-only version: a "budget-full" 25 kB window decoding to ~20k tokens.
+    is re-split by TOKEN SLICES, which cannot overshoot by construction.
     """
     from kbcore.chunk import _enc, count_tokens
 
@@ -209,6 +206,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
             # the failure taxonomy are group-wide, the extraction calls are not.
             state: dict[str, Any] = {
                 "ids": ids,
+                "capacity": capacity_stats.group(rows, len(windows)),
                 # A resumed window is COMPLETED work: it decrements `left` and
                 # restores its yield, so the group still flips exactly once, when
                 # the last OUTSTANDING window lands.
@@ -242,6 +240,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "uri": uri,
                         "branch": meta.get("branch"),
                         "text": window,
+                        "window_tokens": capacity_stats.tokens(window),
                         # FIX 6 (audit 2026-07-26): a queued session/memory window
                         # anchors no FILE — repo/commit ride the item meta as
                         # provenance instead of a phantom {"path": "."} code_ref.

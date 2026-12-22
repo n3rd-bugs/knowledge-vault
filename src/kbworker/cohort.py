@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from kbcore import ingest_queue, jobs
 from kbcore.config import settings
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed, ExtractorUnavailable
-from kbworker import ensemble, sessions
+from kbworker import capacity_stats, ensemble, sessions
 
 # THE ESTABLISHED SEAM (mechanical split, 2026-08-14): the shared stats dict and
 # its seeding moved to kbworker.drainstats when the deferral-cap telemetry
@@ -229,6 +229,7 @@ def _drain_job(
             # phase did (content vs outage — review #3 P1, KB 19663).
             primary_alive_elsewhere=bool(job.get("primary_alive")),
         )
+        capacity_stats.landed(state, job, _COHORT_STATS)
         state["saved"] += saved
         state["rejected"] += rejected
         state["left"] -= 1

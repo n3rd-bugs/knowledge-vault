@@ -149,8 +149,10 @@ DRAIN_STEP = "queued_drained"
 def _capacity(counts: dict[str, Any]) -> None:
     """The capacity figures (PLAN.md §7.3), into ``counts`` for the report and the digest:
     ``llm_time`` (kbcore.llm_meter, one row per step, kind and model) and ``capacity``
-    (kbcore.queue_flow plus the model time in all and per MB read). Both are nested,
+    (kbcore.queue_flow plus the drain's model time per window, per thousand tokens and per
+    MB of the windows that landed, and the backlog estimate). Both are nested,
     so meta only. Fail-open: a report without them is still written."""
+    work = counts.pop("capacity_work", {})
     if timing := llm_meter.take():
         counts["llm_time"] = timing
     try:
@@ -162,10 +164,12 @@ def _capacity(counts: dict[str, Any]) -> None:
         logger.exception("capacity figures failed")
         return
     flow |= llm_meter.figures(timing, DRAIN_STEP)
-    per_mb = (
-        flow["drain_model_s"] / (flow["read_run_bytes"] / 1e6) if flow["read_run_bytes"] else None
-    )
-    flow["drain_s_per_mb"] = None if per_mb is None else round(per_mb, 1 if per_mb < 10 else None)
+    flow.update(queue_flow.capacity_metrics(flow, work, counts.get("cohort_jobs", 0)))
+    try:
+        flow["drain_deficit_7d_h"] = queue_flow.drain_deficit(flow)
+    except Exception:  # noqa: BLE001 — historical telemetry is optional
+        logger.exception("capacity history failed")
+        flow["drain_deficit_7d_h"] = None
     counts["capacity"] = flow
 
 

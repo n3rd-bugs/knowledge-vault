@@ -57,6 +57,7 @@ from kbworker.cohort import (  # noqa: F401
     record_deferral_pressure,
     reset_cohort_stats,
 )
+from kbworker.dedupe import _canonical_clusters, _dedupe, dedupe_all  # noqa: F401
 
 # The drain loop (QUEUE_BATCH / MAX_REFILLS / _drain_ingest_queue / _drain_step)
 # moved to kbworker.drainloop (mechanical split, 2026-09-03, review #8 H0) —
@@ -123,10 +124,8 @@ from kbworker.tail_ops import (  # noqa: F401
     CONTRA_LOW,
     STOP_CHECK_EVERY,
     StopCheck,
-    _canonical_clusters,
     _contradictions,
     _contradictions_all,
-    _dedupe,
     _doc_refresh,
     _note_stop,
     _summaries,
@@ -332,7 +331,7 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
         # is superseded (correct semantic), never marked 'duplicate'.
         if settings.kb_auto_supersede_doc_refresh:
             _run_step(counts, "doc_refresh_resolved", lambda: _doc_refresh(projects))
-        _run_step(counts, "duplicates_marked", lambda: sum(_dedupe(p) for p in projects))
+        _run_step(counts, "duplicates_marked", lambda: dedupe_all(projects, stop))
         # WP-1 (2026-07-18) + KB 57973: close review rows made moot by any retirement path,
         # this run's fresh duplicates included (hence right after dedupe). Status flips only.
         _run_step(counts, "review_moot_closed", review_auto.close_moot_rows)

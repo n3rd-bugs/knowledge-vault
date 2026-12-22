@@ -117,7 +117,7 @@ def test_db_summary_links_only_fitted_sources(kb, monkeypatch, caplog, large):
 
     monkeypatch.setattr(llm, "summarize_items", summarize)
     # Exercise the real run/report merge without unrelated nightly work.
-    monkeypatch.setattr(consolidate, "_dedupe", lambda p: 0)
+    monkeypatch.setattr(consolidate, "dedupe_all", lambda projects, stop: 0)
     monkeypatch.setattr(llm, "items_contradict", lambda *a, **kw: False)
     with caplog.at_level(logging.WARNING):
         counts = consolidate.main()

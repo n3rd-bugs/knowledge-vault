@@ -19,7 +19,6 @@ from collections.abc import Callable
 from datetime import datetime
 
 from kbcore import consolidation, llm, review_judge_gate
-from kbcore.config import settings
 from kbcore.review import close_contradiction_rows_for
 from kbcore.supersede import same_uri_active_pairs, supersede
 from kbworker import contradiction_blanks, prep, summary_budget, summary_stamps
@@ -86,41 +85,6 @@ def _note_stop(step: str, reason: str, deferred: int) -> None:
         reason,
         deferred,
     )
-
-
-def _canonical_clusters(pairs: list[tuple[int, int, float]]) -> list[set[int]]:
-    """Union-find the dedupe pairs into clusters of mutually-similar items."""
-    parent: dict[int, int] = {}
-
-    def find(x: int) -> int:
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a: int, b: int) -> None:
-        parent[find(a)] = find(b)
-
-    for a, b, _ in pairs:
-        union(a, b)
-    clusters: dict[int, set[int]] = {}
-    for node in parent:
-        clusters.setdefault(find(node), set()).add(node)
-    return [c for c in clusters.values() if len(c) > 1]
-
-
-def _dedupe(project: str) -> int:
-    """Step 1: collapse near-dupes to one canonical (oldest verified, else oldest)."""
-    pairs = consolidation.duplicate_pairs(project, settings.kb_dup_threshold)
-    marked = 0
-    for cluster in _canonical_clusters(pairs):
-        ranks = consolidation.item_ranks(list(cluster))
-        canonical = min(cluster, key=lambda i: ranks[i])
-        for dup in cluster:
-            if dup != canonical and consolidation.mark_duplicate(dup, canonical):
-                marked += 1
-    return marked
 
 
 def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
@@ -260,6 +224,8 @@ def _contradictions_all(
     caps are Wave I), not per project, so a single large project cannot
     consume the whole GPU window; projects are taken in order and whatever is not
     reached is offered again next run (nothing is written, nothing is lost).
+    ``stop`` is asked before each project's candidate query: the query alone ran
+    for 25 minutes on a night that had already passed its deadline (12-21).
     The default budget is day-aware (:func:`_contradiction_pair_cap`); an
     explicit ``cap`` overrides it, and ``cap`` of 0 is the kill switch — no pair
     is judged at all.
@@ -269,10 +235,14 @@ def _contradictions_all(
     budget = _contradiction_pair_cap() if cap is None else int(cap)
     stop = no_verdict_guard(stop, _CONTRA_STATS)  # a seat that cannot answer stands down
     queued = 0
-    for project in projects:
+    for index, project in enumerate(projects):
         remaining = budget - _CONTRA_STATS["judged"]
         if remaining <= 0:
             logger.info("contradiction judging hit the per-run cap of %d pairs", budget)
+            break
+        if reason := stop():
+            _note_stop("contradiction_projects_deferred", reason, len(projects) - index)
+            logger.warning("contradiction projects deferred to the next run: %s", projects[index:])
             break
         queued += _contradictions(project, stop, remaining)
     return queued

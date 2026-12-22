@@ -186,4 +186,7 @@ def test_the_contradiction_step_still_stands_down_on_battery(monkeypatch):
     )
     tail_ops._STOP_LOG.clear()
     assert tail_ops._contradictions_all(["p"], lambda: "battery") == 0
-    assert tail_ops._STOP_LOG["contradictions_queued"] == {"reason": "battery", "deferred": 3}
+    assert tail_ops._STOP_LOG["contradiction_projects_deferred"] == {
+        "reason": "battery",
+        "deferred": 1,
+    }

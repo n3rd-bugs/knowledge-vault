@@ -199,6 +199,8 @@ One run at a time (advisory lock). A step that fails does not stop the others. I
 
 1. Read the queue, the session that has waited longest first.
 2. Newer revisions of repository documents replace the older ones; near-duplicates are marked.
+   Before each project the duplicate scan, like the contradiction scan in step 5, asks whether the run must stop;
+   a project it does not reach is scanned on the next night.
 3. Review queue: close what no longer applies, suggest keep or reject, apply rejections after a waiting time,
    let old rows expire. All of it can be undone.
 4. Remove spent enrolment codes and abandoned upload parts.

@@ -1,0 +1,189 @@
+"""kbcore.llm_verify — item verification and the triage suggestion for an extraction.
+
+Split from :mod:`kbcore.llm` (mechanical move, 2026-12-22) to make room under the
+300-line ratchet; nothing changed. :mod:`kbcore.llm` re-imports every name, and a call
+to a name that tests patch on :mod:`kbcore.llm` goes through that module at call time,
+so the patch still takes effect.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from kbcore.errors import ExtractionFailed
+
+# Documented seam: callers/tests resolve llm.parse_model_json / llm.JSON_COUNTERS.
+from kbcore.llm_json import JSON_COUNTERS, parse_model_json, recover_items  # noqa: F401
+from kbcore.llm_prompts import CONTRADICT_SYSTEM as _CONTRADICT_SYSTEM  # noqa: F401
+from kbcore.llm_prompts import EVIDENCE_SYSTEM as _EVIDENCE_SYSTEM  # noqa: F401
+from kbcore.llm_prompts import TRIAGE_SYSTEM as _TRIAGE_SYSTEM
+
+_VERIFY_SYSTEM = (
+    "You judge whether a knowledge item's claim is supported by a work transcript.\n"
+    "You are given the transcript and ONE item (its title and body).\n"
+    "Answer STRICT JSON only, shaped exactly like:\n"
+    '{"supported": true, "reason": "<one sentence>"}\n'
+    "Rules:\n"
+    "- supported is true only if the transcript contains evidence for the item's "
+    "claim (its identifiers, values, decisions, and causal statements).\n"
+    "- unsupported means the transcript does not contain evidence for the claim.\n"
+    "- reason is one short sentence."
+)
+
+
+def verify_item(
+    title: str,
+    body: str,
+    transcript: str,
+    *,
+    judge_model: str | None = None,
+    keep_alive: int | None = None,
+    think: bool | None = None,
+) -> dict[str, Any]:
+    """Factored support verdict for one extracted item: does the transcript back it?
+
+    Returns ``{"supported": bool, "reason": str}``. Strict parsing: malformed or
+    unparseable output — including a non-bool ``supported`` (the string "true", a
+    number) — raises :class:`ExtractionFailed`, NEVER coerced to a truthy verdict;
+    the caller isolates the item. Connectivity failures surface as
+    :class:`ExtractorUnavailable` via ``_chat``. Deterministic per-content seed
+    (:func:`_draw_seed`) so re-judging the same item reproduces the same draw;
+    ``judge_model``/``keep_alive``/``think`` default to the settings-driven behavior.
+    """
+    from kbcore import llm
+
+    content = llm._chat(
+        [
+            {"role": "system", "content": _VERIFY_SYSTEM},
+            {
+                "role": "user",
+                "content": (
+                    f"Transcript:\n{transcript}\n\n"
+                    f"Item title: {title}\n"
+                    f"Item body: {body}\n\n"
+                    "Answer with the JSON verdict."
+                ),
+            },
+        ],
+        json_format=True,
+        model=judge_model,
+        keep_alive=keep_alive,
+        seed=llm._draw_seed(title, body),
+        think=think,
+    )
+    try:
+        parsed = parse_model_json(content)
+    except (ValueError, TypeError) as e:
+        raise ExtractionFailed(
+            f"verifier returned unparseable output: {e.__class__.__name__}: {e}"
+        ) from e
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("supported"), bool):
+        raise ExtractionFailed("verifier verdict lacks a boolean 'supported' field")
+    reason = " ".join(str(parsed.get("reason") or "").split())
+    return {"supported": parsed["supported"], "reason": reason}
+
+
+# --- Review-queue triage (WP-2, owner decision 2026-07-18) --------------------
+# The nightly 14B SUGGESTS a disposition per pending unverified extraction; a
+# human applies suggestions in bulk. The model never archives anything itself.
+
+TRIAGE_ACTIONS = ("keep", "reject_noise", "reject_duplicate")
+
+_TRIAGE_BODY_CAP = 2000  # chars of item body shown to the judge (short prompt)
+
+
+def _validate_triage(parsed: Any, similar_ids: set[int]) -> dict[str, Any] | None:
+    """Hard-validate a parsed triage verdict; ``None`` = no usable suggestion.
+
+    A stored suggestion later drives a bulk archive (once a HUMAN applies it),
+    so nothing loose survives: ``action`` must be in :data:`TRIAGE_ACTIONS`,
+    and a reject_duplicate's ``dup_of`` must be one of the ACTUALLY-PRESENTED
+    similar ids — a hallucinated id must never mark anything duplicate (returns
+    None rather than degrading). ``dup_of`` is meaningful only for
+    reject_duplicate and is nulled otherwise.
+    """
+    if not isinstance(parsed, dict):
+        return None
+    action = str(parsed.get("action") or "").strip().lower()
+    if action not in TRIAGE_ACTIONS:
+        return None
+    dup_of: int | None = None
+    if action == "reject_duplicate":
+        raw = parsed.get("dup_of")
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            try:  # tolerate a stringified int; anything else is unusable
+                raw = int(str(raw).strip())
+            except (TypeError, ValueError):
+                return None
+        if raw not in similar_ids:
+            return None
+        dup_of = raw
+    rationale = " ".join(str(parsed.get("rationale") or "").split())[:300]
+    return {"action": action, "dup_of": dup_of, "rationale": rationale}
+
+
+def triage_extraction(
+    item: dict[str, Any], similar: list[dict[str, Any]], usage_count: int, attempt: int = 0
+) -> dict[str, Any] | None:
+    """One triage SUGGESTION for a pending unverified extraction, or ``None``.
+
+    Owner decision 2026-07-18: the LLM only suggests; applying is always an
+    explicit human action, so a malformed/hallucinated verdict returns None
+    (validated by :func:`_validate_triage`) instead of ever driving an archive.
+    ``similar`` entries are ``{id, title, similarity, status}`` dicts — the dup
+    candidates offered to the judge. Deterministic per-content seed via
+    :func:`_draw_seed`, so re-triaging the same row reproduces the same draw; a draw
+    with no usable verdict is asked ONCE more at the next seed, and a row rested after
+    ``attempt`` failed attempts (:mod:`kbcore.triage_rest`) gets two fresh draws, seed
+    +2*attempt and +1 (KB 68379). No draw parseable raises :class:`ExtractionFailed`;
+    connectivity failures surface as :class:`ExtractorUnavailable` via ``_chat``. A
+    verdict from any draw but the production seed carries ``draw`` (its offset).
+    """
+    from kbcore import llm
+
+    title = str(item.get("title") or "")
+    body = str(item.get("body") or "")[:_TRIAGE_BODY_CAP]
+    tags = ", ".join(t for t in (item.get("tags") or []) if isinstance(t, str)) or "-"
+    sim_lines = (
+        "\n".join(
+            f"- id {s['id']}: {s['title']} (similarity {s['similarity']:.3f}, status {s['status']})"
+            for s in similar
+        )
+        or "(none)"
+    )
+    # Audit 2026-07-26 FIX 2: identifiers the item cites that resolve to nothing
+    # (kbcore.ref_check) — the strongest machine-checkable confabulation signal.
+    unresolved = ", ".join(str(r) for r in (item.get("unresolved_refs") or []))
+    unresolved_line = (
+        f"Identifiers cited by this item that do NOT exist in the repo, the installed "
+        f"hooks, or the config: {unresolved}\n\n"
+        if unresolved
+        else ""
+    )
+    user = (
+        f"Item under review:\n"
+        f"type: {item.get('type')}\n"
+        f"project: {item.get('project')}\n"
+        f"title: {title}\n"
+        f"tags: {tags}\n"
+        f"body:\n{body}\n\n"
+        f"{unresolved_line}"
+        f"Times this item was recalled by a user: {usage_count}\n\n"
+        f"Similar existing items:\n{sim_lines}\n\n"
+        f"Answer with the JSON verdict."
+    )
+    messages = [{"role": "system", "content": _TRIAGE_SYSTEM}, {"role": "user", "content": user}]
+    seed = llm._draw_seed(title, body, ",".join(str(s["id"]) for s in similar))
+    ids, unparseable = {s["id"] for s in similar}, []
+    for draw in (2 * attempt, 2 * attempt + 1):
+        content = llm._chat(messages, json_format=True, seed=seed + draw)
+        try:
+            verdict = llm._validate_triage(parse_model_json(content), ids)
+        except (ValueError, TypeError) as e:
+            unparseable.append(f"{e.__class__.__name__}: {e}")
+            continue
+        if verdict is not None:
+            return {**verdict, "draw": draw} if draw else verdict
+    if len(unparseable) == 2:  # no draw gave JSON at all: content, never an outage
+        raise ExtractionFailed(f"triage returned unparseable output: {unparseable[-1]}")
+    return None

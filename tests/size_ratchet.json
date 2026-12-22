@@ -7,7 +7,6 @@
   "src/kbcore/graph.py": 352,
   "src/kbcore/ingest.py": 462,
   "src/kbcore/items.py": 370,
-  "src/kbcore/llm.py": 534,
   "src/kbcore/offsite_config.py": 387,
   "src/kbcore/principals.py": 356,
   "src/kbcore/reprocess.py": 309,
@@ -22,6 +21,5 @@
   "src/kbweb/server.py": 387,
   "src/kbweb/views_write.py": 313,
   "src/kbworker/consolidate.py": 456,
-  "src/kbworker/ensemble.py": 443,
-  "src/kbworker/sessions.py": 666
+  "src/kbworker/ensemble.py": 443
 }

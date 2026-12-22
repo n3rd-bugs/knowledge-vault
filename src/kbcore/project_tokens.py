@@ -199,6 +199,7 @@ def list_for(project: str | None = None) -> list[dict]:
             SELECT p.name, p.created_at, p.expires_at, g.project
               FROM principals p
               JOIN principal_grants g ON g.principal_id = p.id AND g.rw
+                   AND g.project = split_part(p.name, '@', 1)
              WHERE p.kind = 'token' AND p.revoked_at IS NULL AND p.name LIKE '%%@%%'
              ORDER BY g.project, p.name
             """

@@ -94,6 +94,12 @@ def _members(group: str) -> frozenset[str]:
 
 
 def _token_grants(conn, members: frozenset[str]) -> dict[tuple[int, str], dict[str, bool]]:
+    """All grants of the live machine tokens whose HOME is a member.
+
+    The home is the project in the token's own name (``<project>@<machine>``) and
+    must hold its rw grant: an extra rw grant the owner gave a token on a member
+    does not make that token a member, so it never gets the group's reads.
+    """
     rows = conn.execute(
         """SELECT p.id, p.name, g.project, g.rw
            FROM principals p JOIN principal_grants g ON g.principal_id = p.id
@@ -101,6 +107,7 @@ def _token_grants(conn, members: frozenset[str]) -> dict[tuple[int, str], dict[s
              AND p.revoked_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > now())
              AND EXISTS (SELECT 1 FROM principal_grants home
                          WHERE home.principal_id = p.id AND home.rw
+                           AND home.project = split_part(p.name, '@', 1)
                            AND home.project = ANY(%s))""",
         (list(members),),
     ).fetchall()
@@ -113,8 +120,7 @@ def _token_grants(conn, members: frozenset[str]) -> dict[tuple[int, str], dict[s
 def _plan(conn, members: frozenset[str], *, remove: bool) -> list[tuple[int, str, str]]:
     rows = []
     for (pid, name), grants in _token_grants(conn, members).items():
-        homes = {project for project, rw in grants.items() if rw and project in members}
-        targets = set().union(*(members - {home} for home in homes))
+        targets = members - {name.split("@", 1)[0]}
         for project in targets:
             if (remove and project in grants and not grants[project]) or (
                 not remove and project not in grants
@@ -158,7 +164,8 @@ def unsync(group: str, *, apply: bool = False) -> GroupPlan:
     An owner CLI action like principals.ungrant; automation never calls it
     (Invariant 5). It never touches an rw row. A read grant the owner gave by hand
     from one member to another looks the same as a synced one and goes too; the dry
-    run lists every row first.
+    run lists every row first. Running servers follow within
+    KB_PRINCIPAL_CACHE_TTL, as for ``kb principal ungrant``.
     """
     return _change(group, apply=apply, remove=True)
 
@@ -200,12 +207,18 @@ def grant_sibling_reads(name: str, project: str, bound: frozenset[str] | None) -
         targets = targets & bound
     if not targets:
         return
-    with transaction() as conn:
-        pid = principals._principal_id(conn, name)
-        for target in sorted(targets):
-            conn.execute(
-                "INSERT INTO principal_grants (principal_id, project, rw) "
-                "VALUES (%s, %s, false) ON CONFLICT (principal_id, project) DO NOTHING",
-                (pid, target),
-            )
+    try:
+        with transaction() as conn:
+            pid = principals._principal_id(conn, name)
+            for target in sorted(targets):
+                conn.execute(
+                    "INSERT INTO principal_grants (principal_id, project, rw) "
+                    "VALUES (%s, %s, false) ON CONFLICT (principal_id, project) DO NOTHING",
+                    (pid, target),
+                )
+    except Exception:
+        # The token is already live (and on rotation its predecessor revoked): failing
+        # here would leave a credential nobody was shown. Issue it without the reads.
+        log.exception("sibling reads for a new token failed; it is issued without them")
+        return
     principals._clear_cache()

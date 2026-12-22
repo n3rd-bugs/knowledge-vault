@@ -125,3 +125,28 @@ def test_a_malformed_map_never_stops_a_machine_being_set_up(kb, monkeypatch, cap
     assert "malformed" in caplog.text
     assert result.exit_code == 1
     assert "segment 1" in result.output and "acme" not in result.output
+
+
+def test_an_extra_rw_grant_on_a_member_does_not_make_a_member(kb, configured):
+    """Codex review 2026-12-22: the home is the project in the token's own name."""
+    principals.create_principal("alpha@box")
+    principals.grant("alpha@box", "alpha", rw=True)
+    principals.grant("alpha@box", "acme-web", rw=True)
+    assert not project_groups.sync("acme", apply=True).rows
+    assert "alpha@box" not in project_groups.status("acme").tokens
+    assert not any(row["name"] == "alpha@box" for row in project_tokens.list_for("acme-web"))
+    assert any(row["name"] == "alpha@box" for row in project_tokens.list_for("alpha"))
+
+
+def test_a_failed_sibling_grant_still_hands_out_the_token(kb, configured, monkeypatch, caplog):
+    """Codex review 2026-12-22: the token is live before the sibling reads are written,
+    so a failure there must not swallow its plaintext."""
+
+    def broken():
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(project_groups, "transaction", broken)
+    issued = project_tokens.issue("acme-api", machine="box")
+    assert issued.token
+    assert principals.resolve_token(issued.token).read_projects == frozenset({"acme-api"})
+    assert "issued without them" in caplog.text

@@ -18,6 +18,11 @@ still named). The label is ``hostname`` by default but ``KB_BOX`` may say
 anything, so keying silence on it would split one machine into two "hosts"
 and re-create the noise. Both surfaces still read the SAME grouping query.
 
+A finished project's token never sends again, so it would stay stale for 30 days after its
+machine was updated. Such a group is left out once the same ``(host, label)`` stamps the
+served version AND the group has sent nothing since that first current stamp. A second home
+folder on the host that still sends with old hooks sends after it, and stays named.
+
 Read-only, parameterised, positive-only (``[]`` / ``{}`` when all is well).
 ``fleet_flush`` re-exports both public functions under the names the brief
 uses.
@@ -47,7 +52,8 @@ _GROUPS_SQL = (
            count(*) FILTER (WHERE created_at > %(start)s AND kind = 'session'
                               AND uri LIKE 'session:%%') AS hook_rows_w,
            (array_agg(hook_version ORDER BY created_at DESC, id DESC)
-              FILTER (WHERE hook_version IS NOT NULL))[1] AS hook_version
+              FILTER (WHERE hook_version IS NOT NULL))[1] AS hook_version,
+           min(created_at) FILTER (WHERE hook_version = %(served)s::text) AS served_since
       FROM rows30
      GROUP BY box, label
      ORDER BY box, label
@@ -68,6 +74,7 @@ class FleetGroup:
     versioned_window: int  # window rows that stamp a ``hook_version``
     hook_rows_window: int  # window rows the FLUSH HOOK sent (kind session, uri session:)
     hook_version: str | None  # the group's LATEST stamped hook version
+    served_since: datetime | None  # its first row that stamps the ``served`` version
     prestamp: bool  # the UNLABELLED rows of a principal that also has labelled rows
 
     @property
@@ -75,19 +82,22 @@ class FleetGroup:
         return f"{self.box}/{self.label}" if self.label else self.box
 
 
-def fleet_groups(hours: int | None = None, now: datetime | None = None) -> list[FleetGroup]:
+def fleet_groups(
+    hours: int | None = None, now: datetime | None = None, served: str | None = None
+) -> list[FleetGroup]:
     """Every ``(principal, label)`` group in the population, ordered by name.
 
     A principal whose rows carry no label at all is one group named by the
     principal. A principal with labelled rows is one group PER label, and its
     unlabelled rows form a ``prestamp`` group — the history from before its
     hooks stamped, or a transport that never stamps (MCP): callers decide
-    whether that group can speak.
+    whether that group can speak. ``served`` is the hook version ``served_since`` looks for.
     """
     now = now or datetime.now(UTC)
     with connect() as conn:
         rows = conn.execute(
-            _GROUPS_SQL, {"floor": floor_at(now), "start": window_start(hours, now)}
+            _GROUPS_SQL,
+            {"floor": floor_at(now), "start": window_start(hours, now), "served": served},
         ).fetchall()
     labelled = {str(box) for box, label, *_rest in rows if label}
     return [
@@ -101,6 +111,7 @@ def fleet_groups(hours: int | None = None, now: datetime | None = None) -> list[
             versioned_window=int(versioned_w),
             hook_rows_window=int(hook_rows_w),
             hook_version=str(hv) if hv else None,
+            served_since=served_since,
             prestamp=(not label) and str(box) in labelled,
         )
         for (
@@ -113,6 +124,7 @@ def fleet_groups(hours: int | None = None, now: datetime | None = None) -> list[
             versioned_w,
             hook_rows_w,
             hv,
+            served_since,
         ) in rows
     ]
 
@@ -169,7 +181,8 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
     ``unstamped`` (that arm and the version check are unchanged). Only a group
     with rows in the window can be ``unversioned``; a labelled principal's
     pre-stamp group speaks only while it still submits rows in the window (an
-    old-hooks machine sharing the credential), never for its history.
+    old-hooks machine sharing the credential), never for its history. A group that went
+    quiet before its machine was updated is not judged at all (module docstring).
     Returns ``{}`` when every group is current, else ``{"server": <version>,
     "boxes": {name: <its version> | "unversioned" | "unstamped"}}``.
     """
@@ -179,8 +192,17 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
         manifest_version = setup_manifest.version()
     require = bool(settings.kb_fleet_require_stamps)
     boxes: dict[str, str] = {}
-    for g in fleet_groups():
+    groups = fleet_groups(served=manifest_version)
+    updated: dict[tuple[str, str | None], datetime] = {}
+    for g in groups:
+        if g.served_since:
+            key = (host_of(g.box), g.label)
+            updated[key] = min(updated.get(key, g.served_since), g.served_since)
+    for g in groups:
         if g.prestamp and not g.rows_window:
+            continue
+        since = updated.get((host_of(g.box), g.label))
+        if since and g.last_seen < since:
             continue
         if g.hook_version and g.hook_version != manifest_version:
             boxes[g.name] = g.hook_version

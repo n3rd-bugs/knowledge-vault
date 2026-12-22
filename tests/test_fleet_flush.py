@@ -313,6 +313,46 @@ def test_a_labelled_principals_unlabelled_rows_speak_only_while_still_arriving(k
     assert fleet_flush.stale_hook_boxes()["boxes"] == {"shared": "4bfd73b21062"}
 
 
+OLD_HOOKS = "4bfd73b21062"
+
+
+def test_a_finished_projects_token_is_not_stale_once_its_machine_is_updated(kb):
+    """Its token never sends again, so it can never show the new version: judged alone it
+    stood in the alert for 30 days after every release."""
+    current = setup_manifest.version()
+    for name in ("done1@acme-pc", "done2@acme-pc"):
+        _row(name, box=name, hook_version=OLD_HOOKS, stamp=_stamp(0, 1, 1), hours_ago=100)
+    assert set(fleet_flush.stale_hook_boxes()["boxes"]) == {
+        "done1@acme-pc/lab",
+        "done2@acme-pc/lab",
+    }, "no current stamp from the machine yet: the update is still missing"
+
+    _row("live", box="live@acme-pc", hook_version=current, stamp=_stamp(0, 1, 1), hours_ago=5)
+    assert fleet_flush.stale_hook_boxes() == {}
+
+
+def test_a_second_home_folder_on_an_updated_machine_stays_visible(kb):
+    """It still sends with old hooks AFTER the machine's first current stamp, and the
+    updated folder flushing last must not hide it."""
+    current = setup_manifest.version()
+    _row("updated", box="live@acme-pc", hook_version=current, stamp=_stamp(0, 1, 1), hours_ago=50)
+    _row("second", box="other@acme-pc", hook_version=OLD_HOOKS, stamp=_stamp(0, 1, 1), hours_ago=9)
+    _row("again", box="live@acme-pc", hook_version=current, stamp=_stamp(1, 1, 2), hours_ago=1)
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {"other@acme-pc/lab": OLD_HOOKS}
+
+
+def test_another_machine_or_label_clears_nobody(kb):
+    current = setup_manifest.version()
+    old = {"hook_version": OLD_HOOKS, "hours_ago": 100}
+    _row("host", box="done@globex-pc", stamp=_stamp(0, 1, 1), **old)
+    _row("label", box="done@acme-pc", stamp=_stamp(0, 1, 1, box="container"), **old)
+    _row("live", box="live@acme-pc", hook_version=current, stamp=_stamp(0, 1, 1))
+    assert set(fleet_flush.stale_hook_boxes()["boxes"]) == {
+        "done@globex-pc/lab",
+        "done@acme-pc/container",
+    }
+
+
 # --- resend_summary ----------------------------------------------------------
 
 

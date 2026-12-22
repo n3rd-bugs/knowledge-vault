@@ -34,7 +34,7 @@ def test_every_setting_is_documented():
     keys = set(re.findall(r"^\s*#?\s*([A-Z][A-Z0-9_]*)\s*=", text, re.MULTILINE))
     fields = {name.upper() for name in Settings.model_fields}
     assert fields - {"KB_DB_SCHEMA"} <= keys
-    shell_only = {"KB_UID", "KB_GID", "KB_SECRETS_RECIPIENT"}
+    shell_only = {"KB_UID", "KB_GID", "KB_SECRETS_RECIPIENT", "KB_SETTINGS_BACKUP_PATHS"}
     assert {
         key for key in keys if key.startswith("KB_") and not key.startswith("KB_ARCHIVE_")
     } <= fields | shell_only

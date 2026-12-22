@@ -400,6 +400,8 @@ def main() -> None:
     # binds it per request.
     scope.enter_server_mode()
     log.info("kb-web starting on %s:%s", settings.kb_bind, settings.kb_web_port)
+    if not auth.has_own_secret():
+        log.warning("KB_WEB_SIGNING_SECRET is not set: every sign-in ends with the next restart")
     uvicorn.run(build_app(), host=settings.kb_bind, port=settings.kb_web_port, log_level="info")
 
 

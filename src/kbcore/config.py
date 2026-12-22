@@ -49,10 +49,8 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     kb_db_password: str = "change-me"
     kb_db_schema: str = "public"  # tests point this at kb_test (CLAUDE.md §Code style)
     kb_token: str = "change-me-long-random"
-    # Dedicated web signing secret (PLAN.md §10): when set, kbweb signs
-    # session cookies / CSRF tokens / OAuth-state with THIS secret instead of the master KB_TOKEN,
-    # so cookie forgery and API-master are no longer the same secret. Empty = fall back to KB_TOKEN
-    # (existing deployments keep working; setting it forces one clean re-login).
+    # Key of the web page's cookies, CSRF tokens and OAuth state (PLAN.md §10), never KB_TOKEN.
+    # Empty = a random key per start: everyone signs in again after a restart.
     kb_web_signing_secret: str = ""
     kb_bind: str = "127.0.0.1"
     kb_port: int = 8321
@@ -80,12 +78,10 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # principal revoke` takes effect within one minute on every surface — the cache must never mask
     # a revocation for long.
     kb_principal_cache_ttl: int = 60
-    # OAuth (for claude.ai web/mobile connectors). When enabled the public MCP
-    # instance accepts Google OAuth (MultiAuth).
+    # Google sign-in on the public MCP instance (claude.ai on the web and the phone).
     kb_oauth_enabled: bool = False
-    # base URL for OAuth metadata/redirects. No hardcoded hosts (CLAUDE.md): the
-    # real value comes from .env / docker-compose. Empty is safe-and-loud — the
-    # server refuses to start with KB_OAUTH_ENABLED and this unset.
+    # Base URL for OAuth metadata and redirects; the real value comes from .env. Empty is
+    # safe-and-loud: the server refuses to start with KB_OAUTH_ENABLED and this unset.
     kb_public_url: str = ""
     # Public REST base (e.g. https://api.<host>), used by kb_setup to pre-fill the
     # REMOTE session-hook config so a new machine needs only a token. Empty ->
@@ -118,10 +114,14 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # the proxy refreshes Google underneath (access_type=offline).
     kb_oauth_token_ttl: int = 86_400
     # OAuth client onboarding: CIMD (Client ID Metadata Document) vs Dynamic Client Registration.
-    # False = advertise DCR-only (historical claude.ai-compat default, see the enable_cimd site in
-    # kbmcp.server). Flip true to A/B the now-switchable DCR-vs-CIMD choice from .env without a
-    # rebuild. Default UNCHANGED.
+    # False = DCR only (historical claude.ai-compat default, see the enable_cimd site in kbmcp).
     kb_oauth_cimd: bool = False
+    # Where that sign-in may send its code, comma-separated; any other address is refused (400).
+    # A loopback address without a port allows every port: a program on the user's own computer.
+    kb_oauth_redirects: str = (
+        "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback,"
+        "http://localhost,http://127.0.0.1"
+    )
     google_client_id: str = ""
     google_client_secret: str = ""
     ollama_url: str = "http://127.0.0.1:11434"

@@ -19,8 +19,8 @@ guarantee and Invariant 11 (the web mutates no knowledge):
 
 The KB_WEB_SIGNING_SECRET decoupling tests live here too: the web signers
 (session, CSRF, OAuth state) must accept exactly ONE secret source — the
-dedicated secret when set, KB_TOKEN as the rollout fallback — with the
-itsdangerous salt separation intact either way.
+dedicated secret when set, else a random key of the process, never KB_TOKEN —
+with the itsdangerous salt separation intact either way.
 """
 
 from __future__ import annotations
@@ -463,20 +463,29 @@ def test_dedicated_secret_verifies_and_master_token_does_not(monkeypatch):
     assert not auth.state_ok(forged_state, "st8"), "kb_token-signed OAuth state accepted"
 
 
-def test_unset_secret_falls_back_to_master_token(monkeypatch):
-    """Empty KB_WEB_SIGNING_SECRET keeps today's deployments working: kb_token
-    signs/verifies, and the dedicated secret is NOT yet accepted (vice-versa)."""
+@pytest.mark.parametrize("configured", ["", "  ", TEST_TOKEN])
+def test_without_a_secret_of_its_own_the_page_never_signs_with_the_master_token(
+    monkeypatch, configured
+):
+    """The page works without KB_WEB_SIGNING_SECRET, and with the master token written there by
+    mistake, but on a random key: a cookie, CSRF token or OAuth state that a holder of KB_TOKEN
+    makes elsewhere opens nothing."""
     monkeypatch.setattr(settings, "kb_token", TEST_TOKEN)
-    monkeypatch.setattr(settings, "kb_web_signing_secret", "")
+    monkeypatch.setattr(settings, "kb_web_signing_secret", configured)
+    assert not auth.has_own_secret()
     assert auth.cookie_identity(auth.issue_cookie(auth.OWNER_IDENTITY)) == auth.OWNER_IDENTITY
-    under_token = _foreign(TEST_TOKEN, auth._SALT).dumps(auth.OWNER_IDENTITY)
-    assert auth.cookie_identity(under_token) == auth.OWNER_IDENTITY  # fallback = kb_token
-    under_web = _foreign(WEB_SECRET, auth._SALT).dumps(auth.OWNER_IDENTITY)
-    assert auth.cookie_identity(under_web) is None, "unset secret must not accept it"
+    assert auth.csrf_ok(auth.issue_csrf(auth.OWNER_IDENTITY), auth.OWNER_IDENTITY)
+    assert auth.state_ok(auth.issue_state("st8"), "st8")
+    for known in {TEST_TOKEN, WEB_SECRET, configured or "-"}:
+        forged = _foreign(known, auth._SALT).dumps(auth.OWNER_IDENTITY)
+        assert auth.cookie_identity(forged) is None, "a cookie under a known key was accepted"
+        csrf = _foreign(known, auth._CSRF_SALT).dumps({"n": "x", "id": auth.OWNER_IDENTITY})
+        assert not auth.csrf_ok(csrf, auth.OWNER_IDENTITY)
+        assert not auth.state_ok(_foreign(known, auth._STATE_SALT).dumps("st8"), "st8")
 
 
 def test_setting_the_secret_forces_one_relogin(monkeypatch):
-    """The documented rollout cost: cookies minted under the fallback die the
+    """The documented rollout cost: cookies minted under the random key die the
     moment the owner sets the dedicated secret — one clean re-login, never a
     silent dual-secret window where both verify."""
     monkeypatch.setattr(settings, "kb_token", TEST_TOKEN)

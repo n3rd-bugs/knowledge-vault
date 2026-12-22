@@ -302,7 +302,12 @@ Roles: `guest` (search), `reader` (+ browse), `contributor` (+ save), `reviewer`
 right to write in that project. No role includes deep search or reading stored originals, so both are for the owner
 only. `KB_TOKEN` never leaves the server, and it works only there: REST, both MCP servers and the web sign-in refuse
 it on any request that came through the tunnel, the public MCP server takes Google sign-in only, `kb_setup` never puts
-it in a guide, and the web `/setup` page does not show it.
+it in a guide, and the web `/setup` page does not show it. The web page never signs its cookies with it either: they
+carry `KB_WEB_SIGNING_SECRET`, or a random key that ends with the next restart.
+
+The public MCP server sends the code of a sign-in only to the addresses in `KB_OAUTH_REDIRECTS` (claude.ai, claude.com
+and the user's own computer) and refuses every other one, so a prepared link cannot hand the owner's access to a
+stranger. Still, the owner presses "Allow" only for a connection that they started themselves.
 
 **Accepted risk:** the public address serves the whole KB to whoever holds the owner's credentials. `KB_PUBLIC_ONLY`
 limits an instance to projects marked public; it is off here on the owner's decision.

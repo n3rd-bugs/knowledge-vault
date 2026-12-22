@@ -99,6 +99,9 @@ def _build_auth():
         # token_endpoint_auth_methods_supported; verify that before flipping. Kept
         # OFF by default until re-tested on a staging host — owner A/Bs it via .env.
         enable_cimd=settings.kb_oauth_cimd,
+        # Without a list the library sends the sign-in code to ANY https address that a program
+        # names: one click of the owner on a prepared link gave a stranger the owner's access.
+        allowed_client_redirect_uris=settings.oauth_redirects,
         # Decouple our issued-token lifetime from Google's ~1h upstream expiry:
         # without this, clients must refresh hourly and ANY refresh failure
         # (e.g. OAuth state lost to a container restart — now persisted via the

@@ -55,7 +55,7 @@ services:
 
   # Public MCP instance: identical image, but OAuth-enabled (claude.ai web/mobile
   # connectors need OAuth, not a raw bearer). No host port: reachable ONLY through the tunnel.
-  # MultiAuth still accepts the static bearer, so Claude Code can also use the URL.
+  # It takes Google sign-in only; KB_TOKEN and kbg_ tokens belong to kb-mcp and kb-rest.
   kb-mcp-public:
     image: kb-app:latest
     container_name: kb-mcp-public
@@ -79,15 +79,14 @@ services:
       KB_PORT: "8321"
       KB_ALLOW_ANY_BIND: "true"
       # KB_PUBLIC_ONLY intentionally OFF: access is restricted to a single identity
-      # (OAuth app in Testing mode → only the owner's Gmail can log in; the static
-      # bearer is the owner's). Flip to "true" to re-enable the NDA allow-list.
+      # (OAuth app in Testing mode → only the owner's Gmail can log in). Flip to
+      # "true" to re-enable the NDA allow-list.
       KB_OAUTH_ENABLED: "true"
       # Owner recognition on the OAuth/connector path (fix 2026-07-22): an
       # allowlisted Gmail is PROMOTED to the unrestricted OWNER. Without this the
       # owner's Google sign-in resolves to a NO-GRANT non-owner and every write
-      # fails "project '…' is not writable with this credential" (the static
-      # bearer path still worked; OAuth did not). KB_WEB_ALLOWED_EMAILS in .env, the
-      # same value for every service.
+      # fails "project '…' is not writable with this credential".
+      # KB_WEB_ALLOWED_EMAILS in .env, the same value for every service.
       # Advertised OAuth issuer/endpoints MUST equal the public URL claude.ai uses.
       # claude.ai's broker accepts only port 443, so the public front door is a
       # Cloudflare Tunnel terminating at 443 on KB_PUBLIC_URL (.env). Every
@@ -207,7 +206,7 @@ services:
       # Public UI, served on 443 via the Cloudflare Tunnel (KB_WEB_PUBLIC_URL ->
       # kb-web:8323, except the connector's own paths, which go to kb-mcp-public:
       # docs/PUBLIC_ADDRESS.md). Google login is gated by KB_WEB_ALLOWED_EMAILS (.env);
-      # the KB_TOKEN form login remains as an owner fallback.
+      # the KB_TOKEN form login works on the server itself only (kbweb.server.login).
       # Owner-only web backup-setup surface (A11-3 backup carve-out). The paths
       # below are the CONTAINER side of the bind-mounts; the host backup scripts
       # read the same files under ~/kb/webconf. Mounted into kb-web ONLY (never

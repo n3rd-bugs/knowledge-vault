@@ -74,6 +74,11 @@ class SettingsViews:
         return [e.strip().lower() for e in self.kb_web_allowed_emails.split(",") if e.strip()]
 
     @property
+    def oauth_redirects(self) -> list[str]:
+        """`KB_OAUTH_REDIRECTS` parsed: where the public sign-in may send its code."""
+        return [u.strip() for u in self.kb_oauth_redirects.split(",") if u.strip()]
+
+    @property
     def embed_url(self) -> str:
         """The embedder endpoint — its own host when set, else the main one."""
         return (self.kb_embed_url or self.ollama_url).rstrip("/")

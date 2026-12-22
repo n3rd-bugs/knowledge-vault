@@ -2,11 +2,9 @@
 
 Login checks the supplied token against ``settings.kb_token`` (constant-time)
 and, on success, issues an itsdangerous-signed cookie. Every signer (session,
-CSRF, OAuth state) draws its secret from :func:`_signing_secret` —
-``KB_WEB_SIGNING_SECRET`` when set, else ``KB_TOKEN`` — so cookie forgery and
-API-master can be decoupled without breaking existing deployments. Anonymous
-access is refused everywhere except /login and /static. Also home to the admin
-CSRF token (the owner-only authz carve-out's POST guard).
+CSRF, OAuth state) draws its secret from :func:`_signing_secret`, which is never
+``KB_TOKEN``. Anonymous access is refused everywhere except /login and /static.
+Also home to the admin CSRF token (the owner-only authz carve-out's POST guard).
 """
 
 from __future__ import annotations
@@ -49,16 +47,23 @@ _TOKEN_URL = "https://oauth2.googleapis.com/token"
 _USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 
+_PROCESS_SECRET = secrets.token_urlsafe(32)  # this start's own key, never written down
+
+
+def has_own_secret() -> bool:
+    """True if ``KB_WEB_SIGNING_SECRET`` is set, and to something other than ``KB_TOKEN``."""
+    return settings.kb_web_signing_secret.strip() not in ("", settings.kb_token)
+
+
 def _signing_secret() -> str:
     """The one secret behind EVERY web signer (session, CSRF, OAuth state).
 
-    ``KB_WEB_SIGNING_SECRET`` when set — decoupling cookie/CSRF forgery from
-    API-master, so a compromised web signing key can never authenticate against
-    the MCP/REST bearer check (Phase 1 hardening) — falling back to
-    ``KB_TOKEN`` when empty so existing deployments keep working until the
-    owner sets the dedicated secret (one forced re-login at rollout).
+    ``KB_WEB_SIGNING_SECRET``, or a random key of this process when it is not set. Never
+    ``KB_TOKEN``: the session cookie is the word "owner" under this signature, so whoever held
+    a copy of the master token could make one and open the page through the tunnel, where the
+    token itself is refused (PLAN.md §10). The random key costs a new sign-in per restart.
     """
-    return settings.kb_web_signing_secret or settings.kb_token
+    return settings.kb_web_signing_secret if has_own_secret() else _PROCESS_SECRET
 
 
 def _serializer() -> URLSafeTimedSerializer:

@@ -121,6 +121,14 @@ def test_open_triage_verdicts_count_under_their_stored_names(kb):
     ]
 
 
+def test_re_sent_copies_that_a_repair_archived_are_nobodys_rejection(kb):
+    from kbcore import resend_repair_items
+
+    ids = [_found("keep")[0] for _ in range(2)]
+    resend_repair_items.archive_items(ids, reason="re-sent", archived={}, repair={"id": "r1"})
+    assert _counts("owner") == (0, 0) and _counts("machine") == (2, 0, 0)
+
+
 def test_a_rejection_the_pass_applied_counts_until_it_is_undone(kb):
     item_id, _ = _found("reject_noise")
     assert review_apply.auto_apply_rejects()["applied_noise"] == 1

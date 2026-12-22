@@ -43,32 +43,26 @@ from psycopg.types.json import Jsonb
 from kbcore import consolidation, review
 from kbcore.config import settings
 from kbcore.db import connect, transaction
-from kbcore.errors import InvalidOperation
-from kbcore.review_apply_rails import APPLIED_STATUS, COUNT_KEYS, STAMP_KIND, Row, plan_run
+from kbcore.review_apply_rails import COUNT_KEYS, STAMP_KIND, Row, plan_run
 from kbcore.review_apply_rows import (
-    WINNER_STAMP_KIND,
     close_cluster_winner,
     invalidate_dead_dup,
     mark_triage_unresolvable,
 )
-from kbcore.review_moot import reopen_unmooted_in
-
-#: Stamp kinds :func:`undo_auto_applied` can reverse. Both are effects THIS
-#: module produced; a row carrying any other kind (a human's dismissal, a quiet
-#: expiry, a terminal triage_unresolvable stamp) is never touched by the undo.
-UNDOABLE_KINDS = (STAMP_KIND, WINNER_STAMP_KIND)
+from kbcore.review_undo import UNDOABLE_KINDS, undo_auto_applied  # noqa: F401 — public face
 
 logger = logging.getLogger("kbcore.review_apply")
 
 
-def _claim(qid: int, stamp: dict[str, Any]) -> bool:
+def _claim(qid: int, stamp: dict[str, Any]) -> dict[str, Any] | None:
     """STATE GUARD + STAMP in ONE transaction: re-check the state, then stamp the row.
 
     The guarded UPDATE closes the batch's only race window — between selection
     and apply a human may have promoted, rejected, superseded or dismissed the
     row, and any of those makes the machine's verdict stale. Matching nothing
-    (returns False) means "raced": the caller skips SILENTLY, as the design
-    requires — a human's action is never reported as an automation skip.
+    (returns None) means "raced": the caller skips SILENTLY, as the design
+    requires — a human's action is never reported as an automation skip. Else the
+    stamp the row carried before comes back ({} for none), for :func:`_unclaim`.
 
     Stamping BEFORE the flip is deliberate. A crash between the two leaves a
     stamped-but-open row whose item is still active, which the NEXT run simply
@@ -78,19 +72,25 @@ def _claim(qid: int, stamp: dict[str, Any]) -> bool:
     with transaction() as conn:
         row = conn.execute(
             """
+            WITH before AS (
+              SELECT rq.id, rq.detail->'auto_resolution' AS stamp
+              FROM review_queue rq
+              JOIN items i ON i.id = rq.item_id
+              LEFT JOIN sources s ON s.id = i.source_id
+              WHERE rq.id = %(qid)s
+                AND rq.resolved = false
+                AND i.status = 'active'
+                AND COALESCE(s.trust, 'verified') = 'unverified'
+              FOR UPDATE OF rq
+            )
             UPDATE review_queue rq
             SET detail = COALESCE(rq.detail, '{}'::jsonb) || %(stamp)s
-            FROM items i LEFT JOIN sources s ON s.id = i.source_id
-            WHERE rq.id = %(qid)s
-              AND rq.resolved = false
-              AND i.id = rq.item_id
-              AND i.status = 'active'
-              AND COALESCE(s.trust, 'verified') = 'unverified'
-            RETURNING rq.id
+            FROM before WHERE rq.id = before.id
+            RETURNING before.stamp
             """,
             {"stamp": Jsonb({"auto_resolution": stamp}), "qid": qid},
         ).fetchone()
-    return row is not None
+    return None if row is None else (row[0] or {})
 
 
 def _canonical_still_active(item_id: int | None) -> bool:
@@ -102,13 +102,14 @@ def _canonical_still_active(item_id: int | None) -> bool:
     return bool(r and r[0] == "active")
 
 
-def _unclaim(qid: int) -> None:
-    """Release a claimed row so a later run re-evaluates it against fresh state."""
+def _unclaim(qid: int, prior: dict[str, Any]) -> None:
+    """Release a claimed row so a later run re-evaluates it against fresh state. It gets the
+    stamp back that it had: an ``undone_at`` in it is the owner's veto."""
     with transaction() as conn:
         conn.execute(
-            "UPDATE review_queue SET detail = detail - 'auto_resolution' "
+            "UPDATE review_queue SET detail = (detail - 'auto_resolution') || %s "
             "WHERE id = %s AND NOT resolved",
-            (qid,),
+            (Jsonb({"auto_resolution": prior} if prior else {}), qid),
         )
 
 
@@ -129,7 +130,7 @@ def _apply_one(row: Row, cooling_days: int, batch: str, *, by: str | None = None
         stamp["by"] = by
     if row.action == "reject_duplicate":
         stamp["dup_of"] = row.dup_of
-    if not _claim(row.qid, stamp):
+    if (prior := _claim(row.qid, stamp)) is None:
         return False
     try:
         if row.action == "reject_noise":
@@ -149,7 +150,7 @@ def _apply_one(row: Row, cooling_days: int, batch: str, *, by: str | None = None
                 row.dup_of,
                 row.qid,
             )
-            _unclaim(row.qid)
+            _unclaim(row.qid, prior)
             return False
         if consolidation.mark_duplicate(row.item_id, row.dup_of):
             review.resolve_review(row.qid)
@@ -157,8 +158,11 @@ def _apply_one(row: Row, cooling_days: int, batch: str, *, by: str | None = None
         # Item retired between claim and flip: leave the row open — the nightly
         # moot sweep (review_auto.close_moot_rows) closes it as 'item_retired'.
         logger.warning("auto-apply: item %s not active; row %s left open", row.item_id, row.qid)
+        _unclaim(row.qid, prior)
     except Exception:  # noqa: BLE001 — per-row isolation; one bad row must not abort the run
         logger.exception("auto-apply of review row %s failed", row.qid)
+        if _canonical_still_active(row.item_id):  # nothing happened to it: no stamp either
+            _unclaim(row.qid, prior)
     return False
 
 
@@ -209,7 +213,7 @@ def auto_apply_rejects(cap: int | None = None, *, dry_run: bool = False) -> dict
     winners = plan.cluster_winners if left < 0 else plan.cluster_winners[:left]
     counts["cluster_winner_remaining"] = len(plan.cluster_winners) - len(winners)
     for r in winners:
-        if dry_run or close_cluster_winner(r.qid):
+        if dry_run or close_cluster_winner(r.qid, batch=batch):
             counts["cluster_winners_closed"] += 1
     # Provably-dead dup targets: re-queued for a fresh verdict under their own cap.
     inv_cap = int(settings.kb_triage_invalidate_cap)
@@ -227,68 +231,3 @@ def auto_apply_rejects(cap: int | None = None, *, dry_run: bool = False) -> dict
     ):
         logger.info("auto-apply batch %s: %s", batch, counts)
     return counts
-
-
-def undo_auto_applied(since: datetime, *, dry_run: bool = False) -> list[int]:
-    """Reverse auto-applied rejects AND cluster-winner closes stamped at/after ``since``.
-
-    NEVER scheduled: this is the escape hatch for an owner who disagrees with a
-    batch. Per row (its own transaction) it flips the item back to ``active`` —
-    but ONLY from the exact status this automation left it in, so a later human
-    supersede/archive is never undone — reopens the review row, and annotates the
-    stamp with ``undone_at``. That annotation is also the VETO:
-    ``review_apply_rails.candidates`` permanently excludes an undone row, so
-    tonight's run cannot silently re-apply what the owner just reversed.
-
-    A CLUSTER-WINNER CLOSE (:data:`kbcore.review_apply_rows.WINNER_STAMP_KIND`) is
-    reversed by the SAME selector, because everything the CLI, DATA_FLOW and the
-    KB record say about auto-apply being reversible has to be true of every effect
-    it has. That row carries no ``action``, so ``APPLIED_STATUS`` yields nothing
-    and no item is touched — correctly, since closing a winner never touched one.
-    Its ``undone_at`` is the same permanent veto against re-closing it.
-
-    Only ``resolved`` rows are reversed (a stamped-but-open row is a crashed
-    apply, not an applied one). The ``derived_from`` relation a duplicate marking
-    added is left in place — automation never deletes rows (Invariant 5); it is
-    an audit trail, and re-marking is ``ON CONFLICT DO NOTHING``.
-
-    Returns the reversed queue ids (``dry_run`` returns what WOULD be reversed
-    and writes nothing).
-    """
-    if since.tzinfo is None:
-        raise InvalidOperation("undo_auto_applied requires a timezone-aware UTC datetime")
-    with connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT rq.id, rq.item_id, rq.detail->'auto_resolution'
-            FROM review_queue rq
-            WHERE rq.resolved = true
-              AND rq.detail->'auto_resolution'->>'kind' = ANY(%(kinds)s)
-              AND rq.detail->'auto_resolution'->>'undone_at' IS NULL
-              AND (rq.detail->'auto_resolution'->>'at')::timestamptz >= %(since)s
-            ORDER BY rq.id
-            """,
-            {"kinds": list(UNDOABLE_KINDS), "since": since},
-        ).fetchall()
-    if dry_run:
-        return [int(r[0]) for r in rows]
-    at = datetime.now(UTC).isoformat()
-    undone: list[int] = []
-    for qid, item_id, res in rows:
-        prior = res if isinstance(res, dict) else {}
-        expected = APPLIED_STATUS.get(str(prior.get("action")))
-        with transaction() as conn:
-            if expected is not None:
-                conn.execute(
-                    "UPDATE items SET status = 'active', updated_at = now() "
-                    "WHERE id = %s AND status = %s",
-                    (item_id, expected),
-                )
-                reopen_unmooted_in(conn, [item_id])  # its swept contradiction rows too
-            conn.execute(
-                "UPDATE review_queue SET resolved = false, "
-                "detail = COALESCE(detail, '{}'::jsonb) || %s WHERE id = %s",
-                (Jsonb({"auto_resolution": {**prior, "undone_at": at}}), qid),
-            )
-        undone.append(int(qid))
-    return undone

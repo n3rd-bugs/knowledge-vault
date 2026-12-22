@@ -9,7 +9,7 @@ promote_cmds pattern. The legacy selector mode (``--action`` + ``--ids`` /
 ``--project``) is byte-identical to what review_cmds shipped: it writes
 immediately, as existing scripts rely on. Thin shell over kbcore (Invariant 2):
 :mod:`kbcore.review_bulk_rejects` selects, keeps one copy of every duplicate and
-stamps each change, so that ``kb review undo-auto`` can take the run back.
+stamps each change, so that ``kb review undo-auto --batch`` can take the run back.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def review_bulk(
     immediately (WP-1 behavior, unchanged). ``--suggested-rejects`` selects the
     open rows whose stored triage verdict is reject_*: noise is archived, a
     duplicate is folded into the copy that stays, and one copy always stays. Dry
-    run unless ``--apply``, which asks first; ``kb review undo-auto`` takes it back.
+    run unless ``--apply``, which asks first; ``kb review undo-auto --batch`` takes it back.
     """
     if suggested_rejects:
         if action is not None or ids:
@@ -98,6 +98,8 @@ def _suggested_rejects(project: str | None, limit: int, *, write: bool) -> None:
         typer.echo(f"[{r.qid}] item {r.item_id} {proj} {r.action}{fold}{read}: {title}")
     if len(todo.retire) > PREVIEW_ROWS:
         typer.echo(f"... and {len(todo.retire) - PREVIEW_ROWS} more row(s)")
+    if used := sum(1 for r in todo.retire if r.accessed):
+        typer.echo(f"{used} of these were read in the last 30 days (listed first)")
     noise = sum(1 for r in todo.retire if r.action == "reject_noise")
     folds = len(todo.retire) - noise
     if todo.winners:
@@ -111,12 +113,14 @@ def _suggested_rejects(project: str | None, limit: int, *, write: bool) -> None:
         )
         return
     typer.confirm(f"archive {noise} item(s) and fold {folds} duplicate(s)?", abort=True)
-    done = review_bulk_rejects.apply(todo)
+    batch = review_bulk_rejects.new_batch()
+    # Before the first change, so that it is on the screen if the run is cut off.
+    typer.echo(f"take this run back with: kb review undo-auto --batch {batch}")
+    done = review_bulk_rejects.apply(todo, batch)
     typer.echo(
         f"bulk reject: {done.archived} archived, {done.failed} error(s), {done.folded} folded, "
         f"{done.kept} closed as the copy that stays"
     )
-    typer.echo(f"take it back with: kb review undo-auto --since {done.started_at.isoformat()}")
 
 
 def review_apply_triage(

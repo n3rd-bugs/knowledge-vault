@@ -161,22 +161,28 @@ def review_auto_apply(
 
 @review_app.command("undo-auto")
 def review_undo_auto(
-    since: str = typer.Option(..., "--since", help="ISO timestamp, e.g. 2026-08-02T00:00:00+00:00"),
+    since: str = typer.Option("", "--since", help="ISO timestamp, e.g. 2026-08-02T00:00:00+00:00"),
+    batch: str = typer.Option("", "--batch", help="one run, as `kb review bulk` printed it"),
     dry_run: bool = typer.Option(False, "--dry-run", help="report only; write nothing"),
 ) -> None:
-    """Reverse auto-applied rejects stamped at/after --since (owner escape hatch).
+    """Take applied rejects back (owner escape hatch): one run with --batch, or everything
+    stamped at/after --since, every later nightly included.
 
     Items go back to active (only from the status the automation set), rows
     reopen, and each reversed row is permanently vetoed against re-application.
     """
+    if bool(since) == bool(batch):
+        _fail(KBError("say what to take back: --batch or --since, one of the two"))
+    when = None
+    if since:
+        try:
+            when = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        except ValueError:
+            _fail(KBError(f"--since must be an ISO timestamp, got {since!r}"))
+        if when.tzinfo is None:
+            _fail(KBError("--since must carry a timezone offset (UTC), e.g. ...T00:00:00+00:00"))
     try:
-        when = datetime.fromisoformat(since.replace("Z", "+00:00"))
-    except ValueError:
-        _fail(KBError(f"--since must be an ISO timestamp, got {since!r}"))
-    if when.tzinfo is None:
-        _fail(KBError("--since must carry a timezone offset (UTC), e.g. ...T00:00:00+00:00"))
-    try:
-        qids = review_apply.undo_auto_applied(when, dry_run=dry_run)
+        qids = review_apply.undo_auto_applied(when, batch=batch or None, dry_run=dry_run)
     except KBError as e:
         _fail(e)
     verb = "would reverse" if dry_run else "reversed"

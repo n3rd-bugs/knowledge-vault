@@ -39,7 +39,7 @@ WINNER_STAMP_KIND = "cluster_winner_closed"
 UNRESOLVABLE_KIND = "triage_unresolvable"
 
 
-def close_cluster_winner(qid: int) -> bool:
+def close_cluster_winner(qid: int, *, batch: str | None = None) -> bool:
     """Close a duplicate row whose OWN item is the cluster canonical.
 
     The winner is never retired, so this closes the row through the MANUAL
@@ -49,7 +49,8 @@ def close_cluster_winner(qid: int) -> bool:
     ``triage_keep``, which is what makes the close SELECTABLE by undo. The
     manual disposition rides along as ``note='cluster_winner'``.
     """
-    return review_triage._close_row(qid, WINNER_STAMP_KIND, note="cluster_winner")
+    run = {"batch": batch} if batch else {}  # so one run can be taken back (review_undo)
+    return review_triage._close_row(qid, WINNER_STAMP_KIND, note="cluster_winner", **run)
 
 
 def invalidate_dead_dup(qid: int) -> bool:

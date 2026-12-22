@@ -108,3 +108,28 @@ def sql_retire_failure_stamp(detail: str = "detail") -> str:
         f"THEN jsonb_build_object({TRIAGE_FAILED_PRIOR_KEY_SQL}, {_failed(detail)}) "
         "ELSE '{}'::jsonb END"
     )
+
+
+def sql_closed_by_hand(detail: str = "rq.detail") -> str:
+    """For a RESOLVED row: "no automation closed it".
+
+    An ``auto_resolution`` stamp names what closed the row, with two exceptions: one that was
+    undone, and one that only marks an open row (a verdict sent back for a new one, or one
+    that nothing can resolve). A person who then rejects the row leaves such a stamp as it is.
+    The moot sweep keeps ``undone_at`` in its own stamp; there it is the sweep that closed it."""
+    kind = f"{detail}->'auto_resolution'->>'kind'"
+    return (
+        f"({kind} IS NULL OR {kind} IN ('triage_invalidated', 'triage_unresolvable') "
+        f"OR ({kind} <> 'item_retired' AND {detail}->'auto_resolution'->>'undone_at' IS NOT NULL))"
+    )
+
+
+def sql_verdict_applied(detail: str = "rq.detail", status: str = "i.status") -> str:
+    """Null-safe "the item is in the state that this row's auto-apply stamp leaves behind"
+    (``review_apply_rails.APPLIED_STATUS``), and nobody has undone it."""
+    stamp = f"{detail}->'auto_resolution'"
+    return (
+        f"COALESCE({stamp}->>'kind' = 'auto_applied_reject' AND {stamp}->>'undone_at' IS NULL "
+        f"AND {status} = CASE {stamp}->>'action' WHEN 'reject_noise' THEN 'archived' "
+        "WHEN 'reject_duplicate' THEN 'duplicate' END, false)"
+    )

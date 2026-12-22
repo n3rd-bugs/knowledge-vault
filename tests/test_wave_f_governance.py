@@ -17,7 +17,16 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from typer.testing import CliRunner
 
-from kbcore import db, review_auto, review_bulk_rejects, review_rejects, review_triage
+from kbcore import (
+    db,
+    review,
+    review_apply,
+    review_apply_rails,
+    review_auto,
+    review_bulk_rejects,
+    review_rejects,
+    review_triage,
+)
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
@@ -228,11 +237,18 @@ def test_cli_suggested_rejects_keeps_one_copy_of_a_pair_and_can_be_taken_back(kb
     assert [_row(q)[0] for q in (qa, qb, qn)] == [True, True, True]
     assert _row(qb)[1]["auto_resolution"]["by"] == "owner bulk"
 
-    undo = re.search(r"kb (review undo-auto --since \S+)", res.output).group(1).split()
+    # the nightly applies another verdict before the owner changes their mind
+    later, q_later = _unverified("both-later", project="p")
+    _triage(q_later, "reject_noise")
+    assert review_apply.auto_apply_rejects()["applied_noise"] == 1
+
+    assert res.output.index("undo-auto") < res.output.index("bulk reject:"), "printed first"
+    undo = re.search(r"kb (review undo-auto --batch \S+)", res.output).group(1).split()
     back = runner.invoke(app, undo)
     assert back.exit_code == 0, back.output
     assert [_status(i) for i in (a, b, noise)] == ["active"] * 3
     assert [_row(q)[0] for q in (qa, qb, qn)] == [False, False, False]
+    assert _status(later) == "archived", "only this run is taken back, not the nightly's"
 
 
 def test_suggested_rejects_leave_open_what_has_no_safe_answer(kb):
@@ -250,21 +266,99 @@ def test_suggested_rejects_leave_open_what_has_no_safe_answer(kb):
         "the other copy is in another project": 1,
         "the other copy is already gone": 1,
     }
-    done = review_bulk_rejects.apply(todo)
+    done = review_bulk_rejects.apply(todo, "run-1")
     assert (done.archived, done.folded, done.kept, done.failed) == (0, 0, 1, 0)
     assert [_status(i) for i in (a, b, last)] == ["active"] * 3
     assert _row(q_last)[0] is False and {_row(qa)[0], _row(qb)[0]} == {True, False}
 
 
-def test_a_copy_stays_when_its_original_is_archived_in_the_same_run(kb):
+@pytest.mark.parametrize("copy_first", [False, True])
+def test_a_copy_stays_when_its_original_is_noise(kb, copy_first):
+    """Folded into an original that the same run archives, both would be gone. The queue order
+    decides which row comes first, so both orders count."""
     original, q_original = _unverified("chain-original", project="p")
+    if copy_first:  # a later row about the older item
+        review.resolve_review(q_original)
     copy, q_copy = _unverified("chain-copy", project="p")
+    if copy_first:
+        q_original = queue_review(original, "unverified_extraction", {"rejected_count": 0})
     _triage(q_original, "reject_noise")
     _triage(q_copy, "reject_duplicate", dup_of=original)
-    done = review_bulk_rejects.apply(review_bulk_rejects.plan())
-    assert (done.archived, done.folded, done.failed) == (1, 0, 1)
+    todo = review_bulk_rejects.plan()
+    assert todo.left_open == {"the other copy is itself rejected as noise": 1}
+    done = review_bulk_rejects.apply(todo, "run-1")
+    assert (done.archived, done.folded, done.failed) == (1, 0, 0)
     assert (_status(original), _status(copy)) == ("archived", "active")
     assert _row(q_copy)[0] is False
+
+
+def test_the_preview_counts_what_was_read_lately_and_lists_it_first(kb):
+    from kbcli import bulk_cmds
+    from kbcli.main import app
+
+    items = []
+    for n in range(bulk_cmds.PREVIEW_ROWS + 3):
+        item, qid = _unverified(f"many-{n:02}", project="p")
+        _triage(qid, "reject_noise")
+        items.append(item)
+    log_access(items[-1], "kb_search")
+    seen = runner.invoke(app, ["review", "bulk", "--suggested-rejects"]).output.splitlines()
+    assert "[read in the last 30 days]: note many-22" in seen[0]
+    assert "1 of these were read in the last 30 days (listed first)" in seen
+
+
+def test_a_row_that_is_given_back_keeps_the_owners_veto(kb, monkeypatch):
+    """The owner took a fold back: the nightly must never repeat it. A bulk run that cannot
+    finish the row (its other copy went away meanwhile) once deleted that mark."""
+    (a, _qa), (b, qb) = _dup_pair("veto")
+    assert review_apply.auto_apply_rejects()["applied_duplicate"] == 1
+    assert review_apply.undo_auto_applied(datetime.now(UTC) - timedelta(hours=1))
+    veto = _row(qb)[1]["auto_resolution"]["undone_at"]
+    todo = review_bulk_rejects.plan()
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'archived' WHERE id = %s", (a,))
+    assert review_bulk_rejects.apply(todo, "run-1").failed >= 1
+    assert _status(b) == "active" and _row(qb)[1]["auto_resolution"]["undone_at"] == veto
+    assert qb not in {r.qid for r in review_apply_rails.candidates()}
+
+    # the same when the change itself fails
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'active' WHERE id = %s", (a,))
+
+    def broken(*_a):
+        raise OSError("the database went away")
+
+    monkeypatch.setattr(review_apply.consolidation, "mark_duplicate", broken)
+    assert review_bulk_rejects.apply(review_bulk_rejects.plan(), "run-2").folded == 0
+    assert _row(qb)[1]["auto_resolution"]["undone_at"] == veto
+
+
+def test_a_run_that_was_cut_off_can_be_taken_back(kb, monkeypatch):
+    """Between the fold and the closing of its row: the item is a duplicate, the row open."""
+    (a, _qa), (b, qb) = _dup_pair("cut")
+
+    def cut(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(review_apply.review, "resolve_review", cut)
+    with pytest.raises(KeyboardInterrupt):
+        review_bulk_rejects.apply(review_bulk_rejects.plan(), "run-1")
+    monkeypatch.undo()
+    assert (_status(b), _row(qb)[0]) == ("duplicate", False)
+    review_auto.close_moot_rows()  # the next nightly closes the row and keeps the stamp
+    assert _row(qb)[0] is True and _row(qb)[1]["auto_resolution"]["batch"] == "run-1"
+    assert review_apply.undo_auto_applied(batch="run-1") == [qb]
+    assert (_status(a), _status(b)) == ("active", "active")
+
+
+def test_the_undo_wants_a_time_or_a_run(kb):
+    from kbcli.main import app
+
+    for argv in ([], ["--since", "2026-08-02T00:00:00+00:00", "--batch", "x"]):
+        res = runner.invoke(app, ["review", "undo-auto", *argv])
+        assert res.exit_code == 1 and "one of the two" in res.output
+    with pytest.raises(InvalidOperation):
+        review_apply.undo_auto_applied()
 
 
 def test_cli_bulk_flag_fences(kb):

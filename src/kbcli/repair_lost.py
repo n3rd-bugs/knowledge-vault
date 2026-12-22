@@ -10,7 +10,10 @@ import typer
 from kbcli.repair_shared import _clip, _flow, repair_app
 from kbcore import lost_copies
 
-_HEADER = f"{'item':>8}  {'project':20}  {'type':9}  {'copies':>6}  {'decision':34}  title"
+_HEADER = (
+    f"{'item':>8}  {'project':20}  {'type':9}  {'copies':>6}  {'left search':21}  "
+    f"{'decision':38}  title"
+)
 
 _UNDO = """
 undo / audit trail
@@ -22,6 +25,8 @@ undo / audit trail
 def _table(rows: list[lost_copies.LostCopy], applied: bool) -> str:
     lines = [_HEADER, "-" * len(_HEADER)]
     for c in rows:
+        if c.skip == lost_copies.ELSEWHERE:
+            continue  # only counted: every search of the owner still finds the fact
         if c.skip:
             decision = f"stays: {c.skip}"
         elif c.restored:
@@ -30,15 +35,24 @@ def _table(rows: list[lost_copies.LostCopy], applied: bool) -> str:
             decision = "changed meanwhile, left alone" if applied else "would come back"
         lines.append(
             f"{'#' + str(c.item_id):>8}  {_clip(c.project, 20):20}  {c.type:9}  {c.copies:>6}  "
-            f"{_clip(decision, 34):34}  {_clip(c.title)}"
+            f"{c.retired:21}  {_clip(decision, 38):38}  {_clip(c.title)}"
         )
     return "\n".join(lines)
 
 
 def _tally(rows: list[lost_copies.LostCopy]) -> str:
-    skipped = sum(1 for c in rows if c.skip)
-    back = sum(1 for c in rows if c.restored)
-    return f"{len(rows) - skipped} fact(s) without a living copy, {back} back, {skipped} left out"
+    lost = [c for c in rows if c.skip is None]
+    elsewhere = sum(1 for c in rows if c.skip == lost_copies.ELSEWHERE)
+    text = (
+        f"{len(lost)} fact(s) without a living copy, {sum(1 for c in lost if c.restored)} back, "
+        f"{len(rows) - len(lost) - elsewhere} left out for the reason shown"
+    )
+    if elsewhere:
+        text += (
+            f"\n{elsewhere} more left one project only: {lost_copies.ELSEWHERE}, so your own "
+            "searches find it, but a machine token of that project does not. Not changed here."
+        )
+    return text
 
 
 @repair_app.command("lost-copies")
@@ -49,7 +63,8 @@ def repair_lost_copies(
     ),
 ) -> None:
     """Bring back one copy of each fact whose copies were all archived as duplicates of each
-    other. `kb review bulk --suggested-rejects --apply` did that until 2026-12-23."""
+    other. `kb review bulk --suggested-rejects --apply` did that until 2026-12-23. A copy that
+    was archived for any other reason never comes back."""
     _flow(
         apply=apply,
         dry_fn=lambda: lost_copies.find(project),
@@ -57,7 +72,7 @@ def repair_lost_copies(
         render=_table,
         tally=_tally,
         eligible_pred=lambda c: c.skip is None,
-        empty="no fact lost all its copies",
+        empty="no fact lost a copy this way",
         dry_hint="dry run - nothing written. Re-run with --apply to bring them back.",
         none_hint="nothing to bring back.",
         prompt=lambda n: f"Bring back {n} fact(s), one copy each?",

@@ -32,6 +32,7 @@ from kbcore.triage_sql import (
     sql_has_triage,
     sql_not_triaged,
     sql_triage_field,
+    sql_verdict_applied,
 )
 
 BULK_ACTIONS = ("promote", "reject", "dismiss")
@@ -45,37 +46,37 @@ EXAMINED_DETAIL_KEYS = (TRIAGE_KEY, TRIAGE_PRIOR_KEY)
 def close_moot_rows() -> int:
     """Close open ``unverified_extraction`` rows whose item is no longer active.
 
-    Whatever retired the item — supersede, the nightly dedupe (``duplicate``),
-    ``archive_stale``, a manual reject — already disposed of the knowledge, so
-    the review question is moot; keeping the row open only buries real work.
+    Whatever retired the item (a supersede, the dedupe, a manual reject) already
+    disposed of the knowledge; keeping the row open only buries real work.
     One parameterized UPDATE in one transaction, idempotent (a second run finds
     nothing open). Each closed row's ``detail`` is stamped via jsonb merge with
     ``auto_resolution = {kind: 'item_retired', item_status, at}`` for audit; an
-    ``undone_at`` stays, because it says the owner took a verdict back.
-    Returns the number of rows closed. Contradiction rows are the next nightly
-    step's (:func:`kbcore.review_moot.close_moot_contradictions`, KB 57973), under
-    their own report key, so this one keeps its meaning night over night.
+    ``undone_at`` stays, because it says the owner took a verdict back. A row whose item an
+    applied verdict retired keeps that stamp: the run was cut off before it closed the row,
+    and the undo looks for it. Returns the number of rows closed. Contradiction rows are
+    :func:`kbcore.review_moot.close_moot_contradictions`' (KB 57973), under their own key.
     """
     at = datetime.now(UTC).isoformat()
     with transaction() as conn:
         rows = conn.execute(
-            """
+            f"""
             UPDATE review_queue rq
             SET resolved = true,
-                detail = COALESCE(rq.detail, '{}'::jsonb) || jsonb_build_object(
+                detail = CASE WHEN {sql_verdict_applied()} THEN rq.detail
+                  ELSE COALESCE(rq.detail, '{{}}'::jsonb) || jsonb_build_object(
                     'auto_resolution', jsonb_build_object(
                         'kind', 'item_retired',
                         'item_status', i.status,
                         'at', %s::text)
                         || jsonb_strip_nulls(jsonb_build_object(
-                            'undone_at', rq.detail->'auto_resolution'->'undone_at')))
+                            'undone_at', rq.detail->'auto_resolution'->'undone_at'))) END
             FROM items i
             WHERE i.id = rq.item_id
               AND rq.resolved = false
               AND rq.reason = 'unverified_extraction'
               AND i.status <> 'active'
             RETURNING rq.id
-            """,
+            """,  # noqa: S608 — constant fragment; the value is bound
             (at,),
         ).fetchall()
     return len(rows)

@@ -5,9 +5,14 @@ Two notes can name each other as duplicate. The bulk path archived such rows one
 of which sessions had read. Nothing was deleted, so one copy can come back
 (:mod:`kbcore.review_bulk_rejects` is why it cannot happen again).
 
-A group here is every item tied together by "is a duplicate of": the stored triage verdicts,
-and the ``derived_from`` edge that a duplicate mark writes. It counts as lost if a person
-archived one of its items as a duplicate and no item of it is active, in any project.
+A GROUP is every item tied together by "is a duplicate of": the stored triage verdicts, and the
+``derived_from`` edge that a duplicate mark writes. It counts as lost in a project if a person
+archived one of the project's items as a duplicate and no item of the group is active there.
+
+ONLY A DUPLICATE COMES BACK. An item that was archived for any other reason (noise, a note the
+owner rejected although triage wanted to keep it, ``kb archive``, a repair) was retired on
+purpose, and what is said of one copy holds for the others. Such a group is listed with the
+reason and stays as it is.
 """
 
 from __future__ import annotations
@@ -20,12 +25,13 @@ from psycopg.types.json import Jsonb
 from kbcore import cluster_util, consolidation, scope
 from kbcore.db import connect, transaction
 from kbcore.review_moot import reopen_unmooted_in
-from kbcore.triage_sql import sql_triage_field
+from kbcore.triage_sql import sql_closed_by_hand, sql_triage_field
 
 #: The states a lost copy can be in, and the only ones that :func:`restore` changes.
 RETIRED = ("archived", "duplicate")
 NEWER = "a newer version replaced it"
-NOISE = "one copy was rejected as noise"
+OTHER_REASON = "a copy was archived for another reason"
+ELSEWHERE = "another project still has a copy"
 
 
 class LostCopy(NamedTuple):
@@ -34,20 +40,29 @@ class LostCopy(NamedTuple):
     type: str
     title: str
     copies: int  # items of the group in this project
+    retired: str  # how and when the chosen item left search
     skip: str | None = None  # why it stays as it is; None = it can come back
     restored: bool = False
 
 
-def _rows(conn):
-    """(edges, items that a person archived as a duplicate, items archived as noise)."""
+class _Item(NamedTuple):
+    status: str
+    project: str
+    type: str
+    title: str
+    marked: bool  # meta says who archived it and why: not the bulk path
+    changed: datetime
+
+
+def _graph(conn) -> tuple[list[set[int]], set[int]]:
+    """(groups that lost an item to a person's duplicate verdict, all such items)."""
     verdicts = conn.execute(
         f"""
-        SELECT rq.item_id, {sql_triage_field("action")}, {sql_triage_field("dup_of")},
-               i.status = 'archived' AND rq.resolved,
-               rq.detail->'auto_resolution' IS NULL
+        SELECT rq.item_id, {sql_triage_field("dup_of")},
+               rq.resolved AND i.status = 'archived' AND {sql_closed_by_hand()}
         FROM review_queue rq JOIN items i ON i.id = rq.item_id
         WHERE rq.reason = 'unverified_extraction'
-          AND {sql_triage_field("action")} IN ('reject_duplicate', 'reject_noise')
+          AND {sql_triage_field("action")} = 'reject_duplicate'
         """,  # noqa: S608 — constant triage-SQL fragments
     ).fetchall()
     folded = conn.execute(
@@ -58,57 +73,50 @@ def _rows(conn):
         """
     ).fetchall()
     edges = [(int(a), int(b)) for a, b in folded]
-    by_hand: set[int] = set()
-    noise: set[int] = set()
-    for item, action, dup_of, archived, unstamped in verdicts:
-        if action == "reject_duplicate" and _is_id(dup_of):
-            edges.append((item, int(dup_of)))
-        if archived and action == "reject_noise":
-            noise.add(item)
-        elif archived and unstamped:
-            by_hand.add(item)
-    return edges, by_hand, noise
+    edges += [(i, int(d)) for i, d, _ in verdicts if d and d.isdigit()]
+    by_hand = {i for i, _d, hand in verdicts if hand}
+    return [g for g in cluster_util.clusters(edges) if g & by_hand], by_hand
 
 
-def _is_id(text: str | None) -> bool:
-    return bool(text) and text.isdigit()
+def _items(conn, ids: list[int]) -> dict[int, _Item]:
+    rows = conn.execute(
+        "SELECT id, status, project, type, title, "
+        "COALESCE(meta, '{}'::jsonb) ?| ARRAY['archived', 'repair'], updated_at "
+        "FROM items WHERE id = ANY(%s)",
+        (ids,),
+    ).fetchall()
+    return {int(r[0]): _Item(*r[1:]) for r in rows}
 
 
 def find(project: str | None = None) -> list[LostCopy]:
-    """Read-only: for every lost group, the copy per project that should come back.
-
-    The copy is chosen by the nightly dedupe's rule (oldest verified, else oldest). Groups
-    that a newer version replaced, or of which one copy was rejected as noise, are listed
-    with the reason and stay as they are.
-    """
+    """Read-only: for every lost group, the copy per project that should come back, chosen by
+    the nightly dedupe's rule (oldest verified, else oldest). Groups that stay as they are
+    carry the reason in ``skip``."""
     scope.require_owner("lost copies")
     with connect() as conn:
-        edges, by_hand, noise = _rows(conn)
-        groups = [g for g in cluster_util.clusters(edges) if g & by_hand]
+        groups, by_hand = _graph(conn)
         ids = sorted(set().union(*groups)) if groups else []
-        info = {
-            int(r[0]): (r[1], r[2], r[3], r[4])
-            for r in conn.execute(
-                "SELECT id, status, project, type, title FROM items WHERE id = ANY(%s)", (ids,)
-            ).fetchall()
-        }
+        info = _items(conn, ids)
     ranks = consolidation.item_ranks(ids)
     out: list[LostCopy] = []
     for group in groups:
         members = [i for i in group if i in info]
-        states = {info[i][0] for i in members}
-        if "active" in states:
-            continue
-        skip = NEWER if "superseded" in states else NOISE if group & noise else None
-        homes: dict[str, list[int]] = {}
-        for i in members:
-            if info[i][0] in RETIRED:
-                homes.setdefault(info[i][1], []).append(i)
-        for home, copies in sorted(homes.items()):
-            if project is not None and home != project:
-                continue
+        alive = {info[i].project for i in members if info[i].status == "active"}
+        folded = {i for i in members if info[i].status == "duplicate"}
+        folded |= {i for i in members if i in by_hand and not info[i].marked}
+        if any(info[i].status == "superseded" for i in members):
+            skip = NEWER
+        elif any(info[i].status == "archived" and i not in folded for i in members):
+            skip = OTHER_REASON
+        else:
+            skip = ELSEWHERE if alive else None
+        homes = {info[i].project for i in folded & by_hand} - alive
+        for home in sorted(homes if project is None else homes & {project}):
+            copies = [i for i in folded if info[i].project == home]
             best = min(copies, key=lambda i: ranks[i])
-            out.append(LostCopy(best, home, info[best][2], info[best][3], len(copies), skip))
+            item = info[best]
+            retired = f"{item.status} {item.changed:%Y-%m-%d}"
+            out.append(LostCopy(best, home, item.type, item.title, len(copies), retired, skip))
     return sorted(out, key=lambda c: (c.skip or "", c.project, c.item_id))
 
 

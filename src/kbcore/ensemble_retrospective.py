@@ -15,9 +15,9 @@ import psycopg
 
 from kbcore import scope
 from kbcore.bench_pairs import _read_only
-from kbcore.review_apply_rows import UNRESOLVABLE_KIND, WINNER_STAMP_KIND
+from kbcore.review_apply_rows import WINNER_STAMP_KIND
 from kbcore.review_triage import APPLIED_NOTE
-from kbcore.triage_sql import sql_triage_field
+from kbcore.triage_sql import sql_closed_by_hand, sql_triage_field
 
 # The primary model changed on October 26; earlier labels are not comparable.
 PRIMARY_SWAP = datetime(2026, 10, 26, tzinfo=UTC)
@@ -29,14 +29,13 @@ _ACTION = sql_triage_field("action")
 _KIND = "rq.detail->'auto_resolution'->>'kind'"
 _UNDONE = "rq.detail->'auto_resolution'->>'undone_at' IS NOT NULL"
 
-# A stamp names what closed the row, unless it was undone or only marks an open row. The
-# moot sweep keeps undone_at in its own stamp, and there it is the sweep that closed it.
+# `kb repair resend-dups` archives re-sent copies and closes their rows without a stamp: that
+# is no opinion about the note, so it is told apart by its mark in the item's meta.
 _OWNER = f"""CASE
   WHEN NOT rq.resolved THEN NULL
   WHEN i.trust = 'verified' THEN 'keep'
   WHEN i.status = 'archived' AND rq.detail->>'resolution' IS DISTINCT FROM %(applied)s
-       AND ({_KIND} IS NULL OR ({_UNDONE} AND {_KIND} <> 'item_retired')
-            OR {_KIND} = ANY(%(open_kinds)s)) THEN 'reject'
+       AND {sql_closed_by_hand()} AND NOT i.repaired THEN 'reject'
 END"""
 _MACHINE = f"""CASE
   WHEN {_ACTION} = 'keep' THEN 'keep'
@@ -49,7 +48,8 @@ END"""
 # verdict, and that must not hide the first one.
 _SQL = f"""
 WITH selected AS (
-  SELECT i.id, i.meta->'extraction_pipeline'->'found_by'->>0 AS model, i.status, s.trust
+  SELECT i.id, i.meta->'extraction_pipeline'->'found_by'->>0 AS model, i.status, s.trust,
+         i.meta ? 'repair' AS repaired
   FROM items i LEFT JOIN sources s ON s.id = i.source_id
   WHERE i.created_at >= %(since)s
     AND jsonb_typeof(i.meta->'extraction_pipeline'->'found_by') = 'array'
@@ -79,7 +79,6 @@ _ARGS = {
     "since": PRIMARY_SWAP,
     "applied": APPLIED_NOTE,
     "winners": [WINNER_STAMP_KIND, "triage_keep"],
-    "open_kinds": [UNRESOLVABLE_KIND, "triage_invalidated"],
 }
 
 

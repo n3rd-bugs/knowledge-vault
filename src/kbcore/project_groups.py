@@ -25,7 +25,9 @@ from kbcore.errors import InvalidOperation, NotFound
 
 log = logging.getLogger(__name__)
 
-UNKNOWN_GROUP = "project group not found"
+UNKNOWN_GROUP = (
+    "project group not found; reads that a deleted group left behind: kb project group prune"
+)
 
 
 class GrantRow(BaseModel):
@@ -43,6 +45,7 @@ class GroupStatus(BaseModel):
     tokens: list[str]
     drift: list[GrantRow]
     leftovers: list[GrantRow]
+    foreign_writes: list[GrantRow]
     dormant: list[principal_activity.Activity]
     activity: list[principal_activity.Activity]
 
@@ -134,24 +137,6 @@ def _plan(conn, members: frozenset[str], *, remove: bool) -> list[tuple[int, str
     return sorted(rows, key=lambda row: (row[1], row[2]))
 
 
-def _leftovers(conn) -> list[tuple[int, str, str]]:
-    """The reads of live machine tokens that today's list does not explain, as (id, token, project).
-
-    A project that left a group, or a group that is gone, leaves its reads behind in both
-    directions, and ``_plan`` looks only at today's members. A read that the owner gave by
-    hand looks the same.
-    """
-    rows = conn.execute(
-        """SELECT p.id, p.name, g.project
-           FROM principals p JOIN principal_grants g ON g.principal_id = p.id
-           WHERE p.kind = 'token' AND p.name LIKE '%%@%%' AND NOT g.rw
-             AND p.revoked_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > now())
-             AND g.project <> split_part(p.name, '@', 1)
-           ORDER BY p.name, g.project"""
-    ).fetchall()
-    return [row for row in rows if row[2] not in siblings(row[1].split("@", 1)[0])]
-
-
 def _change(group: str, *, apply: bool, remove: bool, include_dormant: bool = False) -> GroupPlan:
     scope.require_owner("project groups")
     members = _members(group)
@@ -201,26 +186,9 @@ def unsync(group: str, *, apply: bool = False) -> GroupPlan:
     return _change(group, apply=apply, remove=True)
 
 
-def prune(names: frozenset[str] = frozenset(), *, apply: bool = False) -> GroupPlan:
-    """Plan or remove the reads that today's list does not explain, of ``names`` or of every token.
-
-    An owner CLI action, like :func:`unsync`. It never touches an rw row.
-    """
-    scope.require_owner("project groups")
-    with transaction() as conn:
-        rows = [row for row in _leftovers(conn) if not names or row[1] in names]
-        for pid, _, project in rows if apply else ():
-            conn.execute(
-                "DELETE FROM principal_grants WHERE principal_id = %s AND project = %s "
-                "AND rw = false",
-                (pid, project),
-            )
-    if apply and rows:
-        principals._clear_cache()
-    return GroupPlan(rows=[GrantRow(principal=name, project=project) for _, name, project in rows])
-
-
 def status(group: str) -> GroupStatus:
+    from kbcore import group_leftovers  # it reads the groups from here
+
     scope.require_owner("project groups")
     members = _members(group)
     with connect() as conn:
@@ -240,16 +208,20 @@ def status(group: str) -> GroupStatus:
         ]
         skipped = {row.name for row in dormant}
         drift = [row for row in _plan(conn, members, remove=False) if row[1] not in skipped]
-        leftovers = [
-            GrantRow(principal=name, project=project, last_seen=activity.get(name))
-            for _, name, project in _leftovers(conn)
-            if project in members or name.split("@", 1)[0] in members
-        ]
+        leftovers, foreign_writes = (
+            [
+                GrantRow(principal=name, project=project, last_seen=activity.get(name))
+                for _, name, project in group_leftovers.unexplained(conn, rw=rw)
+                if project in members or name.split("@", 1)[0] in members
+            ]
+            for rw in (False, True)
+        )
     return GroupStatus(
         members={member: counts.get(member, 0) for member in sorted(members)},
         tokens=tokens,
         dormant=dormant,
         leftovers=leftovers,
+        foreign_writes=foreign_writes,
         activity=[
             principal_activity.Activity(name=name, last_seen=activity.get(name)) for name in tokens
         ],

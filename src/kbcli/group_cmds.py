@@ -4,7 +4,7 @@ from datetime import datetime
 
 import typer
 
-from kbcore import project_groups, scope
+from kbcore import group_leftovers, project_groups, scope
 from kbcore.errors import KBError
 
 group_app = typer.Typer(help="Manage project group reads", no_args_is_help=True)
@@ -45,7 +45,13 @@ def show_cmd(group: str) -> None:
     for row in result.leftovers:
         typer.echo(f"left over, not in this list: {row.principal} -> {row.project}")
     if result.leftovers:
-        typer.echo("take them away with: kb project group prune")
+        names = " ".join(sorted({row.principal for row in result.leftovers}))
+        typer.echo(f"take them away with: kb project group prune {names} --apply")
+    for row in result.foreign_writes:
+        typer.echo(
+            f"may also WRITE outside this list, given by hand: {row.principal} -> {row.project} "
+            "(kb principal ungrant)"
+        )
 
 
 def _seen(seen: datetime | None) -> str:
@@ -100,7 +106,7 @@ def prune_cmd(
     if apply and not tokens and not every:
         _fail(ValueError("name the tokens, or add --all"))
     try:
-        rows = project_groups.prune(frozenset(tokens or ()), apply=apply).rows
+        rows = group_leftovers.prune(frozenset(tokens or ()), apply=apply).rows
     except KBError as e:
         _fail(e)
     for row in rows:
@@ -108,4 +114,7 @@ def prune_cmd(
     if apply:
         typer.echo(f"{len(rows)} read grant(s) removed")
     else:
-        typer.echo(f"dry run: {len(rows)} read grant(s) would be removed; add --apply")
+        typer.echo(
+            f"dry run: {len(rows)} read grant(s) would be removed; "
+            "add --apply and the tokens to clear, or --apply --all"
+        )

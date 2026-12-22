@@ -295,9 +295,11 @@ show what they would do unless `--apply` is given. Sync skips tokens with no sig
 unless `--include-dormant` is given; `kb principal dormant` lists them for owner review. Activity
 is a hint: manifest fetches and searches returning no results may leave no trace.
 A change of the list takes nothing away by itself: when a project leaves a group, its reads stay, in both
-directions. `show` lists them as left over, and `kb project group prune` removes them. The containers read
-the list when they are created, so after a change run `docker compose up -d --no-deps kb-mcp kb-mcp-public
-kb-rest kb-web`, or a new machine gets the reads of the old list.
+directions. `show` lists them as left over, `kb project group prune` lists those of every group, also of one
+that is gone, and removes the ones that you name. `show` also names a write grant that leads out of the group;
+only the owner gives those. The containers read the list when they are created, so after a change recreate them
+(`docker compose up -d --no-deps kb-mcp kb-rest kb-web`, and `kb-mcp-public` where it runs), or a new machine
+gets the reads of the old list.
 
 A role decides which functions someone may use, a grant decides which projects; both must allow it. A page or a
 project that someone may not see answers exactly like one that does not exist.
@@ -310,8 +312,9 @@ it in a guide, and the web `/setup` page does not show it. The web page never si
 carry `KB_WEB_SIGNING_SECRET`, or a random key that ends with the next restart.
 
 The public MCP server sends the code of a sign-in only to the addresses in `KB_OAUTH_REDIRECTS` (claude.ai, claude.com
-and the user's own computer) and refuses every other one, so a prepared link cannot hand the owner's access to a
-stranger. Still, the owner presses "Allow" only for a connection that they started themselves.
+and the user's own computer), so a prepared link cannot send it anywhere else. One case remains: a link that a
+stranger made in their own claude.ai account names an allowed address. So the owner presses "Allow" only while
+they are connecting the vault in their own claude.ai.
 
 **Accepted risk:** the public address serves the whole KB to whoever holds the owner's credentials. `KB_PUBLIC_ONLY`
 limits an instance to projects marked public; it is off here on the owner's decision.

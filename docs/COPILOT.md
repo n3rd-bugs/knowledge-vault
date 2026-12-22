@@ -32,8 +32,9 @@ or the terminal again. Then create `~/.copilot/mcp-config.json`; Copilot CLI and
 }
 ```
 
-This address works on the server itself. From another computer use the public one
-([INSTALL.md](INSTALL.md) §6), or `ssh -L 8321:127.0.0.1:8321 <server>`.
+This address works on the server itself. From another computer, run `ssh -L 8321:127.0.0.1:8321 <server>` there
+and keep the file as it is. The public address does not take a token: it wants a Google sign-in, and VS Code's
+return addresses have to be added first (`KB_OAUTH_REDIRECTS` in `.env.example`). We have not tried that.
 
 A company can switch MCP servers off for its Copilot accounts. If `kb` does not show up, check that first.
 

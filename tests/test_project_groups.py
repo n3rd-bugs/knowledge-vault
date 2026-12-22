@@ -9,7 +9,7 @@ from dotenv import dotenv_values
 from typer.testing import CliRunner
 
 from kbcli.main import app
-from kbcore import principals, project_groups, project_tokens, scope
+from kbcore import group_leftovers, principals, project_groups, project_tokens, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
@@ -95,7 +95,7 @@ def test_reads_of_a_project_that_left_are_shown_and_removable(kb, configured, mo
     for name in tokens:
         _machine(name)
     project_groups.sync("acme", apply=True, include_dormant=True)
-    assert not project_groups.status("acme").leftovers and not project_groups.prune().rows
+    assert not project_groups.status("acme").leftovers and not group_leftovers.prune().rows
 
     monkeypatch.setattr(settings, "kb_project_groups", "acme=acme-api,acme-web")
     wrong = {
@@ -107,13 +107,14 @@ def test_reads_of_a_project_that_left_are_shown_and_removable(kb, configured, mo
     status = project_groups.status("acme")
     assert {(r.principal, r.project) for r in status.leftovers} == wrong
     assert not status.drift
-    assert {(r.principal, r.project) for r in project_groups.prune().rows} == wrong
+    assert {(r.principal, r.project) for r in group_leftovers.prune().rows} == wrong
     left = {("acme-docs", True), ("acme-api", False), ("acme-web", False)}
     assert grants("acme-docs@box") == left, "a dry run must change nothing"
 
     runner = CliRunner()
     shown = runner.invoke(app, ["project", "group", "show", "acme"]).output
     assert "left over, not in this list: acme-docs@box -> acme-api" in shown
+    assert "prune acme-api@box acme-docs@box acme-web@box --apply" in shown
     refused = runner.invoke(app, ["project", "group", "prune", "--apply"])
     assert refused.exit_code == 1 and "--all" in refused.output
     one = runner.invoke(app, ["project", "group", "prune", "acme-docs@box", "--apply"])
@@ -135,20 +136,44 @@ def test_a_group_that_is_gone_and_a_read_given_by_hand_are_listed(kb, configured
     project_groups.sync("acme", apply=True, include_dormant=True)
     _machine("globex@pc")
     principals.grant("globex@pc", "acme-web")  # by hand, no group has it
-    principals.create_principal("reader")
-    principals.grant("reader", "acme-web")  # a person: never a leftover
+    for person in ("reader", "alice@example.com"):  # never a leftover
+        principals.create_principal(person)
+        principals.grant(person, "acme-web")
     monkeypatch.setattr(settings, "kb_project_groups", "")
-    assert [(r.principal, r.project) for r in project_groups.prune().rows] == [
+    assert [(r.principal, r.project) for r in group_leftovers.prune().rows] == [
         ("acme-api@box", "acme-docs"),
         ("acme-api@box", "acme-web"),
         ("globex@pc", "acme-web"),
     ]
-    project_groups.prune(frozenset({"acme-api@box"}), apply=True)
+    group_leftovers.prune(frozenset({"acme-api@box"}), apply=True)
     assert grants("globex@pc") == {("globex", True), ("acme-web", False)}
     assert grants("reader") == {("acme-web", False)}
     with scope.use_principal(principals.resolve_name("reader")):
         with pytest.raises(InvalidOperation):
-            project_groups.prune(apply=True)
+            group_leftovers.prune(apply=True)
+
+
+def test_a_write_grant_that_leads_out_of_the_group_is_shown_and_never_removed(
+    kb, configured, monkeypatch
+):
+    """After a wrong list, a write grant given by hand keeps two clients readable to each other."""
+    _machine("acme-api@box")
+    principals.grant("acme-api@box", "globex", rw=True)
+    _machine("globex@pc")
+    principals.grant("globex@pc", "acme-web", rw=True)
+    before = grants("acme-api@box") | grants("globex@pc")
+    status = project_groups.status("acme")
+    assert not status.leftovers
+    assert {(r.principal, r.project) for r in status.foreign_writes} == {
+        ("acme-api@box", "globex"),
+        ("globex@pc", "acme-web"),
+    }
+    shown = CliRunner().invoke(app, ["project", "group", "show", "acme"]).output
+    assert "may also WRITE outside this list, given by hand: globex@pc -> acme-web" in shown
+    assert not group_leftovers.prune(apply=True).rows
+    assert grants("acme-api@box") | grants("globex@pc") == before
+    monkeypatch.setattr(settings, "kb_project_groups", "acme=acme-api,acme-web,globex")
+    assert not project_groups.status("acme").foreign_writes
 
 
 def test_dead_tokens_skipped(kb, configured):

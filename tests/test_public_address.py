@@ -108,9 +108,15 @@ def test_the_sign_in_sends_no_code_to_any_other_address(connector, address):
         assert "location" not in answer.headers
 
 
-def test_another_program_is_let_in_by_its_full_address(monkeypatch):
+def test_another_program_is_let_in_by_its_full_address(monkeypatch, connector):
     monkeypatch.setattr(settings, "kb_oauth_redirects", " https://editor.example.com/cb , ,")
     assert settings.oauth_redirects == ["https://editor.example.com/cb"]
+    app = FastMCP("one", auth=mcp_server._build_auth()).http_app(path="/mcp", json_response=True)
+    client = TestClient(app, base_url="https://kb.example.com", follow_redirects=False)
+    assert _register(client, "https://editor.example.com/cb").status_code == 201
+    assert _start_sign_in(client, GOOGLE_ID, "https://editor.example.com/cb").status_code == 302
+    # the line replaces the default: whoever forgets claude.ai locks it out
+    assert _start_sign_in(client, GOOGLE_ID, CLAUDE).status_code == 400
 
 
 def test_the_rule_sends_every_path_of_the_connector_to_the_connector(connector_paths):

@@ -3,7 +3,10 @@
 import os
 import re
 import stat
+import subprocess
 from pathlib import Path
+
+from dotenv import dotenv_values
 
 import kbcore.config as config
 from kbcore.config import Settings, get_settings
@@ -38,6 +41,32 @@ def test_every_setting_is_documented():
     assert {
         key for key in keys if key.startswith("KB_") and not key.startswith("KB_ARCHIVE_")
     } <= fields | shell_only
+
+
+def test_every_line_of_the_template_works_when_it_is_uncommented(tmp_path):
+    """People take the `# ` away and save. Bash (the backup scripts) and python-dotenv (the
+    services) must both read the line then, and to the same value. A comment that wraps into
+    `# KB_SOMETHING=0 (see there).` stopped every backup and every service."""
+    text = (ROOT / ".env.example").read_text()
+    lines = [re.sub(r"^# (?=[A-Z][A-Z0-9_]*=)", "", line) for line in text.splitlines()]
+    assert lines != text.splitlines()
+    path = tmp_path / "all.env"
+    path.write_text("\n".join(lines) + "\n")
+    names = sorted({line.split("=", 1)[0] for line in lines if re.match(r"[A-Z][A-Z0-9_]*=", line)})
+    script = f'set -a; . "{path}"; set +a; for n in {" ".join(names)}; do echo "$n=${{!n}}"; done'
+    ran = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        env={"PATH": "/usr/bin:/bin", "HOME": "/home/x"},
+        capture_output=True,
+        text=True,
+    )
+    assert ran.returncode == 0, ran.stderr
+    in_bash = dict(line.split("=", 1) for line in ran.stdout.splitlines() if "=" in line)
+    in_python = dotenv_values(path, interpolate=False)
+    differ = {n for n in names if in_bash[n] != (in_python[n] or "").replace("~", "/home/x", 1)}
+    # bash keeps the backslash of `\\n`, python-dotenv turns it into a line break
+    assert differ <= {"KB_EMBED_QUERY_PREFIX"}, differ
+    Settings(_env_file=path)
 
 
 def test_env_file_switch(monkeypatch, tmp_path):

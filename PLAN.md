@@ -233,6 +233,7 @@ earlier nights on the same set, and reports a drop. Changes to search, models or
 | Unit | When | What |
 |---|---|---|
 | `kb-worker` | always | Inbox, daily document scan, requested jobs |
+| `kb-ollama-bridge` | always | Lets the containers reach the local Ollama, which stays on loopback |
 | `kb-backup.timer` | 00:30 | Database and originals; keeps 14 days and 8 weeks |
 | `kb-consolidate.timer` | 01:30 | The nightly pass, then a fresh backup |
 | `kb-consolidate-boot.timer` | after a start | Catches up when a night was cut off |

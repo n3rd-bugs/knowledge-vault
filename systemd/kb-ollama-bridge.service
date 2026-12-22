@@ -1,0 +1,18 @@
+[Unit]
+Description=Knowledge Vault: the containers reach the local Ollama (docker0 -> 127.0.0.1)
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+OnFailure=kb-notify-fail@%n.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/kb/repo
+ExecStart=%h/kb/repo/scripts/ollama_bridge.sh
+Restart=on-failure
+RestartSec=10
+MemoryMax=64M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

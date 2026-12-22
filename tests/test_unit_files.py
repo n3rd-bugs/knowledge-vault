@@ -392,3 +392,23 @@ def test_no_unit_file_carries_a_credential(path):
     cannot drift apart."""
     _clean, redactions = scrub(path.read_text())
     assert redactions == {}, f"{path.name} contains something the scrubber flags: {redactions}"
+
+
+# --- the Ollama forwarder -----------------------------------------------------
+
+
+def test_the_ollama_bridge_never_opens_ollama_to_the_network():
+    """Ollama has no password. The forwarder binds only Docker's bridge address,
+    accepts only container addresses, and talks to the loopback Ollama: a box
+    that routes for a LAN (or a VPN) must not hand out an open model server."""
+    text = (REPO / "scripts" / "ollama_bridge.sh").read_text()
+    assert "bind=${addr}" in text and "docker0" in text
+    assert "range=${ALLOW}" in text and "172.16.0.0/12" in text
+    assert "127.0.0.1:11434" in text
+    assert "0.0.0.0" not in text
+
+
+def test_the_installer_enables_the_ollama_bridge_only_with_socat():
+    text = INSTALLER.read_text()
+    assert "command -v socat" in text
+    assert "enable --now kb-ollama-bridge.service" in text

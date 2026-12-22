@@ -199,6 +199,15 @@ systemctl --user enable --now kb-backup.timer
 # heavy work — it only touches a marker file and, at most, sends one push.
 # RemainAfterExit keeps it active so its ExecStop fires on an orderly shutdown.
 systemctl --user enable --now kb-boot-check.service
+# The containers reach the local Ollama only through this forwarder (Ollama itself
+# stays on loopback: it has no password). Without socat, searches from the
+# containers fall back to keywords whenever KB_EMBED_URL's host is off.
+if command -v socat >/dev/null 2>&1; then
+  systemctl --user enable --now kb-ollama-bridge.service
+  systemctl --user try-restart kb-ollama-bridge.service || true
+else
+  echo "  NOTE: socat is missing, so kb-ollama-bridge is not enabled (sudo apt install socat, then re-run)" >&2
+fi
 # kb-consolidate-boot.service (the boot-path guard the boot timer triggers) is
 # deliberately NOT enabled here: it has no [Install] and is started only by
 # kb-consolidate-boot.timer's Unit=. Installing the file (loop above) is enough.
@@ -218,7 +227,7 @@ systemctl --user --no-pager status kb-mcp.service || true
 systemctl --user --no-pager status kb-worker.service || true
 systemctl --user --no-pager list-timers 'kb-*' || true
 echo "installed: every unit in ${REPO_DIR}/systemd (services + timers)"
-echo "  enabled: kb-worker, kb-consolidate.timer, kb-consolidate-boot.timer, kb-backup.timer, kb-boot-check.service"
+echo "  enabled: kb-worker, kb-consolidate.timer, kb-consolidate-boot.timer, kb-backup.timer, kb-boot-check.service, kb-ollama-bridge (with socat)"
 echo "  installed but not enabled: kb-restore-test.timer, kb-cloudflared-refresh.timer"
 echo "  kb-consolidate-boot.service is the boot guard, started only by kb-consolidate-boot.timer"
 echo "  kb-notify-fail@.service is a template invoked via OnFailure= (never enabled directly)"

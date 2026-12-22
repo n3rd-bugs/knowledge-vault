@@ -50,25 +50,20 @@ later does not change it in the database.
 
 ## 3. Ollama
 
-The containers call Ollama over Docker's bridge, but Ollama listens only on `127.0.0.1` by default. Let it
-listen on the bridge address instead (usually `172.17.0.1`; see `ip addr show docker0`). Do not use `0.0.0.0`:
-Ollama has no password.
+Ollama stays on `127.0.0.1`: it has no password. The containers reach it through `kb-ollama-bridge`, which
+step 5 installs. It forwards Docker's bridge address (`ip addr show docker0`) to Ollama and accepts only
+container addresses. It needs `socat`.
 
 ```bash
+sudo apt install socat
 sudo mkdir -p /etc/systemd/system/ollama.service.d
 sudo tee /etc/systemd/system/ollama.service.d/kb.conf >/dev/null <<'EOF'
-[Unit]
-After=docker.service
-Wants=docker.service
 [Service]
-Environment="OLLAMA_HOST=172.17.0.1:11434"
 Environment="OLLAMA_MAX_LOADED_MODELS=1"
 Environment="OLLAMA_NUM_PARALLEL=1"
 EOF
 sudo systemctl daemon-reload && sudo systemctl restart ollama
-sed -i 's|^OLLAMA_URL=.*|OLLAMA_URL=http://172.17.0.1:11434|' .env
 
-export OLLAMA_HOST=172.17.0.1:11434
 ollama pull qwen3-embedding:0.6b     # KB_EMBED_MODEL
 ollama pull qwen3:14b                # KB_EXTRACT_MODEL
 ```

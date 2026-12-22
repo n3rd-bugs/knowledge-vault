@@ -374,7 +374,7 @@ def test_scripts_syntax_and_static_guards():
     assert 'offsite.sh" push' in backup
     assert "KB_OFFSITE_ENABLED" in backup
     code_lines = [ln for ln in backup.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    assert not any("rclone" in ln or "age " in ln for ln in code_lines)
+    assert not any("rclone" in ln for ln in code_lines)
 
     restore = RESTORE.read_text()
     assert "--offsite" in restore
@@ -408,3 +408,19 @@ def test_scripts_syntax_and_static_guards():
     # stays gated by KB_OFFSITE_ENABLED, so enabling the timer only guarantees a
     # LOCAL dump exists.
     assert enable_lines, "kb-backup.timer must be enabled by the installer"
+
+
+def test_existing_age_settings_are_uploaded_unchanged_and_pruned_separately(tmp_path):
+    _, remote, _, env = _setup(tmp_path)
+    env["KB_OFFSITE_KEEP"] = "1"
+    old = remote / "kb-secrets-2026-07-17.tar.age"
+    old.write_bytes(b"old")
+    other = remote / "kb-2026-07-17.sql.zst.age"
+    other.write_bytes(b"dump")
+    artifact = tmp_path / "kb-secrets-2026-07-18.tar.age"
+    artifact.write_bytes(b"age-encryption.org/v1\nciphertext")
+    env["KB_AGE_BIN"] = "/nonexistent/age"
+    proc = _run_offsite(["push", str(artifact)], env, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert (remote / artifact.name).read_bytes() == artifact.read_bytes()
+    assert not old.exists() and other.exists()

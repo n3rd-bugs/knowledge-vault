@@ -118,7 +118,12 @@ systemctl --user disable --now kb-consolidate.timer kb-consolidate-boot.timer
 ```
 
 Backups are in `~/kb/backups`, on the same disk. For a copy elsewhere, see `KB_OFFSITE_ENABLED` and
-`KB_ARCHIVE_DIR` in `.env.example`.
+`KB_ARCHIVE_DIR` in `.env.example`. To restore the settings file with the off-box age identity:
+
+```bash
+mkdir -p <dir>
+age -d -i <identity> kb-secrets-DATE.tar.age | tar -xf - -C <dir>
+```
 
 ## 6. A public address (optional)
 

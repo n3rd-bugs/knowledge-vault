@@ -107,3 +107,17 @@ def test_the_month_is_the_local_calendars():
     assert "date -u +%m" not in body, "UTC month is off by one at 04:30 PKT on the 1st"
     assert 'DRILL_MONTH="${KB_DRILL_MONTH:-$(date +%m)}"' in body
     assert body.index("drill mode=") < body.index("docker run"), "visibility line comes first"
+
+
+def test_settings_header_is_checked_before_restore(tmp_path):
+    env = _rig(tmp_path)
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    artifact = backups / "kb-secrets-2026-07-18.tar.age"
+    artifact.write_text("invalid\n")
+    proc = _run(env)
+    assert proc.returncode == 1 and "invalid age header" in proc.stderr
+    artifact.write_text("age-encryption.org/v1\nciphertext\n")
+    proc = _run(env)
+    assert "encrypted settings header OK" in proc.stdout
+    assert "invalid age header" not in proc.stderr

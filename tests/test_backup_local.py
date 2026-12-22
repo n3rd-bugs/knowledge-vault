@@ -220,3 +220,70 @@ def test_the_guard_comment_carries_the_correction():
     """'One extra pg_dump per boot — cheap' was only true without the offsite leg."""
     text = (UNIT_DIR / GUARD).read_text()
     assert "kb-backup-local.service" in text and "2h59m" in text and "offsite" in text
+
+
+def test_settings_missing_recipient_warns_without_failing(tmp_path):
+    backups, env = _rig(tmp_path)
+    proc = _run(env, "--local-only")
+    assert proc.returncode == 0 and "WARNING" in proc.stderr
+    assert _dumps(backups) and not list(backups.glob("kb-secrets-*.tmp"))
+
+
+def test_settings_real_age_round_trip(tmp_path):
+    import shutil
+
+    import pytest
+
+    if not shutil.which("age") or not shutil.which("age-keygen"):
+        pytest.skip("real age/age-keygen unavailable; settings round trip not exercised")
+    backups, env = _rig(tmp_path)
+    identity = tmp_path / "identity"
+    subprocess.run(["age-keygen", "-o", str(identity)], check=True, capture_output=True)
+    recipient = subprocess.check_output(["age-keygen", "-y", str(identity)], text=True).strip()
+    envfile = Path(env["KB_ENV_FILE"])
+    with envfile.open("a") as fh:
+        fh.write("KB_AGE_RECIPIENT=" + recipient + "\nFAKE_TOKEN=ghp_" + "0" * 36 + "\n")
+    proc = _run(env, "--local-only")
+    assert proc.returncode == 0, proc.stderr
+    (artifact,) = backups.glob("kb-secrets-*.tar.age")
+    assert artifact.stat().st_mode & 0o777 == 0o600
+    assert ("ghp_" + "0" * 36).encode() not in artifact.read_bytes()
+    tar_data = subprocess.check_output(["age", "-d", "-i", str(identity), str(artifact)])
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    subprocess.run(["tar", "-xf", "-", "-C", str(restored)], input=tar_data, check=True)
+    assert (restored / envfile.name).read_bytes() == envfile.read_bytes()
+
+
+def test_settings_retention_is_independent(tmp_path):
+    import datetime as dt
+
+    backups, env = _rig(tmp_path)
+    today = dt.datetime.now(dt.UTC).date()
+    dates = [today - dt.timedelta(days=i) for i in range(100)]
+    for day in dates:
+        (backups / f"kb-secrets-{day}.tar.age").write_bytes(b"ciphertext")
+    other = backups / f"kb-raw-{today}.tar.zst"
+    proc = _run(env, "--local-only")
+    assert proc.returncode == 0, proc.stderr
+    expected = set(dates[:14]) | set([d for d in dates if d.weekday() == 0][:8])
+    actual = {dt.date.fromisoformat(p.name[11:21]) for p in backups.glob("kb-secrets-*.tar.age")}
+    assert actual == expected
+    assert other.exists() and _dumps(backups)
+
+
+def test_failed_settings_encryption_removes_temp_and_preserves_prior_copy(tmp_path):
+    backups, env = _rig(tmp_path)
+    stub = tmp_path / "bad-age"
+    stub.write_text("#!/bin/sh\nprintf partial\nexit 1\n")
+    stub.chmod(0o755)
+    env.update(KB_AGE_BIN=str(stub), KB_AGE_RECIPIENT="stub")
+    import datetime as dt
+
+    prior = backups / f"kb-secrets-{dt.datetime.now(dt.UTC).date()}.tar.age"
+    prior.write_bytes(b"prior ciphertext")
+    proc = _run(env, "--local-only")
+    assert proc.returncode == 0 and proc.stderr.count("WARNING") == 1
+    assert prior.read_bytes() == b"prior ciphertext"
+    assert not list(backups.glob("kb-secrets-*.tmp"))
+    assert _dumps(backups) and list(backups.glob("kb-raw-*.tar.zst"))

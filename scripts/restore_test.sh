@@ -105,6 +105,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+SECRETS_NEWEST="$(ls -1 "${KB_BACKUPS}"/kb-secrets-????-??-??.tar.age 2>/dev/null | sort -r | head -1)"
+if [[ -z "${SECRETS_NEWEST}" ]]; then
+  echo "restore_test: WARNING — no encrypted settings backup found" >&2
+else
+  [[ -s "${SECRETS_NEWEST}" ]] || fail "encrypted settings backup is empty"
+  [[ "$(head -n 1 -- "${SECRETS_NEWEST}")" == "age-encryption.org/v1" ]] || fail "encrypted settings backup has invalid age header"
+  echo "restore_test: encrypted settings header OK"
+fi
+
 if [[ "${MODE}" == "offsite" ]]; then
   # offsite.sh fetch: rclone-pull the newest .age object + age-decrypt it; the
   # decrypted dump path arrives on stdout (its logs go to stderr).

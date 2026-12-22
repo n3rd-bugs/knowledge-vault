@@ -225,6 +225,45 @@ else
   RAW_OUT=""
 fi
 
+# --- settings: .env, encrypted (owner decision 2026-12-22, KB 113457) --------
+# The settings file holds the configuration, the owner's project groups and the
+# credentials, and nothing else backs it up. It is streamed from tar straight into
+# age with the dumps' recipient, so no plaintext copy is ever written; the private
+# key is not on this server. A third family, pruned on its own (14 daily + 8
+# weekly), stored by archive.sh and pushed as-is by offsite.sh. Restore:
+#   age -d -i <identity> kb-secrets-DATE.tar.age | tar -xf - -C <dir>
+# A missing recipient or age only warns: the dump above is what must not fail.
+SECRETS_OUT="${KB_BACKUPS}/kb-secrets-${STAMP}.tar.age"
+AGE_BIN="${KB_AGE_BIN:-age}"
+if [[ -n "${KB_AGE_RECIPIENT:-}" ]] && command -v "${AGE_BIN}" >/dev/null 2>&1 && \
+   tar --dereference -C "$(dirname "${ENV_FILE}")" -cf - -- "$(basename "${ENV_FILE}")" | \
+     "${AGE_BIN}" -r "${KB_AGE_RECIPIENT}" > "${SECRETS_OUT}.tmp" && \
+   [[ -s "${SECRETS_OUT}.tmp" ]] && chmod 600 "${SECRETS_OUT}.tmp" && \
+   mv -f "${SECRETS_OUT}.tmp" "${SECRETS_OUT}"; then
+  :
+else
+  rm -f -- "${SECRETS_OUT}.tmp"
+  echo "backup.sh: WARNING — settings encryption failed or recipient/age unavailable" >&2
+  SECRETS_OUT=""
+fi
+declare -A skeep=()
+sdaily=0; sweekly=0
+while IFS= read -r f; do
+  [[ -n "${f}" ]] || continue
+  d="${f#kb-secrets-}"; d="${d%.tar.age}"
+  [[ "${d}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+  sdaily=$((sdaily + 1))
+  if (( sdaily <= 14 )); then skeep["${f}"]=1; fi
+  if [[ "$(date -u -d "${d}" +%u 2>/dev/null || echo 0)" == "1" ]]; then
+    sweekly=$((sweekly + 1))
+    if (( sweekly <= 8 )); then skeep["${f}"]=1; fi
+  fi
+done < <(ls -1 kb-secrets-*.tar.age 2>/dev/null | sort -r)
+for f in kb-secrets-*.tar.age; do
+  [[ -e "${f}" ]] || continue
+  [[ -n "${skeep[${f}]:-}" ]] || rm -f -- "${f}"
+done
+
 # --- archive tier: long-term history on a local backup disk ------------------
 # Owner decision 2026-11-29: Google Drive keeps only the newest KB_OFFSITE_KEEP
 # (2); the older checkpoints live on a server backup disk. archive.sh copies
@@ -250,7 +289,7 @@ if [[ -n "${KB_ARCHIVE_DIR:-}" ]] && (( NO_ARCHIVE == 0 )); then
   fi
   leg_start=${SECONDS}
   KB_ARCHIVE_LOCK_WAIT=60 timeout -k 60 "$((10#${ARCHIVE_TIMEOUT}))" \
-    bash "${REPO_DIR}/scripts/archive.sh" store "${OUT}" ${RAW_OUT:+"${RAW_OUT}"} 9>&- &
+    bash "${REPO_DIR}/scripts/archive.sh" store "${OUT}" ${RAW_OUT:+"${RAW_OUT}"} ${SECRETS_OUT:+"${SECRETS_OUT}"} 9>&- &
   archive_pid=$!
   if wait "${archive_pid}"; then
     echo "backup.sh: archive tier OK in $((SECONDS - leg_start))s"
@@ -300,6 +339,15 @@ if [[ "${KB_OFFSITE_ENABLED,,}" =~ ^(true|1|yes)$ ]]; then
       echo "backup.sh: offsite push OK (raw) in $((SECONDS - leg_start))s"
     else
       echo "backup.sh: local backup OK but OFFSITE PUSH FAILED for the raw archive after $((SECONDS - leg_start))s" >&2
+      offsite_fail=1
+    fi
+  fi
+  if [[ -n "${SECRETS_OUT}" ]]; then
+    leg_start=${SECONDS}
+    if bash "${REPO_DIR}/scripts/offsite.sh" push "${SECRETS_OUT}"; then
+      echo "backup.sh: offsite push OK (settings) in $((SECONDS - leg_start))s"
+    else
+      echo "backup.sh: local backup OK but OFFSITE PUSH FAILED for settings after $((SECONDS - leg_start))s" >&2
       offsite_fail=1
     fi
   fi

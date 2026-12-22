@@ -86,6 +86,7 @@ KB_BACKUPS="${KB_BACKUPS/#\~/${HOME}}"
 MOUNTPOINT_BIN="${KB_MOUNTPOINT_BIN:-mountpoint}"
 
 DUMP_RE='^kb-[0-9]{4}-[0-9]{2}-[0-9]{2}\.sql\.zst$'
+SECRETS_RE='^kb-secrets-[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.age$'
 RAW_RE='^kb-raw-[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.zst$'
 
 log() { echo "archive: $*" >&2; }
@@ -159,7 +160,7 @@ store_one() {
   local name dst tmp ctmp=""
   [[ -s "${src}" ]] || die "artifact missing or empty: ${src}"
   name="$(basename "${src}")"
-  [[ "${name}" =~ ${DUMP_RE} || "${name}" =~ ${RAW_RE} ]] || die "not a backup artifact name: ${name}"
+  [[ "${name}" =~ ${DUMP_RE} || "${name}" =~ ${RAW_RE} || "${name}" =~ ${SECRETS_RE} ]] || die "not a backup artifact name: ${name}"
   valid_night "$(date_of "${name}")" || die "not a real night (bad or future date): ${name}"
   dst="${KB_ARCHIVE_DIR}/${name}"
   tmp="${KB_ARCHIVE_DIR}/.${name}.tmp"
@@ -186,6 +187,7 @@ date_of() {
   local f="$1"
   f="${f#kb-}"
   f="${f#raw-}"
+  f="${f#secrets-}"
   printf '%s\n' "${f%%.*}"
 }
 
@@ -214,7 +216,7 @@ newest_archived_night() {
 catch_up_candidates() {
   local re f d newest floor t
   [[ -d "${KB_BACKUPS}" ]] || return 0
-  for re in "${DUMP_RE}" "${RAW_RE}"; do
+  for re in "${DUMP_RE}" "${RAW_RE}" "${SECRETS_RE}"; do
     newest="$(newest_archived_night "${re}")"
     floor=""
     if [[ -n "${newest}" ]]; then
@@ -243,7 +245,9 @@ catch_up_candidates() {
 store_catch_up() {
   local src="$1" name
   name="$(basename "${src}")"
-  if ! zstd -t -q -- "${src}" 2>/dev/null; then
+  if [[ "${name}" =~ ${SECRETS_RE} ]]; then
+    [[ "$(head -n 1 -- "${src}")" == "age-encryption.org/v1" ]] || { log "WARNING — catch-up skipped ${name}: invalid age header"; return 1; }
+  elif ! zstd -t -q -- "${src}" 2>/dev/null; then
     log "WARNING — catch-up skipped ${name}: it fails the zstd integrity check (a local problem)"
     return 1
   fi
@@ -356,6 +360,7 @@ case "${cmd}" in
     fi
     prune_family "${DUMP_RE}" "dumps"
     prune_family "${RAW_RE}" "raw archives"
+    prune_family "${SECRETS_RE}" "settings archives"
     (( failed == 0 )) \
       || die "tonight is archived, but ${failed} older night(s) could not be written to the archive"
     ;;
@@ -364,6 +369,7 @@ case "${cmd}" in
     require_disk
     prune_family "${DUMP_RE}" "dumps"
     prune_family "${RAW_RE}" "raw archives"
+    prune_family "${SECRETS_RE}" "settings archives"
     ;;
   *)
     die "usage: archive.sh {store <artifact>... | prune}"

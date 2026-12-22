@@ -76,7 +76,7 @@ NAME_RE='^kb-[0-9]{4}-[0-9]{2}-[0-9]{2}\.sql\.zst\.age$'
 # family, kb-raw-2026-07-18.tar.zst -> the raw family. Files of different
 # families never match each other, so prune_remote counts each family alone.
 family_re_for() {
-  local base="$1"
+  local base="${1%.age}"
   if [[ "${base}" =~ ^(.+)-[0-9]{4}-[0-9]{2}-[0-9]{2}(\..+)$ ]]; then
     local prefix="${BASH_REMATCH[1]}" suffix="${BASH_REMATCH[2]}"
     printf '^%s-[0-9]{4}-[0-9]{2}-[0-9]{2}%s\\.age$' \
@@ -135,20 +135,26 @@ cmd_push() {
     return 0
   fi
   [[ -s "${dump}" ]] || die "dump missing or empty: ${dump}"
-  [[ -n "${KB_AGE_RECIPIENT}" ]] || die "KB_AGE_RECIPIENT is empty (age public key, set it in .env)"
   require_remote_config
-  require_tools
+  command -v "${RCLONE_BIN}" >/dev/null 2>&1 || die "rclone not found"
+  if [[ "${dump}" != *.age ]]; then
+    [[ -n "${KB_AGE_RECIPIENT}" ]] || die "KB_AGE_RECIPIENT is empty (age public key, set it in .env)"
+    command -v "${AGE_BIN}" >/dev/null 2>&1 || die "age not found"
+  fi
 
   STAGE="$(mktemp -d)"
   local name enc
-  name="$(basename "${dump}").age"
-  enc="${STAGE}/${name}"
-
-  # ENCRYPT FIRST, LOCALLY: only the .age ciphertext is ever handed to rclone.
-  "${AGE_BIN}" -r "${KB_AGE_RECIPIENT}" -o "${enc}" "${dump}" \
-    || die "age encryption failed (local backup is intact)"
-  chmod 600 "${enc}"
-  [[ -s "${enc}" ]] || die "encrypted artifact is empty (local backup is intact)"
+  if [[ "${dump}" == *.age ]]; then
+    name="$(basename "${dump}")"
+    enc="${dump}"
+  else
+    name="$(basename "${dump}").age"
+    enc="${STAGE}/${name}"
+    "${AGE_BIN}" -r "${KB_AGE_RECIPIENT}" -o "${enc}" "${dump}" \
+      || die "age encryption failed (local backup is intact)"
+    chmod 600 "${enc}"
+    [[ -s "${enc}" ]] || die "encrypted artifact is empty (local backup is intact)"
+  fi
 
   "${RCLONE_BIN}" copy "${enc}" "${KB_RCLONE_REMOTE}" \
     || die "rclone copy failed (local backup is intact)"

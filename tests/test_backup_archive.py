@@ -605,3 +605,35 @@ def test_a_catch_up_copy_cut_off_by_the_bound_leaves_no_temp(tmp_path):
     proc = _run(BACKUP, rig["env"], "--local-only")
     assert proc.returncode == 1 and "ARCHIVE COPY FAILED" in proc.stderr
     assert not list(rig["archive"].glob(".*.tmp")), "a cut-off catch-up copy leaves no temp"
+
+
+def test_settings_store_and_independent_retention(tmp_path):
+    rig = _rig(tmp_path, extra_env="KB_ARCHIVE_KEEP_DAILY=1\nKB_ARCHIVE_KEEP_WEEKLY=1\n")
+    first = rig["backups"] / "kb-secrets-2026-11-28.tar.age"
+    first.write_bytes(b"age-encryption.org/v1\nciphertext\n")
+    proc = _run(ARCHIVE, rig["env"], "store", str(first))
+    assert proc.returncode == 0, proc.stderr
+    assert (rig["archive"] / first.name).read_bytes() == first.read_bytes()
+    for day in range(1, 29):
+        (rig["archive"] / f"kb-secrets-2026-11-{day:02}.tar.age").write_bytes(b"cipher")
+    other = rig["archive"] / "kb-2026-11-28.sql.zst"
+    other.write_bytes(b"dump")
+    proc = _run(ARCHIVE, rig["env"], "prune")
+    assert proc.returncode == 0, proc.stderr
+    assert len(list(rig["archive"].glob("kb-secrets-*.tar.age"))) < 28
+    assert other.exists()
+
+
+def test_settings_catch_up_checks_header(tmp_path):
+    rig = _rig(tmp_path)
+    good = rig["backups"] / "kb-secrets-2026-11-27.tar.age"
+    bad = rig["backups"] / "kb-secrets-2026-11-26.tar.age"
+    good.write_bytes(b"age-encryption.org/v1\nciphertext\n")
+    bad.write_bytes(b"broken\n")
+    current = rig["backups"] / "kb-secrets-2026-11-28.tar.age"
+    current.write_bytes(b"age-encryption.org/v1\ncurrent\n")
+    proc = _run(ARCHIVE, rig["env"], "store", str(current))
+    assert proc.returncode == 0, proc.stderr
+    assert (rig["archive"] / good.name).read_bytes() == good.read_bytes()
+    assert not (rig["archive"] / bad.name).exists()
+    assert "invalid age header" in proc.stderr

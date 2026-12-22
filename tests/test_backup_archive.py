@@ -663,6 +663,20 @@ def test_settings_recipient_only_from_host_env(tmp_path):
     assert list(rig["backups"].glob("kb-secrets-*.tar.age"))
 
 
+def test_the_list_of_the_settings_copy_reaches_the_archive(tmp_path):
+    """age writes its last chunk after the list of contents is closed. By that age the archive
+    took the list for one of an earlier run and left it behind, every night."""
+    rig = _rig(tmp_path, extra_env=f"KB_SECRETS_RECIPIENT={'age1' + 'a' * 58}\n")
+    with rig["envfile"].open("a") as envfile:
+        envfile.write(f"KB_SETTINGS_BACKUP_PATHS={rig['envfile'].name}\n")
+    _stub(tmp_path / "bin", "age", "cat; sleep 0.2; printf tail")
+    proc = _run(BACKUP, rig["env"], "--local-only")
+    assert proc.returncode == 0, proc.stderr
+    (local,) = rig["backups"].glob("kb-secrets-*.members")
+    (kept,) = rig["archive"].glob("kb-secrets-*.members")
+    assert kept.read_bytes() == local.read_bytes()
+
+
 @pytest.mark.parametrize("value", ["", "invalid"])
 def test_missing_or_invalid_settings_recipient_warns_and_keeps_dump(tmp_path, value):
     rig = _rig(tmp_path, extra_env=f"KB_SECRETS_RECIPIENT={value}\n")

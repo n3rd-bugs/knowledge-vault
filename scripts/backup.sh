@@ -272,7 +272,7 @@ elif command -v "${AGE_BIN}" >/dev/null 2>&1; then
   set +e
   python3 "${REPO_DIR}/scripts/settings_bundle.py" "$(dirname "${ENV_FILE}")" "${MEMBERS_OUT}.tmp" | \
     "${AGE_BIN}" -r "${KB_SECRETS_RECIPIENT}" > "${SECRETS_OUT}.tmp"
-  bundle_result=(${PIPESTATUS[@]})
+  bundle_result=("${PIPESTATUS[@]}")
   set -e
   if (( bundle_result[0] <= 2 && bundle_result[0] != 1 && bundle_result[1] == 0 )) && \
       [[ -s "${SECRETS_OUT}.tmp" && -f "${MEMBERS_OUT}.tmp" ]]; then
@@ -280,6 +280,9 @@ elif command -v "${AGE_BIN}" >/dev/null 2>&1; then
     rm -f -- "${MEMBERS_OUT}"
     mv -f "${SECRETS_OUT}.tmp" "${SECRETS_OUT}"
     mv -f "${MEMBERS_OUT}.tmp" "${MEMBERS_OUT}"
+    # age closes the copy after the list was written, and archive.sh takes a list that is
+    # older than its copy for one of an earlier run.
+    touch -r "${SECRETS_OUT}" "${MEMBERS_OUT}"
     SETTINGS_STATE=ok
     (( bundle_result[0] != 2 )) || SETTINGS_STATE=partial
   else

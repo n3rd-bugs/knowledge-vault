@@ -27,8 +27,14 @@
 # .env under `set -a` below, so KB_OFFSITE_ENABLED=false from a unit would be
 # silently undone. The flag is parsed AFTER that sourcing.
 #
-# A leg that a flag skipped keeps its last result in the status file
-# (scripts/backup_status.py), so this run cannot hide the nightly's copies.
+# --accept-fewer: nothing deletes items, chunks, relations or stored originals, so a
+# backup that holds fewer of them than the last one has lost some. It is kept as
+# *.suspect, and the run fails before it prunes, archives or pushes anything, until one
+# run with this flag says that the lower number is right. The post-drain backup fails the
+# drain's unit in that case, on purpose: a pass over a damaged database is not resumed.
+#
+# A leg that a flag skipped, or that a failed run never reached, keeps its last result in
+# the status file (scripts/backup_status.py), so this run cannot hide the nightly's copies.
 #
 # Test seams: KB_ENV_FILE overrides the env file sourced (default: the repo
 # .env, as in offsite.sh/ac_restore.sh); KB_BACKUP_LOCK_WAIT bounds the lock
@@ -71,11 +77,13 @@ fi
 # clobber the decision (see the --local-only header note).
 LOCAL_ONLY=0
 NO_ARCHIVE=0
+ACCEPT_FEWER=0
 for arg in "$@"; do
   case "${arg}" in
     --local-only) LOCAL_ONLY=1 ;;
     --no-archive) NO_ARCHIVE=1 ;;
-    *) echo "backup.sh: unknown argument '${arg}' (usage: backup.sh [--local-only] [--no-archive])" >&2; exit 2 ;;
+    --accept-fewer) ACCEPT_FEWER=1 ;;
+    *) echo "backup.sh: unknown argument '${arg}' (usage: backup.sh [--local-only] [--no-archive] [--accept-fewer])" >&2; exit 2 ;;
   esac
 done
 
@@ -86,16 +94,17 @@ BACKUP_MODE=nightly
 (( LOCAL_ONLY == 0 )) || BACKUP_MODE=local-only
 (( NO_ARCHIVE == 0 )) || BACKUP_MODE="${BACKUP_MODE}+no-archive"
 [[ "${BACKUP_MODE}" != nightly+no-archive ]] || BACKUP_MODE=no-archive
-SETTINGS_STATE=skipped; SETTINGS_SECONDS=0
+SETTINGS_STATE=unreached; SETTINGS_SECONDS=0 # a run that comes to them without a key says "skipped"
 ARCHIVE_STATE=skipped; ARCHIVE_SECONDS=0
 OFFSITE_STATE=skipped; OFFSITE_SECONDS=0
 SIDECAR_OK=false
+SUSPECT=""
 OUT=""; RAW_OUT=""
 backup_status() {
   local result=$?
   trap - EXIT
   export BACKUP_STARTED BACKUP_MODE SETTINGS_STATE SETTINGS_SECONDS ARCHIVE_STATE ARCHIVE_SECONDS
-  export OFFSITE_STATE OFFSITE_SECONDS SIDECAR_OK OUT RAW_OUT KB_BACKUPS KB_OFFSITE_CONF
+  export OFFSITE_STATE OFFSITE_SECONDS SIDECAR_OK SUSPECT OUT RAW_OUT KB_BACKUPS KB_OFFSITE_CONF
   export KB_AGE_RECIPIENT KB_RCLONE_REMOTE KB_RCLONE_CONF_DIR KB_STATE_DIR KB_OFFSITE_ENABLED KB_ARCHIVE_DIR
   python3 "${REPO_DIR}/scripts/backup_status.py" "${result}" || echo "backup.sh: could not write status" >&2
   exit "${result}"
@@ -121,16 +130,49 @@ if ! flock -w "${KB_BACKUP_LOCK_WAIT:-1800}" 9; then
   exit 1
 fi
 
+rm -f -- "${KB_BACKUPS}"/kb-*.tmp # we hold the lock, so these belong to a run that died
+
 STAMP="$(date -u +%F)"
 OUT="${KB_BACKUPS}/kb-${STAMP}.sql.zst"
 
+# settle <artifact> <count>...: give a finished .tmp and its .counts.tmp their names, or
+# keep it as .suspect when a count is lower than in the family's newest earlier .counts.
+# "Earlier" includes this date's own file: the run after the pass and the next 00:30 run
+# share a UTC date. A suspect that nobody accepted makes the next run a suspect too: the
+# night adds rows, and its higher count would hide the loss.
+settle() {
+  local out="$1" pre suf base="" f key old new why=""
+  shift
+  pre="${out%"${STAMP}"*}"; suf="${out##*"${STAMP}"}"
+  for f in "${pre}"????-??-??"${suf}.counts"; do # in date order; a date in the future is skipped
+    [[ "${f}" > "${out}.counts" ]] || ! grep -q "^$1=[0-9]" "${f}" 2>/dev/null || base="${f}"
+  done
+  if [[ -n "${base}" ]]; then
+    for key in "$@"; do
+      old="$(sed -n "s/^${key}=//p" "${base}")"; new="$(sed -n "s/^${key}=//p" "${out}.counts.tmp")"
+      (( new >= old )) || why+="${why:+, }${key} ${old} -> ${new}"
+    done
+    for f in "${pre}"????-??-??"${suf}.suspect"; do
+      [[ -n "${why}" || ! "${f}" -nt "${base}" ]] || why="${f##*/} was never accepted"
+    done
+  fi
+  if [[ -n "${why}" ]] && (( ACCEPT_FEWER == 0 )); then
+    SUSPECT+="${SUSPECT:+, }${why}"
+    mv -f "${out}.tmp" "${out}.suspect"
+    rm -f -- "${out}.counts.tmp"
+    return 0
+  fi
+  [[ -z "${why}" ]] || echo "backup.sh: accepted: ${why}"
+  mv -f "${out}.tmp" "${out}"
+  mv -f "${out}.counts.tmp" "${out}.counts"
+}
+
 # pg_dump runs inside the db container over its local socket (PLAN §9 command).
 docker exec kb-db pg_dump -U kb kb | zstd -9 -q -o "${OUT}.tmp" -f
-mv -f "${OUT}.tmp" "${OUT}"
-chmod 600 "${OUT}"
+chmod 600 "${OUT}.tmp"
 
-if [[ ! -s "${OUT}" ]]; then
-  echo "backup.sh: FAILED — ${OUT} is empty" >&2
+if [[ ! -s "${OUT}.tmp" ]]; then
+  echo "backup.sh: FAILED — ${OUT}.tmp is empty" >&2
   exit 1
 fi
 
@@ -140,8 +182,8 @@ fi
 # verifies its checksum in seconds; a failure exits nonzero, which fails the
 # systemd unit and trips the already-wired OnFailure notifier. Catches
 # write-time truncation/corruption only — the monthly drill stays the backstop.
-if ! zstd -t -q "${OUT}"; then
-  echo "backup.sh: FAILED — ${OUT} did not pass the zstd integrity check" >&2
+if ! zstd -t -q "${OUT}.tmp"; then
+  echo "backup.sh: FAILED — ${OUT}.tmp did not pass the zstd integrity check" >&2
   exit 1
 fi
 
@@ -153,7 +195,7 @@ fi
 # carries (items/chunks/relations + chunks with a NULL embedding, which proves
 # the vector column round-trips), and restore_test.sh exact-matches against
 # THIS file. Counting the artifact cannot race anything.
-if ! zstd -dc "${OUT}" | awk '
+if ! zstd -dc "${OUT}.tmp" | awk '
   /^COPY public\.(items|chunks|relations) \(/ {
     tbl = $2; sub(/^public\./, "", tbl); incopy = 1
     embidx = 0
@@ -174,16 +216,56 @@ if ! zstd -dc "${OUT}" | awk '
     printf "items=%d\nchunks=%d\nrelations=%d\nchunks_null_embedding=%d\n", \
       rows["items"], rows["chunks"], rows["relations"], nullemb
   }' > "${OUT}.counts.tmp"; then
-  echo "backup.sh: FAILED — could not derive the count sidecar from ${OUT}" >&2
+  echo "backup.sh: FAILED — could not derive the count sidecar from ${OUT}.tmp" >&2
   exit 1
 fi
-mv -f "${OUT}.counts.tmp" "${OUT}.counts"
-chmod 600 "${OUT}.counts"
-SIDECAR_OK=true
-echo "backup.sh: sidecar $(tr '\n' ' ' < "${OUT}.counts")"
+chmod 600 "${OUT}.counts.tmp"
+echo "backup.sh: sidecar $(tr '\n' ' ' < "${OUT}.counts.tmp")"
+settle "${OUT}" items chunks relations
+[[ -n "${SUSPECT}" ]] || SIDECAR_OK=true
+
+# --- raw archive: the retained ORIGINAL bytes under KB_RAW ---------------------
+# The pg_dump above captures the DB (including ingest_queue.content) but NOT the
+# content-addressed transcript/doc originals under KB_RAW, which are what
+# `kb reprocess` re-runs the extractor over. Without this they live on one disk
+# with no backup. Archived as a dated tar.zst so it rides the same retention +
+# offsite-encryption path as the dump; a distinct kb-raw-* family so the two
+# prune independently (14 daily + 8 weekly each).
+KB_RAW="${KB_RAW:-${HOME}/kb/raw}"
+KB_RAW="${KB_RAW/#\~/${HOME}}"
+RAW_OUT="${KB_BACKUPS}/kb-raw-${STAMP}.tar.zst"
+if [[ -d "${KB_RAW}" ]]; then
+  # -C so paths are relative to KB_RAW (portable restore); zstd via tar's filter.
+  tar -C "${KB_RAW}" -cf - . | zstd -9 -q -o "${RAW_OUT}.tmp" -f
+  chmod 600 "${RAW_OUT}.tmp"
+  # Same integrity gate as the dump (ops-6): a bad raw archive fails the unit.
+  if ! zstd -t -q "${RAW_OUT}.tmp"; then
+    echo "backup.sh: FAILED — ${RAW_OUT}.tmp did not pass the zstd integrity check" >&2
+    exit 1
+  fi
+  # Upload parts and lock files are scratch: the nightly pass sweeps old parts.
+  raw_files="$(cd "${KB_RAW}" && find . \( -path ./.uploads -o -path ./.session-locks \) -prune -o -type f -printf . | wc -c)"
+  printf 'raw_files=%d\n' "${raw_files}" > "${RAW_OUT}.counts.tmp"
+  settle "${RAW_OUT}" raw_files
+else
+  echo "backup.sh: KB_RAW ${KB_RAW} absent — skipping raw archive"
+  if (( ACCEPT_FEWER == 0 )) && compgen -G "${KB_BACKUPS}/kb-raw-*.tar.zst.counts" >/dev/null; then
+    SUSPECT+="${SUSPECT:+, }KB_RAW is gone"
+  fi
+  RAW_OUT=""
+fi
+
+if [[ -n "${SUSPECT}" ]]; then
+  echo "backup.sh: SUSPECT — ${SUSPECT}. The new files are kept as *.suspect in ${KB_BACKUPS};" \
+    "nothing was pruned, archived or pushed. Find out what was lost. When the database and the" \
+    "originals are as they should be, run scripts/backup.sh --accept-fewer once." >&2
+  exit 1
+fi
 
 # --- prune: keep the 14 newest daily + the 8 newest Monday dumps -------------
 cd "${KB_BACKUPS}"
+# A run gets here only when no suspect is open, so an old one was accepted long ago.
+find . -maxdepth 1 -type f -name 'kb-*.suspect' -mtime +14 -delete
 declare -A keep=()
 daily=0
 weekly=0
@@ -208,26 +290,7 @@ done
 
 echo "backup.sh: wrote ${OUT} ($(du -h "${OUT}" | cut -f1)); $(ls -1 kb-*.sql.zst | wc -l) dumps retained"
 
-# --- raw archive: the retained ORIGINAL bytes under KB_RAW ---------------------
-# The pg_dump above captures the DB (including ingest_queue.content) but NOT the
-# content-addressed transcript/doc originals under KB_RAW, which are what
-# `kb reprocess` re-runs the extractor over. Without this they live on one disk
-# with no backup. Archived as a dated tar.zst so it rides the same retention +
-# offsite-encryption path as the dump; a distinct kb-raw-* family so the two
-# prune independently (14 daily + 8 weekly each).
-KB_RAW="${KB_RAW:-${HOME}/kb/raw}"
-KB_RAW="${KB_RAW/#\~/${HOME}}"
-RAW_OUT="${KB_BACKUPS}/kb-raw-${STAMP}.tar.zst"
-if [[ -d "${KB_RAW}" ]]; then
-  # -C so paths are relative to KB_RAW (portable restore); zstd via tar's filter.
-  tar -C "${KB_RAW}" -cf - . | zstd -9 -q -o "${RAW_OUT}.tmp" -f
-  mv -f "${RAW_OUT}.tmp" "${RAW_OUT}"
-  chmod 600 "${RAW_OUT}"
-  # Same integrity gate as the dump (ops-6): a bad raw archive fails the unit.
-  if ! zstd -t -q "${RAW_OUT}"; then
-    echo "backup.sh: FAILED — ${RAW_OUT} did not pass the zstd integrity check" >&2
-    exit 1
-  fi
+if [[ -n "${RAW_OUT}" ]]; then
   # prune the kb-raw-* family with the SAME 14-daily + 8-weekly rule as dumps
   declare -A rkeep=()
   rdaily=0
@@ -245,12 +308,9 @@ if [[ -d "${KB_RAW}" ]]; then
   done < <(ls -1 kb-raw-*.tar.zst 2>/dev/null | sort -r)
   for f in kb-raw-*.tar.zst; do
     [[ -e "${f}" ]] || continue
-    [[ -n "${rkeep[${f}]:-}" ]] || rm -f -- "${f}"
+    [[ -n "${rkeep[${f}]:-}" ]] || rm -f -- "${f}" "${f}.counts"
   done
   echo "backup.sh: wrote ${RAW_OUT} ($(du -h "${RAW_OUT}" | cut -f1)); $(ls -1 kb-raw-*.tar.zst | wc -l) raw archives retained"
-else
-  echo "backup.sh: KB_RAW ${KB_RAW} absent — skipping raw archive"
-  RAW_OUT=""
 fi
 
 # --- settings: allowlisted files and container stores, encrypted -------------
@@ -268,6 +328,7 @@ settings_start=${SECONDS}
 SECRETS_OUT="${KB_BACKUPS}/kb-secrets-${STAMP}.tar.age"
 AGE_BIN="${KB_AGE_BIN:-age}"
 if [[ ! "${KB_SECRETS_RECIPIENT:-}" =~ ^age1[0-9a-z]{58}$ ]]; then
+  SETTINGS_STATE=skipped
   echo "backup.sh: WARNING — KB_SECRETS_RECIPIENT unset or invalid; settings backup skipped" >&2
   SECRETS_OUT=""
 elif command -v "${AGE_BIN}" >/dev/null 2>&1; then

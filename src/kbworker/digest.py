@@ -35,7 +35,7 @@ from typing import Any
 from kbworker import digest_fleet_lines
 from kbworker.digest_backup_lines import backup_alert_lines, backup_fact_lines
 from kbworker.digest_capacity import capacity_lines
-from kbworker.digest_health_lines import drop_failed_counts, health_alert_lines
+from kbworker.digest_health_lines import disk_lines, drop_failed_counts, health_alert_lines
 from kbworker.digest_lines import (  # noqa: F401
     DIGEST_EXPIRY_HORIZON_DAYS,
     NIGHT_ROLLOVER_HOUR,
@@ -74,7 +74,7 @@ def digest_lines(counts: Mapping[str, Any]) -> list[str]:
 
 def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     """The lines that must survive a truncated phone preview, rendered first."""
-    lines: list[str] = health_alert_lines(counts) + backup_alert_lines(counts)
+    lines: list[str] = health_alert_lines(counts) + backup_alert_lines(counts) + disk_lines(counts)
     if counts.get("eval_regression") or counts.get("eval_regression_open"):  # + EVAL CASE lines
         lines += [_eval_red_line(counts), *eval_case_lines(counts)]
     if counts.get("eval_trust_status") == "watch":
@@ -225,10 +225,10 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
         try:
             from kbcore import notify
 
-            if escalates(counts) or health_alert_lines(counts):
-                # A red eval night (review #5 ops-1) or a broken one: the unit still ends
-                # well and OnFailure never fires, so the digest itself must escalate.
-                # Green nights keep the byte-identical default call.
+            broken = health_alert_lines(counts) or backup_alert_lines(counts, unpaged=True)
+            if escalates(counts) or broken:
+                # A red eval night (review #5 ops-1) or a broken one: no unit failed, so
+                # OnFailure never fires. Green nights keep the byte-identical default call.
                 pushed = bool(notify.push_until_sent(lines, title="KB ALERT", priority="high"))
             else:
                 pushed = bool(notify.push_until_sent(lines))

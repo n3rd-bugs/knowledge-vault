@@ -32,6 +32,9 @@ class FleetSettings(BaseSettings):
     # (kbworker.silence_watch): a pass that hangs or never starts sends none itself. Over a
     # weekend, when one pass may read for two days, it waits a day longer. 0 = never.
     kb_silence_alert_hours: int = 48
+    # The morning push gets an ALERT line when the disk of KB_RAW, or of KB_BACKUPS where that
+    # is another filesystem, is this full, in percent (kbworker.digest_health_lines). 0 = never.
+    kb_disk_alert_pct: int = 80
     # A stamped session whose latest chunk ends below its transcript size for longer
     # than this is an OPEN TAIL (the flush stopped short and nothing resumed it).
     kb_fleet_tail_hours: int = 24

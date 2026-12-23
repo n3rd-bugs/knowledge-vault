@@ -22,6 +22,13 @@ def paths() -> list[str]:
     return values
 
 
+def runs(profile: str) -> bool:
+    """Whether .env switches this container on. Only then is a store that cannot be read
+    missing; without the setting, as in a run by hand, it is expected."""
+    on = os.environ.get("COMPOSE_PROFILES", "*").split(",")
+    return not {"*", profile}.isdisjoint(name.strip() for name in on)
+
+
 def main() -> int:
     root, sidecar = Path(sys.argv[1]), Path(sys.argv[2])
     try:
@@ -54,9 +61,9 @@ def main() -> int:
             )
         )
     for container, path, optional in (
-        ("kb-ntfy", "/var/lib/ntfy/user.db", False),
+        ("kb-ntfy", "/var/lib/ntfy/user.db", not runs("ntfy")),
         ("kb-ntfy", "/var/lib/ntfy/user.db-wal", True),
-        ("kb-mcp-public", "/home/app/.local/share/fastmcp", False),
+        ("kb-mcp-public", "/home/app/.local/share/fastmcp", not runs("public")),
     ):
         commands.append(
             (["docker", "cp", f"{container}:{path}", "-"], optional, f"{container}:{path}")

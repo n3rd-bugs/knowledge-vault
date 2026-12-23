@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from kbcore.config import settings
 from kbcore.triage_rest import MODEL_UNAVAILABLE
 
 #: The counts a step fills besides its own key: its crash makes these false zeros too.
@@ -53,6 +54,23 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
     if lost := eval_lost_reason(counts):
         lines.append(f"ALERT: {eval_lost_words(counts)} ({lost})")
     return lines
+
+
+def disk_lines(counts: Mapping[str, Any]) -> list[str]:
+    """One alert line when a disk is as full as ``KB_DISK_ALERT_PCT``. It comes back every
+    morning, so it does not raise the push to a KB ALERT: a disk fills over weeks."""
+    backups = counts.get("backups_disk")
+    used = {
+        "disk": counts.get("disk_pct"),
+        "backups disk": backups.get("pct") if isinstance(backups, Mapping) else None,
+    }
+    limit = settings.kb_disk_alert_pct
+    full = [
+        f"{name} {pct:.0f}% full"
+        for name, pct in used.items()
+        if isinstance(pct, int | float) and not isinstance(pct, bool) and 0 < limit <= pct
+    ]
+    return [f"ALERT: {', '.join(full)}"] if full else []
 
 
 def _models_line(counts: Mapping[str, Any]) -> str | None:

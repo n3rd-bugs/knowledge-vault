@@ -21,6 +21,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 DEPLOY = REPO / "scripts" / "deploy.sh"
 APP = ("kb-mcp", "kb-mcp-public", "kb-rest", "kb-web")
+LOCAL = "kb-mcp kb-rest kb-web"  # what a server without the public profile has
 NEW = "sha256:" + "a" * 64
 OLD = "sha256:" + "b" * 64
 FAKE_TOKEN = "kbt_" + "0" * 32  # shaped like a real secret: it must never be printed
@@ -87,7 +88,18 @@ case "$*" in
       fi
     fi
     touch "$STUB_DIR/built" ;;
-  "$C up -d --no-deps kb-mcp kb-mcp-public kb-rest kb-web") touch "$STUB_DIR/up" ;;
+  "$C config --services")  # in Compose's own order, not in ours
+    [ -z "${STUB_BAD_COMPOSE-}" ] || exit 15
+    printf '%s\n' ${STUB_ENABLED-ntfy kb-web kb-cloudflared kb-rest db kb-mcp-public kb-mcp} ;;
+  "$C up -d --no-deps "*kb-mcp-public*)
+    if [ -n "${STUB_NO_OAUTH_ENV-}" ]; then
+      echo "env file $STUB_REPO/oauth.env not found" >&2
+      exit 14
+    fi
+    [ "$*" = "$C up -d --no-deps kb-mcp kb-mcp-public kb-rest kb-web" ] || exit 99
+    touch "$STUB_DIR/up" ;;
+  "$C up -d --no-deps kb-mcp kb-rest kb-web") touch "$STUB_DIR/up" ;;
+  "$C ps -q kb-mcp-public") [ -n "${STUB_NO_OAUTH_ENV-}" ] || echo cid-kb-mcp-public ;;
   "$C ps -q "*) echo "cid-${@: -1}" ;;
   "$C port kb-mcp 8321") echo 127.0.0.1:8321 ;;
   "$C port kb-rest 8322") echo 127.0.0.1:8322 ;;
@@ -112,6 +124,11 @@ case "$*" in
     printf 'KB_PUBLIC_URL=https://kb.example.test\nKB_PUBLIC_REST_URL=https://api.example.test\n'
     printf 'KB_WEB_PUBLIC_URL=https://web.example.test/\n' ;;
   "inspect -f {{.State.Running}} kb-cloudflared") echo "${STUB_TUNNEL-true}" ;;
+  "inspect -f {{.State.Running}} kb-"*)
+    case " ${STUB_RUNNING-kb-mcp kb-mcp-public kb-rest kb-web} " in
+      *" ${@: -1} "*) echo true ;;
+      *) echo "Error: No such object: ${@: -1}" >&2; exit 1 ;;
+    esac ;;
   "tag $STUB_OLD kb-app:latest") rm -f "$STUB_DIR/built" ;;
   "exec cid-kb-rest python -c "*) echo "${STUB_OWNER-200}" ;;
   *) echo "docker stub: unexpected argv: $*" >&2; exit 99 ;;
@@ -339,6 +356,46 @@ def test_a_symlinked_checkout_still_names_the_physical_tree(rig):
     assert all(f"-f {rig['repo']}/docker-compose.yml" in c for c in calls if " compose " in c)
 
 
+# --- a server without the public part -------------------------------------------------
+
+
+def _ups(calls: list[str]) -> list[str]:
+    return [c.split(" up -d --no-deps ")[1] for c in calls if " up -d --no-deps " in c]
+
+
+def test_a_server_without_the_public_profile_is_deployed(rig):
+    """docs/INSTALL.md steps 1 to 5: no oauth.env, no tunnel. Compose refused the whole `up`
+    because of the one service that is switched off, at every update of such a server."""
+    knobs = {"STUB_ENABLED": f"db {LOCAL}", "STUB_RUNNING": LOCAL, "STUB_NO_OAUTH_ENV": "1"}
+    proc, calls = _run(rig, STUB_TUNNEL="", **knobs)
+    assert proc.returncode == 0, proc.stderr
+    assert _ups(calls) == [LOCAL]
+    assert f"{LOCAL} on kb-app" in proc.stdout.splitlines()[-1]
+    assert not any(
+        "kb-mcp-public" in c for c in calls if " inspect -f {{.State.Running}} " not in c
+    )
+
+    # and when something is wrong, the way back names the same services
+    proc, _ = _run(rig, STUB_TUNNEL="", STUB_TRACE_kb_web="1", **knobs)
+    assert proc.returncode == 1
+    assert proc.stderr.rstrip().endswith(f" up -d --no-deps {LOCAL}")
+
+
+def test_a_service_that_runs_without_its_profile_is_deployed_too(rig):
+    """COMPOSE_PROFILES can lose a name while the container goes on running: left out, it
+    would stay on the old image without a word."""
+    proc, calls = _run(rig, STUB_ENABLED=f"db {LOCAL}")
+    assert proc.returncode == 0, proc.stderr
+    assert _ups(calls) == [" ".join(APP)]
+    assert "kb-mcp-public up on kb-app" in proc.stdout
+
+
+def test_a_switched_on_service_that_is_down_is_started(rig):
+    proc, calls = _run(rig, STUB_RUNNING="kb-mcp kb-rest")
+    assert proc.returncode == 0, proc.stderr
+    assert _ups(calls) == [" ".join(APP)]
+
+
 # --- the preflight refuses, and touches nothing ----------------------------------------
 
 
@@ -356,6 +413,7 @@ def test_a_symlinked_checkout_still_names_the_physical_tree(rig):
         ({"STUB_WORKER_WD": "/elsewhere"}, "is not the live tree"),
         ({"STUB_LABEL_DIR": "/elsewhere"}, "was started from /elsewhere"),
         ({"STUB_PROJECT": ""}, "no running kb-mcp"),
+        ({"STUB_BAD_COMPOSE": "1"}, "cannot read docker-compose.yml"),
         ({"STUB_WORKER": "inactive"}, "kb-worker is inactive: someone stopped it"),
         ({"STUB_WORKER": ""}, "kb-worker is unreadable"),
         ({"STUB_UV_RC": "1"}, "does not match uv.lock"),

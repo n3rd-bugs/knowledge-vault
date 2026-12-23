@@ -26,7 +26,7 @@ test:
 # running, the venv out of sync, a worker job in flight, a pending migration);
 # then build kb-app with BuildKit and no `docker pull` (one legacy-builder retry on
 # the AdGuard/BuildKit registry-DNS failure, KB 1189); re-check; then try-restart
-# kb-worker and `up -d --no-deps` all four app containers; then verify the worker,
+# kb-worker and `up -d --no-deps` this server's app containers; then verify the worker,
 # the images, the startups, the DB path and the endpoints.
 # `make deploy DEPLOY_FLAGS=--dry-run` runs only the read-only checks.
 deploy:

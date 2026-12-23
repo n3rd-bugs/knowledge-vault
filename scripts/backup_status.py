@@ -38,6 +38,11 @@ def size(name: str) -> int:
         return 0
 
 
+def written_at(name: str) -> str:
+    """When the dump itself was finished; this helper runs after the upload, hours later."""
+    return datetime.fromtimestamp(Path(name).stat().st_mtime, UTC).isoformat()
+
+
 def main() -> None:
     env = os.environ
     now = datetime.now(UTC).isoformat()
@@ -63,19 +68,22 @@ def main() -> None:
         remote = "gdrive:kb-backups"
     dest = {"fingerprint": fingerprint, "remote": remote, "account": account}
     previous = read(state)
+    good, suspect = env["SIDECAR_OK"] == "true", env.get("SUSPECT", "")
     record = {
         "started_at": env["BACKUP_STARTED"],
         "ended_at": now,
         "mode": env["BACKUP_MODE"],
         "result": "ok" if sys.argv[1] == "0" else "failed",
-        "dump_bytes": size(env.get("OUT", "")),
+        "dump_bytes": size(env["OUT"]) if good else previous.get("dump_bytes", 0),
         "raw_bytes": size(env.get("RAW_OUT", "")),
-        "sidecar_ok": env["SIDECAR_OK"] == "true",
+        "sidecar_ok": good,
         "offsite_enabled": env.get("KB_OFFSITE_ENABLED", "false").lower() in ("true", "1", "yes"),
-        "last_dump_at": now if env["SIDECAR_OK"] == "true" else previous.get("last_dump_at"),
+        "last_dump_at": written_at(env["OUT"]) if good else previous.get("last_dump_at"),
         "last_offsite_at": now if env["OFFSITE_STATE"] == "ok" else previous.get("last_offsite_at"),
         "destination": dest,
     }
+    if suspect:
+        record["suspect"] = suspect
     if record["offsite_enabled"]:
         record["offsite_enabled_at"] = (
             previous.get("offsite_enabled_at") if previous.get("offsite_enabled") is True else now
@@ -86,21 +94,28 @@ def main() -> None:
         if drill.get("mode") == "offsite" and drill.get("result") == "pass"
         else previous.get("offsite_proven_at")
     )
-    # A leg that a flag skipped says nothing about the copies that exist, so its last result
-    # stays, with its time. A result for another destination does not.
-    by_flag = {
-        "archive": "no-archive" in record["mode"] and bool(env.get("KB_ARCHIVE_DIR")),
-        "offsite": "local-only" in record["mode"]
+    # A leg that a flag skipped, or that a failed run never reached, says nothing about the
+    # copies that exist, so its last result stays, with its time. A result for another
+    # destination does not. No flag skips the settings: there "skipped" means that their key
+    # is missing, and that is news.
+    died = record["result"] == "failed"
+    not_asked = {
+        "settings": env["SETTINGS_STATE"] == "unreached",
+        "archive": (died or "no-archive" in record["mode"]) and bool(env.get("KB_ARCHIVE_DIR")),
+        "offsite": (died or "local-only" in record["mode"])
         and record["offsite_enabled"]
         and previous.get("destination") == dest,
     }
     for leg in ("settings", "archive", "offsite"):
         state_word, before = env[leg.upper() + "_STATE"], previous.get(leg)
-        if by_flag.get(leg) and isinstance(before, dict) and before.get("state") in ("ok", "failed"):
+        was = before.get("state") if isinstance(before, dict) else None
+        known = was in ("ok", "partial", "failed") or (was, leg) == ("skipped", "settings")
+        done = state_word not in ("skipped", "unreached")
+        if not done and not_asked[leg] and known:
             record[leg] = {**before, "at": before.get("at") or previous.get("ended_at")}
             continue
         record[leg] = {"state": state_word, "seconds": int(env[leg.upper() + "_SECONDS"])}
-        if state_word != "skipped":
+        if done:
             record[leg]["at"] = now
     if isinstance(previous.get("destination"), dict) and previous["destination"] != dest:
         record["dest_previous"] = previous["destination"]

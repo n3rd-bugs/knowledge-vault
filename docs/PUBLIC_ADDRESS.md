@@ -42,5 +42,5 @@ sites do not load. The connector does not accept cookies, so the web page's sess
 
 ## Back to two addresses
 
-Set `KB_WEB_PUBLIC_URL` in `docker-compose.yml` (`kb-rest` and `kb-web`) to the other address, give that address
-an entry in the tunnel, and add its `/auth/google/callback` to the Google client. Then run `make deploy`.
+Set `KB_WEB_PUBLIC_URL` in `.env` to the other address, give that address an entry in the tunnel, and add its
+`/auth/google/callback` to the Google client. Then run `make deploy`.

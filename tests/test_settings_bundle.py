@@ -2,14 +2,18 @@
 
 import io
 import os
+import re
 import subprocess
 import tarfile
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts/settings_bundle.py"
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/settings_bundle.py"
 
 
-def run_bundle(tmp_path: Path, paths: str, docker_ok: bool = True):
+def run_bundle(tmp_path: Path, paths: str, docker_ok: bool = True, **more: str):
     root = tmp_path / "repo"
     root.mkdir(exist_ok=True)
     bindir = tmp_path / "bin"
@@ -21,7 +25,7 @@ def run_bundle(tmp_path: Path, paths: str, docker_ok: bool = True):
     docker.chmod(0o755)
     (root / "store").write_text("invented\n")
     env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", FAKE_ROOT=str(root))
-    env["KB_SETTINGS_BACKUP_PATHS"] = paths
+    env.update(more, KB_SETTINGS_BACKUP_PATHS=paths)
     sidecar = tmp_path / "bundle.members"
     result = subprocess.run(
         ["python3", str(SCRIPT), str(root), str(sidecar)], env=env, capture_output=True
@@ -50,3 +54,52 @@ def test_unreadable_container_is_partial(tmp_path):
     result, sidecar = run_bundle(tmp_path, "store", docker_ok=False)
     assert result.returncode == 2 and b"WARNING" in result.stderr
     assert "store" in sidecar.read_text()
+
+
+@pytest.mark.parametrize(
+    ("profiles", "partial"),
+    [("", False), ("public,ntfy", True), ("ntfy", True), ("public", True), ("*", True)],
+)
+def test_a_store_of_a_container_that_is_switched_off_is_not_missing(tmp_path, profiles, partial):
+    """A server without these containers read "settings partial" after every backup, and that
+    now makes the morning push a KB ALERT."""
+    result, _ = run_bundle(tmp_path, "store", docker_ok=False, COMPOSE_PROFILES=profiles)
+    assert result.returncode == (2 if partial else 0)
+
+
+def test_the_guides_command_restores_every_part_of_the_bundle(tmp_path):
+    """The bundle is several tar archives, one behind the other. Without -i, tar stops at the
+    end of the first one without an error: no ntfy users, and everybody signs in again."""
+    guide = (ROOT / "docs/INSTALL.md").read_text()
+    commands = re.findall(r"age -d .*kb-secrets.*\| tar (-\S+) - -C", guide)
+    assert commands, "the guide says how to unpack the settings copy"
+    files = {"repo/.env": "KB_X=1", "repo/oauth.env": "Y=2", "repo/eval/golden.yaml": "[]"}
+    stores = {"ntfy/user.db": "users", "ntfy/user.db-wal": "log", "mcp/fastmcp/a/b.json": "{}"}
+    for name, text in {**files, **stores}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    (tmp_path / "bin").mkdir()
+    docker = tmp_path / "bin/docker"
+    # `docker cp CONTAINER:PATH -` writes a tar whose names start at the last part of PATH.
+    docker.write_text(
+        '#!/bin/sh\ncase "$2" in\n'
+        f"kb-ntfy:/var/lib/ntfy/*) exec tar -C {tmp_path}/ntfy -cf - ${{2##*/}};;\n"
+        f"kb-mcp-public:/home/app/.local/share/*) exec tar -C {tmp_path}/mcp -cf - ${{2##*/}};;\n"
+        "esac\nexit 9\n"
+    )
+    docker.chmod(0o755)
+    env = dict(os.environ, PATH=f"{docker.parent}:{os.environ['PATH']}")
+    env["KB_SETTINGS_BACKUP_PATHS"] = ".env oauth.env eval/golden.yaml absent.env"
+    made = subprocess.run(
+        ["python3", str(SCRIPT), str(tmp_path / "repo"), str(tmp_path / "members")],
+        env=env,
+        capture_output=True,
+        check=True,
+    )
+    want = {name.split("/", 1)[1]: text for name, text in {**files, **stores}.items()}
+    for n, options in enumerate(commands):
+        there = tmp_path / f"restored{n}"
+        there.mkdir()
+        subprocess.run(["tar", options, "-", "-C", str(there)], input=made.stdout, check=True)
+        got = {str(p.relative_to(there)): p.read_text() for p in there.rglob("*") if p.is_file()}
+        assert got == want, f"tar {options}"

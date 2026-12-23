@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from kbcore import (
-    backup_report,
     evidence,
     extraction_stats,
     judge_fit,
@@ -36,13 +35,30 @@ from kbworker import ensemble_yield
 logger = logging.getLogger("kbworker.consolidate")
 
 
-def _disk_pct() -> float:
-    """Percent used on the filesystem holding KB_RAW."""
-    p = settings.raw
-    while not p.exists() and p != p.parent:
-        p = p.parent
-    usage = shutil.disk_usage(p if p.exists() else Path("/"))
+def _disk_pct(p: Path) -> float:
+    """Percent used on the filesystem holding ``p``."""
+    usage = shutil.disk_usage(p)
     return round(usage.used / usage.total * 100, 1)
+
+
+def _disk_use() -> dict[str, Any]:
+    """``disk_pct`` of the filesystem holding KB_RAW, and ``backups_disk`` where KB_BACKUPS is
+    on another one: nested, so meta only (the body is search vocabulary, kbcore.report_meta)."""
+
+    def there(p: Path) -> Path:
+        while not p.exists() and p != p.parent:
+            p = p.parent
+        return p if p.exists() else Path("/")
+
+    raw = there(settings.raw)
+    use: dict[str, Any] = {"disk_pct": _disk_pct(raw)}
+    try:
+        backups = there(settings.backups)
+        if backups.stat().st_dev != raw.stat().st_dev:
+            use["backups_disk"] = {"pct": _disk_pct(backups)}
+    except OSError:  # a backup disk that went away must not cost the report
+        logger.warning("disk use of KB_BACKUPS unavailable", exc_info=True)
+    return use
 
 
 def _host_memory(meminfo: Path = Path("/proc/meminfo")) -> tuple[float, float]:
@@ -200,14 +216,9 @@ def _write_report(counts: dict[str, Any]) -> int:
             if isinstance(value, dict):
                 counts[key] = value
         except FileNotFoundError:
-            if key == "backup":
-                counts[key] = {"missing": True}
+            counts[key] = {"missing": True}
         except (OSError, ValueError, UnicodeError):
             pass  # Optional telemetry must never prevent a report.
-    try:
-        counts["backup_previous"] = backup_report.previous_backup()
-    except Exception:  # noqa: BLE001 -- optional telemetry
-        logger.warning("previous backup status unavailable", exc_info=True)
     ts = datetime.now(UTC)
     # BODY = scalar counts ONLY (review #9a follow-up, 2026-09-09). The body is
     # chunked + embedded like any item; nested telemetry (per-case ranks keyed by

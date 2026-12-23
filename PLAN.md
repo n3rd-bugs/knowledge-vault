@@ -313,15 +313,28 @@ the backups folder, the archive disk and the offsite copy. It holds the files th
 (by default `.env`, the other `*.env` files and the private eval files), the ntfy user database and the MCP sign-in
 store; a `.members` file beside it lists names and sizes only. The key is `KB_SECRETS_RECIPIENT` in `.env`
 itself, never the one the web UI may write; without it the copy is skipped with a warning. No plain
-copy is written, and the private key is not on the server. `docs/INSTALL.md` says how to rebuild from it.
+copy is written, and the private key is not on the server. Step 9 of `docs/INSTALL.md` says how to restore.
+
+Nothing deletes items, chunks, relations or stored originals, so a backup that holds fewer of them than the newest
+earlier one is a loss. It is kept as `*.suspect`, the run fails, and nothing is pruned, archived or pushed; the status
+file and the morning push say what fell. The night adds rows and could hide a loss, so every later backup is a suspect
+too, the one after the pass included, until the owner runs `scripts/backup.sh --accept-fewer` once.
 
 Each backup and each restore drill writes what it did into the state directory (`backup-last.json`,
-`restore-drill.json`), and the morning push shows it in one line. It raises an ALERT for what a failed unit
-does not show: no dump in 30 hours, a settings copy that was skipped or incomplete, no offsite copy in 3 days,
-a drill older than 35 days or failed, and a change of where offsite copies go or which key encrypts them. A backup
-that skips the archive disk or the offsite push on purpose, such as the one after the pass, keeps their last result
-in the file; the night's new notes reach both with the next 00:30 backup. The
-web page reads a small status file instead of the backups folder, which is no longer mounted into it.
+`restore-drill.json`), and the morning push shows it in one line, in local time. It raises an ALERT for what a failed
+unit does not show: no dump in 30 hours, a settings copy that was skipped or incomplete, no offsite copy in 3 days,
+a change of where offsite copies go or which key encrypts them (for three days, so that one lost push does not hide
+it), and, from the pass that touches the day of the weekly report, no restore drill in 35 days or none on record. Such
+a night goes out as a high-priority `KB ALERT`. A run, an upload or a drill that failed has sent its own page: the push
+names it, but does not raise the alarm again.
+
+A backup that skips the archive disk or the offsite push on purpose, such as the one after the pass, keeps their last
+result in the file, and one that fails before it comes to a copy keeps that copy's. The night's new notes reach both
+with the next 00:30 backup. The web page reads a small status file instead of the backups folder, which is no longer
+mounted into it.
+
+One ALERT line also names a disk that is `KB_DISK_ALERT_PCT` percent full (80; 0 = never): the one of `KB_RAW`, and the
+one of `KB_BACKUPS` where that is another filesystem. It comes back every morning, so it does not raise the push.
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
 line each, when a step failed, when a model did not answer (windows not read, triage stopped), and when the search
@@ -338,7 +351,8 @@ The push also names machines whose hooks are out of date. A project that has sen
 sent with the current hooks is left out: a finished project never sends again.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
-the nightly pass runs. Logs are in the journal.
+the nightly pass runs. It updates the app services that `COMPOSE_PROFILES` switches on, and any other that runs. Logs
+are in the journal.
 
 ## 10. Access model
 

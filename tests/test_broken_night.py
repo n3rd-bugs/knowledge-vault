@@ -7,7 +7,9 @@ report, so the push has to say it. Only Ollama and the push channel are replaced
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -103,14 +105,112 @@ def test_a_step_that_raises_is_named_and_its_zero_is_not_printed(kb, monkeypatch
     assert (title, priority) == ("KB ALERT", "high")
 
 
+def _backed_up() -> None:
+    """The records that a good backup and a good restore drill leave behind."""
+    now = datetime.now(UTC).isoformat()
+    ok = {"state": "ok", "at": now}
+    backup = {"result": "ok", "ended_at": now, "last_dump_at": now, "settings": ok}
+    settings.kb_state_dir.mkdir(exist_ok=True)
+    (settings.kb_state_dir / "backup-last.json").write_text(json.dumps(backup))
+    drill = {"result": "pass", "mode": "local", "time": now}
+    (settings.kb_state_dir / "restore-drill.json").write_text(json.dumps(drill))
+
+
 def test_a_night_without_a_failure_stays_an_ordinary_push(kb, pushes):
+    _backed_up()
+
     counts = consolidate.main()
 
     assert "steps_failed" not in counts
     ((lines, title, priority),) = pushes
     assert "triaged: 0" in lines
-    assert [ln for ln in lines if "ALERT" in ln] == ["ALERT: no backup record"], "a test server"
+    assert not [ln for ln in lines if "ALERT" in ln]
     assert (title, priority) == ("KB nightly", "default")
+
+
+def test_a_night_without_a_backup_is_a_broken_one(kb, pushes, monkeypatch):
+    """No unit failed, because none ran: the morning push is the only one to say it."""
+    monkeypatch.setattr(settings, "kb_weekly_day", "never")
+
+    counts = consolidate.main()
+
+    ((lines, title, priority),) = pushes
+    assert lines[0] == "ALERT: no backup record"
+    assert "backup: drill: no record" in lines
+    assert (title, priority) == ("KB ALERT", "high")
+    meta = _report_meta(counts)
+    assert meta["backup"] == meta["restore_drill"] == {"missing": True}
+
+
+# --- a disk that fills ------------------------------------------------------------
+
+
+def _disks(monkeypatch, tmp_path, raw: int, backups: int | None) -> None:
+    """KB_RAW on a disk that is ``raw`` % full; KB_BACKUPS on its own one, unless None."""
+    places = {"raw": (1, raw), "backups": (1, raw) if backups is None else (2, backups)}
+    for name in places:
+        (tmp_path / name).mkdir(exist_ok=True)
+        monkeypatch.setattr(settings, f"kb_{name}", tmp_path / name)
+    real = type(tmp_path).stat
+
+    def stat(self, **how):
+        if self.parent == tmp_path and self.name in places:
+            return SimpleNamespace(st_dev=places[self.name][0], st_mode=real(self).st_mode)
+        return real(self, **how)
+
+    monkeypatch.setattr(type(tmp_path), "stat", stat)
+    monkeypatch.setattr(
+        run_report.shutil,
+        "disk_usage",
+        lambda p: SimpleNamespace(used=places[p.name][1], total=100),
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "backups", "line"),
+    [
+        (79, None, None),
+        (80, None, "ALERT: disk 80% full"),
+        (60, 91, "ALERT: backups disk 91% full"),
+        (85, 91, "ALERT: disk 85% full, backups disk 91% full"),
+    ],
+)
+def test_a_disk_that_fills_is_one_alert_line(kb, monkeypatch, tmp_path, pushes, raw, backups, line):
+    """The percentage was measured every night, and nothing read it."""
+    _backed_up()
+    _disks(monkeypatch, tmp_path, raw, backups)
+    monkeypatch.setattr(settings, "kb_disk_alert_pct", 80)
+
+    counts = consolidate.main()
+
+    ((lines, title, _priority),) = pushes
+    assert [ln for ln in lines if "disk" in ln] == ([line] if line else [])
+    assert title == "KB nightly", "it comes back every morning, so it does not raise the push"
+    report = items.get_item(counts["report_item_id"])
+    assert report.meta["disk_pct"] == raw
+    assert report.meta.get("backups_disk") == (None if backups is None else {"pct": backups})
+    assert "backups_disk" not in report.body, "the body is search vocabulary"
+
+
+def test_the_disk_alert_can_be_moved_or_switched_off(monkeypatch):
+    monkeypatch.setattr(settings, "kb_disk_alert_pct", 90)
+    assert digest_health_lines.disk_lines({"disk_pct": 89.9}) == []
+    assert digest_health_lines.disk_lines({"disk_pct": 90.0}) == ["ALERT: disk 90% full"]
+    monkeypatch.setattr(settings, "kb_disk_alert_pct", 0)
+    assert digest_health_lines.disk_lines({"disk_pct": 100.0}) == []
+
+
+def test_a_backup_disk_that_went_away_does_not_cost_the_report(monkeypatch, tmp_path):
+    _disks(monkeypatch, tmp_path, 60, 91)
+    real = run_report.shutil.disk_usage
+
+    def usage(p):
+        if p.name == "backups":
+            raise OSError("Input/output error")
+        return real(p)
+
+    monkeypatch.setattr(run_report.shutil, "disk_usage", usage)
+    assert run_report._disk_use() == {"disk_pct": 60.0}
 
 
 def test_a_failed_drain_hides_both_of_its_counts():

@@ -105,7 +105,7 @@ from kbworker.prep import (  # noqa: F401
 # kbworker.run_report (same split) — re-imported: main() and the tests call
 # them as ``consolidate.<name>``.
 from kbworker.run_report import (  # noqa: F401
-    _disk_pct,
+    _disk_use,
     _host_memory,
     _rejection_rate,
     _rerank_probe_step,
@@ -449,7 +449,7 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
         _run_step(counts, "fleet_silent", fleet_flush.fleet_silent)
         _run_step(counts, "fleet_stale_hooks", fleet_flush.stale_hook_boxes)
         _run_step(counts, "resend_summary", fleet_flush.resend_summary)
-        counts["disk_pct"] = _disk_pct()
+        counts.update(_disk_use())
         try:  # host memory telemetry (review #5 ops-3): keys absent on failure
             counts["swap_used_pct"], counts["mem_available_gb"] = _host_memory()
         except Exception:  # noqa: BLE001 — telemetry only, never fatal

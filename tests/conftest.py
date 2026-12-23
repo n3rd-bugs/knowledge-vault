@@ -53,6 +53,7 @@ TEST_OVERRIDES = {
     "kb_embed_query_prefix": "",
     "kb_weekly_report": False,
     "kb_drain_weekend_tail_hours": 0.0,  # else a drain test stops early on a Sunday afternoon
+    "kb_disk_alert_pct": 0,  # how full the test machine is must not reach a push
     "kb_notify_url": "",
     "kb_notify_topic": "",
     "kb_notify_token": "",

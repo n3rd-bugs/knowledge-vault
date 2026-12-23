@@ -349,7 +349,7 @@ watcher + daily repo-docs scan, and the nightly consolidation on a timer).
 - **Logs:** container logs for the HTTP tier; the worker/consolidation journals for the nightly pass.
 - **Backups:** `make backup` (pg_dump | zstd, `chmod 600`, pruned to a rolling window). Restore
   drill: `bash scripts/restore_test.sh` (restores the newest dump into a throwaway container, asserts
-  counts, PASS/FAIL).
+  counts, PASS/FAIL). The real restore: step 9 of [docs/INSTALL.md](docs/INSTALL.md).
 - **DB migrations:** `make migrate` (additive; runs `migrations/*.sql` in order).
 - **Config:** everything via `.env` (see `.env.example`) — DB, model names, thresholds, feature
   flags. No hardcoded hosts, ports, model names, or secrets in code. Never commit `.env` or any

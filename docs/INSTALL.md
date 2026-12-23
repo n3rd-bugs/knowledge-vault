@@ -1,7 +1,8 @@
 # Setting up a new server
 
 This gives one machine its own Knowledge Vault: database, MCP server, REST API and web page. At first
-nothing is reachable from outside the machine. Steps 1 to 5 are the core; 6 to 8 are optional.
+nothing is reachable from outside the machine. Steps 1 to 5 are the core; 6 to 8 are optional. Step 9 is for the
+day you need a backup.
 
 ## What you need
 
@@ -122,13 +123,17 @@ systemctl --user disable --now kb-consolidate.timer kb-consolidate-boot.timer
 ```
 
 Backups are in `~/kb/backups`, on the same disk. For a copy elsewhere, see `KB_OFFSITE_ENABLED` and
-`KB_ARCHIVE_DIR` in `.env.example`; for an encrypted copy of `.env` itself, set `KB_SECRETS_RECIPIENT` there
-to the public half of an age key kept off this box. To restore the settings file with that key:
+`KB_ARCHIVE_DIR` in `.env.example`; for an encrypted copy of the settings files and sign-in stores, set
+`KB_SECRETS_RECIPIENT` there to the public half of an age key kept off this box. Without that copy every morning push
+is an alert. Step 9 says how to restore.
 
-```bash
-mkdir -p <dir>
-age -d -i <identity> kb-secrets-DATE.tar.age | tar -xf - -C <dir>
-```
+Nothing deletes knowledge, so a backup with fewer rows or originals than the last one is not trusted. It is kept as
+`*.suspect`, the good copies stay, and the unit fails. So does every later backup, until you know the reason and run
+`bash scripts/backup.sh --accept-fewer` once.
+
+A backup is proven only when it has been restored. `make restore-test` does that in a throwaway container. To run it
+every month: `systemctl --user enable --now kb-restore-test.timer`. Until it has run, the morning push says
+`drill: no record`, and once a week it raises an alert.
 
 ## 6. A public address (optional)
 
@@ -140,9 +145,25 @@ Google OAuth client.
 3. In `.env`, change the three addresses from step 2 to the public ones, and set `KB_WEB_ALLOWED_EMAILS`
    (your Google account) and `COMPOSE_PROFILES=public`.
 4. Set up the tunnel's addresses and Google's redirect addresses as in [PUBLIC_ADDRESS.md](PUBLIC_ADDRESS.md).
-5. `chmod 600 *.env`, then `make up`.
+5. `chmod 600 *.env`. The connector keeps its sign-ins in a volume, and Docker makes a new volume for root. Hand it over
+   once, or `kb-mcp-public` cannot write there and restarts without end:
+
+   ```bash
+   docker compose run --rm --no-deps --user 0 --entrypoint chown kb-mcp-public \
+     -R "$(id -u):$(id -g)" /home/app/.local/share/fastmcp
+   ```
+
+6. `make up`.
 
 `docker compose stop kb-cloudflared` closes the public address at once.
+
+**Push notifications.** With `ntfy` in `COMPOSE_PROFILES` the server runs its own push service. It needs the file
+`ntfy.env`, `NTFY_BASE_URL` in `.env`, and an address in the tunnel that leads to `http://ntfy:80`. It runs as user
+1000, but Docker makes its volume for root. Hand the volume over once, then run `make up`:
+
+```bash
+docker compose run --rm --no-deps --user 0 --entrypoint chown ntfy -R 1000:1000 /var/lib/ntfy
+```
 
 ## 7. A test set for search quality (optional)
 
@@ -175,20 +196,217 @@ the host reads only their Drive token until the account is reconnected. The Driv
 `gdrive:kb-backups`. The page shows the recovery recipient fingerprint and asks for confirmation
 before replacing a recovery key.
 
-### Rebuild from the offsite copy
+## 9. Restore a backup
 
-Fetch the newest `kb-secrets-*.tar.age`, `kb-*.sql.zst.age`, and, if used,
-`kb-raw-*.tar.zst.age` from the configured offsite remote. With the owner's
-off-box age identity, decrypt the settings bundle into a private scratch directory:
+There are two cases, and one way through both:
 
-```sh
-mkdir -m 700 restore-scratch
-age -d -i /path/to/owner-key kb-secrets-DATE.tar.age | tar -xif - -C restore-scratch
-age -d -i /path/to/owner-key -o kb-DATE.sql.zst kb-DATE.sql.zst.age
+- **New disk:** the server is gone. The copies in Drive or on the backup disk are left. Skip 9.3.
+- **Into this server:** it runs, but the database has lost rows. Skip 9.2.
+
+**Not rehearsed.** Nobody has followed this chapter from start to end. Proven is only that a dump loads into an empty
+database with `ON_ERROR_STOP` (the restore drill), and that the settings copy unpacks completely (a test). Not tried:
+the load as one transaction, setting the damaged database aside, the container stores, the units on a new disk, and
+setting the machines back. Read a step before you run it.
+
+`DATE` is the night that you restore. From 9.2 on, run everything in `~/kb/repo`.
+
+### 9.1 The files
+
+| File | Holds | Opens with |
+|---|---|---|
+| `kb-DATE.sql.zst` | the database | from Drive (`.age`): the recovery key of `/backups` |
+| `kb-raw-DATE.tar.zst` | the originals | from Drive (`.age`): the same key |
+| `kb-secrets-DATE.tar.age` | settings files, ntfy users, connector sign-ins | the key to `KB_SECRETS_RECIPIENT` |
+
+They are in `~/kb/backups`, in `KB_ARCHIVE_DIR` on the backup disk, and in the folder `kb-backups` in Drive. Copy them
+into a folder of their own. Later backups delete old ones, and in Drive only the newest nights stay. Leave a file that
+ends in `.suspect` alone: something was missing already when it was made. Files that end in `.age` need the program
+`age` and the private key. Do not leave that key on the server.
+
+```bash
+mkdir -m 700 ~/restore                      # put the files here
+cd ~/restore
+age -d -i KEYFILE -o kb-DATE.sql.zst kb-DATE.sql.zst.age              # only files from Drive
+age -d -i KEYFILE -o kb-raw-DATE.tar.zst kb-raw-DATE.tar.zst.age      # only files from Drive
+age -d -i KEYFILE kb-secrets-DATE.tar.age | tar -xif - -C ~/restore   # new disk only
+zstd -t kb-DATE.sql.zst kb-raw-DATE.tar.zst                           # both must be whole
 ```
 
-Restore the settings files to the repository and the ntfy and FastMCP stores to
-their original container volume paths, start the services with `docker compose up -d`,
-then restore the dump with `zstd -dc kb-DATE.sql.zst | docker exec -i kb-db psql -U kb -d kb`.
-Restore the raw archive to `KB_RAW` as well if present. The `-i` tar option is
-required because the encrypted stream contains concatenated tar archives.
+The settings copy is several archives, one behind the other. Without `-i`, tar stops after the first and says nothing.
+
+### 9.2 New disk: a server without data
+
+Do step 1 above, and step 3 without its two `ollama pull` lines. The home folder must have the same path as before,
+because the database holds full paths to the originals. Instead of step 2, put the old settings back:
+
+```bash
+cp -p ~/restore/.env ~/restore/*.env .
+cp -p ~/restore/eval/* eval/                               # if the copy holds them
+chmod 600 .env *.env
+grep ^COMPOSE_PROFILES= .env                               # write this down for 9.9
+sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' .env    # nothing is public before 9.9
+grep -E '^KB_.*(MODEL|ENSEMBLE|JUDGE)=' .env               # the models that the old server used
+```
+
+Check that `KB_UID` and `KB_GID` are what `id -u` and `id -g` say. Start nothing before the old `.env` is there: the
+database takes its password at the first start. Leave out steps 4 and 5: what they do comes below, in another order.
+
+Load every model that the last line names with `ollama pull`. Begin with `KB_EMBED_MODEL`, because saving needs it. The
+others are for the nightly pass and for deep search, and can load while you go on. If `.env` sets `KB_RERANK_URL`, set
+that service up again too ([deploy/system/README.md](../deploy/system/README.md)); until then search works without it.
+
+### 9.3 Into this server: stop every writer, set the damaged database aside
+
+End the Claude Code sessions on this server first. Their hooks write into the database too.
+
+```bash
+docker stop kb-cloudflared kb-mcp-public kb-mcp kb-rest kb-web     # a name you do not have is only reported
+systemctl --user list-units --plain --no-legend 'kb-*.timer' | awk '{print $1}' > ~/restore/timers.txt
+xargs systemctl --user stop < ~/restore/timers.txt
+systemctl --user stop kb-worker.service kb-consolidate.service kb-backup.service kb-backup-local.service
+grep ^COMPOSE_PROFILES= .env                               # write this down for 9.9
+sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' .env    # nothing is public before 9.9
+docker exec kb-db psql -U kb -d postgres \
+  -c 'ALTER DATABASE kb RENAME TO kb_damaged' -c 'CREATE DATABASE kb'
+rm -f ~/kb/state/{battery-pause,contradiction-blanks,summary-attempts}.json    # notes about the old rows
+```
+
+If it says that other users are accessing the database, something still runs. Keep `kb_damaged`: it can hold rows that
+are newer than the dump. No backup includes it. Do not restart the machine before 9.11, or the timers come back.
+
+### 9.4 Load the dump into the empty database
+
+```bash
+docker compose up -d --wait db     # the database alone
+zstd -dc ~/restore/kb-DATE.sql.zst |
+  docker exec -i kb-db psql -U kb -d kb -q -v ON_ERROR_STOP=1 --single-transaction -f - > /dev/null
+```
+
+This takes a while, because the vector index is built again. No message means that all of it is in. After an error none
+of it is: remove the cause and run it again. Do not run `make migrate` before this. The dump brings its own tables, and
+with tables in place it stops at the first one.
+
+Now compare what the file holds with what the database holds. The numbers must be the same:
+
+```bash
+zstd -dc ~/restore/kb-DATE.sql.zst | awk '
+  /^COPY public\.(items|chunks|relations) /{t=$2; n[t]=0; next} /^\\\.$/{t=""} t{n[t]++}
+  END{for (t in n) print t, n[t]}' | sort
+for t in chunks items relations; do
+  echo "$t: $(docker exec kb-db psql -U kb -d kb -Atc "SELECT count(*) FROM $t")"
+done
+```
+
+### 9.5 Before anything writes
+
+```bash
+docker exec kb-db psql -U kb -d kb -v ON_ERROR_STOP=1 -c "SELECT setval(format('%I.%I', schemaname,
+  sequencename)::regclass, coalesce(last_value, 1) + 1000000) FROM pg_sequences WHERE schemaname = 'public'"
+make migrate
+docker exec kb-db psql -U kb -d kb -c ANALYZE     # a dump holds no statistics, and search reads them
+```
+
+The first command raises every id counter. The ids that were given out after the dump still stand in open sessions and
+in notes. Without it new rows would get them, and a correction would hit the wrong item.
+
+### 9.6 Tokens
+
+The database knows the tokens of the night of the dump. Go through the list:
+
+```bash
+uv run kb principal list
+uv run kb principal revoke NAME     # you had revoked it after the dump: it works again
+uv run kb principal rotate NAME     # it was replaced after the dump: the old secret works again, the new one does not
+```
+
+Do not revoke a token that was only replaced: a revoked name cannot be issued again. `rotate` ends the old secret and
+prints a new one, once. It goes into `~/.claude/kb-tokens.env` on that machine. A share that you had taken back is
+there again too: `uv run kb principal ungrant NAME PROJECT`.
+
+### 9.7 How far each session is stored
+
+```bash
+{ echo owner; uv run kb principal list | awk '$1 ~ /@/ && !/REVOKED/ {print $1}'; } |
+  while read -r box; do uv run kb queue coverage --box "$box" < /dev/null; done > ~/restore/seeds.txt
+```
+
+Do this before the services start. The first new piece of a session hides the gap before it.
+
+### 9.8 The originals and the container stores
+
+```bash
+zstd -dc ~/restore/kb-raw-DATE.tar.zst | tar --skip-old-files -xf - -C ~/kb/raw     # adds what is missing
+```
+
+On a new disk, also the sign-ins of the connector and the ntfy users. Leave out what this server does not have:
+
+```bash
+docker compose build kb-mcp
+docker compose --profile public --profile ntfy create     # containers and volumes; nothing starts
+docker cp ~/restore/fastmcp/. kb-mcp-public:/home/app/.local/share/fastmcp
+docker cp ~/restore/user.db kb-ntfy:/var/lib/ntfy/user.db
+docker cp ~/restore/user.db-wal kb-ntfy:/var/lib/ntfy/user.db-wal     # if there is one
+docker compose run --rm --no-deps --user 0 --entrypoint chown kb-mcp-public \
+  -R "$(id -u):$(id -g)" /home/app/.local/share/fastmcp
+docker compose run --rm --no-deps --user 0 --entrypoint chown ntfy -R 1000:1000 /var/lib/ntfy
+```
+
+The last two commands hand the volumes to the services. Docker makes them for root.
+
+### 9.9 Start, check, then open the tunnel
+
+```bash
+make up
+bash scripts/install_systemd.sh         # new disk only
+systemctl --user stop 'kb-*.timer'      # new disk only
+uv run kb search "something that you know is in there"
+```
+
+On a new disk the second line installs the units of step 5: the containers reach Ollama only through one of them. It
+starts the timers too. They must wait until 9.11, so the third line stops them. As in 9.3, do not restart the machine
+before that, or they come back.
+
+Look at the page too: `http://127.0.0.1:8323`. Only when all of it is right, put the old value of `COMPOSE_PROFILES`
+back into `.env` and run `make up` again. That starts the tunnel. From outside, the public address must ask for a
+sign-in: `curl -s -o /dev/null -w '%{http_code}\n' https://kb.example.com/mcp` prints `401`.
+
+### 9.10 The machines
+
+Each machine believes that the server has everything it sent. For each session that was open after the dump, the
+server's own ones too, set it back to the seed in `seeds.txt`, then send the rest:
+
+```bash
+~/.claude/hooks/kb-flush-backfill.sh                          # the sessions, with their ids
+~/.claude/hooks/kb-flush-backfill.sh --seed SESSION BYTES
+~/.claude/hooks/kb-flush-backfill.sh --push
+```
+
+Use 0 for a session that the list does not have, or that says `REFUSED`. Some text is then read twice, which costs only
+time. If `~/.claude/hooks/flush-session.log` says `chunk FAILED (401)`, the machine needs a new token: ask for one with
+the tool `kb_project_token`. What was saved by hand after the dump is gone: save it again. Drop inbox files again.
+
+### 9.11 Backups, notices, and the timers last
+
+1. New disk: `/backups` has forgotten Drive. Connect it again, download a new recovery key, and switch the nightly
+   copies on. Keep the old key: the older copies open only with that one.
+2. New disk: the notices of failed units need `~/.claude/notify.env`, which no backup holds. Install the session hooks
+   on the server again, then send a test notice. It must arrive; if not, `~/.claude/hooks/notify-fail.log` says why.
+
+   ```bash
+   KB_TOKEN=$(sed -n 's/^KB_TOKEN=//p' .env) KB_DIR=~/kb/repo KB_REST_URL=http://127.0.0.1:8322 \
+     bash contrib/claude/kb-session-flush/install.sh
+   systemctl --user start kb-notify-fail@test.service
+   ```
+
+3. Make a backup. An older dump has fewer rows than the last backup here, so say once that this is right. It also goes
+   to Drive and to the backup disk, if they are on: `bash scripts/backup.sh --accept-fewer`
+4. Start the timers. One that missed its time runs at once, so this comes last.
+   - New disk: `systemctl --user start kb-backup.timer kb-consolidate.timer`. Without a graphics card, switch the
+     nightly pass off instead, as in step 5. Then `systemctl --user enable --now` what you had enabled by hand:
+     `kb-restore-test.timer`, `kb-ac-restore.timer`, `kb-cloudflared-refresh.timer`.
+   - Into this server: `systemctl --user start kb-worker.service`, then
+     `grep -v kb-consolidate-boot ~/restore/timers.txt | xargs systemctl --user start`. The one left out comes back with
+     the next start of the machine. Started now, it would begin a whole nightly pass at once.
+
+After two good nights delete `~/restore`: it holds the settings in plain text. When nothing is missing any more, drop
+the damaged database: `docker exec kb-db psql -U kb -d postgres -c 'DROP DATABASE kb_damaged'`.

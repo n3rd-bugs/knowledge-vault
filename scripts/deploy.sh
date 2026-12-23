@@ -35,9 +35,10 @@
 #   re-check the nightly and the jobs (the build takes minutes), then, back to back:
 #            systemctl --user try-restart kb-worker.service (it keeps the code it started
 #            with; a failed worker gets reset-failed + restart) and
-#            docker compose up -d --no-deps kb-mcp kb-mcp-public kb-rest kb-web — all four,
-#            so kb-web is never left on the old image; --no-deps so the db, kb-cloudflared
-#            and ntfy are never started or recreated. Never a bare `docker compose up -d`.
+#            docker compose up -d --no-deps with every app service of this server, so none
+#            is left on the old image: those that COMPOSE_PROFILES switches on, plus any that
+#            runs now. --no-deps so the db, kb-cloudflared and ntfy are never started or
+#            recreated. Never a bare `docker compose up -d`.
 #   verify   kb-worker logs 'watching inbox' with no Traceback before it (its startup; an
 #            error its loop handles afterwards is a NOTE), then holds its pid and restart
 #            count through a settle window; each container runs the new image — a
@@ -69,7 +70,8 @@ MAIN_BRANCH="${KB_DEPLOY_BRANCH:-master}"
 WAIT_S="${KB_DEPLOY_WAIT:-90}"
 SETTLE_S="${KB_DEPLOY_SETTLE:-8}"
 LOCK_FILE="${KB_DEPLOY_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/kb-deploy.lock}"
-SERVICES=(kb-mcp kb-mcp-public kb-rest kb-web)
+APP_SERVICES=(kb-mcp kb-mcp-public kb-rest kb-web)
+SERVICES=() # the ones of them that this server has (app_services)
 BUILD_INPUTS=(src migrations pyproject.toml uv.lock PLAN.md Dockerfile docker-compose.yml)
 NIGHTLY_UNITS=(kb-consolidate.service kb-consolidate-boot.service kb-backup.service kb-backup-local.service)
 WORKER=kb-worker.service
@@ -80,7 +82,7 @@ DRY_RUN=0
 for arg in "$@"; do
   case "${arg}" in
     --dry-run) DRY_RUN=1 ;;
-    -h | --help) sed -n '2,68p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h | --help) sed -n '2,63p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "deploy: unknown flag '${arg}' (only --dry-run)" >&2; exit 2 ;;
   esac
 done
@@ -191,6 +193,21 @@ check_db() {
   say "db: ${out##*$'\n'}"
 }
 
+app_services() { # sets SERVICES, for `up`, the checks and the way back alike
+  # Compose starts a service that is named even when its profile is off, and stops at the
+  # settings file it needs: naming kb-mcp-public broke every update of a local-only server.
+  local enabled svc
+  enabled="$(compose config --services)" ||
+    refuse "docker compose cannot read docker-compose.yml with this .env"
+  for svc in "${APP_SERVICES[@]}"; do
+    # One that runs without its profile must not stay on the old image either.
+    if grep -qxF -- "${svc}" <<<"${enabled}" ||
+      [[ "$(docker inspect -f '{{.State.Running}}' "${svc}" 2>/dev/null || true)" == "true" ]]; then
+      SERVICES+=("${svc}")
+    fi
+  done
+}
+
 running_image() { # the image the live kb-mcp runs: the way back if this deploy goes wrong
   local cid
   cid="$(compose ps -q kb-mcp 2>/dev/null || true)"
@@ -204,6 +221,7 @@ check_nightly
 check_worker
 check_venv
 check_db
+app_services
 OLD_IMAGE="$(running_image)"
 [[ -n "${OLD_IMAGE}" ]] || refuse "cannot read the image kb-mcp runs (the way back): bring the stack up first (make up)"
 # The systemd units are installed as COPIES, and nothing here installs them: an old copy goes

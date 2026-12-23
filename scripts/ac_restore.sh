@@ -127,7 +127,7 @@ if [[ "$("${PYTHON_BIN}" -m kbcore.drainsched || true)" == "passed" ]]; then
   if [[ "${DRY_RUN}" == "1" ]]; then
     echo "ac_restore: dry-run: today's drain deadline has passed — would leave the rest to the nightly"
   else
-    rm -f -- "${STAMP}" "${ATTEMPTS}"  # the next night counts its resumes from one
+    rm -f -- "${STAMP}" "${ATTEMPTS}" # after a weekday the count starts again from one
     touch "${LEFT}"
     echo "ac_restore: today's drain deadline has passed — leaving the paused night to the nightly"
   fi

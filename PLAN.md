@@ -144,7 +144,7 @@ Removes secrets from all text before it is stored: private keys, cloud, GitHub, 
 4. Default scope is **all** projects the caller may read. Filters: project, domain, type, tag. Superseded, archived
    and duplicate items only appear with a flag, pending ones only for the owner. `as_of` filters by valid time,
    `expand` adds linked neighbours.
-5. A query waits at most 1.5 s to connect to an embedding host and 8 s for its answer (the last host: 15 s), 17 s
+5. A query waits at most 1.5 s to connect to an embedding host and 11 s for its answer (the last host: 15 s), 18 s
    for all hosts together. A host it cannot connect to is left out of queries for 15 minutes, one that did not
    answer, or answered with an error, for 90 s; the last host for 90 s in either case, and until then a query fails
    at once. Each server process keeps these marks for itself, and `kb search` starts without any. Ingest, the

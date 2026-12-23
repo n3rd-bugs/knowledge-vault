@@ -198,9 +198,9 @@ def test_two_hosts_that_never_answer_cost_a_query_less_than_20_s(monkeypatch, cl
     with pytest.raises(EmbedderUnavailable):
         embed.embed_query("nobody answers")
 
-    assert clock.now - start <= 17
-    assert dials[0][1].read == 8.0, "a host with another one behind it"
-    assert dials[1][1].read >= 5, "a warm fallback still has time to answer"
+    assert clock.now - start <= 18
+    assert dials[0][1].read == 11.0, "enough for a cold model load of 9 s"
+    assert dials[1][1].read >= 4, "a warm fallback still has time to answer"
 
 
 def _bad_remote(monkeypatch, status: int, text: str) -> list[str]:

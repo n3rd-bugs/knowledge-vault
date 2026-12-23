@@ -141,12 +141,12 @@ def query_fingerprint() -> str:
 # The INTERACTIVE budget. A user's kb_search must never inherit the drain's patience.
 # embed_query is the seam between the two and the only user of this object, so passing
 # it also tells embed_texts that somebody waits for the answer. A live host on the LAN
-# connects in milliseconds; 15 s to read leaves room for a cold model load (about 9 s), but a
-# host that has another one behind it gets 8 s, so that the other one is asked in time.
+# connects in milliseconds; a cold model load takes about 9 s. A host that has another one
+# behind it gets 11 s, so that the other one can still be asked.
 _QUERY_TIMEOUT = httpx.Timeout(15.0, connect=1.5)
-_QUERY_FIRST_READ = 8.0
+_QUERY_FIRST_READ = 11.0
 # All hosts of one query together: the hook's search at session start gives up after 20 s.
-_QUERY_TOTAL_SECONDS = 17.0
+_QUERY_TOTAL_SECONDS = 18.0
 # The nightly measurements embed queries too, but nobody waits for them and one failure
 # costs the night: more time per host, no common total, and the marks of the drain.
 _PATIENT_TIMEOUT = httpx.Timeout(30.0, connect=10.0)

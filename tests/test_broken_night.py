@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta, timezone
 
+import httpx
 import pytest
 
 from kbcore import (
@@ -177,24 +178,32 @@ def test_the_push_is_tried_again_when_the_line_is_down(monkeypatch):
     """Around a power cut the line is often gone for a minute. The report is stored and looks
     fresh, so nobody would ever send the alert again."""
     pauses: list[float] = []
-    answers = [False, False, True]
-    sent: list[dict] = []
+    titles: list[str] = []
+    answers: list = []
 
-    def push(lines, **how):
-        sent.append(how)
-        return answers.pop(0)
+    def post(url, *, headers, **_k):
+        titles.append(headers["Title"])
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer, request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(notify, "push_digest", push)
+    monkeypatch.setattr(notify.httpx, "post", post)
     monkeypatch.setattr(notify.time, "sleep", pauses.append)
-    counts = {"steps_failed": ["review_triaged"], "queued_drained": 3}
     monkeypatch.setattr(settings, "kb_notify_url", "https://ntfy.example.com")
     monkeypatch.setattr(settings, "kb_notify_topic", "kb")
-    assert digest.push_run_digest(counts) is True
-    assert pauses == [20.0, 60.0] and [h["title"] for h in sent] == ["KB ALERT"] * 3
+    counts = {"steps_failed": ["review_triaged"], "queued_drained": 3}
 
-    answers[:] = [False]
-    monkeypatch.setattr(settings, "kb_notify_url", "")  # the channel is off: no second try
-    assert digest.push_run_digest(counts) is False and answers == []
+    answers[:] = [httpx.ConnectError("no route"), 503, 200]
+    assert digest.push_run_digest(counts) is True
+    assert pauses == [20.0, 60.0] and titles == ["KB ALERT"] * 3
+
+    # it may have arrived, or it was refused: once more would be a second message, or useless
+    for answer in (httpx.ReadTimeout("slow"), 403):
+        pauses.clear()
+        answers[:] = [answer]
+        assert digest.push_run_digest(counts) is False
+        assert pauses == [] and answers == []
 
 
 # --- why triage stood down --------------------------------------------------------

@@ -37,6 +37,9 @@ logger = logging.getLogger("kbcore.notify")
 
 PUSH_TIMEOUT = 8.0  # seconds; matches the session hook's --max-time budget
 RETRY_PAUSES = (20.0, 60.0)  # seconds before the second and the third try
+# Whether the last push failed before anything can have arrived. Only then is a second try
+# not a second message: an answer that came too late says nothing about the message.
+_lost = False
 TITLE = "KB nightly"
 # ntfy renders the body as the message; a nightly digest is a handful of lines,
 # and a runaway one must not become a megabyte POST.
@@ -57,6 +60,8 @@ def push_digest(lines: list[str], *, title: str = TITLE, priority: str = "defaul
     (empty ``kb_notify_url``/``kb_notify_topic`` — the documented "feature off"
     state) or when there is nothing to say. Never raises.
     """
+    global _lost
+    _lost = False
     base = (settings.kb_notify_url or "").strip().rstrip("/")
     topic = (settings.kb_notify_topic or "").strip().strip("/")
     body = "\n".join(str(line) for line in lines if str(line).strip())
@@ -76,6 +81,8 @@ def push_digest(lines: list[str], *, title: str = TITLE, priority: str = "defaul
     except Exception as e:  # noqa: BLE001 — a push must never fail the nightly run
         redacted, _ = scrub.scrub(f"{e}")
         logger.warning("digest push failed (%s: %s)", e.__class__.__name__, redacted)
+        status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else 0
+        _lost = isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) or status >= 500
         return False
     return True
 
@@ -85,13 +92,13 @@ def push_until_sent(lines: list[str], **how: Any) -> bool:
 
     For the nightly pass: its push is the only word the owner gets of a broken night, and the
     report it stores looks fresh to every other check, so a minute without a line must not
-    swallow it. With the channel switched off nothing is tried twice.
+    swallow it. A push that was refused, or that may have arrived, is not repeated.
     """
     if push_digest(lines, **how):
         return True
-    if not ((settings.kb_notify_url or "").strip() and (settings.kb_notify_topic or "").strip()):
-        return False
     for pause in RETRY_PAUSES:
+        if not _lost:
+            break
         time.sleep(pause)
         if push_digest(lines, **how):
             return True

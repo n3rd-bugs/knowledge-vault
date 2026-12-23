@@ -211,7 +211,7 @@ def _keyword_leg(conn, query: str, where: str, params: list[Any]) -> list[tuple[
         ORDER BY ts_rank_cd(c.tsv, q) DESC
         LIMIT {CANDIDATES}
         """,
-        [query, *params],
+        [search_words.without_signs(query), *params],
     ).fetchall()
     rows = [(r[0], r[1]) for r in rows]
     if len(rows) >= KW_OR_FALLBACK_MIN or len(query.split()) < 2:

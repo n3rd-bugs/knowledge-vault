@@ -7,6 +7,7 @@ built or dropped; finished work is in the git history.
 |---|---|---|
 | **Repositories of one client read each other** | The groups and `kb project group` are built (PLAN.md §10). Still to come: the owner switches the groups on one at a time, then a search over a whole group on request, and links between near-identical notes of one client | Every machine runs the new hooks, and `.env` is in an encrypted backup |
 | **A page that shows who wrote what** | One page with everything a person or machine other than the owner saved or replaced. The access log already records it, but nothing shows it | **Before** anyone outside gets the right to write |
+| **Sessions hear when a search ran without the embedder** | The session hook prints one line above such matches, and one when there are none; the report counts these searches. REST already sends `search_note` and the header `X-KB-Search-Note` | With the next hook release |
 | **Newer MCP library** (`mcp` 2.x, `fastmcp` 4.x) | On claude.ai and the phone, choosing a mailbox with a tap instead of answering a question in the chat | Both libraries are stable and claude.ai supports it |
 | **GitHub Copilot sessions** | Copilot sessions become knowledge on their own, as Claude Code sessions do ([COPILOT.md](COPILOT.md)) | GitHub documents its hooks and the format of its transcripts |
 | **Sign-in with a password** | Access to the web page for a person without a Google account | Someone needs it |

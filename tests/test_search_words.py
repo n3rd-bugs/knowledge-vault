@@ -204,8 +204,15 @@ def test_a_date_or_a_negative_number_is_never_searched_as_not():
         dated = _item(conn, "the release of 2026-12-17 broke the export")
         signal = _item(conn, "the receiver measured -71 dBm on the roof")
         assert _leg(conn, "2026-12-17 2026-11-23") == [dated]
+        assert _leg(conn, "measured -71 dBm") == [signal], "the first search reads no NOT either"
         found = _leg(conn, "what broke between 2026-12-17 and 2026-12-19 at -71 dBm")
         assert set(found) >= {dated, signal} and other not in found
+
+
+def test_only_a_minus_before_a_number_is_taken_away():
+    plain = search_words.without_signs
+    assert plain("-71 dBm at 2026-12-17, -4.5 V and x-3") == "71 dBm at 2026-12-17, 4.5 V and x-3"
+    assert plain('export -csv "a -b" --flag') == 'export -csv "a -b" --flag'
 
 
 @pytest.mark.parametrize(

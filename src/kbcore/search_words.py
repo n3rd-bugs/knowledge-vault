@@ -10,6 +10,8 @@ the candidates exactly and keeps the rarest that occur at all.
 
 from __future__ import annotations
 
+import re
+
 # How many words outside the statistics become candidates. More than there are places,
 # because the statistics cannot tell a rare word from one that occurs nowhere; the exact
 # count drops those, and it is quick for both.
@@ -22,6 +24,15 @@ LEXEME_QUERY = (
     "CASE WHEN t LIKE '-%%' THEN quote_literal(t)::tsquery "
     "ELSE websearch_to_tsquery('simple', t) END"
 )
+
+
+_SIGN = re.compile(r"(?<!\S)-(?=\d)")
+
+
+def without_signs(query: str) -> str:
+    """``query`` for ``websearch_to_tsquery``, where a leading minus means NOT: "-71 dBm" would
+    look for texts without 71. A minus before a word stays the operator that it is."""
+    return _SIGN.sub("", query)
 
 
 def _common_words(conn, lexemes: list[str]) -> dict[str, float]:

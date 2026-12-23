@@ -698,9 +698,9 @@ def test_a_further_project_is_not_sent_to_the_tool_that_prints_a_token():
 
 
 def test_the_guide_names_the_refusal_the_kb_really_sends():
-    """A project that the token may not write is HTTP 400; no surface ever answers 403."""
+    """The hooks log the KB's own words, so the guide lists no codes; the KB never answers 403."""
     guide = _prose(tools_setup.build_setup_guide())
-    assert "(400)" in guide and "403" not in guide
+    assert "refused, in the KB's own words" in guide and "403" not in guide
 
 
 def test_a_code_that_was_not_used_is_the_last_thing_the_block_says(tmp_path):

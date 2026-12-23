@@ -136,6 +136,43 @@ def test_trace_walks_supersession_derived_from_and_entity_mention():
     assert "-supersedes->" in text and "(superseded)" in text
 
 
+def test_trace_ends_after_so_many_entries_the_nearest_first(monkeypatch):
+    # An entity that everything mentions filled a conversation with thousands of lines.
+    monkeypatch.setattr(graph, "TRACE_MAX_ENTRIES", 6)
+    root = ingest("p", "decision", "root", "use the bus", tags=["hw:bus"], uri="root")
+    others = [
+        ingest("p", "note", f"n{n}", f"note {n} on the bus", tags=["hw:bus"], uri=f"n{n}")
+        for n in range(8)
+    ]
+    cause = ingest("p", "bug", "cause", "the bus hung", uri="cause")
+    before = ingest("p", "bug", "before", "the clock was stretched", uri="before")
+    graph.link(root, "fixes", cause)
+    graph.link(cause, "derived_from", before)
+
+    tree = graph.trace("item", root, depth=9)
+
+    def entries(node):
+        return sum(1 + entries(edge["node"]) for edge in node["edges"])
+
+    assert entries(tree) == 6 and tree["cut"] is True
+    ids = _tree_ids(tree)
+    assert ("item", cause) in ids and ("item", before) in ids, "the reason comes first"
+    assert 0 < len(ids & {("item", n) for n in others}) < 8
+    assert "there is more" in render.render_trace(tree)
+
+    whole = graph.trace("item", root, depth=1)
+    assert "cut" not in whole and "there is more" not in render.render_trace(whole)
+
+
+def test_trace_goes_four_steps_at_most():
+    chain = [ingest("p", "note", f"c{n}", f"step {n}", uri=f"c{n}") for n in range(7)]
+    for older, newer in zip(chain, chain[1:], strict=False):
+        graph.link(newer, "derived_from", older)
+    reached = _tree_ids(graph.trace("item", chain[0], depth=50))
+    assert reached == {("item", n) for n in chain[:5]}
+    assert _tree_ids(graph.trace("item", chain[0], depth=0)) == {("item", chain[0])}
+
+
 def test_trace_missing_node_raises():
     from kbcore.errors import NotFound
 

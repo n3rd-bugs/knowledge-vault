@@ -49,7 +49,7 @@ _WRITE_TOOLS = {
     "kb_deep_search",
     "kb_setup",
 }
-_IDEMPOTENT_WRITES = {"kb_save", "kb_ingest_session", "kb_link", "kb_consolidate"}
+_IDEMPOTENT_WRITES = {"kb_save", "kb_ingest_session", "kb_link"}
 
 
 def test_every_tool_is_annotated():
@@ -71,8 +71,8 @@ def test_every_tool_is_annotated():
         assert ann[name].readOnlyHint is True, f"{name} should be read-only"
     for name in _WRITE_TOOLS:
         assert ann[name].readOnlyHint is False, f"{name} should be a write"
-    # kb_setup writes nothing but is deliberately NOT read-only (can return the
-    # master bearer → keep full approval friction).
+    # kb_setup writes nothing but is deliberately NOT read-only (it mints an
+    # enrolment code → keep full approval friction).
     assert ann["kb_setup"].readOnlyHint is False
     for name in _IDEMPOTENT_WRITES:
         assert ann[name].idempotentHint is True, f"{name} converges on re-call"

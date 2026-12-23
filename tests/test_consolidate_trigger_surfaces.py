@@ -108,14 +108,23 @@ def test_mcp_kb_consolidate(kb):
 
     async def run():
         async with Client(mcp) as client:
-            names = {t.name for t in await client.list_tools()}
-            assert "kb_consolidate" in names
+            (tool,) = [t for t in await client.list_tools() if t.name == "kb_consolidate"]
             res = await client.call_tool("kb_consolidate", {})
-            return res.content[0].text
+            return tool, res.content[0].text
 
-    text = asyncio.run(run())
+    tool, text = asyncio.run(run())
     assert "queued consolidation request" in text
     assert jobs.latest_consolidation_status()["requested_by"] == "mcp"
+
+    # It used to say "poll kb_consolidate again", and the poll after the end of a pass
+    # started the next one, hours of GPU time each.
+    assert "Call it ONCE" in tool.description and "kb_stats" in text
+    assert "poll" not in (tool.description + text).lower()
+    first = jobs.claim_pending_consolidation()
+    assert "already in progress" in asyncio.run(run())[1]
+    jobs.finish_consolidation(first, {})
+    assert "queued consolidation request" in asyncio.run(run())[1]
+    assert tool.annotations.idempotentHint is False, "a client may repeat such a call unasked"
 
 
 # --- CLI --------------------------------------------------------------------------

@@ -214,6 +214,8 @@ def render_trace(tree: dict[str, Any]) -> str:
             walk(edge["node"], depth + 1, edge["rel"], edge["direction"])
 
     walk(tree, 0, None, None)
+    if tree.get("cut"):
+        lines.append("(there is more: trace one of the entries above to go on from it)")
     return "\n".join(lines)
 
 

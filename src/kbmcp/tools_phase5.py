@@ -67,7 +67,8 @@ def register(mcp) -> None:
         """Trace how a decision/bug/entity connects: supersession chains, fixes,
         derived_from, alternatives, and entity mentions, as an indented tree.
 
-        node_kind is 'item' (default) or 'entity'. depth is hops out (default 2).
+        node_kind is 'item' (default) or 'entity'. depth is hops out (default 2, at most
+        4). It ends after 200 entries, the nearest first, and says so.
         Use it to answer "why is this the way it is?" and "what did this replace?"."""
         try:
             tree = graph.trace(node_kind, node_id, depth=depth)

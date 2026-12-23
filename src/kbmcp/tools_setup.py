@@ -21,7 +21,7 @@ from fastmcp.server.dependencies import get_access_token, get_http_headers
 from kbcore import enrolment, scope, setup_url
 from kbcore.config import settings
 from kbcore.errors import KBError
-from kbmcp import ANNOTATIONS_WRITE, ANNOTATIONS_WRITE_IDEMPOTENT
+from kbmcp import ANNOTATIONS_WRITE
 
 log = logging.getLogger("kbmcp.setup")
 
@@ -399,14 +399,15 @@ def _consolidation_status_line() -> str:
 def register(mcp) -> None:
     """Register the control-plane tools (kb_setup, kb_consolidate)."""
 
-    @mcp.tool(annotations=ANNOTATIONS_WRITE_IDEMPOTENT)
+    @mcp.tool(annotations=ANNOTATIONS_WRITE)
     def kb_consolidate() -> str:
         """Request an on-demand nightly consolidation run (dedupe, summaries,
         contradiction detection + evidence + auto-resolution, archive, re-embed).
 
-        The run executes on the host worker (GPU) and takes MINUTES; this only
-        enqueues it (deduped against an in-flight run) and returns the current
-        status. Poll kb_consolidate again — or kb_stats — for completion.
+        The run executes on the host worker (GPU) and takes from minutes to hours;
+        this only enqueues it and returns at once. Call it ONCE: while a run waits or
+        works, a second call changes nothing, but after its end it starts another one.
+        kb_stats says when the last run ended ("last consolidation").
         """
         from kbcore import jobs
 
@@ -418,7 +419,7 @@ def register(mcp) -> None:
             f"queued consolidation request #{req_id}"
             if created
             else f"a run is already in progress (request #{req_id})"
-        )
+        ) + "; kb_stats says when it has ended (a second call here may start another run)"
         return f"{head}\n{_consolidation_status_line()}"
 
     # NOT read-only: kb_setup mints an enrolment code and can return a grantee's own

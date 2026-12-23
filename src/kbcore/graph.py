@@ -23,6 +23,11 @@ from kbcore.models import RELATIONS, SimilarHit
 # component mutually reachable (review finding). hops is already capped at 3.
 EXPAND_MAX_VISITED = 500
 
+# How far one trace goes. Half the KB can mention one entity, and without an end two steps
+# out of it filled a conversation with thousands of lines.
+TRACE_MAX_DEPTH = 4
+TRACE_MAX_ENTRIES = 200
+
 
 def link(src_item_id: int, rel: str, dst_item_id: int, evidence_item: int | None = None) -> int:
     """Create ``src -rel-> dst`` between items. Returns the relation id (existing if dup)."""
@@ -272,7 +277,9 @@ def trace(node_kind: str, node_id: int, direction: str = "both", depth: int = 2)
 
     Returns a nested tree ``{id, kind, type, title, status?, trust?, date?, edges:[{rel,
     direction, node}]}``. Cycles are cut with a visited set; a node reached again
-    is shown without re-expanding its edges.
+    is shown without re-expanding its edges. It ends after ``TRACE_MAX_DEPTH`` hops and
+    ``TRACE_MAX_ENTRIES`` entries, the nearest first; ``cut: True`` on the root says that
+    the second limit left something out.
     """
     if node_kind not in ("item", "entity"):
         raise InvalidOperation(f"node_kind must be 'item' or 'entity', got {node_kind!r}")
@@ -290,26 +297,30 @@ def trace(node_kind: str, node_id: int, direction: str = "both", depth: int = 2)
         if root.get("missing") or not is_readable(root.get("project")):
             # Withheld (out-of-scope) roots are indistinguishable from missing.
             raise NotFound(f"{node_kind} {node_id} does not exist")
-        visited: set[tuple[str, int]] = set()
-
-        def build(node: dict[str, Any], remaining: int) -> dict[str, Any]:
-            key = (node["kind"], node["id"])
-            if key in visited or remaining <= 0:
-                node["edges"] = []
-                return node
-            visited.add(key)
-            edges = []
-            for rel, dirn, nk, ni in _neighbors(conn, node["kind"], node["id"], direction):
-                child = _node_info(conn, nk, ni)
-                # Never traverse into or reveal an out-of-scope node — a withheld
-                # item can bridge neither two public ones nor two granted ones.
-                if child.get("missing") or not is_readable(child.get("project")):
-                    continue
-                edges.append({"rel": rel, "direction": dirn, "node": build(child, remaining - 1)})
-            node["edges"] = edges
-            return node
-
-        return build(root, depth)
+        root["edges"] = []
+        visited = {(node_kind, node_id)}
+        level, entries = [root], 0
+        for _ in range(min(depth, TRACE_MAX_DEPTH)):
+            reached = []
+            # What replaced, fixed or caused something comes before all that mentions a tag.
+            for node in sorted(level, key=lambda n: n["kind"] == "entity"):
+                for rel, dirn, nk, ni in _neighbors(conn, node["kind"], node["id"], direction):
+                    child = _node_info(conn, nk, ni)
+                    # Never traverse into or reveal an out-of-scope node — a withheld
+                    # item can bridge neither two public ones nor two granted ones.
+                    if child.get("missing") or not is_readable(child.get("project")):
+                        continue
+                    if entries == TRACE_MAX_ENTRIES:
+                        root["cut"] = True
+                        return root
+                    entries += 1
+                    child["edges"] = []
+                    node["edges"].append({"rel": rel, "direction": dirn, "node": child})
+                    if (nk, ni) not in visited:
+                        visited.add((nk, ni))
+                        reached.append(child)
+            level = reached
+        return root
 
 
 @read_mask.masked

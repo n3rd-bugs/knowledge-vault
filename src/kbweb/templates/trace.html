@@ -23,4 +23,5 @@
   <button type="submit">Trace</button>
 </form>
 <div class="card trace-tree">{{ tnode(tree) }}</div>
+{% if tree.cut %}<p class="prov">There is more. Open the trace of one of the entries above to go on from it.</p>{% endif %}
 {% endblock %}

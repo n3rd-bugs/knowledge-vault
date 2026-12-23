@@ -36,7 +36,7 @@ ANNOTATIONS_READ: dict[str, Any] = {
     "openWorldHint": False,
 }
 # Writes that CONVERGE on re-call (dedupe / upsert): kb_save, kb_ingest_session,
-# kb_link, kb_consolidate — re-submitting identical args is a no-op.
+# kb_link — re-submitting identical args is a no-op.
 ANNOTATIONS_WRITE_IDEMPOTENT: dict[str, Any] = {
     "readOnlyHint": False,
     "idempotentHint": True,
@@ -45,8 +45,9 @@ ANNOTATIONS_WRITE_IDEMPOTENT: dict[str, Any] = {
 }
 # Writes whose repeat is NOT a clean no-op: kb_supersede / kb_review_resolve (a
 # second identical call errors on the already-changed state), kb_deep_search
-# (each run mints a new report), kb_setup (deliberately NOT read-only — it can
-# return the master bearer, so it keeps full approval friction).
+# (each run mints a new report), kb_consolidate (once a pass has ended, the next call
+# starts another one), kb_setup (deliberately NOT read-only — it mints an enrolment
+# code, so it keeps full approval friction).
 ANNOTATIONS_WRITE: dict[str, Any] = {
     "readOnlyHint": False,
     "idempotentHint": False,

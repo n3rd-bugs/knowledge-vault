@@ -125,7 +125,7 @@ def test_item_meta_sidebar(client):
 # --- trace tree --------------------------------------------------------------------
 
 
-def test_trace_tree_html_and_clamps(client):
+def test_trace_tree_html_and_clamps(client, monkeypatch):
     a = ingest("webtrace", "note", "trace root", "root")
     b = ingest("webtrace", "note", "trace leaf", "leaf")
     link(a, "mentions", b)
@@ -137,6 +137,9 @@ def test_trace_tree_html_and_clamps(client):
     assert 'value="3" selected' in r.text.replace("' ", '" ') or "selected" in r.text
     # out-of-range params clamp instead of erroring
     assert client.get(f"/trace/{a}?depth=99&direction=bogus").status_code == 200
+    assert "There is more." not in r.text
+    monkeypatch.setattr("kbcore.graph.TRACE_MAX_ENTRIES", 0)
+    assert "There is more." in client.get(f"/trace/{a}").text
 
 
 # --- web-3: search filters, tags, projects ----------------------------------------

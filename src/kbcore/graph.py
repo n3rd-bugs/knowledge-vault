@@ -17,6 +17,7 @@ from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.models import RELATIONS, SimilarHit
+from kbcore.search_legs import _tune_vector_scan
 
 # Total distinct neighbors one search expansion may visit before BFS stops —
 # bounds the N+1 traversal cost when a consolidation summary hub makes a whole
@@ -324,12 +325,13 @@ def trace(node_kind: str, node_id: int, direction: str = "both", depth: int = 2)
 
 
 @read_mask.masked
-def similar(item_id: int, k: int = 5) -> list[SimilarHit]:
+def similar(item_id: int, k: int = 5, *, same_project: bool = False) -> list[SimilarHit]:
     """Nearest ACTIVE items to ``item_id`` by lead-chunk cosine (current model).
 
     Excludes the item itself and any duplicate/superseded/archived item (only
     ``status='active'``). The "have I hit this bug before?" primitive — for a
-    bug, its fix should surface near the top.
+    bug, its fix should surface near the top. ``same_project`` keeps to the project of
+    the item.
     """
     with connect() as conn:
         # Validate existence first so a stale/guessed id raises a clean NotFound
@@ -352,6 +354,10 @@ def similar(item_id: int, k: int = 5) -> list[SimilarHit]:
         # item the caller cannot read. The value rides the `vis` named param.
         vis_frag, vis_named = scope.project_predicate_named("i.project")
         vis_where = f"AND {vis_frag}" if vis_frag else ""
+        if same_project:
+            vis_where += " AND i.project = %(own)s"
+            vis_named = {**vis_named, "own": anchor[0]}
+        _tune_vector_scan(conn)  # the rows left out must not use up the first window
         rows = conn.execute(
             f"""
             SELECT i.id, i.title, i.type, i.project, 1 - (c.embedding <=> %(v)s::vector) AS score,

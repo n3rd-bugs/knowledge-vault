@@ -126,7 +126,7 @@ rows of several senders under one session address count as nobody's.
 
 **Tail** (reserved 3 h): triage suggests keep/reject per row (500/night, 300 on weekdays;
 first what the second judge doubted, up to half of a batch, then what a session was shown,
-the latest first, then the oldest);
+the latest first, then the oldest; the judge sees similar notes of the same project only);
 **reject suggestions auto-apply** after a 3-day cooling window (accessed items and
 both sides of an open contradiction excluded, with the copy that a side was folded into;
 duplicates only within one project and never across a pair the cross-project twin linker

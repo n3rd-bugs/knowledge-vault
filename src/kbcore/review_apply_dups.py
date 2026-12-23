@@ -19,11 +19,12 @@ untouched, exactly as the manual apply path leaves an unappliable row.
 THE TWO JURISDICTION WALLS. The nightly dedupe is same-project by settled design,
 and the owner-invoked cross-project twin pass (:mod:`kbcore.twin_crossproject`)
 disposes of a cross-project twin by LINKING it (``alternative_to``, no status
-flip — nothing leaves any project's surface). Triage suggestions, though, are
-cross-project BY CONSTRUCTION: ``graph.similar`` ranks by cosine and knows
-nothing about projects. An unwalled auto-apply therefore retires one side of a
-pair the owner-invoked linker just certified as "both stay active". Two refusals,
-checked in this order so the more specific one wins the counter:
+flip — nothing leaves any project's surface). Triage suggestions, though, could
+name an item of any project until the judge was shown only the item's own
+(``review_triage.run_triage``), and the stored ones still do. An unwalled
+auto-apply would retire one side of a pair the owner-invoked linker just
+certified as "both stay active". Two refusals, checked in this order so the more
+specific one wins the counter:
 
 * ALREADY LINKED — the item about to be retired carries an ``alternative_to``
   edge (see :func:`_linked_items` for why that is read broadly). The linker has

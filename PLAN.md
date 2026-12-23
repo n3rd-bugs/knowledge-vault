@@ -367,6 +367,7 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    the copy that one of them was folded into. The suggestions go first to items that the second judge found
    unsupported (at most half of a batch), then to items that a session was shown, the latest first, then to the
    oldest. The model is told about the judge's doubt; nothing is hidden or rejected because of it.
+   As possible duplicates it is shown items of the same project only.
 4. Remove spent enrolment codes and abandoned upload parts.
 5. Topic summaries that matter (`summary_need.py`): one that somebody read since it was written, after three changes
    or one replaced source, any other after ten and half as many as it has sources. A change is a new note, or a source

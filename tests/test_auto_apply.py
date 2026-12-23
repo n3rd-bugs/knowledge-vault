@@ -503,9 +503,9 @@ def test_a_fresh_verdict_naming_a_DIFFERENT_dead_target_re_queues_again(kb):
 
 
 # --- the two jurisdiction walls (FIX 2) --------------------------------------
-# Triage suggestions are cross-project by construction (graph.similar ranks by
-# cosine, not by project), so auto-apply could retire one side of a pair the
-# owner-invoked wave-3 linker had certified as "both stay active".
+# A triage suggestion could name an item of any project (stored ones still do), so
+# auto-apply could retire one side of a pair the owner-invoked wave-3 linker had
+# certified as "both stay active".
 
 
 def test_a_cross_project_retirement_is_refused(kb):

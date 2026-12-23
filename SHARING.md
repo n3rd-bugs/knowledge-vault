@@ -66,19 +66,15 @@ Every grantee is one of two kinds (`principals.kind`):
 | | `kind='google'` (email identity) | `kind='token'` (`kbg_` bearer) |
 |---|---|---|
 | What it is | A verified Google email bound to the grantee | A `kbg_`-prefixed secret (256-bit; only its SHA-256 is stored) |
-| claude.ai remote connector | **Yes** — signs in via Google OAuth during the connector handshake | Not the normal path (the connector speaks OAuth or a static bearer; per-grantee tokens are meant for direct clients) |
+| claude.ai remote connector | **Yes** — signs in via Google OAuth during the connector handshake | No — the public MCP address takes Google sign-in only |
 | Web page (`kb.example.com`) | **Yes** — "Sign in with Google" | Yes — paste the `kbg_` token into the login form |
 | REST API / local MCP / scripts | No (there is no bearer to send) | **Yes** — `Authorization: Bearer kbg_...` |
 
 Rule of thumb: a **human** who will use claude.ai and/or the browser gets a
-`google` grantee for their Gmail address. A **script, CI job, or another
-machine's MCP client** gets a `token` grantee. One person can hold both (two
-principals, same grants).
-
-Honest note on the connector: claude.ai remote connectors authenticate via
-OAuth (here: Google) or a static bearer — there is no password form in the
-handshake. So the practical way to give a person connector access is a
-`google` grantee for their email.
+`google` grantee for their Gmail address. A **script, a CI job or the session hooks
+of a machine** get a `token` grantee: it opens REST from anywhere, and MCP on the
+server itself (from elsewhere through an SSH tunnel, [docs/COPILOT.md](docs/COPILOT.md)).
+One person can hold both (two principals, same grants).
 
 ## 3. Sharing a project with a new person (owner steps)
 
@@ -97,6 +93,10 @@ kb principal grant alice acme-infra
 # 3. Verify (never prints secrets)
 kb principal list
 ```
+
+A share shows every active note of the project. A model took most of them from your sessions, and
+nobody has reviewed those: they are marked `unverified`. The line of the session that such a note
+rests on is shown to you and to principals with the role `reviewer`, not to a reader.
 
 If your Google OAuth app is still in **Testing** status, also add
 `alice@gmail.com` as a test user in the Google Cloud console — see §6.

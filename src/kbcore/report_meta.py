@@ -1,5 +1,9 @@
-"""kbcore.report_meta — the machine's own reports: what a NON-OWNER reads of their meta, and
-which items they are (search leaves them out, kbcore.item_filters).
+"""kbcore.report_meta — what a NON-OWNER reads of an item's meta, above all of the machine's own
+reports, and which items those are (search leaves them out, kbcore.item_filters).
+
+A note that a model took from a session keeps the line of the session that it rests on. That
+line is somebody's own words: it is for whoever judges the note (CAP_REVIEW_READ), and a read
+share does not show it.
 
 THE GAP (E2 fix-round review H1): the nightly consolidation report (project
 kb-system, type 'report', ``meta.consolidation``; ``kbworker.run_report``)
@@ -19,8 +23,7 @@ THE RULE: the OWNER reads everything. Anyone else reads such a report's meta
 reduced to :func:`body_scalars` — the ``- key: value`` lines its BODY carries
 (kbworker.run_report writes the body from the same function) plus the
 ``consolidation`` flag, so a grantee learns nothing the body does not say.
-Robust to new keys: a nested value is withheld whatever it is named. No other
-item changes.
+Robust to new keys: a nested value is withheld whatever it is named.
 
 THE BODY IS SEARCH VOCABULARY (E2 final reviews FB-1, F1; since 2026-12-23 only for
 a search that asks for type 'report', the others leave these reports out): every body line
@@ -71,6 +74,10 @@ BODY_EXCLUDED_PREFIXES = (
 )
 
 
+#: What a session's own words stand in (kbworker.session_mint).
+VERBATIM = ("quote", "quote_repair")
+
+
 def body_scalars(meta: Mapping[str, Any]) -> dict[str, Any]:
     """The entries a nightly report's indexed BODY carries: the scalars, minus
     :data:`BODY_EXCLUDED_PREFIXES`. Nested values (per-case telemetry keyed by
@@ -85,6 +92,8 @@ def body_scalars(meta: Mapping[str, Any]) -> dict[str, Any]:
 def visible_meta(meta: Any, project: str, item_type: str) -> dict[str, Any]:
     """``meta`` (a dict, else ``{}``) as the CURRENT principal may read it."""
     meta = meta if isinstance(meta, dict) else {}
+    if not scope.current().has_cap(scope.CAP_REVIEW_READ):
+        meta = {key: value for key, value in meta.items() if key not in VERBATIM}
     if (
         scope.current().is_owner
         or project != REPORT_PROJECT

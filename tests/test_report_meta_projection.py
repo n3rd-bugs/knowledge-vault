@@ -6,7 +6,7 @@ reader may not see, fleet maps keyed by project names. A non-owner — a minted
 ``kbg_`` token with a kb-system read grant — reads that meta reduced to its BODY
 scalars (kbcore.report_meta.body_scalars: what the indexed body says, plus the
 ``consolidation`` flag) on ``GET /api/items/{id}`` and ``GET /api/timeline``; the
-owner still reads all of it, and no other item's meta changes. The weekly report holds
+owner still reads all of it. The weekly report holds
 the words of the most missed searches in the same way. Synthetic query text only; real
 kb_test DB.
 """
@@ -104,3 +104,30 @@ def test_only_the_machines_own_reports_are_projected(rest):
     grantee = _grantee()
     assert rest.get(f"/api/items/{summary}", headers=grantee).json()["meta"]["source_ids"] == [7, 8]
     assert rest.get(f"/api/items/{deep}", headers=grantee).json()["meta"]["sources"] == [1]
+
+
+def test_the_words_of_a_session_are_for_whoever_judges_the_note(rest):
+    """98 of 100 notes come from sessions, each with the line it rests on: remarks about
+    people and prices among them."""
+    from kbweb.server import build_app
+
+    said = "frankly the client pays too little for this pump"
+    meta = {"quote": said, "quote_repair": {"original": said}, "extractor": "m", "branch": "main"}
+    note = ingest(
+        "hw-lab", "note", "Pump", "The pump is priced low.", trust="unverified", meta=meta
+    )
+    seen = {}
+    for role in ("reader", "contributor", "reviewer"):
+        _pid, token = principals.create_principal(role, kind="token", role=role)
+        principals.grant(role, "hw-lab", rw=False)
+        headers = {"Authorization": f"Bearer {token}"}
+        item = rest.get(f"/api/items/{note}", headers=headers)
+        assert item.json()["meta"]["branch"] == "main", "the rest stays"
+        timeline = rest.get("/api/timeline?project=hw-lab", headers=headers)
+        web = TestClient(build_app(), base_url="https://testserver")
+        web.post("/login", data={"token": token})
+        page = web.get(f"/item/{note}")
+        assert "The pump is priced low." in page.text
+        seen[role] = {said in answer.text for answer in (item, timeline, page)}
+    assert seen == {"reader": {False}, "contributor": {False}, "reviewer": {True}}
+    assert rest.get(f"/api/items/{note}", headers=AUTH).json()["meta"] == meta

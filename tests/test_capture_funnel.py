@@ -344,7 +344,7 @@ _ASSET_LISTS = {
     "hookrig stub": (REPO / "tests/hookrig/stub_server.py", "SETUP_SCRIPTS"),
 }
 _FETCH_LOOPS = {
-    "kb_setup bootstrap block": REPO / "src/kbmcp/tools_setup.py",
+    "kb_setup bootstrap block": REPO / "src/kbmcp/setup_ways.py",
     "rig case 00 (skill completeness)": REPO / "tests/hookrig/cases/00_hermetic_isolation.sh",
     "rig case 17 (enrolment bootstrap)": REPO / "tests/hookrig/cases/17_enrolment_bootstrap.sh",
     "win rig case 07 (enrolment bootstrap)": (

@@ -286,7 +286,8 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 
 ### 7.2 Sessions (`sessions.py`, `recall.py`, `contrib/claude/kb-session-flush`)
 
-**What goes in.** Hooks on each machine send new transcript text before a compaction and at the end of a session. A
+**What goes in.** Hooks on each machine send new transcript text, with the output of tools: before a compaction, at the
+end of a session, and during a long one once enough has piled up ([docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1). A
 session files under its repository's name, or under its folder's without one; the home folder's name holds only until
 something was sent. What the KB refuses stays in the hook's log in the KB's own words, and the next session is told,
 with the call to make when a token is missing or refused. The text is scrubbed and queued at once, without the

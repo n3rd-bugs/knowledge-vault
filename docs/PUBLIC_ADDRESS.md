@@ -8,8 +8,9 @@ decides who answers:
 | see the rule below | `kb-mcp-public:8321` | the connector (`/mcp`) and its Google sign-in |
 | everything else | `kb-web:8323` | the web page |
 
-`api.example.com` (REST, used by the hooks) has its own address. The web page's earlier address,
-`web.example.com`, is not used any more and nothing forwards from it.
+`api.example.com` has its own entry in the tunnel, `http://kb-rest:8322` without a path: that is REST, which the
+session hooks of every other machine use. The web page's earlier address, `web.example.com`, is not used any more
+and nothing forwards from it.
 
 ## The rule
 
@@ -33,6 +34,9 @@ The OAuth client needs both redirect addresses:
 
 - `https://kb.example.com/auth/callback` for the connector
 - `https://kb.example.com/auth/google/callback` for the web page (sign-in, and connecting Google Drive)
+
+While Google calls the app "Testing", it lets in only the accounts on its list of test users
+([SHARING.md](../SHARING.md) §6).
 
 ## What sharing an address means
 

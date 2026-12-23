@@ -997,10 +997,10 @@ CHEAP += "Take the number from `kb queue coverage`"
 @pytest.mark.parametrize(
     ("path", "times"),
     [
-        (REPO / "README.md", 1),
+        (REPO / "README.md", 0),
         (REPO / "SHARING.md", 1),
-        (BACKFILL.parent / "SKILL.md", 1),
-        (SHIPPED / "SKILL.md", 1),
+        (BACKFILL.parent / "SKILL.md", 0),
+        (BACKFILL.parent / "REFERENCE.md", 1),
         (BACKFILL, 2),  # the header and --help
         (SHIPPED / BACKFILL.name, 2),
     ],

@@ -384,15 +384,15 @@ def test_guide_covers_every_transport_with_its_config_keys():
             assert key in guide, f"{mode} mode is documented without its {key} config key"
 
 
-def test_guide_documents_all_four_registered_events():
+def test_guide_documents_all_five_registered_events():
     """The guide must describe every event the installer registers.
 
-    UserPromptSubmit went undocumented for a long time: the guide said three
-    events while the installer registered four, so per-prompt recall injected KB
-    hits into context without ever being mentioned to the operator.
+    UserPromptSubmit went undocumented for a long time, so per-prompt recall injected KB
+    hits into context without ever being mentioned to the operator. Then Stop did: the guide
+    said that text leaves a machine before a compaction and at the end, not after a reply.
     """
     guide = _prose(tools_setup.build_setup_guide())
-    events = ["PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit"]
+    events = ["PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit", "Stop"]
     for ev in events:
         assert f'"{ev}"' in INSTALL_SH or f".hooks.{ev}" in INSTALL_SH or f"'{ev}'" in INSTALL_SH, (
             f"{ev} is no longer registered by install.sh — update this guard and the guide"
@@ -673,7 +673,7 @@ def test_a_project_without_such_a_name_is_told_so_instead_of_getting_a_code(kb):
     from kbcore import db
 
     guide = _kb_setup(project="...")
-    assert "Not available here" in guide and ".kbproject" in guide
+    assert "not available here" in guide and ".kbproject" in guide
     with db.connect() as conn:
         assert conn.execute("SELECT count(*) FROM enrolment_codes").fetchone()[0] == 0
 
@@ -686,7 +686,7 @@ def test_a_person_is_told_which_access_is_missing_instead_of_getting_a_code(kb):
     principals.grant("alice", "my_repo", rw=True)
     with scope.use_principal(principals.resolve_name("alice")):
         guide = _kb_setup(project="my_repo")
-    assert "kbe_" not in guide and "Not available here" in guide
+    assert "kbe_" not in guide and "not available here" in guide
     assert "no write access to 'my-repo'" in guide
 
 
@@ -695,6 +695,19 @@ def test_a_further_project_is_not_sent_to_the_tool_that_prints_a_token():
     guide = _prose(tools_setup.build_setup_guide(enrol=_issued()))
     assert "kb_project_token" not in guide
     assert "For each further project" in guide and "KB_MACHINE" in guide
+
+
+def test_no_address_in_the_guide_is_left_to_fill_in(monkeypatch):
+    """One line said `GET {url}/api/setup/<name>`, word for word."""
+    from kbcore.config import settings
+
+    monkeypatch.setattr(settings, "kb_public_rest_url", "https://api.myhost.example")
+    code = _issued()
+    for by_hand, given in (1, {}), (0, {"enrol": code}), (1, {"enrol": code, "include_scripts": 1}):
+        guide = _prose(tools_setup.build_setup_guide(**given))
+        assert "{" not in guide.replace("&& {", ""), given
+        assert guide.count("## By hand") == by_hand
+        assert ("not available here" in guide) == (not given)
 
 
 def test_the_guide_names_the_refusal_the_kb_really_sends():

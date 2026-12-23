@@ -129,6 +129,26 @@ card, switch the nightly pass off again:
 systemctl --user disable --now kb-consolidate.timer kb-consolidate-boot.timer
 ```
 
+The containers can reach Ollama from now on. Ask one of them:
+
+```bash
+curl -si -K - "http://127.0.0.1:8322/api/search?q=does+the+vault+work" <<<"header = \"Authorization: Bearer $KB_TOKEN\""
+```
+
+The first note comes back. A line `X-KB-Search-Note: meaning search is down` means that the container cannot
+reach Ollama: look at `systemctl --user status kb-ollama-bridge`, and at the firewall.
+
+**Claude Code on this server.** Connect it as in [README.md](../README.md) §1. Then install the session hooks, or
+the vault holds only what somebody saves by hand:
+
+```bash
+bash contrib/claude/kb-session-flush/install.sh    # says: config: LOCAL enqueue via …
+```
+
+From then on every session's text goes into the queue, the nightly pass takes notes from it, and new sessions and
+prompts bring them back. [DATA_FLOW.md](DATA_FLOW.md) §1 says exactly what is sent, and
+[SKILL.md](../contrib/claude/kb-session-flush/SKILL.md) how to see that it works.
+
 Backups are in `~/kb/backups`, on the same disk. For a copy elsewhere, see `KB_OFFSITE_ENABLED` and
 `KB_ARCHIVE_DIR` in `.env.example`; for an encrypted copy of the settings files and sign-in stores, set
 `KB_SECRETS_RECIPIENT` there to the public half of an age key kept off this box. Without that copy every morning push
@@ -148,8 +168,8 @@ deploy does not know the key yet: run `~/.claude/hooks/update.sh` there once.
 
 ## 6. A public address (optional)
 
-Needed for claude.ai, for phones, and for machines outside your network. You need a Cloudflare tunnel and a
-Google OAuth client.
+Needed for claude.ai, for phones, and for the sessions of other machines, also those in your own network: every
+port of this server listens on `127.0.0.1` only. You need a Cloudflare tunnel and a Google OAuth client.
 
 1. Put the tunnel's token into `cloudflared.env` as `TUNNEL_TOKEN=…`.
 2. Put `GOOGLE_CLIENT_ID=…` and `GOOGLE_CLIENT_SECRET=…` into `oauth.env`.
@@ -167,6 +187,11 @@ Google OAuth client.
 6. `make up`.
 
 `docker compose stop kb-cloudflared` closes the public address at once.
+
+**Another machine** then gets the session hooks with `kb_setup`, as in [README.md](../README.md) §6. Without a public
+address it works through SSH, as long as the tunnel is open: run
+`ssh -N -L 8321:127.0.0.1:8321 -L 8322:127.0.0.1:8322 <server>` on that machine, ask Claude Code on the server for
+`kb_setup(project="…")`, and run the block from its reply on the other machine as it is.
 
 **Push notifications.** With `ntfy` in `COMPOSE_PROFILES` the server runs its own push service. It needs the file
 `ntfy.env`, `NTFY_BASE_URL` in `.env`, and an address in the tunnel that leads to `http://ntfy:80`. It runs as user

@@ -168,9 +168,9 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
 
 ### Claude Code session hooks (both directions)
 
-Ask a connected Claude Code to run **`kb_setup`**. It returns a short guide and a **one-time
-enrolment code**; the machine then fetches the scripts and credentials itself (see
-[SHARING.md §2.5](SHARING.md#25-enrolment-codes)) — no bearer is ever pasted by hand:
+Ask Claude Code to call **`kb_setup(project="<the repository's name>")`**. The reply has one block with a
+**one-time enrolment code**; run it on the machine that is to take part, within 15 minutes. Nobody pastes a
+token ([SHARING.md §2.5](SHARING.md#25-enrolment-codes)):
 
 ```bash
 export KB_ENROL_CODE=kbe_…   KB_REST_URL=https://api.<host>
@@ -192,88 +192,54 @@ else
 fi
 ```
 
-The first branch is for one more project on a machine that takes signed scripts only
-([SHARING.md §2.5](SHARING.md#25-enrolment-codes)). A new machine, or one with older hooks, takes the
-second.
+The first branch is for one more project on a machine that takes signed scripts only. A new machine, or one with
+older hooks, takes the second.
 
-`install.sh` registers **five** events (one dispatcher hook each) and auto-detects the transport,
-first match winning:
-**LOCAL** (a KB repo + `uv`) → **MCP** (a bearer-registered KB server in `~/.claude.json`) →
-**CONNECTOR** (any `claude` binary) → **REMOTE** (the fallback). Note CONNECTOR outranks REMOTE on
-essentially every machine, so to get bearer REMOTE mode write `~/.claude/kb-flush.env` *before*
-running the installer — an existing config is never overwritten.
+`install.sh` registers one script for **five** events and says how the machine will send. With a code that is
+REST, with a token for this one project; each further project takes the block of a new `kb_setup`. Without a code
+the first way that fits wins: **LOCAL** (the KB's own server, with the repository and `uv`) → **MCP** (a server
+with a bearer in `~/.claude.json`) → **CONNECTOR** (any `claude` binary) → **REMOTE** (REST). It never changes a
+`~/.claude/kb-flush.env` that exists.
 
-- **Flush out** (`PreCompact` + `SessionEnd`): the session's new transcript delta is enqueued to the
-  KB before every compaction — never blocking, never using the GPU at capture time. Deltas are sent
-  as line-aligned chunks with a per-session offset, so a failure resumes rather than re-sends;
-  verified end to end at **100 MB** (117 chunks, byte-identical, ~145 s).
-- **Brief in** (`SessionStart`): a new session (`startup`, `clear`) gets a quick KB search seeded by
-  the repo's recent commit subjects, injected into Claude's starting context. Fails silently — a
-  briefing never breaks a session.
-- **Session mail** (`SessionStart`, also after a resume or a compaction): a short note with the
-  session's address, its new mail, and whom it can write to. `KB_MAIL_NOTE=0` turns just this off.
-  See [docs/SESSION_MAIL.md](docs/SESSION_MAIL.md).
-- **Per-prompt recall** (`UserPromptSubmit`): each substantive prompt also gets a KB search seeded by
-  the prompt itself. A session is shown a note once, until its context is compacted. Self-throttling;
-  `KB_PROMPT_RECALL=0` turns just this off.
-- **Updates.** `make deploy` signs the scripts, and every machine installs a release by itself when it
-  is a week old: after checking the signature, and after trying the scripts in an empty home folder.
-  What goes wrong leaves the old ones in place, and the next session says so.
-  `~/.claude/hooks/update.sh` does the same by hand, without the week.
-  See [SHARING.md §2.5](SHARING.md#25-enrolment-codes).
+- **What goes in:** the text of every session, with the output of tools, and not only at the end of the session.
+  [docs/DATA_FLOW.md §1](docs/DATA_FLOW.md#1--capture) says when, what, and in what form.
+- **What comes back:** notes that fit the repository's latest commits at the start of a session, and notes that
+  fit the prompt with each prompt. A session is shown a note once, until its context is compacted.
+  `KB_PROMPT_RECALL=0` in `~/.claude/kb-flush.env` turns the second off.
+- **Session mail:** every start brings a short note with the session's address, its new mail, and whom it can
+  write to ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)). `KB_MAIL_NOTE=0` turns it off.
+- **Updates.** `make deploy` signs the scripts, and every machine installs a release by itself when it is a week
+  old: after checking the signature, and after trying the scripts in an empty home folder. What goes wrong leaves
+  the old ones in place, and the next session says so. `~/.claude/hooks/update.sh` does the same by hand, without
+  the week.
 
-**Which project a session files under.** The **git root's** directory name, slugified — so a
-session started in a subdirectory files under the repo, not the subdirectory. A workspace can name
-itself instead by putting one line in a `.kbproject` file at the repo root. This makes a checkout file
-under `wonka`:
+**Which project a session files under.** The **git root's** directory name, slugified, so a session in a
+subdirectory files under the repo. A workspace can name itself instead, with one line in a `.kbproject` file at
+the repo root. This makes a checkout file under `wonka`:
 
 ```bash
 echo 'wonka' > .kbproject
 ```
 
-Useful when the folder and the project are not the same thing: a clone or worktree under a
-different name, two checkouts that are one logical project, or a monorepo area that deserves its
-own. The value is slugified exactly like a directory name, so it can only ever become `[a-z0-9-]`.
+That helps when the folder and the project are not the same thing: a clone or worktree under a different name,
+two checkouts that are one project, or a part of a monorepo. Without git, the nearest `.kbproject` counts, in the
+folder itself or above it, so one file names a whole tree of loose files; a repository inside it still files
+under its own name. One in `$HOME` or `/tmp` itself is ignored. The machine needs a token for the project that
+the file names.
 
-Without git, the nearest `.kbproject` counts, in the folder itself or above it. So one file names a
-whole tree of loose files; a repository inside it still files under its own name. A `.kbproject` in
-`$HOME` or `/tmp` itself is ignored, because it would name every stray folder. With no such file, a
-non-git directory files under its own name.
+**Does it work?** Every outcome is a line in `~/.claude/hooks/flush-session.log`, and the next session is told what
+went wrong. `flush … ok` (REST and MCP), `local … ok` and `connector … ok` are good, `partial … will resume` means
+that more follows, and `NEEDS TOKEN`, `NOT CONFIGURED` and `NOT CAPTURED` say what is missing.
+[SKILL.md](contrib/claude/kb-session-flush/SKILL.md) explains each line.
 
-Either way, the machine needs a token for the project that the file names (`kb_setup`).
+**Sessions from before, and killed ones.** `~/.claude/hooks/kb-flush-backfill.sh` lists every transcript of the
+machine and what the KB has of it; `--push` sends the rest. A sweep does that every 30 minutes for sessions that
+ended without a sign. A transcript that older hooks may have sent already waits for the owner
+([SHARING.md §2.6](SHARING.md#26-after-install-checkpoints-seeding-and-the-sweep)).
 
-**Verifying it works.** Every outcome is a line in `~/.claude/hooks/flush-session.log` — the hooks
-always exit 0, so the log is the only signal. Look for `local … ok bytes=` (LOCAL),
-`flush … ok bytes=` (MCP **and** REMOTE — they share a branch) or `connector … ok bytes=`
-(CONNECTOR). `partial … will resume` means more follows; `NOT CONFIGURED` and `NOT CAPTURED` are the
-loud failures.
-
-**Checkpoints are never deleted; pre-existing transcripts need a seed.** Each session's accepted
-byte offset lives in `~/.claude/hooks/state/<session>.offset` and survives `SessionEnd` (a drained
-session reads `kb 5.2MB synced` in the completion ping); the server refuses a re-send of bytes it
-already holds. `install.sh` stamps `state/.checkpoints-trusted-since` once: a transcript with no
-checkpoint that predates the stamp was captured by an older hook and is **refused** (`unseeded`,
-`kb ?/199.0MB unseeded`) until you decide — `kb-flush-backfill.sh --seed <sid> current` (already
-in the KB) or `--seed <sid> <bytes>` (captured up to here). A low seed sends again every part that
-went out in pieces after that byte. Take the number from `kb queue coverage`. A sweep
-(`kb-flush-backfill.sh --auto`) picks up sessions that never fired `SessionEnd`; it runs from the
-hooks' own piggyback trigger every 30 min on every box and, on Linux, from the `systemd --user`
-timer `install.sh` renders (`sweep: scheduled …` in its output). It skips transcripts modified in
-the last 5 min (`KB_SWEEP_QUIET_SECONDS` = 300); the timer runs with the `KB_SWEEP_*` defaults
-(the unit passes only `PATH` and the sweep never sources `kb-flush.env` — tune it in the unit);
-LOCAL boxes (`KB_DIR`) write no offsets, so the sweep is a no-op there. A corrupt checkpoint is
-refused like a pre-stamp transcript (`unseeded … offset unreadable`), never resent from 0. Health: the ping appends
-`sweep:never|<age> stale|STALLED n|unknown n` only when unhealthy, the pre-brief prints one
-`[KB sweep]` line with the action. Windows gets the piggyback only (optional `schtasks` line in
-[SHARING.md §2.6](SHARING.md#26-after-install-checkpoints-seeding-and-the-sweep)).
-
-**CONNECTOR does not scale.** It relays one model call per ~24 KB, so a large session is capped by
-`KB_CONNECTOR_SESSION_MAX` (2 MB): above it only the most recent bytes are relayed and the rest is
-dropped with a `NOT CAPTURED` line naming the transcript so you can re-ingest it. Use a bearer
-transport for big sessions — it chunks at 700 KB (on a fixed lattice, so the KB refuses a part that
-it already got whole) with no model in the path. Tunables:
-`KB_FLUSH_CHUNK`, `KB_FLUSH_MAX`, `KB_CONNECTOR_CHUNK`, `KB_CONNECTOR_MAX`,
-`KB_CONNECTOR_SESSION_MAX`.
+**CONNECTOR does not scale.** It costs a call of Claude for every 24 KB, and of more than 2 MB at once only the
+newest text is sent (`NOT CAPTURED` names the transcript). Over REST or MCP a session of 100 MB takes about two and
+a half minutes.
 
 ## 7. Web page
 

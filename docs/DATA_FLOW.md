@@ -7,7 +7,7 @@ How knowledge moves through the Vault. Short version; the code comments carry th
 ```mermaid
 flowchart TB
   subgraph CAPTURE["1 · Capture"]
-    H["Claude Code hooks<br/>(flush on PreCompact / SessionEnd)"]
+    H["Claude Code hooks<br/>(before a compaction, at the end,<br/>after a long reply, the sweep)"]
     S["kb_save / kb_put_doc<br/>(MCP · REST · CLI)"]
     W["Web UI writes<br/>(quarantined 'pending')"]
     R["Repo scanner + inbox<br/>(docs / ADR / README only)"]
@@ -19,7 +19,7 @@ flowchart TB
 
   subgraph NIGHTLY["3 · Nightly (01:30, backup 00:30 first)"]
     D["DRAIN — refill loop, oldest-first<br/>cohort 30 · token-fitted windows<br/>ensemble extract → quote gate →<br/>cluster → corroborate/judge → ingest"]
-    T["TAIL (3 h reserved)<br/>triage 500 · auto-apply rejects ·<br/>contradictions · summaries · evidence ·<br/>dedupe · doc-refresh · expiry · re-embed ·<br/>eval + digest → ntfy"]
+    T["TAIL (3 h reserved)<br/>triage · auto-apply rejects ·<br/>contradictions · summaries · evidence ·<br/>dedupe · doc-refresh · expiry · re-embed ·<br/>eval + digest → ntfy"]
   end
 
   subgraph STORE["4 · Store"]
@@ -36,7 +36,7 @@ flowchart TB
   S --> Q
   S -->|"direct knowledge"| I
   W -->|"pending until owner promotes"| I
-  R --> Q
+  R -->|"verified, at once"| I
   Q --> D
   D --> I
   T --> I
@@ -45,25 +45,41 @@ flowchart TB
   I --> DS
   SR --> B
 
-  GUARDS["Guards: noon deadline (weekdays only) ·<br/>battery pause (&lt;200 V) · tail reserve ·<br/>boot catch-up · 90-min reaper"]
+  GUARDS["Guards: noon deadline (weekdays), 10 h before Monday ·<br/>battery pause (&lt;200 V) · tail reserve ·<br/>boot catch-up · 90-min reaper"]
   GUARDS -.-> NIGHTLY
 ```
 
 ## 1 · Capture
 
-Every session on every machine flushes its transcript before compaction and at
-session end. Transport order: **LOCAL** enqueue → **MCP** → **CONNECTOR** →
-**REST** (900 KB chunks, resumable offsets). Per-project tokens are auto-minted
-on the owner box; a remote box gets each one with a one-shot `kbe_` code. Text is
-scrubbed **before** it is stored: a credential in a form that the rules know
-(PLAN.md §5.3) is not stored, one in no such form is. A transcript line stays
-valid JSON. Text from before a rule keeps what it held; that is hidden when the
-text is shown, and `kb scrub-audit` counts it.
+**The session hooks** send the text of Claude Code sessions, from every machine that was set
+up for it (README §6). They do not wait until a session is over:
 
-Other doors: `kb_save` (direct knowledge, typed + tagged), `kb_put_doc` (raw
-documents, archived + anchorable via `raw_ref`), the web UI (writes land
-quarantined until the owner promotes), and the repo scanner (docs only — the KB
-is not a code index).
+| When | What goes out |
+|---|---|
+| Before a compaction, and at the end of a session | Everything new |
+| After a reply, in the background | The same, once 4 MB are new and 5 minutes have passed since the last time, or 64 KB and 30 minutes |
+| Every 30 minutes, the sweep | What was left: sessions that were killed or slept through their end, once the file has been quiet for 5 minutes |
+
+It is the transcript as Claude Code writes it, **with the output of tools**: file contents that
+Claude read, answers of commands. The nightly models read only what people and agents said, but the
+whole text is stored. Before that the server takes out credentials in the forms that its rules know
+(PLAN.md §5.3); one in no such form is stored. A line stays valid JSON. Text from before a rule
+keeps what it held; that is hidden when the text is shown, and `kb scrub-audit` counts it.
+
+A machine without the hooks sends nothing, and neither does one that has no token for the project:
+then the next session is told how to get one. The transcripts of sub-agents are not sent.
+
+The text goes over **REST**, or over **MCP** where a bearer is taken, in pieces of 700 KB that end at
+a line; a checkpoint per session says how far the KB has it. Two other ways send only before a
+compaction and at the end: **LOCAL**, on the KB's own server, puts the transcript into the queue
+itself, and **CONNECTOR** goes through Claude, which costs a call for every 24 KB. On the
+server itself a new project gets its token by itself; another machine gets each one with a one-time
+`kbe_` code.
+
+**Other doors.** `kb_save` stores one note. `kb_put_doc` stores a document, which is only read for
+notes with `extract=true`. What somebody writes on the web page waits until the owner approves it.
+The daily scan of the repositories (documents only: the KB is no code index) and the folder
+`~/kb/inbox` store documents at once, as `verified`, because a person wrote or put them there.
 
 ## 2 · Queue
 
@@ -105,8 +121,8 @@ bring back exactly these. The format is Claude Code's own and can change with an
 piece over 100 KB without a word fails like one that cannot be read, and a night with more than
 0.2 MB in pieces of under 0.1 % words is an ALERT (in three weeks: 35 KB in all).
 
-**Drain** (GPU-heavy, first): refills cohort-by-cohort, oldest first. Each
-session is split into token-fitted windows (at most 6,233 tokens by `cl100k`; a prompt past
+**Drain** (GPU-heavy, first): refills cohort-by-cohort, oldest first. A long session gets
+30 windows, then every other one has its turn, then it goes on. Each session is split into token-fitted windows (at most 6,233 tokens by `cl100k`; a prompt past
 `num_ctx-1` is cut to ~`num_ctx/2`, system prompt first — so windows are *measured*). A window is
 filled line by line up to that limit, because each one costs a full round of models; only a
 line above the limit is cut inside. A window also holds at most 43 KB
@@ -176,11 +192,9 @@ Without the embedder the text matches still answer, and the result says so.
 Graph expansion and `as_of` (valid-time) are opt-in. `kb_deep_search` plans
 sub-queries and synthesizes a cited report on the local model.
 
-Briefs close the loop: **SessionStart** injects top matches for recent git
-activity plus any open contradictions for that project; **every prompt** gets
-lightweight recall; **Stop** pushes a completion notification. Machines check a
-content-derived manifest version each session and announce when their hooks are
-stale.
+The same hooks close the loop: a new session starts with notes that fit the repository's
+latest commits, and every prompt brings the notes that fit it (PLAN.md §7.2). A machine keeps
+the hooks up to date by itself, from releases that this server has signed.
 
 ## Models
 

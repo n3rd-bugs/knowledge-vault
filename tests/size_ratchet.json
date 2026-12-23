@@ -1,25 +1,4 @@
 {
-  "src/kbcli/main.py": 431,
-  "src/kbcore/config.py": 414,
-  "src/kbcore/consolidation.py": 472,
-  "src/kbcore/documents.py": 371,
-  "src/kbcore/enrolment.py": 358,
-  "src/kbcore/graph.py": 352,
-  "src/kbcore/ingest.py": 462,
-  "src/kbcore/items.py": 370,
-  "src/kbcore/offsite_config.py": 387,
-  "src/kbcore/principals.py": 356,
-  "src/kbcore/reprocess.py": 309,
-  "src/kbcore/review.py": 514,
-  "src/kbcore/review_triage.py": 310,
-  "src/kbcore/scope.py": 378,
-  "src/kbcore/search.py": 368,
-  "src/kbcore/search_legs.py": 381,
-  "src/kbmcp/tools_setup.py": 448,
-  "src/kbrest/server.py": 442,
-  "src/kbweb/auth.py": 328,
-  "src/kbweb/server.py": 387,
-  "src/kbweb/views_write.py": 313,
-  "src/kbworker/consolidate.py": 456,
-  "src/kbworker/ensemble.py": 443
+  "src/kbcli/main.py": 361,
+  "src/kbmcp/tools_setup.py": 357
 }

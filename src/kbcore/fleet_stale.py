@@ -193,7 +193,8 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
     old-hooks machine sharing the credential), never for its history. A group that went
     quiet before its machine was updated is not judged at all (module docstring).
     Returns ``{}`` when every group is current, else ``{"server": <version>,
-    "boxes": {name: <its version> | "unversioned" | "unstamped"}}``.
+    "boxes": {name: <its version> | "unversioned" | "unstamped"}}``. ``"unsigned": True`` is added
+    when the scripts that the KB serves are in no release: no machine gets them by itself then.
     """
     current = {manifest_version} if manifest_version else hook_release.current_versions()
     require = bool(settings.kb_fleet_require_stamps)
@@ -222,4 +223,7 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
         elif require and (not g.hook_version or g.unstamped_window):
             boxes[g.name] = "unstamped"
     server = manifest_version or setup_manifest.version()
-    return {"server": server, "boxes": boxes} if boxes else {}
+    found: dict[str, Any] = {"server": server, "boxes": boxes} if boxes else {}
+    if not manifest_version and hook_release.unsigned():
+        found |= {"server": server, "unsigned": True}
+    return found

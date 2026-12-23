@@ -130,6 +130,8 @@ case "$*" in
       *) echo "Error: No such object: ${@: -1}" >&2; exit 1 ;;
     esac ;;
   "tag $STUB_OLD kb-app:latest") rm -f "$STUB_DIR/built" ;;
+  "exec cid-kb-rest python -c "*hook_release.releases*) echo "${STUB_NEWEST-$STUB_HOOKS}" ;;
+  "exec cid-kb-rest python -c "*setup_manifest.version*) echo "$STUB_HOOKS" ;;
   "exec cid-kb-rest python -c "*) echo "${STUB_OWNER-200}" ;;
   *) echo "docker stub: unexpected argv: $*" >&2; exit 99 ;;
 esac
@@ -179,7 +181,7 @@ case "$1 $2" in
     echo "${STUB_DB_OUT-no job in flight, schema current}"
     exit "${!rc_var-${STUB_DB_RC-0}}" ;;
   "-m kbcli.main")
-    [ "$*" = "-m kbcli.main hooks release" ] || exit 99
+    [ "$*" = "-m kbcli.main hooks release --only $STUB_HOOKS" ] || exit 99
     [ -d "$HOME/kb/hook-releases" ] || exit 98  # kb-rest mounts it
     echo "hooks: unchanged since the last release"
     exit "${STUB_SIGN_RC-0}" ;;
@@ -246,6 +248,7 @@ def rig(tmp_path):
         "STUB_NEW": NEW,
         "STUB_OLD": OLD,
         "STUB_FAKE_TOKEN": FAKE_TOKEN,
+        "STUB_HOOKS": "0123456789ab",
         "KB_DEPLOY_PYTHON": str(bindir / "python-stub"),
         "KB_DEPLOY_WAIT": "1",
         "KB_DEPLOY_SETTLE": "0",
@@ -492,15 +495,25 @@ def test_the_hooks_are_signed_last_and_only_when_everything_is_live(rig):
     not serve."""
     proc, calls = _run(rig)
     assert proc.returncode == 0 and "hooks: unchanged" in proc.stdout, proc.stderr
-    assert calls[-1] == "python-stub -m kbcli.main hooks release"
+    signed = calls.index("python-stub -m kbcli.main hooks release --only 0123456789ab")
+    assert not _changes(calls[signed:]) and "hook_release.releases" in calls[-1]
 
-    failed, _ = _run(rig, STUB_SIGN_RC="1")
-    assert failed.returncode == 1
-    assert "NOT signed; everything else is live" in failed.stderr and "kb hooks" in failed.stderr
+    for knob in ({"STUB_SIGN_RC": "1"}, {"STUB_HOOKS": ""}):
+        failed, _ = _run(rig, **knob)
+        assert failed.returncode == 1 and "kb hooks release" in failed.stderr
+        assert "NOT signed; everything else is live" in failed.stderr
 
     (Path(rig["env"]["STUB_LOG"])).unlink()
     broken, calls = _run(rig, STUB_BAD_URL="kb.example.test/mcp", STUB_BAD_CODE="502")
     assert broken.returncode == 1 and not [c for c in calls if "kbcli.main" in c]
+    assert "the session hooks were not signed" in broken.stderr
+
+
+@pytest.mark.parametrize("newest", ["", "ba9876543210"])
+def test_a_release_that_kb_rest_does_not_find_fails_the_deploy(rig, newest):
+    """It reads another folder than the one that the release went to: no machine would get it."""
+    proc, _ = _run(rig, STUB_NEWEST=newest)
+    assert proc.returncode == 1 and "KB_HOOK_RELEASES" in proc.stderr
 
 
 def test_dry_run_reads_only_and_says_what_it_would_do(rig):

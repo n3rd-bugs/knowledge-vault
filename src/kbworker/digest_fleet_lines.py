@@ -65,6 +65,7 @@ def fleet_alert_lines(counts: Mapping[str, Any]) -> list[str]:
         ln
         for ln in (
             stale_hooks_line(counts),
+            unsigned_hooks_line(counts.get("fleet_stale_hooks")),
             fleet_silent_line(counts.get("fleet_silent")),
             resend_guard_alert(summary),
             *resend_alert_lines(summary),
@@ -94,6 +95,14 @@ def stale_hooks_line(counts: Mapping[str, Any]) -> str | None:
     if suspected:
         return f"STALE HOOKS suspected: {', '.join(suspected)}"
     return None
+
+
+def unsigned_hooks_line(stale: Any) -> str | None:
+    """The KB serves hook scripts that it has not signed: no machine updates itself to them. A
+    deploy that failed at its last checks leaves this behind."""
+    if not isinstance(stale, Mapping) or not stale.get("unsigned"):
+        return None
+    return f"HOOKS NOT SIGNED: version {stale.get('server', '?')} (uv run kb hooks release)"
 
 
 def collapse_stale(boxes: Mapping[Any, Any]) -> list[str]:

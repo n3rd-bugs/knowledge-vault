@@ -53,7 +53,8 @@
 #            failure exits 1 listing them all, with the way back to the image the
 #            containers ran before (read from them, not from the tag) when they are at fault.
 #   release  only after all that: `kb hooks release` signs the session hooks that went live,
-#            when they changed (kbcore.hook_release). Machines install them a week later.
+#            when they changed (kbcore.hook_release), and kb-rest has to find the release.
+#            Machines install them a week later.
 #
 # Every compose call names the running stack's project and this compose file, so a run
 # from the ~/kb/repo symlink cannot address an empty project called 'repo'. Nothing here
@@ -405,6 +406,7 @@ fi
 note_stale_units # also after a failed check: the new code is live by now
 if ((${#ISSUES[@]})); then
   for msg in "${ISSUES[@]}"; do printf 'deploy: FAILED — %s\n' "${msg}" >&2; done
+  echo "deploy: the session hooks were not signed: machines get none of their changes until a deploy ends well" >&2
   if ((ROLLBACK)); then
     printf 'deploy: to put the containers back: docker tag %s kb-app:latest && docker compose -p %s -f %s up -d --no-deps %s\n' \
       "${OLD_IMAGE}" "${PROJECT}" "${REPO_DIR}/docker-compose.yml" "${SERVICES[*]}" >&2
@@ -412,7 +414,15 @@ if ((${#ISSUES[@]})); then
   exit 1
 fi
 say "deployed $(git rev-parse --short HEAD): kb-worker restarted; ${SERVICES[*]} on kb-app ${NEW_IMAGE:7:12}"
-"${PYTHON_BIN}" -m kbcli.main hooks release || {
+in_rest() { docker exec "${rest_cid}" python -c "from kbcore import hook_release, setup_manifest; $1" 2>/dev/null || true; }
+# What kb-rest hands out, and not what lies here by now: somebody may have merged since the build.
+hooks="$(in_rest 'print(setup_manifest.version())')"
+if [[ ! "${hooks}" =~ ^[0-9a-f]{12}$ ]] || ! "${PYTHON_BIN}" -m kbcli.main hooks release --only "${hooks}"; then
   echo "deploy: the session hooks were NOT signed; everything else is live. Try again: uv run kb hooks release" >&2
   exit 1
-}
+fi
+newest="$(in_rest 'print(*[r.version for r in hook_release.releases()][:1])')"
+if [[ "${newest}" != "${hooks}" ]]; then
+  echo "deploy: the session hooks are signed, but kb-rest does not find the release, so no machine gets it. KB_HOOK_RELEASES in .env must be the folder that docker-compose.yml mounts: ~/kb/hook-releases" >&2
+  exit 1
+fi

@@ -23,11 +23,12 @@ def _day(seconds: float) -> str:
 @hooks_app.command("release")
 def release_cmd(
     stable: bool = typer.Option(False, "--stable", help="machines install it at once"),
+    only: str = typer.Option("", "--only", help="sign nothing but this version of the files"),
 ) -> None:
     """Sign the hook files of this checkout; `make deploy` does it. Machines install a release
     by themselves when it is a week old."""
     try:
-        done = hook_release.publish(stable)
+        done = hook_release.publish(stable, only or None)
     except KBError as e:
         _fail(e)
     if done is None:

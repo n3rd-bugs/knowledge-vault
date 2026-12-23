@@ -14,6 +14,7 @@ that is :data:`WAIT_DAYS` old. So a bad one can still be withdrawn before it rea
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -34,7 +35,8 @@ SIGNED = "release"  # in a release's folder: the list and its signature
 SIGNER = "signer"  # beside the folders: the public key, as a line for ssh-keygen
 WITHDRAWN = "withdrawn"
 
-# update.sh takes nothing that differs from this by a single character.
+# update.sh takes nothing that differs from this by a single character. The names of the files
+# among it: a script that is called otherwise can never reach a machine (publish).
 _LIST = re.compile(
     r"kb-hook-release 1\n"
     r"released ([1-9][0-9]{9})\n"
@@ -104,6 +106,14 @@ def current_versions(now: float | None = None) -> set[str]:
     return found
 
 
+def unsigned() -> bool:
+    """Whether the KB serves hook files that no release holds, although it signs them. New
+    machines get those files, and the others stay where they are."""
+    return signer() is not None and setup_manifest.version() not in {
+        release.version for release in releases()
+    }
+
+
 def signed_list(release: Release) -> bytes:
     """The list of a release and its signature, byte for byte as they were signed."""
     return (release.folder / SIGNED).read_bytes()
@@ -123,12 +133,16 @@ def signer() -> str | None:
     return path.read_text(encoding="ascii") if path.is_file() else None
 
 
-def publish(stable: bool = False) -> Release | None:
+def publish(stable: bool = False, only: str | None = None) -> Release | None:
     """Sign the hook files of this checkout as a new release. None: the newest release holds the
     same files already. Then only ``stable`` makes a new one: it goes out at once, also after the
-    files were withdrawn."""
+    files were withdrawn. ``only`` is the version that went live: anything else is not signed."""
     scope.require_owner("signing a hook release")
     manifest = setup_manifest.manifest()
+    if only and manifest["version"] != only:
+        raise InvalidOperation(
+            f"the hook files here are version {manifest['version']}, and what went live is {only}"
+        )
     if missing := setup_manifest.SETUP_SCRIPTS - manifest["files"].keys():
         raise InvalidOperation(f"these hook files are missing: {', '.join(sorted(missing))}")
     newest = next(iter(releases()), None)
@@ -146,10 +160,18 @@ def publish(stable: bool = False) -> Release | None:
     draft = Path(tempfile.mkdtemp(prefix=".new-", dir=_root()))
     try:
         draft.chmod(0o755)
-        for name in release.files:
+        for name, digest in release.files.items():
             shutil.copyfile(setup_manifest.SETUP_ASSETS / name, draft / name)
+            if hashlib.sha256((draft / name).read_bytes()).hexdigest() != digest:
+                raise InvalidOperation(f"{name} changed while it was being signed; try again")
         text = _list(release).encode()
-        (draft / SIGNED).write_bytes(text + _sign(text, signer_line))
+        signed = text + _sign(text, signer_line)
+        if not _LIST.match(signed.decode("ascii", errors="replace")):
+            raise InvalidOperation(
+                "machines would refuse this list. A script is called something.sh, in small "
+                f"letters, digits and hyphens: {', '.join(sorted(release.files))}"
+            )
+        (draft / SIGNED).write_bytes(signed)
         draft.rename(release.folder)
     except BaseException:
         shutil.rmtree(draft, ignore_errors=True)

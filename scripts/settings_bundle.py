@@ -8,13 +8,17 @@ import tarfile
 from pathlib import Path, PurePosixPath
 
 DEFAULT = (
-    ".env oauth.env cloudflared.env ntfy.env hook-release.key "
+    ".env oauth.env cloudflared.env ntfy.env "
     "eval/golden.yaml eval/golden.proposed.yaml eval/EPOCHS.md"
 )
+# Always in it, also with a list from .env that is older than this file: every machine knows the
+# key that signs the hooks, and takes updates from no other.
+ALWAYS = "hook-release.key"
 
 
 def paths() -> list[str]:
     values = os.environ.get("KB_SETTINGS_BACKUP_PATHS", DEFAULT).split()
+    values += [] if ALWAYS in values else [ALWAYS]
     for value in values:
         path = PurePosixPath(value)
         if path.is_absolute() or ".." in path.parts or value.startswith("-") or value in (".", ""):

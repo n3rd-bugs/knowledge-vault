@@ -44,6 +44,16 @@ def test_bundle_lists_present_files_and_omits_optional(tmp_path):
         assert "invented.txt" in archive.getnames()
 
 
+def test_the_key_that_signs_the_hooks_is_always_in_it(tmp_path):
+    """Without that key no machine takes an update any more, and a list of paths in .env may be
+    older than the key."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "hook-release.key").write_text("invented\n")
+    result, sidecar = run_bundle(tmp_path, "absent.txt")
+    assert result.returncode == 0 and "hook-release.key" in sidecar.read_text()
+
+
 def test_bundle_rejects_escaping_paths(tmp_path):
     for path in ("/absolute", "eval/../outside"):
         result, sidecar = run_bundle(tmp_path, path)

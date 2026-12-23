@@ -149,6 +149,48 @@ def test_a_missing_file_makes_no_release(shelf):
     assert hook_release.releases() == []
 
 
+def test_only_what_went_live_is_signed(shelf):
+    """Somebody may merge between the build and the signature of a deploy."""
+    live = setup_manifest.version()
+    _change()
+    with pytest.raises(InvalidOperation, match=f"what went live is {live}"):
+        hook_release.publish(only=live)
+    assert hook_release.releases() == []
+    assert hook_release.publish(only=setup_manifest.version()) is not None
+
+
+def test_a_file_that_changes_meanwhile_is_not_signed(shelf, monkeypatch):
+    """Machines would refuse such a release as tampered with, and the next deploy would find
+    nothing new to sign."""
+
+    def edited(source, target):
+        Path(target).write_bytes(Path(source).read_bytes() + b"# saved just now\n")
+
+    monkeypatch.setattr(hook_release.shutil, "copyfile", edited)
+    with pytest.raises(InvalidOperation, match="changed while it was being signed"):
+        hook_release.publish()
+    assert hook_release.releases() == []
+
+
+def test_a_script_that_no_machine_would_take_is_not_signed(shelf, monkeypatch):
+    (setup_manifest.SETUP_ASSETS / "kb_usage.sh").write_text("exit 0\n")
+    names = setup_manifest.SETUP_SCRIPTS | {"kb_usage.sh"}
+    monkeypatch.setattr(setup_manifest, "SETUP_SCRIPTS", names)
+    with pytest.raises(InvalidOperation, match=r"would refuse this list.*kb_usage\.sh"):
+        hook_release.publish()
+    assert [p.name for p in settings.kb_hook_releases.iterdir()] == [hook_release.SIGNER]
+
+
+def test_served_but_not_signed(shelf):
+    assert not hook_release.unsigned(), "a KB that signs nothing"
+    first = hook_release.publish()
+    assert not hook_release.unsigned()
+    hook_release.withdraw(first.released)
+    assert not hook_release.unsigned(), "withdrawn on purpose"
+    _change()
+    assert hook_release.unsigned()
+
+
 def test_a_release_that_fails_half_way_leaves_nothing(shelf, monkeypatch):
     def broken(*_args) -> bytes:
         raise InvalidOperation("ssh-keygen failed")

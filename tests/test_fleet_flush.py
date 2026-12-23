@@ -237,6 +237,18 @@ def test_a_labelled_principals_prestamp_rows_never_rescue_its_host(kb):
 # --- stale_hook_boxes --------------------------------------------------------
 
 
+def test_scripts_that_are_served_but_not_signed_are_said(kb, monkeypatch):
+    """A deploy that failed at its last checks: they are live, and no machine updates to them."""
+    monkeypatch.setattr(hook_release, "unsigned", lambda: True)
+    found = fleet_flush.stale_hook_boxes()
+    assert found == {"server": setup_manifest.version(), "unsigned": True}
+    said = digest_fleet_lines.fleet_alert_lines({"fleet_stale_hooks": found})
+    assert said == [f"HOOKS NOT SIGNED: version {found['server']} (uv run kb hooks release)"]
+
+    _row("stale box", box="old", hook_version="4bfd73b21062", stamp=_stamp(0, 1, 1))
+    assert set(fleet_flush.stale_hook_boxes()) == {"server", "boxes", "unsigned"}
+
+
 def test_stale_hooks_compare_against_the_served_manifest(kb, monkeypatch):
     current = setup_manifest.version()
     _row("current box", box="cur", hook_version=current, stamp=_stamp(0, 1, 1))

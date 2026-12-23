@@ -245,7 +245,7 @@ the next session's pre-brief surfaces. A hook never dies silently.
   bare on purpose: a session-less request past the gate opens a stateful MCP
   session that never expires (mcp 1.28 / fastmcp 3.4 set no session idle timeout).
   All inner search timeouts are kept strictly under the brief child's 34 s
-  budget (recall: the 3 s probe + a 30 s search, connector recall ≤ 30 s; the
+  budget (recall: the 3 s probe + a 26 s search, connector recall ≤ 30 s; the
   SessionStart brief search ≤ 20 s, connector brief ≤ 25 s). **No hook curl carries
   `--connect-timeout`** (KB 1195: on Git Bash/Schannel it aborts healthy slow
   requests) — every bound is a `--max-time`; the ingest POST additionally carries

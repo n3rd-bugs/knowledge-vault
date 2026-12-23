@@ -3462,6 +3462,17 @@ def test_the_per_child_budgets_fit_inside_the_registered_hook_slots():
     )
 
 
+def test_a_stalled_recall_search_ends_before_its_child_is_killed():
+    """Probe plus search plus 4 s for some 40 program starts must fit the child's slot, or it is
+    killed before it can trip the breaker, and every prompt waits the whole slot again."""
+    text = BRIEF.read_text()
+    prompt = text[text.index('if [ "$EV" = "UserPromptSubmit" ]') : text.index("MODE=recall")]
+    slot = _dispatcher_budgets()["UserPromptSubmit"]["kb-session-brief.sh"]
+    for name in ("ST", "HELPER_TO"):
+        search = int(re.search(rf"^\s*{name}=(\d+)", prompt, re.M).group(1))
+        assert 3 + search + 4 <= slot, f"{name}={search} does not fit a slot of {slot}s"
+
+
 def test_the_finished_push_gives_up_inside_its_own_slot():
     """``--max-time`` starts anew with each retry, so the chain is what must fit. 8 s with two
     retries could need 26 s in a slot of 11: with a hanging ntfy the end of every turn waited

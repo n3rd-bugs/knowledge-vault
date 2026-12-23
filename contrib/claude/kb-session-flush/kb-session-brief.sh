@@ -568,8 +568,11 @@ if [ "$EV" = "UserPromptSubmit" ]; then
   # which is exactly the cold start after a restart (~9s while the embedder
   # loads). A DEAD KB still fails in ~3s via the reachability probe below, so
   # the full budget is never spent on an unreachable host.
-  ST=30
-  HELPER_TO=32
+  # It must end before this child does (34 s, kb-hook-dispatch.sh): 3 s of probe, the
+  # search, and 4 s for the program starts around them on a slow machine. Killed first, it
+  # cannot trip the breaker, and every prompt waits the whole slot again.
+  ST=26
+  HELPER_TO=26
   CONN_TO=30
   ALLOW_CONN="${KB_PROMPT_RECALL_CONNECTOR:-0}"
   MODE=recall

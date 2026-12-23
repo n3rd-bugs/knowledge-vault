@@ -323,7 +323,7 @@ counts them. Two clean exits, both owner decisions:
 kb-flush-backfill.sh                          # the table: unseeded / ready / flushed / busy / stalled
 kb-flush-backfill.sh --seed <sid> current     # "everything currently on disk is already in the KB"
 kb-flush-backfill.sh --seed <sid> <bytes>     # "captured up to this byte" (snapped DOWN to a line end)
-KB_FLUSH_ALLOW_UNSEEDED=1                     # or: let it send from 0 deliberately (the server dedupes)
+KB_FLUSH_ALLOW_UNSEEDED=1                     # or: let it send from 0 deliberately (what went out in pieces is stored again)
 ```
 
 `KB_FLUSH_ALLOW_UNSEEDED=1` is safe ONLY once the server's resend guard is live
@@ -331,9 +331,11 @@ KB_FLUSH_ALLOW_UNSEEDED=1                     # or: let it send from 0 deliberat
 resends from byte 0 with no guard behind it, and the server dedupes only chunks cut
 on the lattice. Until both hold, seed instead.
 
-Seed LOW when in doubt: a low seed costs at most one overlapping chunk (refused by
-the server when it lands on the cut lattice, else one duplicate row); a high seed
-loses lines. Never hand-edit or delete an offset file.
+A low seed sends again every part that went out in pieces after that byte. Take the
+number from `kb queue coverage` (`--session <sid>`, on the KB server): each drain ended
+inside a 700 KB cell, and the server refuses a resend only of cells that it got whole. A
+high seed loses lines. `--seed` first prints how far it moves the checkpoint. Never
+hand-edit or delete an offset file.
 
 **The sweep.** `kb-flush-backfill.sh --auto` walks every transcript on the box and
 feeds each unflushed remainder through the real flush hook — it is what captures a
@@ -397,8 +399,10 @@ count, HTTP code, and **`<end>` = the failed chunk's END offset, `offset + bytes
 always `<= size`**, so the retry re-cuts the same window; a SessionEnd that met a
 held lock leaves `<epoch> 0 lock <size>` — nothing failed, `<end>` is the
 transcript size at deferral — so the resumed session finishes the tail),
-`<okey>.project` (`<slug>\t<how>`, the session pin), `<okey>.unseeded` (refused: pre-stamp
-transcript or unreadable checkpoint), `<okey>.sweep` (the sweep's stall record),
+`<okey>.project` (`<slug>\t<how>`, the session pin), `<okey>.unsent` (empty: the KB has taken
+nothing of this session yet, so a pin that is only the home folder's name may still give way to
+a repository's), `<okey>.unseeded` (refused: pre-stamp transcript or unreadable checkpoint),
+`<okey>.sweep` (the sweep's stall record),
 `<okey>.seen` (empty: some firing found the transcript — even a closed-gate Stop —
 so a later SessionEnd with the file missing is a BUG, not a prompt-less skip; KB 51863;
 retired by the state sweep with the offset, or — a session that never drained — alone

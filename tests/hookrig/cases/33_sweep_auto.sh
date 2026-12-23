@@ -26,7 +26,8 @@
 #     contains `rm -f "$OFFF"`, is refused with ONE `BUG: hook lineage mismatch`
 #     line, exit 2 and ZERO requests; the real hook is the positive control.
 #   * --seed <sid> <bytes|current>: snapped DOWN to a line end, printed as
-#     `seeded <sid8> offset=N (snapped from M)`, logged; refused (exit 2) past
+#     `seeded <sid8> offset=N (snapped from M)` after a `step:` line with the way from
+#     the old checkpoint (when there is one), logged; refused (exit 2) past
 #     the size, under a held session lock, under --auto, for an unknown sid.
 #   * an OFF-LATTICE seed under the NEW hook costs exactly ONE new row, then
 #     every chunk is duplicate:true (dup == N - 1 on the ok line).
@@ -438,7 +439,8 @@ run_bf --seed no-such-session current
 assert_eq "2" "$RC" "an unknown sid -> refused (exit 2)"
 run_bf --seed s-seedme current
 assert_eq "0" "$RC" "current -> exits 0"
-assert_eq "seeded s-seedme offset=$SZ_S (snapped from $SZ_S)" "$OUT" "current = the size (already a line end)"
+assert_eq "step: $((SZ_S - N)) bytes ahead, from $N to $SZ_S -- these bytes count as sent and are never sent
+seeded s-seedme offset=$SZ_S (snapped from $SZ_S)" "$OUT" "current = the size (already a line end), after the step it takes"
 run_bf
 assert_eq "flushed" "$(state_of s-seedme)" "seeded at current -> flushed"
 run_bf --bogus
@@ -476,7 +478,8 @@ EOF
 )
 if grep -qx "$V" "$HOME/lat.ends"; then fail "fixture: V=$V is a lattice point"; else pass "fixture: V=$V is off-lattice"; fi
 run_bf --seed s-lattice "$V"
-assert_eq "seeded s-lattic offset=$V (snapped from $V)" "$OUT" "a line-boundary seed is not moved"
+assert_eq "step: $((SZ_L - V)) bytes back, from $SZ_L to $V -- every part that went out in pieces after that byte is sent and stored again
+seeded s-lattic offset=$V (snapped from $V)" "$OUT" "a line-boundary seed is not moved, and a step back is printed first"
 B8=$(stub_count '.session_uri=="session:s-lattice"')
 run_bf --auto
 assert_eq "$SZ_L" "$(cat "$ST/s-lattice.offset")" "the seeded pass reached EOF"

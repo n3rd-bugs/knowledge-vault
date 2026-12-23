@@ -231,7 +231,7 @@ assert_eq "repeater" "$(stub_field '.session_uri=="session:sess-crlf"' '.project
 assert_eq "0" "$(stub_count '.session_uri=="session:sess-crlf" and .status==422')" "no chunk of the CRLF-pinned session was refused 422"
 assert_ge "$(stub_count '.session_uri=="session:sess-crlf" and .status==202 and .flush_project_by=="kbproject"')" "1" \
   "flush_project_by is exactly kbproject (no CR)"
-assert_eq "0" "$(log_count 'chunk FAILED \(422\).* sid=sess-crl$')" "no chunk FAILED (422) line for sid=sess-crl"
+assert_eq "0" "$(log_count 'chunk FAILED \(422.* sid=sess-crl$')" "no chunk FAILED (422) line for sid=sess-crl"
 assert_eq "$SZ_C" "$(cat "$HOOKS/state/sess-crlf.offset" 2>/dev/null)" "the CRLF-pinned session drained"
 
 finish

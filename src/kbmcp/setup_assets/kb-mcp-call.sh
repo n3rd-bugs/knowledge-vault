@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Minimal MCP streamable-HTTP client for the KB hooks: initialize, then call one
 # tool. Reads KB_MCP_URL + KB_TOKEN from the environment. Prints the tool's text
-# result on success (exit 0); prints an error to stderr on failure (exit 1).
+# result on success (exit 0); prints an error to stderr on failure (exit 1), with
+# "HTTP <status>" when the server refused the request itself (000 = no answer).
 # Usage: kb-mcp-call.sh <tool_name> <arguments_json | @args_file>
 # Pass @/path/to/file for large arguments — argv is capped at ~128 KB per arg
 # by the kernel, so chunk-sized payloads MUST go via the file form.
-# Needs jq OR python3 (see the portable block); the caller appends our stderr to
-# flush-session.log, so a missing backend is loud rather than silent.
+# Needs jq OR python3 (see the portable block); the flush hook puts our stderr into
+# its line of flush-session.log, so a missing backend is loud rather than silent.
 set -uo pipefail
 TOOL="${1:?tool name}"
 ARGS="${2:-}"
@@ -324,11 +325,12 @@ kb_curl_auth_config() { # -> curl config on stdout
 }
 CT="Content-Type: application/json"
 AC="Accept: application/json, text/event-stream"
-SID=$(kb_curl_auth_config | curl -s -K - -D - -o /dev/null --max-time 20 -X POST "$KB_MCP_URL" -H "$CT" -H "$AC" \
+HDR=$(kb_curl_auth_config | curl -s -K - -D - -o /dev/null --max-time 20 -X POST "$KB_MCP_URL" -H "$CT" -H "$AC" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kb-hook","version":"1"}}}' |
-  awk 'tolower($1)=="mcp-session-id:"{print $2}' | tr -d '\r')
+  tr -d '\r')
+SID=$(printf '%s\n' "$HDR" | awk 'tolower($1)=="mcp-session-id:"{print $2}')
 [ -n "$SID" ] || {
-  echo "no mcp session (auth/url?)" >&2
+  echo "no mcp session: HTTP $(printf '%s\n' "$HDR" | awk '$1 ~ /^HTTP/{c=$2} END{print (c ? c : "000")}')" >&2
   exit 1
 }
 kb_curl_auth_config | curl -s -K - -o /dev/null --max-time 20 -X POST "$KB_MCP_URL" -H "$CT" -H "$AC" \
@@ -356,9 +358,16 @@ with open(out, "w", encoding="utf-8") as fh:
                "params": {"name": tool, "arguments": a}}, fh, ensure_ascii=False)
 PY
 fi
-RESP=$(kb_curl_auth_config | curl -s -K - --max-time 60 -X POST "$KB_MCP_URL" -H "$CT" -H "$AC" \
+RESP=$(kb_curl_auth_config | curl -s -K - -w '\n%{http_code}' --max-time 60 -X POST "$KB_MCP_URL" -H "$CT" -H "$AC" \
   -H "Mcp-Session-Id: $SID" --data @"$REQF")
 rm -f "$REQF"
+# The status is a last line of our own (absent when curl died before it wrote it). It goes into
+# the error below: a proxy's page or an empty answer says nothing else about what went wrong.
+NL='
+'
+HTTP=${RESP##*"$NL"}
+case "$HTTP" in [0-9][0-9][0-9]) RESP=${RESP%"$NL"*} ;; *) HTTP="" ;; esac
+case "$HTTP" in 2?? | '') HTTP="" ;; *) HTTP="HTTP $HTTP " ;; esac
 # CLOSE THE SESSION. Every chunk opens its own MCP session, and without this the
 # server keeps each one indefinitely: a 100 MB transcript is ~117 chunks, so one
 # flush leaked 117 server-side transports. Best-effort and never fatal — the
@@ -378,11 +387,14 @@ if [ -n "$KB_JQ_BIN" ]; then
     echo "mcp tool rejected: $(printf '%s' "$RESP" | "$KB_JQ_BIN" -r '.result.content[]? | .text' 2>/dev/null | head -c 200)" >&2
     exit 1
   fi
-  echo "mcp error: $(printf '%s' "$RESP" | "$KB_JQ_BIN" -r '.error.message // "unknown"' 2>/dev/null | head -c 200)" >&2
+  WHY=$(printf '%s' "$RESP" | "$KB_JQ_BIN" -r '.error | if type == "object" then .message else . end // empty' 2>/dev/null)
+  [ -n "$WHY" ] || WHY=${RESP:-unknown}
+  echo "mcp error: $HTTP${WHY:0:200}" >&2
   exit 1
 fi
 printf '%s' "$RESP" | "$KB_PY_BIN" -c 'import json,sys
-try: d=json.load(sys.stdin)
+raw=sys.stdin.buffer.read().decode("utf-8","replace")
+try: d=json.loads(raw)
 except Exception: d={}
 r=d.get("result") if isinstance(d,dict) else None
 if isinstance(r,dict) and not r.get("isError"):
@@ -392,5 +404,6 @@ if isinstance(r,dict) and not r.get("isError"):
 if isinstance(r,dict) and r.get("isError") is True:
     t="".join((c.get("text") or "") for c in (r.get("content") or []) if isinstance(c,dict))
     sys.stderr.write("mcp tool rejected: "+t[:200]+"\n"); sys.exit(1)
-e=(d.get("error") or {}).get("message") if isinstance(d,dict) else None
-sys.stderr.write("mcp error: "+str(e or "unknown")[:200]+"\n"); sys.exit(1)'
+e=d.get("error") if isinstance(d,dict) else None
+if isinstance(e,dict): e=e.get("message")
+sys.stderr.write("mcp error: "+sys.argv[1]+str(e or raw or "unknown")[:200]+"\n"); sys.exit(1)' "$HTTP"

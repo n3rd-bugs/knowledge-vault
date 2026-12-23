@@ -9,16 +9,16 @@
 #       (KB_SWEEP_STALL_RUNS, 6):
 #         * `<slug> (<sid8>) <verdict>` -- slug from the session pin
 #           state/<okey>.project, verdict from the .sweep record;
-#         * plus `kb_project_token(project="<slug>", machine=...)` ONLY when the
-#           hook left state/.notoken-<slug>.stamp -- the token's NAME inputs,
-#           never a token VALUE (a kbg_ bait sits in the kb-tokens.env the
-#           brief sources, and must not appear);
+#         * plus `kb_setup(project="<slug>") prints one block to run here` ONLY
+#           when the hook left state/.notoken-<slug>.stamp -- never a token
+#           VALUE (a kbg_ bait sits in the kb-tokens.env the brief sources, and
+#           must not appear);
 #         * a session below the threshold is not named.
 #       The line stays ONE line and pure ASCII (KB 12885).
 # RED on today's hooks (HEAD 9bb2dec) -- expected FAIL lines:
 #       "names schematics (5ca1ab1e) refused -- [schematics (5ca1ab1e) refused]
 #       not found in [[KB sweep] 2 transcript(s) STALLED after repeated failures ...]",
-#       "...with the kb_project_token remedy for schematics -- ... not found",
+#       "...with the remedy for schematics -- ... not found",
 #       "names widget (b0a710ad) failed -- ... not found".
 #       The line count, the count text, ASCII, the not-named / no-remedy /
 #       no-token-value negatives and the brief-body control pass on both.
@@ -74,11 +74,11 @@ SWL=$(printf '%s\n' "$OUT" | grep '^\[KB sweep\]' | head -n1)
 note "the line: $SWL"
 assert_contains "$SWL" "3 transcript(s) STALLED" "the stalled count is still on it"
 assert_contains "$SWL" "schematics (${A:0:8}) refused" "names schematics (${A:0:8}) refused"
-assert_contains "$SWL" 'kb_project_token(project="schematics", machine=' "...with the kb_project_token remedy for schematics"
+assert_contains "$SWL" 'kb_setup(project="schematics") prints one block to run here' "...with the remedy for schematics"
 assert_contains "$SWL" "widget (${B:0:8}) failed" "names widget (${B:0:8}) failed"
-assert_not_contains "$SWL" 'kb_project_token(project="widget"' "no remedy for widget (no .notoken-widget.stamp)"
+assert_not_contains "$SWL" 'kb_setup(project="widget"' "no remedy for widget (no .notoken-widget.stamp)"
 assert_contains "$SWL" "staleproj (${D:0:8}) failed" "names staleproj (${D:0:8}) failed"
-assert_not_contains "$SWL" 'kb_project_token(project="staleproj"' "no remedy for a transport stall beside a STALE stamp (verdict gate)"
+assert_not_contains "$SWL" 'kb_setup(project="staleproj"' "no remedy for a transport stall beside a STALE stamp (verdict gate)"
 assert_not_contains "$SWL" "${C:0:8}" "a session below the stall threshold is not named"
 assert_not_contains "$SWL" "quietproj" "...nor its project"
 ascii_ok "$SWL" "[KB sweep] line"

@@ -382,8 +382,9 @@ server's own ones too, set it back to the seed in `seeds.txt`, then send the res
 ```
 
 Use 0 for a session that the list does not have, or that says `REFUSED`. Some text is then read twice, which costs only
-time. If `~/.claude/hooks/flush-session.log` says `chunk FAILED (401)`, the machine needs a new token: ask for one with
-the tool `kb_project_token`. What was saved by hand after the dump is gone: save it again. Drop inbox files again.
+time. If `~/.claude/hooks/flush-session.log` says `NEEDS TOKEN: the KB refused`, the machine needs a new token: run the
+block that the tool `kb_setup` prints for that project. What was saved by hand after the dump is gone: save it again.
+Drop inbox files again.
 
 ### 9.11 Backups, notices, and the timers last
 

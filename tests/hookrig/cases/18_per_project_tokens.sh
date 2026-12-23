@@ -95,12 +95,13 @@ settle
 assert_eq "$BEFORE" "$(stub_total)" "nothing was submitted without a credential"
 assert_not_contains "$(cat "$LOGF")" "gamma NOT CONFIGURED" \
   "the generic message did not bury the actionable one"
-if grep -q "NEEDS TOKEN" "$LOGF"; then
-  LINE=$(grep -m1 "NEEDS TOKEN" "$LOGF")
+# gamma's own line: the stub also refused the invented tokens above, which says so too.
+if grep -q "gamma NEEDS TOKEN" "$LOGF"; then
+  LINE=$(grep -m1 "gamma NEEDS TOKEN" "$LOGF")
   pass "the missing token is announced"
   note "$(printf '%s' "$LINE" | head -c 200)"
   assert_contains "$LINE" "KB_TOKEN_GAMMA" "it names the exact variable to add"
-  assert_contains "$LINE" "kb_project_token" "it names the tool that issues one"
+  assert_contains "$LINE" 'kb_setup(project="gamma")' "it names the tool that issues one"
   assert_contains "$LINE" "gamma" "it names the project"
   assert_contains "$LINE" "NOT captured" "it is explicit that nothing was captured"
 else

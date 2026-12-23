@@ -1008,16 +1008,17 @@ kb_decide_offset() {
       { [ -n "$_since" ] && [ "$_fts" \> "$_since" ]; }; then
       OFFSET=0
       kb_offset_write 0 noclobber
+      : >"$OFF_UNSENT" # nothing was sent yet: see kb_pin_open
       rm -f "$OFF_UNSEEDED"
       return 0
     fi
     kb_unseeded_refuse "transcript predates the checkpoint stamp"
     return 1
   fi
-  OFFSET=$(cat "$OFFF" 2>/dev/null || echo 0)
+  OFFSET=$(cat "$OFFF" 2>/dev/null) || OFFSET=""
   case "$OFFSET" in
     '' | *[!0-9]*)
-      # A corrupt/empty offset file is NOT a licence to resend from 0 (KB
+      # A corrupt/empty/unreadable offset file is NOT a licence to resend from 0 (KB
       # 33783: a from-0 resend is never automatic). Same refusal as a pre-stamp
       # transcript -- same marker, same one-line-per-24 h limit -- naming the
       # reason; the file itself is left untouched for the owner's --seed.
@@ -1113,7 +1114,7 @@ kb_state_sweep() {
         "$STATE/$_k.unseeded" "$STATE/$_k.sweep" "$STATE/$_k.stalecopy" \
         "$STATE/$_k.diverged" "$STATE/$_k.diverged.stamp" "$STATE/$_k.diverged.t" \
         "$STATE/$_k.behind" "$STATE/$_k.behind.stamp" "$STATE/$_k.behind.t" \
-        "$STATE/$_k.seen"
+        "$STATE/$_k.seen" "$STATE/$_k.unsent"
       kb_lock_release
       echo "$(date -Is) flush state sweep: retired sid=$_k transcript gone$_loss"
     )
@@ -1184,15 +1185,29 @@ kb_firing_mintable() {
   kb_project_from_dir "$_kfm"
   [ "$_KP_SLUG" = "$PROJECT" ]
 }
+# A session that starts in the home folder has that folder's name before it goes to its
+# repository. Until something was sent that name is not final: look again, and keep it when
+# there is still no repository. The name of any other folder without git is a project's own
+# name and stays. Nothing was sent while there is no offset file, or while <okey>.unsent says
+# that every upload so far was stopped at the door (a refused token). LOCAL and CONNECTOR can
+# have sent text and leave neither, and there a new name would split the session: they keep
+# the first.
+kb_pin_open() { # 0 = the stored name may still change
+  [ "$PROJECT_BY" = firing ] && { [ ! -e "$OFFF" ] || [ -e "$OFF_UNSENT" ]; } &&
+    [ -z "${KB_DIR:-}" ] && [ "${KB_CONNECTOR:-0}" != 1 ] &&
+    [ "$PROJECT" = "$(kb_slugify "${HOME##*/}")" ]
+}
 kb_pin_project() {
   PROJECT_MINTABLE=0
   _pc="$OFF_PROJECT"
+  _pkeep=""
   if [ "${KB_FLUSH_PROJECT_PIN:-1}" = 1 ] && [ -s "$_pc" ]; then
     # tr -d '\r': a CRLF-written pin (Notepad, a Windows editor) must never ship
     # `kbproject\r` as flush_project_by -- the REST schema 422s every chunk.
     PROJECT=$(cut -f1 "$_pc" 2>/dev/null | tr -d '\r')
     PROJECT_BY=$(cut -s -f2 "$_pc" 2>/dev/null | tr -d '\r') # -s: a tab-less line is a MISS, not how=<slug>
-    if [ -n "$PROJECT" ] && [ -n "$PROJECT_BY" ]; then
+    kb_pin_open && _pkeep=$PROJECT
+    if [ -z "$_pkeep" ] && [ -n "$PROJECT" ] && [ -n "$PROJECT_BY" ]; then
       case "$PROJECT_BY" in
         gitfirst | kbproject) PROJECT_MINTABLE=1 ;;
         *) [ -n "${KB_FLUSH_NO_MINT:-}" ] || { kb_firing_mintable && PROJECT_MINTABLE=1; } ;; # moot on Stop/SessionEnd: no git call
@@ -1223,7 +1238,9 @@ kb_pin_project() {
     # Firing-time derivation from the event cwd (today's rule).
     _fdir=$(git -C "${CWD:-.}" rev-parse --show-toplevel 2>/dev/null) ||
       _fdir=$(kb_declared_dir "${CWD:-.}") || _fdir=""
-    if [ -n "$_fdir" ]; then
+    if [ -n "$_pkeep" ] && { [ -z "$_fdir" ] || kb_ephemeral_dir "$_fdir"; }; then
+      PROJECT=$_pkeep
+    elif [ -n "$_fdir" ]; then
       kb_project_from_dir "$_fdir"
       PROJECT="$_KP_SLUG"
     else
@@ -1287,7 +1304,8 @@ OFF_PROJECT="$STATE/${OKEY:-default}.project"
 OFF_UNSEEDED="$STATE/${OKEY:-default}.unseeded"
 OFF_SWEEP="$STATE/${OKEY:-default}.sweep"
 OFF_SEEN="$STATE/${OKEY:-default}.seen"
-export OFF_LAST OFF_GATE OFF_RETRY OFF_PROJECT OFF_UNSEEDED OFF_SWEEP OFF_SEEN
+OFF_UNSENT="$STATE/${OKEY:-default}.unsent"
+export OFF_LAST OFF_GATE OFF_RETRY OFF_PROJECT OFF_UNSEEDED OFF_SWEEP OFF_SEEN OFF_UNSENT
 # The session's one-time breadcrumb (KB 51863): THIS firing found the transcript.
 # kb_promptless_end calls a SessionEnd with a missing transcript prompt-less only
 # when no firing ever got here, and a closed Stop gate (every Stop in LOCAL and
@@ -1418,7 +1436,10 @@ kb_stop_gate() {
 # CLOSED Stop touches it too, so the sweep can see the box is alive — and, when
 # the installed backfill understands --auto, detach one sweep run. The touch
 # comes BEFORE the detach so the Backfill firings it provokes cannot re-trigger
-# it. Cost on the hot path: one stat. Never from a Backfill firing itself.
+# it. A finished run deletes the trigger, so its record (.sweep-last) counts as
+# well: without that every turn would walk all transcripts again. A record from
+# the future (the clock was wrong once) does not count, or the sweep would stay
+# off. Cost on the hot path: a stat or two. Never from a Backfill firing itself.
 kb_sweep_trigger() {
   [ "$EV" = Backfill ] && return 0
   [ "$KB_SWEEP_INTERVAL" -gt 0 ] 2>/dev/null || return 0
@@ -1427,6 +1448,10 @@ kb_sweep_trigger() {
   _swm=$(stat -c %Y "$_swt" 2>/dev/null || stat -f %m "$_swt" 2>/dev/null || echo 0)
   case "$_swm" in '' | *[!0-9]*) _swm=0 ;; esac
   [ "$(($(kb_now) - _swm))" -ge "$KB_SWEEP_INTERVAL" ] || return 0
+  if [ -f "$STATE/.sweep-last" ] && _swm=$(kb_mtime_s "$STATE/.sweep-last"); then
+    _swa=$(($(kb_now) - _swm))
+    [ "$_swa" -lt 0 ] || [ "$_swa" -ge "$KB_SWEEP_INTERVAL" ] || return 0
+  fi
   touch "$_swt" 2>/dev/null || return 0
   _swb="$HOOKDIR/kb-flush-backfill.sh"
   [ -f "$_swb" ] && grep -q -- '--auto' "$_swb" 2>/dev/null || return 0
@@ -1522,7 +1547,7 @@ export -f kb_pin_project kb_slugify kb_project_from_dir kb_ephemeral_dir
 # The detached child is a FRESH bash: hand it the JSON backend (which may be
 # python3, with no jq anywhere on the box) as exported vars + functions.
 export KB_JQ_BIN KB_PY_BIN KB_JSON_PROBED
-export -f kb_json_build kb_json_valid
+export -f kb_json_build kb_json_valid kb_json_get
 # kb_timeout must reach the detached child too: the CONNECTOR relay is the one
 # network call in this script that was never bounded, and an unbounded call there
 # cannot even report itself (every summary line is written AFTER the loop).
@@ -1566,6 +1591,24 @@ kb_rest_post() { # <body-file> <response-file> -> http code on stdout (000 = no 
     -X POST "$KB_REST_URL/api/ingest-session" -H "Content-Type: application/json" --data @"$1"
 }
 export -f kb_rest_post
+
+# The server's words, fit for a log line that the pre-brief copies into the next session: one
+# line of plain ASCII, at most 120 characters. No parentheses, no "=" and no backtick: the
+# sweep cuts its detail at the first ")", and a "sid=" would pass for the session of the line.
+kb_plain() { # <text> -> that line
+  _kpl=$(printf '%s' "$1" | LC_ALL=C tr '\n\t()=\140' '      ' | LC_ALL=C tr -cd '\040-\176' |
+    tr -s ' ' | cut -c1-120)
+  _kpl=${_kpl# }
+  printf '%s' "${_kpl% }"
+}
+kb_refusal() { # <response file> -> why the KB refused (what it says, or the page of a proxy)
+  [ -s "$1" ] || return 0
+  _krf=$(kb_json_get error <"$1")
+  [ -n "$_krf" ] || _krf=$(kb_json_get detail <"$1")
+  [ -n "$_krf" ] || _krf=$(head -c 1000 "$1" 2>/dev/null)
+  kb_plain "$_krf"
+}
+export -f kb_plain kb_refusal
 
 # The retry marker is removed ONLY by a drain whose final offset reached the
 # end the marker recorded (Appendix D; field 4 = the failed chunk's end byte). Re-read at the end of the drain, so a
@@ -1656,9 +1699,41 @@ if [ -z "$PROJ_TOKEN" ] && [ -z "${KB_TOKEN:-}" ] && [ -n "${KB_FLUSH_NO_MINT:-}
   [ -d "${KB_REPO:-/nonexistent}" ] && { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; }; then
   MINT_DEFERRED=1 # never on a LOCAL box (KB_DIR wins the transport choice and needs no token)
 fi
-kb_mint_token() { # -> 0 with KB_TOKEN set (and stored, mode 600); 1 when nothing was minted
+# >>> KB STORE TOKEN v1 -- one text in install.sh and flush-session-to-kb.sh (test_capture_funnel.py)
+# kb-tokens.env is replaced as a whole and can hold the tokens of a dozen projects. So:
+# * One run at a time, because two sessions may add a project each at the same moment. The shell
+#   itself makes the lock (noclobber), not mkdir: the one of the newest Ubuntu versions lets two
+#   racers in. A lock that is still there after 5 s was left by a run that died.
+# * Every other line is copied as the shell of the hooks reads it. One line that PowerShell
+#   appended makes the file binary to grep, which then prints nothing at all.
+# * The rename comes after everything was written. The file is 0600 from its first byte:
+#   install(1) sets the mode, and `>` and mv keep it.
+kb_store_token() { # KEY TOKEN -> 0 = stored; else kb-tokens.env is as it was
+  _kbtn=0
+  until (
+    set -C
+    : >"$TOKENS.lock"
+  ) 2>/dev/null || [ "$_kbtn" -ge 25 ]; do
+    _kbtn=$((_kbtn + 1))
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+  _kbtr=0
+  install -m 600 /dev/null "$TOKENS.$$" && (
+    if [ -f "$TOKENS" ]; then
+      while IFS= read -r _kbtl || [ -n "$_kbtl" ]; do
+        case "$_kbtl" in "$1="*) continue ;; esac
+        printf '%s\n' "$_kbtl" || exit 1
+      done <"$TOKENS" || exit 1
+    fi
+    printf '%s=%s\n' "$1" "$2" || exit 1
+  ) >"$TOKENS.$$" && mv -f "$TOKENS.$$" "$TOKENS" || _kbtr=1
+  rm -f "$TOKENS.$$" "$TOKENS.lock" 2>/dev/null || true
+  return "$_kbtr"
+}
+# <<< KB STORE TOKEN v1
+kb_mint_token() { # -> 0 with KB_TOKEN set (and stored); 1 when nothing was minted
   [ "${MINT_ELIGIBLE:-0}" = 1 ] || return 1
-  _mtd=$(cd "$KB_REPO" 2>/dev/null && kb_timeout 45 uv run python - "$PROJECT" "$(hostname 2>/dev/null || echo this-machine)" <<'MINTPY' 2>/dev/null
+  _mtd=$(cd "$KB_REPO" 2>/dev/null && kb_timeout 45 uv run python - "$PROJECT" "${KB_MACHINE:-$(hostname 2>/dev/null || echo this-machine)}" <<'MINTPY' 2>/dev/null
 import sys
 project, machine = sys.argv[1], sys.argv[2]
 try:
@@ -1670,26 +1745,19 @@ except Exception:
 MINTPY
   )
   [ -n "$_mtd" ] || return 1
-  (
-    umask 077
-    touch "$TOKENS" 2>/dev/null || true
-    chmod 600 "$TOKENS" 2>/dev/null || true
-    # Replace any stale line: issue() REVOKES the previous credential for this
-    # (project, machine), so an old line would shadow the live one with a dead token.
-    if [ -f "$TOKENS" ]; then
-      grep -v "^KB_TOKEN_${PROJ_KEY}=" "$TOKENS" >"$TOKENS.t" 2>/dev/null && mv "$TOKENS.t" "$TOKENS"
-    fi
-    printf 'KB_TOKEN_%s=%s\n' "$PROJ_KEY" "$_mtd" >>"$TOKENS"
-    chmod 600 "$TOKENS" 2>/dev/null || true
-  )
   KB_TOKEN="$_mtd"
   export KB_TOKEN
-  # The token is NEVER logged — only that one now exists.
-  echo "$(date -Is) flush $PROJECT auto-minted a project token (stored in $TOKENS, mode 600)" >>"$LOG"
+  # issue() has just revoked the token before it, so its line must go. The token itself is
+  # NEVER logged: only that there is one now.
+  _mts="stored in $TOKENS, mode 600"
+  kb_store_token "KB_TOKEN_$PROJ_KEY" "$_mtd" || _mts="NOT stored: $TOKENS could not be written"
+  echo "$(date -Is) flush $PROJECT auto-minted a project token ($_mts)" >>"$LOG"
   return 0
 }
-export -f kb_mint_token
-export TOKENS PROJ_KEY KB_REPO MINT_ELIGIBLE
+export -f kb_mint_token kb_store_token
+TOKEN_SHARED=0 # 1 = this project has no token of its own and uses the shared KB_TOKEN
+[ -z "$PROJ_TOKEN" ] && [ -n "${KB_TOKEN:-}" ] && TOKEN_SHARED=1
+export TOKENS PROJ_KEY KB_REPO MINT_ELIGIBLE TOKEN_SHARED KB_MACHINE="${KB_MACHINE:-}"
 
 if [ -n "$PROJ_TOKEN" ]; then
   KB_TOKEN="$PROJ_TOKEN"
@@ -1700,21 +1768,37 @@ fi
 # Say exactly that, and exactly how to fix it, rather than failing later with an
 # opaque 403. Rate-limited like the other NOT CONFIGURED lines. Returns 1 when
 # there is no token file at all (the generic NOT CONFIGURED notice applies then).
-# Called by the parent when no mint is possible, by the child when one failed.
-kb_no_token_notice() {
-  [ -f "$TOKENS" ] || return 1
+# Called by the parent when no mint is possible, by the child when one failed or when
+# the KB refused the token there is (kb_token_refused): that is said at every upload,
+# since the owner may have added the refused one just now.
+kb_no_token_notice() { # [what the KB refused]
+  [ -n "${1:-}" ] || [ -f "$TOKENS" ] || return 1
   _nts="$STATE/.notoken-$PROJECT.stamp"
   mkdir -p "$STATE" 2>/dev/null || true
   _ntn=$(kb_now)
   _ntl=$(cat "$_nts" 2>/dev/null || echo 0)
   case "$_ntl" in '' | *[!0-9]*) _ntl=0 ;; esac
-  if [ "$((_ntn - _ntl))" -ge 3600 ]; then
+  if [ -n "${1:-}" ] || [ "$((_ntn - _ntl))" -ge 3600 ]; then
     printf '%s\n' "$_ntn" >"$_nts" 2>/dev/null || true
-    echo "$(date -Is) flush $PROJECT NEEDS TOKEN: no KB_TOKEN_$PROJ_KEY in $TOKENS and no shared KB_TOKEN, so this session was NOT captured. Ask the KB for one: kb_project_token(project=\"$PROJECT\", machine=\"$(hostname 2>/dev/null || echo this-machine)\") — then add the printed line to $TOKENS" >>"$LOG"
+    # Over MCP a token helps only when that address takes one: the KB's public address does not,
+    # and the block is for REST. So such a machine changes over, as install.sh would tell it.
+    _nth=""
+    [ -z "${KB_MCP_URL:-}" ] || _nth=". This machine sends over MCP, and the public address of the KB takes no token there: move $CFG away first, and the block sets the machine up for REST"
+    echo "$(date -Is) flush $PROJECT NEEDS TOKEN: ${1:-no KB_TOKEN_$PROJ_KEY in $TOKENS and no shared KB_TOKEN}, so this session was NOT captured. The KB tool kb_setup(project=\"$PROJECT\") prints one block to run on this machine$_nth ev=$EV sid=$SIDS" >>"$LOG"
   fi
   return 0
 }
-export -f kb_no_token_notice
+# A 401 is about the token, never a passing failure: `will resume` would not come true. As a
+# NEEDS TOKEN line it names the call to make, and the sweep books it as refused, for which
+# the pre-brief shows that call. A name only, never a value.
+kb_token_refused() {
+  if [ "${TOKEN_SHARED:-0}" = 1 ]; then
+    kb_no_token_notice "the KB refused the shared KB_TOKEN (401) and there is no KB_TOKEN_$PROJ_KEY in $TOKENS"
+  else
+    kb_no_token_notice "the KB refused KB_TOKEN_$PROJ_KEY (401: revoked, replaced or expired)"
+  fi
+}
+export -f kb_no_token_notice kb_token_refused
 # NO transport is configured (no KB_DIR, no KB_MCP_URL/KB_REST_URL+KB_TOKEN, no
 # CONNECTOR). Without this the hook fell off the end and exited 0 in SILENCE:
 # the machine captured nothing, forever, with no signal anywhere — and because
@@ -1792,6 +1876,10 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
     if [ -z "$KB_TOKEN" ]; then
       kb_mint_token || { kb_no_token_notice || kb_notconfigured_notice; exit 0; }
     fi
+    # The chunk and the request body are raw transcript text, with every secret the
+    # session saw: only this user may read them in the temp folder. After the mint, so
+    # that its uv run leaves the repository with normal file modes.
+    umask 077
     CHUNK="$KB_FLUSH_CHUNK"; SEND_MAX="$KB_FLUSH_SEND_MAX"; MAX_PER_FIRING="$KB_FLUSH_MAX"
     [ "$EV" = "SessionEnd" ] && MAX_PER_FIRING=1099511627776   # terminal firing: drain all
     _fsize() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null || wc -c <"$1" | tr -d " "; }
@@ -1922,6 +2010,18 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
           fi
         fi
       fi
+      WHY=""   # the reason of a refusal, printable
+      # From here on the KB may have the text, whatever becomes of the answer. Only a 401
+      # takes that back: it is said at the door, before the text is read.
+      # The project that this text goes to stays the project of the session, also when another
+      # firing found a repository a moment ago and stored that one.
+      UNSENT=0
+      [ -e "$OFF_UNSENT" ] && {
+        UNSENT=1; rm -f "$OFF_UNSENT"
+        [ "$KB_FLUSH_PROJECT_PIN" != 1 ] || {
+          printf "%s\t%s\n" "$PROJECT" "$PROJECT_BY" >"$OFF_PROJECT.t" && mv "$OFF_PROJECT.t" "$OFF_PROJECT"
+        } 2>/dev/null
+      }
       if [ -n "$KB_MCP_URL" ]; then
         # args go via FILE (@) — a ~900KB argv would hit the kernel arg limit.
         # Chunks are gzip+base64 encoded when the tools exist (10x less wire);
@@ -1942,8 +2042,13 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
         # transport and tool rejections (bad project, queue full, oversize) into
         # one failure, so the retry marker and the Stop back-off are REST-only;
         # an MCP failure is resumed by the next PreCompact/SessionEnd/sweep.
-        bash "$HELPER" kb_ingest_session "@$TMPC.args" >/dev/null 2>>"$LOG" && CODE=202 || CODE=err
-        rm -f "$TMPC.args"
+        # Its words go into the FAILED line. A refused token is told apart (HTTP 401).
+        CODE=202
+        if ! bash "$HELPER" kb_ingest_session "@$TMPC.args" >/dev/null 2>"$TMPC.err"; then
+          CODE=err; WHY=$(kb_plain "$(cat "$TMPC.err")")
+          case "$WHY" in "no mcp session: HTTP 401"*|"mcp error: HTTP 401"*) CODE=401 ;; esac
+        fi
+        rm -f "$TMPC.args" "$TMPC.err"
       else
         BODYF="$TMPC.body"
         # Flush telemetry stamps ride the REST body ONLY (the MCP tool signature
@@ -1986,7 +2091,11 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
         # Count chunks the server answered as already-present, for the dup= tally.
         # (Double-quoted pattern: this whole drain is one single-quoted bash -c, so
         # a single-quoted grep pattern with a space/glob would break the quoting.)
-        case "$CODE" in 2*|202) grep -Eq "\"duplicate\": *true" "$TMPC.resp" 2>/dev/null && DUP=$((DUP + 1)) ;; esac
+        # Of any other answer the reason is kept, for the FAILED line.
+        case "$CODE" in
+          2*|202) grep -Eq "\"duplicate\": *true" "$TMPC.resp" 2>/dev/null && DUP=$((DUP + 1)) ;;
+          *) WHY=$(kb_refusal "$TMPC.resp") ;;
+        esac
         rm -f "$BODYF" "$TMPC.resp"
       fi
       rm -f "$TMPC"
@@ -2004,7 +2113,8 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
           FAILED_THIS=1; RETRY_N=$((RETRY_N + 1))
           printf "%s %s %s %s" "$(kb_now)" "$RETRY_N" "$CODE" "$((OFFSET + BYTES))" >"$OFF_RETRY.t" 2>/dev/null && mv "$OFF_RETRY.t" "$OFF_RETRY" 2>/dev/null
           echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE) at offset $OFFSET — will resume retry#$RETRY_N ev=$EV sid=$SIDS"; break ;;
-        *) FAILED_THIS=1; echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE) at offset $OFFSET — will resume ev=$EV sid=$SIDS"; break ;;
+        401) FAILED_THIS=1; [ "$UNSENT" = 1 ] && : >"$OFF_UNSENT"; kb_token_refused; break ;;
+        *) FAILED_THIS=1; echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE${WHY:+: $WHY}) at offset $OFFSET — will resume ev=$EV sid=$SIDS"; break ;;
       esac
     done
     # The marker outlives every drain that did not reach the end it recorded. A
@@ -2058,6 +2168,7 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
   export KB_CONNECTOR_SESSION_MAX="${KB_CONNECTOR_SESSION_MAX:-2000000}"
   "$DETACH" bash -c '
     export KB_HOOK_GUARD=1   # children (claude -p) must not re-trigger KB hooks
+    umask 077                # the chunk files are raw transcript text, as in the bearer child
     kb_drain_context; kb_log_rotate   # git context + log bound: CHILD work, never the Stop parent (C5)
     _fsize() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1" 2>/dev/null || wc -c <"$1" | tr -d " "; }
     # Losing the lock mid-session is fine (the other firing is draining). On the
@@ -2070,9 +2181,9 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
       [ "$EV" = "Backfill" ] && echo "$(date -Is) connector $PROJECT Backfill skipped (lock held) ev=$EV sid=$SIDS"
       exit 0
     fi
-    OFFSET=$(cat "$OFFF" 2>/dev/null || echo 0)
+    OFFSET=0; [ -e "$OFFF" ] && { OFFSET=$(cat "$OFFF" 2>/dev/null) || OFFSET=""; }
     SIZE=$(_fsize "$T"); case "$SIZE" in ""|*[!0-9]*) SIZE=0 ;; esac
-    # A corrupt/empty checkpoint is NOT a licence to relay from 0 (KB 33783:
+    # A corrupt/empty/unreadable checkpoint is NOT a licence to relay from 0 (KB 33783:
     # a from-0 resend is never automatic, on ANY arm): the same refusal,
     # marker and one-line-per-24 h limit as the bearer arm; the file is left
     # untouched for the owner --seed. A numeric one clears a stale marker.

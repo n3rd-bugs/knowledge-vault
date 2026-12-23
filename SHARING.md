@@ -307,8 +307,10 @@ completion ping reads `kb ?/<size> unseeded`) until the owner seeds it:
 
 A corrupt or empty checkpoint file takes the same refusal (`unseeded: … (offset
 unreadable: <path>)`) — a resend from 0 is never automatic; `--seed` replaces it.
-Seed LOW when unsure (one overlapping chunk at most, deduped server-side); never
-hand-edit or delete an offset file. The sweep (`kb-flush-backfill.sh --auto`)
+A low seed sends again every part that went out in pieces after that byte. Take the
+number from `kb queue coverage` (`--session <sid>`, on the KB server); `--seed` first
+prints how far it moves the checkpoint. Never hand-edit or delete an offset file. The
+sweep (`kb-flush-backfill.sh --auto`)
 drains sessions that never fired `SessionEnd`; it skips a transcript modified in
 the last 5 min (`KB_SWEEP_QUIET_SECONDS` = 300) and reports a session whose lock
 the hook found held as `busy`. It runs from the hooks' piggyback

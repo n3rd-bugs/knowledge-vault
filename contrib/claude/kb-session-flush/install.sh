@@ -494,7 +494,7 @@ ENROL_NOT="KB_ENROL_CODE was NOT used"
 ENROL_NEW=0    # 1 = this run writes kb-flush.env
 ENROL_PERSON=0 # 1 = the token is a person's, not this machine's own
 MODE=""
-TOKENS_ENV="$HOME/.claude/kb-tokens.env"
+TOKENS="$HOME/.claude/kb-tokens.env"
 kb_env_text() { # FILE KEY -> the value on the key's last line, read WITHOUT running the file
   [ -f "$1" ] || return 0
   tr -d '\r' 2>/dev/null <"$1" | sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=//p" |
@@ -511,13 +511,14 @@ kb_machine() {
 # does it still work? Only such a token proves the machine to session mail, so mail is asked.
 # 22 is curl's exit for a refusal. Without an answer the token counts as good: it is kept.
 kb_own_token() { # PROJECT KEY
-  _kbot=$(kb_env_text "$TOKENS_ENV" "$2")
+  _kbot=$(kb_env_text "$TOKENS" "$2")
   [ -n "$_kbot" ] || return 1
   _kbor=0
   printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$_kbot" |
     curl -fsS -K - --max-time 8 "${KB_REST_URL%/}/api/mail/whoami?project=$1" >/dev/null 2>&1 || _kbor=$?
   [ "$_kbor" != 22 ]
 }
+# >>> KB STORE TOKEN v1 -- one text in install.sh and flush-session-to-kb.sh (test_capture_funnel.py)
 # kb-tokens.env is replaced as a whole and can hold the tokens of a dozen projects. So:
 # * One run at a time, because two sessions may add a project each at the same moment. The shell
 #   itself makes the lock (noclobber), not mkdir: the one of the newest Ubuntu versions lets two
@@ -530,24 +531,25 @@ kb_store_token() { # KEY TOKEN -> 0 = stored; else kb-tokens.env is as it was
   _kbtn=0
   until (
     set -C
-    : >"$TOKENS_ENV.lock"
+    : >"$TOKENS.lock"
   ) 2>/dev/null || [ "$_kbtn" -ge 25 ]; do
     _kbtn=$((_kbtn + 1))
     sleep 0.2 2>/dev/null || sleep 1
   done
   _kbtr=0
-  install -m 600 /dev/null "$TOKENS_ENV.$$" && (
-    if [ -f "$TOKENS_ENV" ]; then
+  install -m 600 /dev/null "$TOKENS.$$" && (
+    if [ -f "$TOKENS" ]; then
       while IFS= read -r _kbtl || [ -n "$_kbtl" ]; do
         case "$_kbtl" in "$1="*) continue ;; esac
         printf '%s\n' "$_kbtl" || exit 1
-      done <"$TOKENS_ENV" || exit 1
+      done <"$TOKENS" || exit 1
     fi
     printf '%s=%s\n' "$1" "$2" || exit 1
-  ) >"$TOKENS_ENV.$$" && mv -f "$TOKENS_ENV.$$" "$TOKENS_ENV" || _kbtr=1
-  rm -f "$TOKENS_ENV.$$" "$TOKENS_ENV.lock" 2>/dev/null || true
+  ) >"$TOKENS.$$" && mv -f "$TOKENS.$$" "$TOKENS" || _kbtr=1
+  rm -f "$TOKENS.$$" "$TOKENS.lock" 2>/dev/null || true
   return "$_kbtr"
 }
+# <<< KB STORE TOKEN v1
 if [ -n "${KB_ENROL_CODE:-}" ]; then
   if [ -z "${KB_REST_URL:-}" ]; then
     ENROL_WHY="KB_REST_URL is not set, so there is no KB to send it to"
@@ -561,7 +563,7 @@ if [ -n "${KB_ENROL_CODE:-}" ]; then
     elif [ -z "$_kbcu" ]; then
       ENROL_WHY="this machine sends through the claude.ai connector or over MCP (no KB_REST_URL in $CFG), and a code is for REST only. To change that for the whole machine, move that file away and run the same block again; every other project here then needs a code of its own"
     elif [ "${_kbcu%/}" != "${KB_REST_URL%/}" ]; then
-      ENROL_WHY="this machine sends to $_kbcu ($CFG), and the code is for $KB_REST_URL. If that is the same KB, run this again with KB_REST_URL=$_kbcu; if not, move that file and $TOKENS_ENV away first"
+      ENROL_WHY="this machine sends to $_kbcu ($CFG), and the code is for $KB_REST_URL. If that is the same KB, run this again with KB_REST_URL=$_kbcu; if not, move that file and $TOKENS away first"
     fi
   fi
   if [ -z "$ENROL_WHY" ]; then
@@ -638,13 +640,13 @@ if [ -n "${KB_ENROL_CODE:-}" ]; then
         PKEY=KB_TOKEN_$(printf '%s' "$ENROL_PROJ" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
         if [ "$ENROL_PERSON" = 1 ] && kb_own_token "$ENROL_PROJ" "$PKEY"; then
           # The KB lets only its owner replace such a token, and session mail ends without it.
-          ENROL_WHY="$PKEY in $TOKENS_ENV is this machine's own token and still works, so it stays. The new one carries the access of the person who asked for it, and session mail does not take it"
+          ENROL_WHY="$PKEY in $TOKENS is this machine's own token and still works, so it stays. The new one carries the access of the person who asked for it, and session mail does not take it"
         elif kb_store_token "$PKEY" "$ENROL_TOK"; then
-          echo "enrol:    project '$ENROL_PROJ' -> $PKEY in $TOKENS_ENV"
+          echo "enrol:    project '$ENROL_PROJ' -> $PKEY in $TOKENS"
           [ "$ENROL_PERSON" = 0 ] ||
             echo "enrol:    it carries the access of the person who asked for it, and session mail does not take it"
         else
-          ENROL_WHY="$TOKENS_ENV could not be written"
+          ENROL_WHY="$TOKENS could not be written"
         fi
       elif [ "$ENROL_NEW" = 1 ]; then
         printf 'KB_TOKEN=%s\n' "$ENROL_TOK" >>"$CFG"

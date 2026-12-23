@@ -7,7 +7,7 @@
 #       surfaces recent failures from it (kb-session-brief.sh:106-116).
 #       Sources: flush-session-to-kb.sh:12 (`set -uo pipefail`, no -e), :146
 #       (chunk FAILED <code> ... will resume), :115 (helper stderr appended to
-#       the log), kb-mcp-call.sh:19 ("no mcp session (auth/url?)").
+#       the log), kb-mcp-call.sh ("no mcp session: HTTP <status>").
 . /rig/lib.sh
 
 new_home fails

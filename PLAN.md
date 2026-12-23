@@ -281,7 +281,10 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 
 ### 7.2 Sessions (`sessions.py`, `contrib/claude/kb-session-flush`)
 
-Hooks on each machine send new transcript text before a compaction and at the end of a session. It is scrubbed
+Hooks on each machine send new transcript text before a compaction and at the end of a session. A session files
+under its repository's name, or under its folder's without one; the home folder's name holds only until something was
+sent. What the KB refuses stays in the hook's log in the KB's own words, and the next session is told, with the call
+to make when a token is missing or refused. The text is scrubbed
 and queued at once, without the graphics card. At night language models extract items with a word-for-word quote. A
 quote too short to point at one passage is refused, and so is a repaired one that differs from the source in a number
 or a negation (`quote_rules.py`). An item that only an additional model found is stored only if the main model finds

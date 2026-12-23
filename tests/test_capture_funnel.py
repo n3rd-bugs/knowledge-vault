@@ -3751,13 +3751,21 @@ def _named_block(path: Path, name: str) -> str:
     return text[start : end + len(f"# <<< KB {name}")]
 
 
-@pytest.mark.parametrize("name", ["LOCK TRIO v1", "FIRST RECORD v1"])
-def test_the_lock_trio_and_first_record_blocks_are_byte_identical_everywhere(name: str):
-    """ONE function set (kb_lock_take/touch/owned/release; kb_first_record_field)
-    edited in one place and copied verbatim: the hook and the sweep must take the
-    same lock the same way and date a session from the same bytes. Checked
-    across the hook and the backfill, in contrib AND the shipped copies."""
-    copies = _both_copies("flush-session-to-kb.sh") + _both_copies("kb-flush-backfill.sh")
+@pytest.mark.parametrize(
+    ("name", "other"),
+    [
+        ("LOCK TRIO v1", "kb-flush-backfill.sh"),
+        ("FIRST RECORD v1", "kb-flush-backfill.sh"),
+        ("STORE TOKEN v1", "install.sh"),
+    ],
+)
+def test_the_blocks_that_two_scripts_share_are_byte_identical(name: str, other: str):
+    """ONE function set (kb_lock_take/touch/owned/release; kb_first_record_field;
+    kb_store_token) edited in one place and copied verbatim: the hook and the sweep must
+    take the same lock the same way and date a session from the same bytes, and the mint and
+    the installer must not lose each other's line of kb-tokens.env. Checked across the hook
+    and the other script, in contrib AND the shipped copies."""
+    copies = _both_copies("flush-session-to-kb.sh") + _both_copies(other)
     blocks = {_copy_id(p): _named_block(p, name) for p in copies}
     reference = blocks[_copy_id(CONTRIB / "flush-session-to-kb.sh")]
     assert reference.strip(), f"the {name} block is empty in the contrib flush hook"

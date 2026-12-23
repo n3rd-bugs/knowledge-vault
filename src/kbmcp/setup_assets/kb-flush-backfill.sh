@@ -118,17 +118,19 @@
 # --seed <sid> <bytes|current>. Writes the checkpoint by hand, snapped DOWN to
 # the last newline at or before <bytes> (`current` = the transcript's size). On
 # an OLD-hook box (relative lattice) seed only at a logged chunk end or at
-# `current`; on a NEW-hook box (absolute lattice) a low seed costs at most one
-# extra row -- the server refuses on-lattice resends. Refused while the session
-# lock is held, when <bytes> exceeds the size, and under --auto. A session with
-# several transcripts (resumed from another directory, KB 49064) is seeded from
-# its LARGEST copy, named on stdout -- never from a stale one. A seed is the
-# owner's decision for the WHOLE session: it clears the session's diverged /
-# behind markers (and their log stamps), said on stdout. It settles a `behind`
-# copy (seeded at the marker's frozen= size once that copy was resumed) or a
-# `diverged` one that NO copy reaches. A diverged copy that another copy still
-# covers is judged from the files, not the marker: the next sweep pass or
-# firing marks it again, so the seed prints a `note:` line -- only moving that
+# `current`. A low seed sends again every part that went out in pieces after that
+# byte. Take the number from `kb queue coverage`. (Each drain ends inside a cell
+# of the lattice; a resend cuts that cell whole, and to the server that is new
+# text.) How far the checkpoint moves is printed before it is written. Refused
+# while the session lock is held, when <bytes> exceeds the size, and under
+# --auto. A session with several transcripts (resumed from another directory, KB
+# 49064) is seeded from its LARGEST copy, named on stdout -- never from a stale
+# one. A seed is the owner's decision for the WHOLE session: it clears the
+# session's diverged / behind markers (and their log stamps), said on stdout. It
+# settles a `behind` copy (seeded at the marker's frozen= size once that copy was
+# resumed) or a `diverged` one that NO copy reaches. A diverged copy that another
+# copy still covers is judged from the files, not the marker: the next sweep pass
+# or firing marks it again, so the seed prints a `note:` line -- only moving that
 # copy out of ~/.claude/projects settles it.
 #
 # MARKERS (KB 49064). state/<okey>.diverged and state/<okey>.behind, ONE line
@@ -781,8 +783,10 @@ remainder into the Knowledge Vault, through the flush hook installed on this box
   --seed <sid> <bytes|current>
                       write a session's checkpoint by hand, snapped DOWN to the
                       last newline at or before <bytes> (`current` = the size).
-                      On an OLD-hook box seed at a logged chunk end or `current`;
-                      on a NEW-hook box a low seed costs at most one extra row.
+                      On an OLD-hook box seed at a logged chunk end or `current`.
+                      A low seed sends again every part that went out in pieces
+                      after that byte. Take the number from `kb queue coverage`
+                      (on the KB server). Prints first how far the checkpoint moves.
                       Refused under a held session lock, past the size, under --auto.
                       Several copies of one session: seeds from the largest.
   --status            the table plus sweep health (last run, stalls, trigger, lock)
@@ -1363,6 +1367,17 @@ KBSEED
   fi
   SNAP=$(bf_snap "$T" "$AT")
   OLD=$(bf_offset_raw "$OKEY")
+  # Before anything is written: a large step back is seen before the next drain sends it.
+  case "$OLD" in
+    none | '' | *[!0-9]*) ;; # no number to measure from
+    *)
+      if [ "$SNAP" -lt "$OLD" ]; then
+        printf 'step: %s bytes back, from %s to %s -- every part that went out in pieces after that byte is sent and stored again\n' "$((OLD - SNAP))" "$OLD" "$SNAP"
+      elif [ "$SNAP" -gt "$OLD" ]; then
+        printf 'step: %s bytes ahead, from %s to %s -- these bytes count as sent and are never sent\n' "$((SNAP - OLD))" "$OLD" "$SNAP"
+      fi
+      ;;
+  esac
   # W4 (Appendix B): the session lock is held ACROSS the write, in a subshell so
   # the trio's traps stay out of this shell; a held lock means a drain is
   # running and its own writes are authoritative -- refuse, never race it.
@@ -1381,7 +1396,7 @@ KBSEED
       exit 1
       ;;
   esac
-  rm -f "$STATE/$OKEY.unseeded" "$STATE/$OKEY.offset.t" 2>/dev/null
+  rm -f "$STATE/$OKEY.unseeded" "$STATE/$OKEY.unsent" "$STATE/$OKEY.offset.t" 2>/dev/null
   PROJ=$(bf_project_of "$OKEY" "$(kb_first_record_field "$T" cwd)")
   [ -n "$PROJ" ] || PROJ="?"
   printf 'seeded %s offset=%s (snapped from %s)\n' "$SIDS" "$SNAP" "$AT"
@@ -1901,6 +1916,10 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
   HRC=$?
   FIRED=$((FIRED + 1))
   bf_wait_drain "$OKEY" "$SIDS" "$PRE" "$SIZE"
+  # The verdicts below look for the hook's lines by project, and this firing may have
+  # found the session's repository (kb_pin_open): read the name again.
+  PROJ=$(bf_project_of "$OKEY" "$CWD")
+  PROJ=${PROJ:-?}
   TOOK=$(($(date +%s 2>/dev/null || echo 0) - T0))
 
   SENT=$((CUR - BASE))
@@ -1968,7 +1987,10 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
     DETAIL=$(printf '%s\n' "$SEG" | grep -o "chunk FAILED ([^)]*)" | tail -n1)
   elif printf '%s\n' "$SEG" | grep -qE "flush $PROJ .*(NEEDS TOKEN|NOT CONFIGURED)"; then
     VERDICT=refused
-    DETAIL="the hook refused this project (NEEDS TOKEN / NOT CONFIGURED); see $BF_LOG"
+    # The hook's own words, with the call to make: the next brief shows only the newest line
+    # of a failure, and that is this run's. Without its sid=, which would hide the project.
+    DETAIL=$(printf '%s\n' "$SEG" | grep "flush $PROJ " | grep -oE "(NEEDS TOKEN|NOT CONFIGURED): .*" | tail -n1)
+    DETAIL=${DETAIL% ev=*}
   elif printf '%s\n' "$SEG" | grep -qE "unseeded: refusing .* sid=$SIDS\$"; then
     VERDICT=refused
     DETAIL="the hook refused an unseeded transcript"
@@ -1980,7 +2002,7 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
     # half-hourly, so every other run saw a SILENT refusal and called it
     # no-progress (KB 40411). A fresh stamp IS that refusal: say so, by NAME.
     VERDICT=refused
-    DETAIL="NEEDS TOKEN (rate-limited): no KB_TOKEN_$(bf_proj_key "$PROJ") on this box; see $BF_LOG"
+    DETAIL="NEEDS TOKEN (rate-limited): no KB_TOKEN_$(bf_proj_key "$PROJ") on this box. The KB tool kb_setup(project=\"$PROJ\") prints one block to run here"
   else
     VERDICT=no-progress
     DETAIL="the hook logged nothing for this session and moved no checkpoint (a rate-limited refusal? check $BF_LOG)"
@@ -2073,9 +2095,9 @@ printf 'ts=%s rc=0 mode=%s ready=%s pushed=%s failed=%s deferred=%s stalled=%s u
   "$NOW" "$MODE" "$N_READY" "$PUSHED" "$FAILED" "$((DEFERRED + LIMITED))" "$N_STALLED" "$N_UNKNOWN" "$N_LIVE" "$B_UNFLUSHED" "$((N_BUSY + BUSY))" "$PARTIAL" "$T_STALE" "$T_DIVERGED" "$T_BEHIND" \
   >"$STATE/.sweep-last.t" 2>/dev/null && mv "$STATE/.sweep-last.t" "$STATE/.sweep-last" 2>/dev/null || rm -f "$STATE/.sweep-last.t" 2>/dev/null
 if [ "$MODE" = auto ]; then
-  # The piggyback trigger is consumed so the firings this run provoked cannot
-  # re-trigger it (a --push may be partial: --limit/--project, so it leaves the
-  # trigger alone). A fully quiet run writes NOTHING to the log (48 idle lines
+  # The piggyback trigger is consumed (a --push may be partial: --limit/--project,
+  # so it leaves the trigger alone); .sweep-last above now holds the hooks back
+  # for KB_SWEEP_INTERVAL. A fully quiet run writes NOTHING to the log (48 idle lines
   # a day would rotate the 500-line log past the brief's scan window).
   rm -f "$STATE/.sweep.trigger" 2>/dev/null
   if [ "$N_READY" -gt 0 ] || [ "$FAILED" -gt 0 ] || [ "$N_STALLED" -gt 0 ] || [ "$N_UNKNOWN" -gt 0 ]; then

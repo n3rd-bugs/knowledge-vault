@@ -347,8 +347,9 @@ place a problem shows up**. What to look for:
   **not** captured. Write `~/.claude/kb-flush.env` (step 3) and re-run step 4.
 - `NOT CONFIGURED: no JSON tool …` — neither jq nor python3 was found. Drop a
   static `jq` in `~/.claude/hooks/`, or set `KB_JQ=/path/to/jq` in the config.
-- `chunk FAILED (401)` — the token is wrong, revoked or replaced; `(400)` — it may not
-  write the project in that line; `(000)` — the KB was not reached at all.
+- `NEEDS TOKEN: …` — no token for that project, or the KB refused it (401). The line names
+  the token and the call to make.
+- `chunk FAILED (<code>: …)` — refused, in the KB's own words; `(000)` — not reached at all.
 - `chunk FAILED (…)` in CONNECTOR mode — the relay could not reach the KB tool;
   confirm the KB connector is enabled for your claude.ai account.
 - `NOT CAPTURED <n> bytes` — the session was too large for CONNECTOR mode and

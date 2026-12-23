@@ -15,7 +15,8 @@
 #     clean drain that reaches that end removes the marker.
 #   * a dropped connection (`stub_fail 9 0`, curl 000) is on the transient set:
 #     FAILED (000) + marker.
-#   * 401 is configuration: ONE hit (no curl retry, no script retry), no marker.
+#   * 401 is configuration: ONE hit (no curl retry, no script retry), no marker, and a
+#     NEEDS TOKEN line instead of a FAILED one that promises to resume (case 83).
 #   * 429: marker with code 429 and the LONG back-off (KB_FLUSH_RETRY_MAX 3600,
 #     not the exponential 300 s for n=1) — the next Stop (4 MB pending, .last
 #     old) makes zero requests, and so does one with the marker 1000 s old
@@ -127,13 +128,14 @@ T4="$WORK/auth.jsonl"
 mk_transcript "$T4" 30 auth
 stub_fail 9 401
 fire_pc "$T4" s-auth
-wait_log "chunk FAILED \(401\)" 30 || fail "no FAILED (401) line"
+wait_log "NEEDS TOKEN: the KB refused the shared KB_TOKEN \(401\)" 30 || fail "no line for the 401"
 settle
 settle
 assert_eq "1" "$(hits)" "exactly ONE hit for a 401 (never retried)"
 assert_file_missing "$ST/s-auth.retry" "no marker for a 401"
 assert_eq "0" "$(offset_of s-auth)" "offset not advanced past the first-sight 0"
-assert_file_contains "$LOGF" "chunk FAILED (401) at offset 0 — will resume ev=PreCompact sid=s-auth" "the 401 line carries no retry# but keeps ev= sid="
+assert_eq "1" "$(log_count 'NEEDS TOKEN: .* ev=PreCompact sid=s-auth$')" "the 401 line keeps ev= sid="
+assert_eq "0" "$(log_count 'FAILED .*sid=s-auth$')" "and no other line promises that a refused token will resume"
 
 # --------------------------------------------------- 5. 429: long back-off
 step "429: marker + the long back-off, honoured by the next Stop"

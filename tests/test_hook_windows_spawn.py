@@ -438,7 +438,8 @@ def test_a_fresh_notoken_stamp_is_labelled_refused_not_no_progress(
     assert f"verdict={verdict}" in sweep, f"{sweep!r}\n{res.stdout}"
     logged = _log_lines(home, "aaaaaaaa tokless")
     assert any(f" {verdict} " in ln for ln in logged), logged
-    named = "NEEDS TOKEN (rate-limited): no KB_TOKEN_TOKLESS on this box; see "
+    named = "NEEDS TOKEN (rate-limited): no KB_TOKEN_TOKLESS on this box. The KB tool "
+    named += 'kb_setup(project="tokless") prints one block to run here'
     if verdict == "refused":
         assert named in res.stdout and any(named in ln for ln in logged), res.stdout
     else:
@@ -449,11 +450,6 @@ def test_a_fresh_notoken_stamp_is_labelled_refused_not_no_progress(
 # ---------------------------------------------------------------------------
 # The pre-brief names the stalled sessions on its ONE [KB sweep] line
 # ---------------------------------------------------------------------------
-
-
-def _hostname() -> str:
-    res = subprocess.run(["hostname"], capture_output=True, text=True, check=False)
-    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else "this-machine"
 
 
 def _stall(state: Path, okey: str, fails: int, verdict: str, pin: bytes | None) -> None:
@@ -507,9 +503,9 @@ def test_the_sweep_line_names_each_stalled_session_and_the_token_remedy(tmp_path
     assert line.isascii(), line
     assert "2 transcript(s) STALLED" in line, line
     assert (
-        f'tokless (aaaaaaaa) refused -- kb_project_token(project="tokless", '
-        f'machine="{_hostname()}")'
-    ) in line, line
+        'tokless (aaaaaaaa) refused -- kb_setup(project="tokless") prints one block to run here'
+        in line
+    ), line
     assert "other (bbbbbbbb) no-progress" in line, line
     assert 'project="other"' not in line, "a remedy without a .notoken stamp"
     assert "stale (dddddddd) failed" in line, line

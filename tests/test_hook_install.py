@@ -527,7 +527,7 @@ def test_many_runs_at_the_same_moment_lose_no_token(tmp_path):
     runs = [
         subprocess.Popen(
             ["bash", "-c", script, "-", f"KB_TOKEN_{run}"],
-            env=os.environ | {"TOKENS_ENV": str(tokens)},
+            env=os.environ | {"TOKENS": str(tokens)},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

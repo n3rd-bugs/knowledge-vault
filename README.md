@@ -227,7 +227,8 @@ session reads `kb 5.2MB synced` in the completion ping); the server refuses a re
 already holds. `install.sh` stamps `state/.checkpoints-trusted-since` once: a transcript with no
 checkpoint that predates the stamp was captured by an older hook and is **refused** (`unseeded`,
 `kb ?/199.0MB unseeded`) until you decide — `kb-flush-backfill.sh --seed <sid> current` (already
-in the KB) or `--seed <sid> <bytes>` (captured up to here; seed LOW when in doubt). A sweep
+in the KB) or `--seed <sid> <bytes>` (captured up to here). A low seed sends again every part that
+went out in pieces after that byte. Take the number from `kb queue coverage`. A sweep
 (`kb-flush-backfill.sh --auto`) picks up sessions that never fired `SessionEnd`; it runs from the
 hooks' own piggyback trigger every 30 min on every box and, on Linux, from the `systemd --user`
 timer `install.sh` renders (`sweep: scheduled …` in its output). It skips transcripts modified in
@@ -242,8 +243,8 @@ refused like a pre-stamp transcript (`unseeded … offset unreadable`), never re
 **CONNECTOR does not scale.** It relays one model call per ~24 KB, so a large session is capped by
 `KB_CONNECTOR_SESSION_MAX` (2 MB): above it only the most recent bytes are relayed and the rest is
 dropped with a `NOT CAPTURED` line naming the transcript so you can re-ingest it. Use a bearer
-transport for big sessions — it chunks at 700 KB (on a fixed lattice, so a resend dedupes) with no
-model in the path. Tunables:
+transport for big sessions — it chunks at 700 KB (on a fixed lattice, so the KB refuses a part that
+it already got whole) with no model in the path. Tunables:
 `KB_FLUSH_CHUNK`, `KB_FLUSH_MAX`, `KB_CONNECTOR_CHUNK`, `KB_CONNECTOR_MAX`,
 `KB_CONNECTOR_SESSION_MAX`.
 

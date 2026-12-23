@@ -734,14 +734,13 @@ else
       # NAME them, on this SAME line (KB 40411): a bare count sent the owner
       # hunting through the log for which session, which project, and why. Per
       # state/<okey>.sweep at or past the sweep's stall threshold:
-      # ` <slug> (<sid8>) <verdict>`, plus the kb_project_token remedy ONLY where
+      # ` <slug> (<sid8>) <verdict>`, plus the kb_setup remedy ONLY where
       # the verdict is refused AND the hook left state/.notoken-<slug>.stamp --
-      # the token NAME's inputs, never a value. Capped at 3 so the line stays a line.
+      # the project's name, never a token. Capped at 3 so the line stays a line.
       _sw_runs="${KB_SWEEP_STALL_RUNS:-6}"
       case "$_sw_runs" in '' | *[!0-9]*) _sw_runs=6 ;; esac
       _sw_n=0
       _sw_more=0
-      _sw_host=""
       for _sw_f in "$_sw_state"/*.sweep; do
         [ -f "$_sw_f" ] || continue
         # `fails=<n> last=<epoch> verdict=<w>` (kb-flush-backfill.sh), read with
@@ -771,8 +770,7 @@ else
         # stale one beside a transport stall (verdict=failed) must not send the
         # owner to mint a token that already exists.
         if [ "$_sw_vd" = refused ] && [ -n "$_sw_sl" ] && [ -f "$_sw_state/.notoken-$_sw_sl.stamp" ]; then
-          [ -n "$_sw_host" ] || _sw_host=$(hostname 2>/dev/null || echo this-machine)
-          _sw_line="$_sw_line -- kb_project_token(project=\"$_sw_sl\", machine=\"$_sw_host\")"
+          _sw_line="$_sw_line -- kb_setup(project=\"$_sw_sl\") prints one block to run here"
         fi
       done
       [ "$_sw_more" -gt 0 ] && _sw_line="$_sw_line, +$_sw_more more"

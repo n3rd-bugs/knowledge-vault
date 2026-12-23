@@ -2092,9 +2092,14 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
         while :; do
           ATTEMPT=$((ATTEMPT + 1))
           CODE=$(kb_rest_post "$BODYF" "$TMPC.resp")
-          # A flaked response read (000) whose body still carries a queue id was
-          # ACCEPTED by the server (KB item 497) — count it as success.
-          case "$CODE" in 2*) : ;; *) grep -q "queue_id" "$TMPC.resp" 2>/dev/null && CODE=202 ;; esac
+          # The KB names a queue id whenever it has the chunk (null: it had it before). With one,
+          # a flaked response read (000) was ACCEPTED (KB item 497). Without one, a 200 came from
+          # somebody else, like the sign-in page of a hotel network, and nothing was stored.
+          if grep -q "queue_id" "$TMPC.resp" 2>/dev/null; then
+            CODE=202
+          else
+            case "$CODE" in 2*) CODE="HTTP $CODE from something that is not the KB" ;; esac
+          fi
           case "$CODE" in 000|5??|408|429|52?|530) [ "$ATTEMPT" -lt 2 ] || break; sleep 5 ;; *) break ;; esac
         done
         # Count chunks the server answered as already-present, for the dup= tally.
@@ -2103,6 +2108,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
         # Of any other answer the reason is kept, for the FAILED line.
         case "$CODE" in
           2*|202) grep -Eq "\"duplicate\": *true" "$TMPC.resp" 2>/dev/null && DUP=$((DUP + 1)) ;;
+          HTTP*) ;; # the next session reads that line: no word of a stranger goes into it
           *) WHY=$(kb_refusal "$TMPC.resp") ;;
         esac
         rm -f "$BODYF" "$TMPC.resp"

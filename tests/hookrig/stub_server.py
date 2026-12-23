@@ -31,8 +31,9 @@ stub_contract.py. Routes:
   POST /__fail               {"times": N, "code": C}: the next N ingest-session
                              answers (REST and MCP tool call alike) are HTTP C;
                              C = 0 closes the connection with NO response (curl
-                             reports 000). Each such hit IS recorded (status C,
-                             "injected": C) so a case can count attempts.
+                             reports 000), C = 200 is the page of somebody else.
+                             Each such hit IS recorded (status C, "injected": C)
+                             so a case can count attempts.
   POST /__delay              {"ms": N}: delay every ingest answer by N ms from
                              now (the env RIG_DELAY_MS sets the default for a
                              stub started with it, e.g. the Windows lane)
@@ -683,6 +684,10 @@ class Handler(BaseHTTPRequestHandler):
             rec.setdefault("bearer", self._bearer())
             State.record(rec)
             self.close_connection = True
+            return True
+        if code == 200:  # somebody else answers in the KB's place
+            State.record({**rec, "status": code, "bearer": self._bearer()})
+            self._send(code, b"<html><title>Sign in to this network</title></html>", "text/html")
             return True
         self._done(rec, code, {"error": f"injected failure {code}"})
         return True

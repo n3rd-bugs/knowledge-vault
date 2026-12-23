@@ -7,6 +7,8 @@
 # PINS (flush-session-to-kb.sh kb_rest_post + the drain child + kb_stop_gate):
 #   * `stub_fail 1 502` lands on curl's own --retry: exactly 1 extra hit, no
 #     FAILED line, no marker, offset at EOF.
+#   * a 200 without a queue id (`stub_fail 1 200`, the page of somebody else) is
+#     no success: a FAILED line that says so, the checkpoint stays, no marker.
 #   * `stub_fail 9 502` (KB_FLUSH_CURL_RETRY=1 for a tight bound): ONE FAILED
 #     line `chunk FAILED (502) at offset 0 — will resume retry#1 ev= sid=`, at
 #     most 4 hits (2 attempts x 2 chains), `.retry` = `<epoch> 1 502 <end>`
@@ -75,6 +77,24 @@ assert_eq "2" "$(stub_count '.path=="/api/ingest-session"')" "two requests in to
 assert_eq "0" "$(log_count 'chunk FAILED')" "no FAILED line"
 assert_file_missing "$ST/s-one.retry" "no retry marker"
 assert_eq "$(wc -c <"$T1")" "$(cat "$ST/s-one.offset")" "offset at EOF"
+
+# ------------------------------------------- 1b. a 200 that is not from the KB
+step "stub_fail 1 200: a page of somebody else is no success"
+stub_reset
+TP="$WORK/page.jsonl"
+mk_transcript "$TP" 30 page
+stub_fail 1 200
+fire_pc "$TP" s-page
+wait_log "chunk FAILED" 60 || fail "no FAILED line: $(tail -2 "$LOGF" | tr '\n' '|')"
+settle
+assert_file_contains "$LOGF" "chunk FAILED (HTTP 200 from something that is not the KB) at offset 0 — will resume ev=PreCompact sid=s-page" "the line says who did not answer, and nothing of the page"
+assert_eq "0" "$(offset_of s-page)" "the checkpoint did not move"
+assert_eq "1" "$(hits)" "not sent again at once"
+assert_file_missing "$ST/s-page.retry" "no retry marker: a page is not an outage"
+SUMS=$(sums)
+fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$TP" "$WORK" s-page SessionEnd)"
+wait_firing "$SUMS" 60 || fail "the second drain never completed: $(tail -2 "$LOGF" | tr '\n' '|')"
+assert_eq "$(wc -c <"$TP")" "$(offset_of s-page)" "the next event sends all of it"
 
 # ---------------------------------------------- 2. nine 502s: marker with size
 step "stub_fail 9 502: one FAILED line, <= 4 hits, .retry = <epoch> 1 502 <size>"

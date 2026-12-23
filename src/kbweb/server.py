@@ -38,7 +38,7 @@ from starlette.staticfiles import StaticFiles
 from kbcore import logsafe, offsite_config, principals, scope
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable, InvalidOperation, KBError, NotFound, client_text
-from kbmcp.bearer import describe, is_tunneled
+from kbmcp.bearer import is_tunneled, master_refused
 from kbmcp.server import _validate_runtime_config
 from kbweb import (
     auth,
@@ -135,13 +135,14 @@ def assert_route_caps_total(routes) -> None:
 def _principal_for_identity(identity: str | None) -> scope.Principal | None:
     """Re-resolve the cookie's identity to a LIVE principal on every request.
 
-    "owner" → the unrestricted owner; "g:<name>" → the grantee if still live
-    (re-checked in the DB so a revoked grantee's valid cookie dies immediately).
-    None ⇒ the request must bounce to /login."""
+    "owner" → the unrestricted owner; "g:<mark>:<name>" → the grantee, if still live and
+    if its token is still the one it signed in with (re-checked in the DB, so a revoked or
+    replaced token ends its sessions at once). None ⇒ the request must bounce to /login."""
     if identity == auth.OWNER_IDENTITY:
         return scope.OWNER
     if identity and identity.startswith("g:"):
-        return principals.resolve_name(identity[2:])
+        mark, _, name = identity[2:].partition(":")
+        return principals.resolve_name(name, mark)
     return None
 
 
@@ -151,7 +152,7 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
     principal for the request (grantees see only their granted projects in
     every view; chrome reads the LIVE principal off request.state).
 
-    Also stashes the EXACT cookie identity string ('owner' / 'g:<name>') on
+    Also stashes the EXACT cookie identity string ('owner' / 'g:<mark>:<name>') on
     ``request.state.identity`` (A11-3 findings 13/19/25): the confined web-write
     routes bind their CSRF token to THAT live value — never reconstructed, never
     the OWNER_IDENTITY constant — so grantee A's token can authorize neither
@@ -207,7 +208,7 @@ async def login(request):  # GET shows form, POST checks token
         supplied = str(form.get("token") or "")
         if auth.token_ok(supplied):
             if is_tunneled(request.scope):
-                log.warning("401 master token refused on the tunnel %s", describe(request.scope))
+                master_refused(request.scope)
                 return templates.TemplateResponse(
                     request,
                     "login.html",
@@ -220,7 +221,8 @@ async def login(request):  # GET shows form, POST checks token
         except DatabaseUnavailable:
             return lookups.unavailable()
         if grantee is not None:
-            return _signed_in(request, auth.grantee_identity(grantee.name))
+            mark = principals.sign_in_mark(supplied)
+            return _signed_in(request, auth.grantee_identity(grantee.name, mark))
         error = "Invalid token."
     status = 401 if error else 200
     return templates.TemplateResponse(request, "login.html", {"error": error}, status_code=status)
@@ -285,7 +287,7 @@ async def google_callback(request):  # GET /auth/google/callback
                 resp.delete_cookie(auth.STATE_COOKIE, path="/", secure=True)
                 return resp
             if grantee is not None:
-                identity = auth.grantee_identity(grantee.name)
+                identity = auth.grantee_identity(grantee.name, principals.sign_in_mark(email))
         if identity is not None:
             resp = _signed_in(request, identity)
             resp.delete_cookie(auth.STATE_COOKIE, path="/", secure=True)

@@ -25,6 +25,7 @@ credential embedded in the URL cannot ride an httpx error string into the journa
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any
 
@@ -37,6 +38,8 @@ logger = logging.getLogger("kbcore.notify")
 
 PUSH_TIMEOUT = 8.0  # seconds; matches the session hook's --max-time budget
 RETRY_PAUSES = (20.0, 60.0)  # seconds before the second and the third try
+ALARM_PAUSE = 3600.0  # seconds between two alarms about the same thing
+_alarmed: dict[str, float] = {}  # what the last alarm was about, and when
 # Whether the last push failed before anything can have arrived. Only then is a second try
 # not a second message: an answer that came too late says nothing about the message.
 _lost = False
@@ -117,3 +120,21 @@ def push_until_sent(lines: list[str], **how: Any) -> bool:
         if push_digest(lines, **how):
             return True
     return False
+
+
+def push_alarm(about: str, line: str) -> None:
+    """One line on the owner's phone at once, and at most one an hour ``about`` the same thing.
+
+    From a thread of its own: an alarm never holds up the request that raised it. The caller
+    writes its own line into the log, because a push can get lost.
+    """
+    now = time.monotonic()
+    if now - _alarmed.get(about, -ALARM_PAUSE) < ALARM_PAUSE:
+        return
+    _alarmed[about] = now
+    threading.Thread(
+        target=push_digest,
+        args=([line],),
+        kwargs={"title": "KB ALERT", "priority": "high"},
+        daemon=True,
+    ).start()

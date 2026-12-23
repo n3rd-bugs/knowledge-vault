@@ -23,7 +23,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 
-from kbcore import scope
+from kbcore import notify, scope
 from kbcore.errors import DatabaseUnavailable
 from kbmcp import principal_ctx
 
@@ -93,6 +93,26 @@ def describe(asgi_scope) -> str:
     return f"client={client} peer={peer_text} {method} {path} ua={_printable(ua, _UA_MAX) or '-'}"
 
 
+def _credential(asgi_scope) -> str:
+    """The FIRST Authorization header, as Starlette's Headers.get and so the MCP
+    PrincipalMiddleware read it; a dict here would let the last one win."""
+    for name, value in asgi_scope.get("headers", []):
+        if name.lower() == b"authorization":
+            return value.decode("latin-1")
+    return ""
+
+
+def master_refused(asgi_scope) -> None:
+    """The master token came through the tunnel. No machine of the owner sends it there, so
+    this may be a stolen copy: a line in the log every time, and the owner hears of it."""
+    log.warning("401 master token refused on the tunnel %s", describe(asgi_scope))
+    notify.push_alarm(
+        "master token",
+        f"The master token of the KB came in from the internet ({client_ip(asgi_scope)}) and was "
+        "refused. If that was not you, somebody has a copy: replace it (docs/INSTALL.md, step 2).",
+    )
+
+
 async def _reply(send, status: int, body: bytes, extra_headers: list) -> None:
     headers = [(b"content-type", b"application/json"), *extra_headers]
     await send({"type": "http.response.start", "status": status, "headers": headers})
@@ -116,18 +136,8 @@ class BearerAuthMiddleware:
 
     async def __call__(self, asgi_scope, receive, send):
         if asgi_scope["type"] == "http":
-            # The FIRST Authorization header — as Starlette's Headers.get and so the
-            # MCP PrincipalMiddleware read it; a dict here would let the last one win.
-            credential = next(
-                (
-                    v.decode("latin-1")
-                    for k, v in asgi_scope.get("headers", [])
-                    if k.lower() == b"authorization"
-                ),
-                "",
-            )
             try:
-                principal = await principal_ctx.aresolve_bearer(credential)
+                principal = await principal_ctx.aresolve_bearer(_credential(asgi_scope))
             except DatabaseUnavailable:
                 # kbcore.db logged the cause; this line says whose request it cost.
                 log.warning("503 database unavailable %s", describe(asgi_scope))
@@ -142,7 +152,7 @@ class BearerAuthMiddleware:
                 )
                 return
             if principal.is_owner and is_tunneled(asgi_scope):
-                log.warning("401 master token refused on the tunnel %s", describe(asgi_scope))
+                master_refused(asgi_scope)
                 await _reply(
                     send, 401, b'{"error": "unauthorized"}', [(b"www-authenticate", b"Bearer")]
                 )
@@ -174,7 +184,10 @@ class RejectLogMiddleware:
 
         async def _send(message):
             if message["type"] == "http.response.start" and message.get("status") == 401:
-                log.warning("401 unauthorized %s", describe(asgi_scope))
+                if is_tunneled(asgi_scope) and principal_ctx.is_master(_credential(asgi_scope)):
+                    master_refused(asgi_scope)
+                else:
+                    log.warning("401 unauthorized %s", describe(asgi_scope))
             await send(message)
 
         await self.app(asgi_scope, receive, _send)

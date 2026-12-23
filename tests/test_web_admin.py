@@ -232,10 +232,11 @@ def test_csrf_binds_to_the_exact_grantee_identity():
     """A11-3 findings 13/25: a CSRF token is accepted ONLY for its minting identity.
     Grantee A's token authorizes neither grantee B nor the owner, and vice-versa —
     the binding is what makes the confined web-write routes safe for grantees."""
-    alice, bob = auth.grantee_identity("alice"), auth.grantee_identity("bob")
+    alice, bob = auth.grantee_identity("alice", "m1"), auth.grantee_identity("bob", "m1")
     tok_alice = auth.issue_csrf(alice)
     assert auth.csrf_ok(tok_alice, alice), "a grantee's own token must work"
     assert not auth.csrf_ok(tok_alice, bob), "grantee A's token must fail for grantee B"
+    assert not auth.csrf_ok(tok_alice, auth.grantee_identity("alice", "m2")), "nor after a rotation"
     assert not auth.csrf_ok(tok_alice, auth.OWNER_IDENTITY), "grantee token must fail for owner"
     tok_owner = auth.issue_csrf(auth.OWNER_IDENTITY)
     assert not auth.csrf_ok(tok_owner, alice), "the owner's token must fail for a grantee"

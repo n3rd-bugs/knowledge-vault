@@ -59,6 +59,11 @@ def _master_matches(token: str) -> bool:
     return bool(expected) and secrets.compare_digest(token.encode(), expected.encode())
 
 
+def is_master(header_or_token: str) -> bool:
+    """True if this credential is the master ``KB_TOKEN``."""
+    return _master_matches(_bearer_token(header_or_token))
+
+
 ENROLLING_NAME = "enrolling-machine"
 # A GRANTEE-issued enrolment code resolves to a DISTINCT sentinel. Any grantee can
 # mint a code (kb_setup has no owner gate), but such a code carries only the
@@ -132,7 +137,7 @@ async def aresolve_bearer(header_or_token: str | None) -> scope.Principal | None
     """
     if not header_or_token:
         return None
-    inline = _inline_principal(None, header_or_token)
+    inline = _inline_principal(header_or_token)
     if inline is not None:
         return inline
     return await anyio.to_thread.run_sync(
@@ -140,13 +145,10 @@ async def aresolve_bearer(header_or_token: str | None) -> scope.Principal | None
     )
 
 
-def _inline_principal(tok, raw: str | None) -> scope.Principal | None:
-    """What resolves with no database at all, in _principal_for's precedence: the
-    static bearer FastMCP tagged, the master token, a kbg_ grantee still in the TTL
-    cache — so a known caller never queues for a lookup slot behind a flood of bogus
-    tokens. None means "ask the database"."""
-    if getattr(tok, "client_id", None) == "bearer":
-        return scope.OWNER
+def _inline_principal(raw: str | None) -> scope.Principal | None:
+    """What resolves with no database at all: the master token, and a kbg_ grantee still
+    in the TTL cache — so a known caller never queues for a lookup slot behind a flood of
+    bogus tokens. None means "ask the database"."""
     if not raw:
         return None
     token = _bearer_token(raw)
@@ -209,14 +211,7 @@ def _request_inputs() -> tuple[object | None, str | None]:
 
 def _principal_for(tok, raw: str | None) -> scope.Principal | None:
     if tok is not None:
-        # Public MultiAuth path. The StaticTokenVerifier tags the master 'bearer'.
-        if getattr(tok, "client_id", None) == "bearer":
-            return scope.OWNER
-        # A grantee kbg_ token could also ride the raw header on this instance.
-        via_bearer = resolve_bearer(raw)
-        if via_bearer is not None:
-            return via_bearer
-        # Otherwise it is a Google identity — map its verified email.
+        # Public MultiAuth path: a Google identity — map its verified email.
         return resolve_google_email(_email_from_access_token(tok))
     # Local instance (FastMCP auth off): the ASGI BearerAuthMiddleware already
     # validated the header; resolve it here in the tool-execution context.
@@ -243,9 +238,11 @@ class PrincipalMiddleware(Middleware):
         # cached) — runs on a worker thread with the connect retry off, for the
         # same reason as aresolve_bearer. What needs no DB resolves inline.
         tok, raw = _request_inputs()
-        principal = _inline_principal(tok, raw) or await anyio.to_thread.run_sync(
-            _principal_fail_fast, tok, raw, limiter=_lookup_slots()
-        )
+        principal = _inline_principal(raw) if tok is None else None
+        if principal is None:
+            principal = await anyio.to_thread.run_sync(
+                _principal_fail_fast, tok, raw, limiter=_lookup_slots()
+            )
         if principal is None and raw:
             # A credential the auth layer accepted no longer resolves (revoked or
             # redeemed in between). Never fall through to the principal the MCP

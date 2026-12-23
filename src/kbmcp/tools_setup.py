@@ -48,8 +48,8 @@ def _read(name: str) -> str:
 def _presented_bearer_token() -> str | None:
     """The caller's OWN machine token presented on THIS request, or None.
 
-    - **OAuth identity** (Google, ``client_id != 'bearer'``) → None: echoing a bearer
-      would ESCALATE it (the pre-fix bug handed such callers the MASTER key).
+    - **OAuth identity** (Google) → None: echoing a bearer would ESCALATE it (the
+      pre-fix bug handed such callers the MASTER key).
     - **The master token** → None: it works only on the KB server itself (the tunnel
       refuses it), and the guide is for ANOTHER machine, which enrols for its own.
     - **A ``kbg_`` grantee** on the local bearer surface → its OWN token: nothing new.
@@ -58,7 +58,7 @@ def _presented_bearer_token() -> str | None:
         tok = get_access_token()
     except Exception:  # outside a request context (tests calling directly)
         tok = None
-    if tok is not None and getattr(tok, "client_id", "") != "bearer":
+    if tok is not None:
         return None
     header = get_http_headers().get("authorization", "")
     presented = header[7:].strip() if header[:7].lower() == "bearer " else ""

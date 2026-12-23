@@ -9,6 +9,7 @@ Also home to the admin CSRF token (the owner-only authz carve-out's POST guard).
 
 from __future__ import annotations
 
+import hmac
 import logging
 import re
 import secrets
@@ -58,12 +59,14 @@ def has_own_secret() -> bool:
 def _signing_secret() -> str:
     """The one secret behind EVERY web signer (session, CSRF, OAuth state).
 
-    ``KB_WEB_SIGNING_SECRET``, or a random key of this process when it is not set. Never
-    ``KB_TOKEN``: the session cookie is the word "owner" under this signature, so whoever held
-    a copy of the master token could make one and open the page through the tunnel, where the
-    token itself is refused (PLAN.md §10). The random key costs a new sign-in per restart.
+    ``KB_WEB_SIGNING_SECRET``, or a random key of this process when it is not set, together with
+    ``KB_TOKEN``: a new master token ends every session that began under the old one. Never
+    ``KB_TOKEN`` alone: the session cookie is the word "owner" under this signature, so whoever
+    held a copy of the master token could make one and open the page through the tunnel, where
+    the token itself is refused (PLAN.md §10). The random key costs a new sign-in per restart.
     """
-    return settings.kb_web_signing_secret if has_own_secret() else _PROCESS_SECRET
+    own = settings.kb_web_signing_secret if has_own_secret() else _PROCESS_SECRET
+    return hmac.new(own.encode(), settings.kb_token.encode(), "sha256").hexdigest()
 
 
 def _serializer() -> URLSafeTimedSerializer:
@@ -72,13 +75,14 @@ def _serializer() -> URLSafeTimedSerializer:
 
 
 # Cookie payload = the principal IDENTITY: "owner" for the owner (master token or
-# an allowlisted email), or "g:<name>" for a grantee. The old literal "ok" cookies
-# fail to parse as an identity and force one clean re-login (no security downgrade).
+# an allowlisted email), or "g:<mark>:<name>" for a grantee. Older kinds of cookie name
+# nobody and force one clean re-login (no security downgrade).
 OWNER_IDENTITY = "owner"
 
 
-def grantee_identity(name: str) -> str:
-    return f"g:{name}"
+def grantee_identity(name: str, mark: str) -> str:
+    """``mark``: which credential it signed in with (kbcore.principals.sign_in_mark)."""
+    return f"g:{mark}:{name}"
 
 
 def issue_cookie(identity: str = OWNER_IDENTITY) -> str:
@@ -87,7 +91,7 @@ def issue_cookie(identity: str = OWNER_IDENTITY) -> str:
 
 
 def cookie_identity(value: str | None) -> str | None:
-    """The signed principal identity ("owner" / "g:<name>"), or None if the cookie
+    """The signed principal identity ("owner" / "g:<mark>:<name>"), or None if the cookie
     is absent, malformed, or expired."""
     if not value:
         return None

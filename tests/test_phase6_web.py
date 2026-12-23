@@ -122,8 +122,44 @@ def test_tunnel_login_refuses_master_but_accepts_machine(client, caplog):
     )
     assert accepted.status_code == 303
     assert auth.cookie_identity(accepted.cookies[auth.COOKIE]) == auth.grantee_identity(
-        "web-tunnel-machine"
+        "web-tunnel-machine", principals.sign_in_mark(token)
     )
+
+
+def test_a_session_ends_with_the_token_it_began_with(web_app, monkeypatch):
+    """Whoever signed in with a stolen token is out when that token is replaced."""
+    from kbcore import principals
+
+    def signed_in(token: str) -> TestClient:
+        browser = TestClient(web_app, base_url="https://testserver", follow_redirects=False)
+        assert browser.post("/login", data={"token": token}).status_code == 303
+        assert browser.get("/").status_code == 200
+        return browser
+
+    grantees = {
+        name: signed_in(principals.create_principal(name, kind="token")[1])
+        for name in ("alice", "bob")
+    }
+    replaced = principals.rotate("alice")
+    out = grantees["alice"].get("/")
+    assert out.status_code == 302 and out.headers["location"] == "/login"
+    assert grantees["bob"].get("/").status_code == 200, "nobody else has to sign in again"
+    signed_in(replaced)
+
+    monkeypatch.setattr(settings, "kb_web_signing_secret", "web-" + "s" * 32)
+    owner = signed_in(TEST_TOKEN)
+    monkeypatch.setattr(settings, "kb_token", "kbtest-" + "1" * 32)
+    assert owner.get("/").status_code == 302, "also with a signing key that stayed the same"
+    signed_in("kbtest-" + "1" * 32)
+
+
+def test_the_error_page_shows_a_visitors_words_as_words(client):
+    """A prepared link must not put a link or a form of its own onto a page of the KB."""
+    _login(client)
+    planted = '<a href="https://example.com/login">Your session has ended: sign in</a>'
+    page = client.get("/timeline", params={"project": "p", "from": planted})
+    assert page.status_code == 400 and "must be YYYY-MM-DD" in page.text
+    assert "example.com/login" in page.text and '<a href="https' not in page.text
 
 
 def test_web_login_then_search_renders_hit_with_anchor(client):

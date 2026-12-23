@@ -309,7 +309,7 @@ def test_kb_setup_gates_token_on_caller_principal(kb, monkeypatch):
     local = run_with(None, f"Bearer {master}")
     assert master not in local and "KB_TOKEN=<your KB bearer token>" in local
     assert "the master token works only on the KB server itself" in local
-    # a static-bearer principal (client_id 'bearer') presenting the master: withheld too
+    # a sign-in through Google that calls itself "bearer": withheld too
     assert master not in run_with(_Tok("bearer"), f"Bearer {master}")
     # grantee on the local/bearer surface: gets THEIR OWN token, never the master
     g = run_with(None, f"Bearer {grantee}")

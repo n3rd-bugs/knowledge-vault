@@ -12,7 +12,7 @@ layer adds only four things (A11-3 review):
      SessionAuthMiddleware gates it at its WRITE capability BEFORE routing
      (finding 22). ``_cap_or_404`` re-checks in-view (defense-in-depth).
   2. CSRF BOUND TO THE LIVE IDENTITY — :func:`_live_identity` reads the exact
-     cookie identity the middleware stashed ('owner' / 'g:<name>'); every mint
+     cookie identity the middleware stashed ('owner' / 'g:<mark>:<name>'); every mint
      and check passes it, so grantee A's token authorizes neither B nor the
      owner (findings 13/19/25). The owner-identity constant is never referenced
      here (a trip-wire test pins that) — the live per-request value is the source
@@ -59,7 +59,7 @@ _RESOLVE_ACTIONS = frozenset({"reject", "dismiss"})  # NEVER 'promote' (owner-on
 def _live_identity(request: Request) -> str:
     """The EXACT identity the middleware signed into the session cookie.
 
-    'owner' or 'g:<name>', stashed on ``request.state.identity``. NEVER
+    'owner' or 'g:<mark>:<name>', stashed on ``request.state.identity``. NEVER
     reconstruct it from Principal.name and NEVER reuse the constant owner-identity
     string — that per-request binding is precisely what stops a CSRF token minted
     for one grantee from authorizing another grantee or the owner.

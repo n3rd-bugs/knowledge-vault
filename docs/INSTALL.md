@@ -49,8 +49,11 @@ The three addresses are what the vault gives to people and programs. They change
 each restart.
 
 `KB_TOKEN` is the master key: it opens everything, and it works only on this server (every surface refuses it on
-a request that came through the tunnel). Give every other machine or program a token of its own (step 4). The
-database password is fixed at the first start; changing it in `.env` later does not change it in the database.
+a request that came through the tunnel). Give every other machine or program a token of its own (step 4). If somebody
+else may have a copy of it, replace it: put a new value into `.env`, run `docker compose up -d` and
+`systemctl --user restart kb-worker.service`, and give the new one to the programs on this server that use it. Every
+session on the web page ends with it. The database password is fixed at the first start; changing it in `.env` later
+does not change it in the database.
 
 ## 3. Ollama
 

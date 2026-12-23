@@ -15,12 +15,13 @@ import json
 import logging
 import threading
 import time
+from types import SimpleNamespace
 
 import psycopg
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import db, enrolment, principals, scope
+from kbcore import db, enrolment, notify, principals, scope
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable
 from kbmcp import bearer, principal_ctx
@@ -91,6 +92,54 @@ def _refusing_connects(monkeypatch) -> list[str]:
     monkeypatch.setattr(db.psycopg, "connect", refuse)
     monkeypatch.setattr(settings, "kb_db_connect_retry_secs", 60.0)
     return calls
+
+
+# --- the master token from outside ----------------------------------------------
+
+
+@pytest.fixture()
+def alarms(monkeypatch) -> list[tuple]:
+    """What reaches the owner's phone."""
+    sent: list[tuple] = []
+
+    class AtOnce:
+        def __init__(self, target, args, kwargs, daemon):
+            assert daemon
+            self.start = lambda: target(*args, **kwargs)
+
+    monkeypatch.setattr(notify, "threading", SimpleNamespace(Thread=AtOnce))
+    monkeypatch.setattr(notify, "_alarmed", {})
+    monkeypatch.setattr(notify, "push_digest", lambda lines, **how: sent.append((lines, how)))
+    return sent
+
+
+@pytest.mark.parametrize("gate", [bearer.BearerAuthMiddleware, bearer.RejectLogMiddleware])
+def test_the_owner_hears_at_once_when_the_master_token_comes_from_outside(gate, alarms, caplog):
+    """No machine of the owner sends it through the tunnel, so it may be a stolen copy. The
+    public MCP server (RejectLogMiddleware) refuses it by itself, and says so all the same."""
+
+    async def refuses(asgi_scope, receive, send):
+        for message in LEGACY_401:
+            await send(message)
+
+    app = gate(refuses)
+    outside = _scope(f"Bearer {MASTER}", cf=b"203.0.113.9")
+    with caplog.at_level(logging.WARNING, logger="kbmcp"):
+        for asked in (_scope("Bearer nope", cf=b"203.0.113.9"), outside, outside):
+            assert asyncio.run(_call(app, asked)) == LEGACY_401
+    [([line], how)] = alarms
+    assert how == {"title": "KB ALERT", "priority": "high"}
+    assert "from the internet (203.0.113.9) and was refused" in line and MASTER not in line
+    lines = [r.getMessage() for r in caplog.records if r.name == "kbmcp"]
+    assert [" ".join(said.split()[:3]) for said in lines] == [
+        "401 unauthorized client=203.0.113.9",
+        "401 master token",
+        "401 master token",
+    ], "the log has every time"
+
+    notify._alarmed["master token"] -= notify.ALARM_PAUSE
+    asyncio.run(_call(app, outside))
+    assert len(alarms) == 2, "an hour later it is said again"
 
 
 # --- attribution --------------------------------------------------------------
@@ -323,16 +372,11 @@ def test_mcp_principal_resolution_runs_on_a_worker_thread(monkeypatch):
     assert seen is grantee and ran_on and ran_on[0] != loop_thread
 
 
-@pytest.mark.parametrize(
-    "inputs",
-    [(None, f"Bearer {MASTER}"), (type("Tok", (), {"client_id": "bearer"})(), None)],
-    ids=["local-master", "oauth-static-bearer"],
-)
-def test_the_owner_tags_resolve_inline_without_a_thread_or_the_db(monkeypatch, inputs):
+def test_the_master_token_resolves_inline_without_a_thread_or_the_db(monkeypatch):
     def must_not_run(tok, raw):
-        raise AssertionError("an owner tag must not need a DB lookup")
+        raise AssertionError("the master token must not need a DB lookup")
 
-    monkeypatch.setattr(principal_ctx, "_request_inputs", lambda: inputs)
+    monkeypatch.setattr(principal_ctx, "_request_inputs", lambda: (None, f"Bearer {MASTER}"))
     monkeypatch.setattr(principal_ctx, "_principal_fail_fast", must_not_run)
 
     async def call_next(_ctx):
@@ -340,6 +384,23 @@ def test_the_owner_tags_resolve_inline_without_a_thread_or_the_db(monkeypatch, i
 
     seen = asyncio.run(principal_ctx.PrincipalMiddleware().on_message(None, call_next))
     assert seen.is_owner
+
+
+@pytest.mark.parametrize("client_id", ["bearer", "claude.ai"])
+def test_a_google_sign_in_is_its_address_whatever_else_it_brings(monkeypatch, client_id):
+    """Neither the name that a client registered under nor another header makes it the owner."""
+    monkeypatch.setattr(settings, "kb_web_allowed_emails", "owner@example.com")
+    monkeypatch.setattr(principals, "resolve_email", lambda email: None)
+
+    async def call_next(_ctx):
+        return scope.current()
+
+    for email, owner in (("owner@example.com", True), ("stranger@example.com", False)):
+        tok = SimpleNamespace(client_id=client_id, claims={"email": email})
+        inputs = (tok, f"Bearer {MASTER}")
+        monkeypatch.setattr(principal_ctx, "_request_inputs", lambda inputs=inputs: inputs)
+        seen = asyncio.run(principal_ctx.PrincipalMiddleware().on_message(None, call_next))
+        assert seen.is_owner is owner
 
 
 def test_mcp_resolution_with_the_database_down_fails_fast(monkeypatch):

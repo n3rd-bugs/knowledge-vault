@@ -178,6 +178,7 @@ READ_ALLOWLIST = {
     "principals.list_principals",
     "principals.resolve_email",
     "principals.resolve_name",
+    "principals.sign_in_mark",
     "principals.resolve_token",
     "principals.ungrant",
     # One page of the review queue, and the names of its lists (read only).

@@ -307,7 +307,8 @@ def test_welcome_google_grantee_via_oauth_identity(app):
     from kbweb import auth
 
     c = TestClient(app, base_url="https://testserver")
-    c.cookies.set(auth.COOKIE, auth.issue_cookie(auth.grantee_identity("g-dev")))
+    mark = principals.sign_in_mark("Dev@client.example")  # as Google spells it
+    c.cookies.set(auth.COOKIE, auth.issue_cookie(auth.grantee_identity("g-dev", mark)))
     r = c.get("/welcome")
     assert r.status_code == 200 and "g-dev" in r.text and "shared" in r.text
 

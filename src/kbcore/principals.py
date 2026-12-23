@@ -341,18 +341,33 @@ def cached_principal(token: str | None) -> Principal | None:
     return entry[0] if entry is not None and entry[1] > time.monotonic() else None
 
 
-def resolve_name(name: str | None) -> Principal | None:
+def _mark(stored: str) -> str:
+    return _hash(stored)[:16]
+
+
+def sign_in_mark(credential: str) -> str:
+    """What a web session keeps of the ``kbg_`` token or e-mail address it began with.
+
+    Says nothing about the token itself: it is a hash of the hash that is stored."""
+    if credential.startswith(TOKEN_PREFIX):
+        return _mark(_hash(credential))
+    return _mark(credential.strip().lower())
+
+
+def resolve_name(name: str | None, mark: str | None = None) -> Principal | None:
     """Resolve a LIVE grantee by its handle (web-cookie path), or None if missing/
-    revoked/expired. Re-checked per request so a revoked grantee's still-valid
-    cookie dies immediately (the cookie signature alone must never authorize)."""
+    revoked/expired, or if ``mark`` is not the :func:`sign_in_mark` of what it signs in
+    with today. Re-checked per request so the still-valid cookie of a revoked or rotated
+    token dies immediately (the cookie signature alone must never authorize)."""
     if not name:
         return None
     with connect() as conn:
         row = conn.execute(
-            f"SELECT id, name, kind, role FROM principals WHERE name = %s AND {_live_where()}",  # noqa: S608 — constant fragment
+            "SELECT id, name, kind, role, coalesce(secret_hash, email, '') FROM principals "
+            f"WHERE name = %s AND {_live_where()}",  # noqa: S608 — constant fragment
             (name,),
         ).fetchone()
-        if row is None:
+        if row is None or (mark is not None and mark != _mark(row[4])):
             return None
         return _build_grantee(conn, int(row[0]), row[1], row[2], row[3])
 

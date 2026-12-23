@@ -44,7 +44,9 @@ def test_a_note_about_the_kb_may_name_files_of_any_machine_but_no_invented_setti
         f"which reads {INVENTED}, KB_TOKEN and OLLAMA_FLASH_ATTENTION; Node.js is not needed."
     )
     assert unresolved_refs(text, project="kb-system") == [INVENTED]
-    routed = extract_hygiene.evaluate(project="globex", title="flush hook", body=text)
+    routed = extract_hygiene.evaluate(
+        project="globex", title="flush hook", body=text, sender="owner"
+    )
     assert routed.project == "kb-system"
     assert routed.unresolved_refs == [INVENTED]
 

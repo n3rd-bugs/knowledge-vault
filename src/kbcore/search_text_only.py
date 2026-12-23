@@ -17,6 +17,9 @@ from kbcore.models import SearchHit
 logger = logging.getLogger("kbcore.search")
 
 NOTE = "meaning search is down, text matches only"
+#: Callers that nobody waits for, so they may wait longer for a vector: the search test, and
+#: a deep search, whose planning has just taken the one local model slot.
+PATIENT = (None, "deepsearch")
 
 Rows = list[tuple[int, str]]
 
@@ -25,14 +28,15 @@ class TextOnlyHits(list[SearchHit]):
     """The hits of a search that ran without its vector leg; otherwise a plain list."""
 
 
-def vector_rows(leg: Callable[[], Rows], tool: str | None) -> tuple[Rows, bool]:
+def vector_rows(leg: Callable[[bool], Rows], tool: str | None) -> tuple[Rows, bool]:
     """``(rows, text_only)`` of the vector leg; no rows when no host could embed the query.
+    ``leg`` is told whether it may be patient (:data:`PATIENT`).
 
     With ``tool=None`` (the search test) the error goes through: a night without the
     embedder must fail loudly, never be measured as a normal one.
     """
     try:
-        return leg(), False
+        return leg(tool in PATIENT), False
     except EmbedderUnavailable as e:
         if tool is None:
             raise

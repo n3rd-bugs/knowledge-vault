@@ -144,10 +144,11 @@ Removes secrets from all text before it is stored: private keys, cloud, GitHub, 
 4. Default scope is **all** projects the caller may read. Filters: project, domain, type, tag. Superseded, archived
    and duplicate items only appear with a flag, pending ones only for the owner. `as_of` filters by valid time,
    `expand` adds linked neighbours.
-5. A query waits at most 1.5 s to connect to an embedding host and 15 s for its answer, 24 s for all hosts together.
-   A host it cannot connect to is left out of queries for 15 minutes, one that did not answer for 90 s; the last
-   host for 90 s in either case, and until then a query fails at once. Ingest, the nightly pass and the search test
-   (§8) keep their own, longer limits, their own 90 s, and always ask the last host.
+5. A query waits at most 1.5 s to connect to an embedding host and 8 s for its answer (the last host: 15 s), 17 s
+   for all hosts together. A host it cannot connect to is left out of queries for 15 minutes, one that did not
+   answer, or answered with an error, for 90 s; the last host for 90 s in either case, and until then a query fails
+   at once. Each server process keeps these marks for itself, and `kb search` starts without any. Ingest, the
+   nightly pass, deep search and the search test (§8) keep their own, longer limits and always ask the last host.
 6. When no host can embed the query, the other two lists still answer, and the result says "meaning search is down,
    text matches only": the first line over MCP; over REST `search_note` in each hit and the header
    `X-KB-Search-Note`, which an empty answer carries too. Such a search is not recorded as a miss. The search test

@@ -152,7 +152,7 @@ def search(
     dominant = _id_dominant(query, id_tokens)
     with connect() as conn:
         vec_rows, text_only = search_text_only.vector_rows(
-            lambda: _vector_leg(conn, query, where, params, patient=tool is None), tool
+            lambda patient: _vector_leg(conn, query, where, params, patient=patient), tool
         )
         kw_rows = _keyword_leg(conn, query, where, params)
         # The identifier leg only fires for identifier-DOMINANT queries (bare

@@ -141,20 +141,23 @@ def query_fingerprint() -> str:
 # The INTERACTIVE budget. A user's kb_search must never inherit the drain's patience.
 # embed_query is the seam between the two and the only user of this object, so passing
 # it also tells embed_texts that somebody waits for the answer. A live host on the LAN
-# connects in milliseconds; 15 s to read leaves room for a cold model load (about 9 s).
+# connects in milliseconds; 15 s to read leaves room for a cold model load (about 9 s), but a
+# host that has another one behind it gets 8 s, so that the other one is asked in time.
 _QUERY_TIMEOUT = httpx.Timeout(15.0, connect=1.5)
-# All hosts of one query together: the session hook gives up on a search after 30 s.
-_QUERY_TOTAL_SECONDS = 24.0
+_QUERY_FIRST_READ = 8.0
+# All hosts of one query together: the hook's search at session start gives up after 20 s.
+_QUERY_TOTAL_SECONDS = 17.0
 # The nightly measurements embed queries too, but nobody waits for them and one failure
 # costs the night: more time per host, no common total, and the marks of the drain.
 _PATIENT_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
 
-def _query_timeout(started: float) -> httpx.Timeout:
-    """:data:`_QUERY_TIMEOUT`, cut to what earlier hosts left of the total."""
+def _query_timeout(started: float, *, last: bool) -> httpx.Timeout:
+    """The next host's limits, cut to what earlier hosts left of the total."""
     connect = _QUERY_TIMEOUT.connect
     left = _QUERY_TOTAL_SECONDS - (time.monotonic() - started) - connect
-    return httpx.Timeout(max(1.0, min(_QUERY_TIMEOUT.read, left)), connect=connect)
+    read = _QUERY_TIMEOUT.read if last else _QUERY_FIRST_READ
+    return httpx.Timeout(max(1.0, min(read, left)), connect=connect)
 
 
 def _classify_embed_error(e: httpx.HTTPError, host: str | None = None) -> Exception:
@@ -192,10 +195,9 @@ def embed_texts(texts: list[str], *, timeout: httpx.Timeout | None = None) -> li
     """
     if not texts:
         return []
-    # httpx's json= encodes STRICT UTF-8, so one lone surrogate anywhere in the
-    # batch raised UnicodeEncodeError before the request left — no caller may
-    # crash an embed that way (incident 2026-10-18, kbcore.unicode_safe). The
-    # boundaries upstream already clean, so a hit here names a NEW leak.
+    # httpx's json= encodes STRICT UTF-8, so one lone surrogate in the batch raised
+    # UnicodeEncodeError before the request left (incident 2026-10-18, kbcore.unicode_safe).
+    # The boundaries upstream already clean, so a hit here names a NEW leak.
     safe = clean_obj(texts)
     if safe is not texts:
         logger.warning("embed input carried lone surrogate(s); replaced with U+FFFD")
@@ -208,13 +210,10 @@ def embed_texts(texts: list[str], *, timeout: httpx.Timeout | None = None) -> li
         payload["options"] = {"num_gpu": 0}
     # The embed host may be a SECOND machine (KB_EMBED_URL) that is not always
     # ours: a PREFERENCE, never a dependency. If it cannot be reached we fall back
-    # to the main host, slower under VRAM contention but always there. Only
-    # CONNECTIVITY falls back; a 4xx is about the content and would fail
-    # identically anywhere, so retrying it elsewhere just doubles the cost.
+    # to the main host, slower under VRAM contention but always there.
     hosts = configured_hosts()
     preferred = hosts[0] if hosts else None  # the meter tells it from a fallback
-    # Skip a host known to be down. Failover WITHOUT memory retries the dead box on
-    # every single call and pays the connect timeout each time (12 minutes of one drain).
+    # Skip a host known to be down: a drain once spent 12 minutes on connect timeouts alone.
     query = timeout is _QUERY_TIMEOUT
     fallback = hosts[-1]
     hosts = [h for h in hosts if not _leave_out(h, last=h == fallback, query=query)]
@@ -223,7 +222,8 @@ def embed_texts(texts: list[str], *, timeout: httpx.Timeout | None = None) -> li
     started = time.monotonic()
     resp = None
     for i, host in enumerate(hosts):
-        limits = _query_timeout(started) if query else timeout or _TIMEOUT
+        last = i == len(hosts) - 1
+        limits = _query_timeout(started, last=last) if query else timeout or _TIMEOUT
         try:
             resp = httpx.post(f"{host}/api/embed", json=payload, timeout=limits)
             resp.raise_for_status()
@@ -236,18 +236,20 @@ def embed_texts(texts: list[str], *, timeout: httpx.Timeout | None = None) -> li
         except (httpx.ConnectError, httpx.TimeoutException) as e:
             # Cannot REACH this host — try the next one. The last one re-raises.
             #
-            # TimeoutException, not just ConnectError: a machine that is powered off
-            # or busy gaming DROPS packets rather than refusing them.
+            # TimeoutException, not just ConnectError: a machine that is off DROPS packets.
             # The long mark needs a fallback to serve meanwhile, so the last host has none.
             no_connect = isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
             _mark_down(host, query=query, long=no_connect and host != fallback)
-            if i == len(hosts) - 1:
+            if last:
                 raise _classify_embed_error(e, host) from e
         except httpx.HTTPError as e:
-            # Reached it and it answered badly (or timed out mid-request): that
-            # is not a reachability problem, so failing over would just repeat it.
-            # Clean domain error for CLI/MCP consumers; full trace stays in logs.
-            raise _classify_embed_error(e, host) from e
+            # Reached it and it answered badly. The drain stops here: a rejected text would
+            # be rejected anywhere. A query is not left without vectors because one host has
+            # no memory or no model; the next one may be fine.
+            error = _classify_embed_error(e, host)
+            if last or not query or isinstance(error, ExtractionFailed):
+                raise error from e
+            _mark_down(host, query=True)
     # A 200 whose BODY is not the expected shape (Ollama emitting {"error":...} during a
     # restart, a proxy error page, wrong-length vectors) is a server-side anomaly, so
     # defer/retry: a raw KeyError would make the drain book it as a content failure.
@@ -286,10 +288,8 @@ def embed_query(text: str, *, patient: bool = False) -> list[float]:
     paths call embed_texts/embed_one directly and must NEVER get the prefix.
     ``patient`` is for the nightly measurements (:data:`_PATIENT_TIMEOUT`).
 
-    Routes through embed_one -> embed_texts by design — the test seams that
-    fake embed_texts (tests/conftest.py fake_embeddings, autouse) and inject
-    failures via embed_one intercept query embeds too. Asserted in
-    tests/test_embed_query_prefix.py; do not inline an HTTP call here.
+    Routes through embed_one -> embed_texts by design: the test seams that fake
+    either one intercept query embeds too (tests/test_embed_query_prefix.py).
     """
     _served.host = None  # E2: only a host that serves THIS call may be recorded
     # The interactive budget, not the drain's: this is the read path.

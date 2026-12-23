@@ -15,6 +15,14 @@ from __future__ import annotations
 # count drops those, and it is quick for both.
 MAX_UNLISTED = 24
 
+# The query for one lexeme ``t``. A signed number is taken as it is: of a date Postgres makes
+# the lexemes 2026, -12 and -17, and websearch_to_tsquery reads "-17" as NOT 17, so every date
+# matched nearly all chunks that have nothing to do with it. (%% is psycopg's %.)
+LEXEME_QUERY = (
+    "CASE WHEN t LIKE '-%%' THEN quote_literal(t)::tsquery "
+    "ELSE websearch_to_tsquery('simple', t) END"
+)
+
 
 def _common_words(conn, lexemes: list[str]) -> dict[str, float]:
     """The share of chunks holding each word, for those of ``lexemes`` that Postgres lists

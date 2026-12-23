@@ -195,6 +195,35 @@ def test_a_short_question_with_compound_names_counts_as_a_long_one(monkeypatch):
         assert len(reads) == 1
 
 
+def test_a_date_or_a_negative_number_is_never_searched_as_not():
+    """Postgres makes 2026, -12 and -17 of a date. Read once more as a search expression,
+    "-17" means NOT 17: the search counted nearly every chunk for it, and a query of dates
+    alone answered with items that have nothing to do with them."""
+    with _corpus() as conn:
+        other = _item(conn, "the gearbox of the crane needs new oil")
+        dated = _item(conn, "the release of 2026-12-17 broke the export")
+        signal = _item(conn, "the receiver measured -71 dBm on the roof")
+        assert _leg(conn, "2026-12-17 2026-11-23") == [dated]
+        found = _leg(conn, "what broke between 2026-12-17 and 2026-12-19 at -71 dBm")
+        assert set(found) >= {dated, signal} and other not in found
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "O'Brien's note about C:\\\\temp and it''s path",
+        "back\\slash 'quoted' & | ! ( ) :* <->",
+        "!!! ??? ---",
+        "کنٹرولر 控制器 контроллер",
+        "' OR 1=1 --",
+    ],
+)
+def test_no_query_can_break_the_exact_word_search(query):
+    with _corpus() as conn:
+        _item(conn, "O'Brien's note about the path")
+        assert isinstance(_leg(conn, f"{query} {query}"), list)
+
+
 def test_a_short_query_keeps_a_word_that_occurs_nowhere():
     """Up to 12 lexemes the counting is unchanged too: with the unknown word kept, the rule for
     all-common queries stays off, as it always did."""

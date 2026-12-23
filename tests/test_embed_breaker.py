@@ -13,7 +13,7 @@ import pytest
 
 from kbcore import embed
 from kbcore.config import settings
-from kbcore.errors import EmbedderUnavailable
+from kbcore.errors import EmbedderUnavailable, ExtractionFailed
 
 # conftest autouse-mocks embed.embed_texts for every test (mock only Ollama).
 # This suite is ABOUT that function's host selection, so it needs the real one —
@@ -190,17 +190,56 @@ def test_a_drain_call_that_gets_through_clears_the_querys_mark(monkeypatch, cloc
     assert [h for h, _ in dials] == [REMOTE]
 
 
-def test_two_hosts_that_never_answer_cost_a_query_less_than_25_s(monkeypatch, clock):
-    """The session hook gives up on the whole search after 30 s."""
+def test_two_hosts_that_never_answer_cost_a_query_less_than_20_s(monkeypatch, clock):
+    """The search at session start gives up on everything after 20 s, reranker included."""
     hung = httpx.ReadTimeout
     dials = _install_failing(monkeypatch, clock, {REMOTE: hung, LOCAL: hung})
     start = clock.now
     with pytest.raises(EmbedderUnavailable):
         embed.embed_query("nobody answers")
 
-    assert clock.now - start < 25
-    assert dials[0][1] == embed._QUERY_TIMEOUT, "the first host gets the full limits"
+    assert clock.now - start <= 17
+    assert dials[0][1].read == 8.0, "a host with another one behind it"
     assert dials[1][1].read >= 5, "a warm fallback still has time to answer"
+
+
+def _bad_remote(monkeypatch, status: int, text: str) -> list[str]:
+    """The remote host answers every call with this error; the local one works."""
+    dials: list[str] = []
+
+    def fake_post(url, **_k):
+        host = url.rsplit("/api/", 1)[0]
+        dials.append(host)
+        request = httpx.Request("POST", url)
+        if host == REMOTE:
+            return httpx.Response(status, text=text, request=request)
+        vec = [0.1] * settings.kb_embed_dim
+        return httpx.Response(200, json={"embeddings": [vec]}, request=request)
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    return dials
+
+
+@pytest.mark.parametrize("status", [404, 500, 503])
+def test_a_query_goes_on_to_the_next_host_when_one_answers_badly(monkeypatch, clock, status):
+    """The other PC is on and gaming: "model requires more system memory". The local host is
+    idle, so the query must not end without vectors. The drain keeps stopping there."""
+    dials = _bad_remote(monkeypatch, status, "model requires more system memory")
+    assert embed.embed_query("the remote has no memory left")
+    assert dials == [REMOTE, LOCAL]
+    dials.clear()
+    embed.embed_query("the next one does not ask it again for 90 s")
+    assert dials == [LOCAL]
+    embed.reset_host_health()
+    with pytest.raises(EmbedderUnavailable):
+        _REAL_EMBED_TEXTS(["a chunk"])
+
+
+def test_a_query_that_is_rejected_for_its_text_is_not_asked_twice(monkeypatch, clock):
+    dials = _bad_remote(monkeypatch, 400, "input too long")
+    with pytest.raises(ExtractionFailed):
+        embed.embed_query("x" * 100)
+    assert dials == [REMOTE]
 
 
 @pytest.mark.parametrize("local", [httpx.ReadTimeout, httpx.ConnectError])

@@ -255,11 +255,10 @@ def _or_coverage_rows(
     return conn.execute(
         f"""
         WITH tok AS (
-            SELECT websearch_to_tsquery('simple', t) AS tq,
-                   (SELECT count(DISTINCT c.item_id) FROM chunks c
-                    WHERE c.tsv @@ websearch_to_tsquery('simple', t)) AS df,
-                   ord
-            FROM unnest(%s::text[]) WITH ORDINALITY AS u(t, ord)
+            SELECT tq, ord,
+                   (SELECT count(DISTINCT c.item_id) FROM chunks c WHERE c.tsv @@ tq) AS df
+            FROM unnest(%s::text[]) WITH ORDINALITY AS u(t, ord),
+                 LATERAL (SELECT {search_words.LEXEME_QUERY} AS tq) AS q
         ),
         stats AS (SELECT count(*)::float AS n_items FROM items),
         -- DROP THE STOPWORDS. The 'simple' config keeps them (deliberately —

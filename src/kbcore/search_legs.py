@@ -45,8 +45,8 @@ CANDIDATES = 40
 # (AND semantics: one non-matching term kills every row) so the OR rerun fires.
 KW_OR_FALLBACK_MIN = 5
 # Cap identifier tokens used by the identifier leg and the exact-id bonus: each
-# is one unindexed word-regex scan, so an unbounded token count (a 500-token
-# pasted query) would amplify into 500 scans (review finding).
+# is a word-regex lookup of its own, and in the bonus one read of every candidate's texts, so an
+# unbounded token count (a 500-token pasted query) would amplify (review finding).
 MAX_ID_TOKENS = 8
 # Cap on the lexemes the OR fallback searches: its cost grows with every row they
 # match. 64 took 18.8s for a brief seeded with git commit SUBJECTS (~30 lexemes),
@@ -251,21 +251,37 @@ def _or_coverage_rows(
     what fusion's snippet and the reranker read for an item only this leg found.
     ``sum(w ORDER BY w)``: float addition depends on order, and under a hash plan items
     with equal weights differed by an ulp, which outranked every tie rule below it.
+
+    READ ONCE. What costs here is fetching the rows that hold a word, so each word's rows are
+    fetched one time: an item keeps its words as the bits of one number, and the counts, the
+    weights and the coverage all come from there (at most 36 words: search_words.or_candidates).
+    Only the items that can still reach the first CANDIDATES are ranked by text.
     """
     return conn.execute(
         f"""
-        WITH tok AS (
-            SELECT tq, ord,
-                   (SELECT count(DISTINCT c.item_id) FROM chunks c WHERE c.tsv @@ tq) AS df
+        WITH tok AS MATERIALIZED (
+            SELECT tq, ord, (dense_rank() OVER (ORDER BY tq::text) - 1)::int AS bit
             FROM unnest(%s::text[]) WITH ORDINALITY AS u(t, ord),
                  LATERAL (SELECT {search_words.LEXEME_QUERY} AS tq) AS q
         ),
-        stats AS (SELECT count(*)::float AS n_items FROM items),
+        stats AS MATERIALIZED (SELECT count(*)::float AS n_items FROM items),
+        found AS MATERIALIZED (
+            SELECT c.item_id, bit_or(1::bigint << t.bit) AS words
+            FROM (SELECT DISTINCT ON (bit) bit, tq FROM tok) t JOIN chunks c ON c.tsv @@ t.tq
+            GROUP BY c.item_id
+        ),
+        -- few combinations of words for many items, so what follows is counted on them
+        combo AS MATERIALIZED (SELECT words, count(*) AS items FROM found GROUP BY words),
+        counted AS (
+            SELECT tq, ord, bit, (SELECT COALESCE(sum(items), 0)::bigint FROM combo
+                                   WHERE (words >> tok.bit) & 1 = 1) AS df
+            FROM tok
+        ),
         -- DROP THE STOPWORDS. The 'simple' config keeps them (deliberately —
         -- it also keeps Urdu and identifiers), so a natural-language prompt like
         -- "how does the retry backoff work in this service" carries lexemes that
         -- match nearly EVERY chunk. Their IDF weight ln(1 + N/df) tends to zero,
-        -- so they cannot change the ranking, but the join below has to visit
+        -- so they cannot change the ranking, but ranking by text would have to read
         -- every row they match: measured 22.9s versus 0.8s for the same query
         -- with stopwords removed by hand. Filtering by df is language-agnostic —
         -- it needs no stopword list and adapts to whatever this corpus finds
@@ -274,7 +290,7 @@ def _or_coverage_rows(
         -- When there are more words than places, one that occurs nowhere (a typo,
         -- an unknown name) must not take a place; ties keep the caller's order.
         sel AS (
-            SELECT tq, df FROM tok
+            SELECT tq, bit, df FROM counted
              WHERE df <= GREATEST(8, ((SELECT n_items FROM stats) / 3)::bigint)
                    AND (df > 0 OR NOT %s)
              ORDER BY df, ord
@@ -283,36 +299,41 @@ def _or_coverage_rows(
         selected AS (
             SELECT * FROM sel
             UNION ALL
-            SELECT tq, df FROM (
-                SELECT tq, df FROM tok ORDER BY df = 0, df, ord LIMIT 3
+            SELECT tq, bit, df FROM (
+                SELECT tq, bit, df FROM counted ORDER BY df = 0, df, ord LIMIT 3
             ) fallback
             WHERE NOT EXISTS (SELECT 1 FROM sel)
         ),
-        cov AS (
-            SELECT item_id, count(*) AS n, sum(w ORDER BY w) AS wsum, min(df) AS min_df
-            FROM (
-                SELECT DISTINCT c.item_id, t.tq::text AS lex, t.df,
-                       ln(1.0 + (SELECT n_items FROM stats)
-                                / GREATEST(t.df, 1)) AS w
-                FROM chunks c JOIN selected t ON c.tsv @@ t.tq
-            ) m
-            GROUP BY item_id
+        worth AS MATERIALIZED (
+            SELECT combo.words, count(*) AS n, sum(w ORDER BY w) AS wsum, min(df) AS min_df
+            FROM combo JOIN (
+                SELECT DISTINCT bit, df,
+                       ln(1.0 + (SELECT n_items FROM stats) / GREATEST(df, 1)) AS w
+                FROM selected
+            ) s ON (combo.words >> s.bit) & 1 = 1
+            GROUP BY combo.words
+        ),
+        short AS MATERIALIZED (
+            SELECT found.item_id, worth.wsum
+            FROM found JOIN worth ON worth.words = found.words
+            JOIN items i ON i.id = found.item_id
+            LEFT JOIN projects p ON p.name = i.project
+            WHERE {where}
+                  AND (worth.n >= 2
+                       OR worth.min_df <= GREATEST(8, (SELECT n_items FROM stats) / 100))
+            ORDER BY worth.wsum DESC
+            FETCH FIRST {CANDIDATES} ROWS WITH TIES
         ),
         kept AS (
             SELECT string_agg(tq::text, ' | ') FILTER (WHERE numnode(tq) > 0)::tsquery AS q
             FROM selected
         ),
         best AS (
-            SELECT DISTINCT ON (c.item_id) c.item_id, c.id AS chunk_id, cov.wsum,
+            SELECT DISTINCT ON (c.item_id) c.item_id, c.id AS chunk_id, short.wsum,
                    ts_rank_cd(c.tsv, kept.q) AS r
-            FROM chunks c
-            JOIN cov ON cov.item_id = c.item_id
-            JOIN items i ON i.id = c.item_id
-            LEFT JOIN projects p ON p.name = i.project
+            FROM short JOIN chunks c ON c.item_id = short.item_id
             CROSS JOIN kept
-            WHERE c.tsv @@ kept.q AND {where}
-                  AND (cov.n >= 2
-                       OR cov.min_df <= GREATEST(8, (SELECT n_items FROM stats) / 100))
+            WHERE c.tsv @@ kept.q
             ORDER BY c.item_id, r DESC, c.ord
         ),
         top AS (
@@ -353,32 +374,56 @@ def _identifier_leg(
     return _id_match_rows(conn, [rf"\m{p}" for p in parts], where, params, min_matches=len(parts))
 
 
+# Where the symbol search finds its names. The trigram indexes of migration 026 answer
+# ``column ~* pattern``, but only for three letters or digits in a row, or nearly so.
+_NAMES_BY_INDEX = """
+        hit AS (
+            SELECT c.item_id, pt.ord FROM pt JOIN chunks c ON c.text ~* pt.pat
+            UNION
+            SELECT i.id, pt.ord FROM pt JOIN items i ON i.title ~* pt.pat
+        )"""
+# For S3 or a_b the index hands over every row, twice the work of reading the table. So a search
+# with such a name reads it once, for all its names together; ``|| ''`` keeps the index out.
+_NAMES_IN_ONE_PASS = """
+        seen AS MATERIALIZED (
+            SELECT item_id, text FROM chunks WHERE (text || '') ~* %s
+            UNION ALL
+            SELECT id, title FROM items WHERE (title || '') ~* %s
+        ),
+        hit AS (
+            SELECT DISTINCT seen.item_id, pt.ord FROM seen JOIN pt ON seen.text ~* pt.pat
+        )"""
+
+
 def _id_match_rows(
     conn, patterns: list[str], where: str, params: list[Any], min_matches: int
 ) -> list[tuple[int, str]]:
+    """Items whose title or text matches at least ``min_matches`` of the patterns, most first,
+    then the newest. It starts at the texts, not at the items (migration 026)."""
+    hit, once = _NAMES_BY_INDEX, []
+    if min(len(re.sub(r"\\[mM]|_", "", pattern)) for pattern in patterns) < 3:
+        hit, once = _NAMES_IN_ONE_PASS, ["|".join(patterns)] * 2
     rows = conn.execute(
         f"""
-        WITH pt AS (SELECT unnest(%s::text[]) AS pat),
+        WITH pt AS (SELECT pat, ord FROM unnest(%s::text[]) WITH ORDINALITY AS u(pat, ord)),
+        {hit},
         matched AS (
-            SELECT i.id AS item_id, i.created_at,
-                   (SELECT count(*) FROM pt WHERE i.title ~* pt.pat OR EXISTS (
-                        SELECT 1 FROM chunks c
-                        WHERE c.item_id = i.id AND c.text ~* pt.pat)) AS n_tokens
-            FROM items i
+            SELECT i.id AS item_id, i.created_at, count(*) AS n_tokens
+            FROM hit JOIN items i ON i.id = hit.item_id
             LEFT JOIN projects p ON p.name = i.project
-            WHERE {where} AND EXISTS (
-                SELECT 1 FROM pt WHERE i.title ~* pt.pat OR EXISTS (
-                    SELECT 1 FROM chunks c WHERE c.item_id = i.id AND c.text ~* pt.pat))
+            WHERE {where}
+            GROUP BY i.id
+            HAVING count(*) >= %s
+            ORDER BY n_tokens DESC, i.created_at DESC, i.id DESC
+            LIMIT {CANDIDATES}
         )
         SELECT m.item_id,
                COALESCE((SELECT c.text FROM chunks c JOIN pt ON c.text ~* pt.pat
                          WHERE c.item_id = m.item_id ORDER BY c.ord LIMIT 1), '')
         FROM matched m
-        WHERE m.n_tokens >= %s
         ORDER BY m.n_tokens DESC, m.created_at DESC, m.item_id DESC
-        LIMIT {CANDIDATES}
         """,
-        [patterns, *params, min_matches],
+        [patterns, *once, *params, min_matches],
     ).fetchall()
     return [(r[0], r[1]) for r in rows]
 

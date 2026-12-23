@@ -570,6 +570,7 @@ def test_the_commands(kb, shelf):
         assert done.exit_code == 0, done.output
         return done.output
 
+    assert "no signed release yet" in kb_hooks("list")
     said = kb_hooks("release")
     release = hook_release.releases()[0]
     assert f"released {release.released} (version {release.version}); machines install from" in said

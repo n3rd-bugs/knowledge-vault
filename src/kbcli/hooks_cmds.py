@@ -61,7 +61,10 @@ def list_cmd() -> None:
     """The releases, the newest first, and which one machines get now."""
     now = time.time()
     offered, waiting = hook_release.offered(now=now), hook_release.waiting(now)
-    for release in hook_release.releases():
+    known = hook_release.releases()
+    if not known:
+        typer.echo("hooks: no signed release yet; `make deploy` makes the first one")
+    for release in known:
         state = "stable" if release.stable else ""
         if release.withdrawn:
             state = "withdrawn"

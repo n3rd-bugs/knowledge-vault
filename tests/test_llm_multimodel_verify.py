@@ -14,7 +14,7 @@ import pytest
 
 from kbcore import llm
 from kbcore.config import settings
-from kbcore.errors import ExtractionFailed
+from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 
 
 def _capture_post(store: dict, content: str):
@@ -90,6 +90,48 @@ def test_verify_item_malformed_output_raises(monkeypatch, content):
     monkeypatch.setattr(llm.httpx, "post", _capture_post({}, content))
     with pytest.raises(ExtractionFailed):
         llm.verify_item("title", "body", "transcript")
+
+
+def _judge_says(monkeypatch, *replies) -> list[dict]:
+    """llm._chat answers with ``replies`` in turn (an exception is raised); returns the calls."""
+    calls: list[dict] = []
+
+    def chat(messages, **kw):
+        calls.append({"messages": messages, **kw})
+        reply = replies[len(calls) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(llm, "_chat", chat)
+    return calls
+
+
+@pytest.mark.parametrize("nothing", ["", "<think>never closed", '{"reason": "no verdict"}'])
+def test_a_judge_without_a_verdict_is_asked_once_more_at_the_next_seed(monkeypatch, nothing):
+    calls = _judge_says(monkeypatch, nothing, '{"supported": false, "reason": "not there"}')
+    out = llm.verify_item("t", "b", "transcript", judge_model="judge", keep_alive=600)
+    assert out == {"supported": False, "reason": "not there"}
+    first, second = calls
+    assert (first["seed"], second["seed"]) == (llm._draw_seed("t", "b"), first["seed"] + 1)
+    assert {**first, "seed": 0} == {**second, "seed": 0}, "only the draw moves"
+
+
+def test_a_judge_that_stays_silent_is_no_verdict_after_two_draws(monkeypatch):
+    calls = _judge_says(monkeypatch, "", '{"supported": "yes"}')
+    with pytest.raises(ExtractionFailed, match="lacks a boolean"):
+        llm.verify_item("t", "b", "transcript")
+    assert len(calls) == 2
+
+
+def test_a_verdict_costs_one_call_and_an_outage_is_not_asked_again(monkeypatch):
+    calls = _judge_says(monkeypatch, '{"supported": true, "reason": ""}')
+    assert llm.verify_item("t", "b", "transcript")["supported"] is True
+    assert len(calls) == 1
+    calls = _judge_says(monkeypatch, ExtractorUnavailable("ollama is down"))
+    with pytest.raises(ExtractorUnavailable):
+        llm.verify_item("t", "b", "transcript")
+    assert len(calls) == 1
 
 
 def test_verify_item_factored_contract(monkeypatch):

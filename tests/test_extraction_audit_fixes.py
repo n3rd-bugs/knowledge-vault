@@ -156,13 +156,19 @@ def test_observational_quotes_survive_the_modality_gate(quote):
 
 # --- FIX 2: unresolved-identifier check (flag, never destroy) -----------------
 
+# In two pieces, so that this file does not say that the name exists.
+INVENTED = "PROJ_" + "OAUTH_TOKEN"
 REF_TEXT = (
-    "The ingester lives in ingester.py and reads OAUTH_TOKEN from the env.\n\n"
+    f"The ingester lives in ingester.py and reads {INVENTED} from the env.\n\n"
     "Ingest is idempotent because src/kbcore/ingest.py dedupes on the content hash.\n"
 )
 
 
-def test_invented_identifiers_are_flagged_not_stripped():
+def test_invented_identifiers_are_flagged_not_stripped(tmp_path, monkeypatch):
+    # References are judged only against a tree we can see (tests/test_ref_check.py).
+    (tmp_path / "proj").mkdir()
+    (tmp_path / "proj" / ".env.example").write_text("PROJ_TOKEN=\nPROJ_OAUTH_URL=\n")
+    monkeypatch.setattr(settings, "kb_git_repos", str(tmp_path / "proj"))
     saved, rejected = extract_and_ingest(
         REF_TEXT,
         "proj",
@@ -172,8 +178,8 @@ def test_invented_identifiers_are_flagged_not_stripped():
                 {
                     "type": "note",
                     "title": "ingest entry point",
-                    "body": "The ingest entry point is ingester.py and it reads OAUTH_TOKEN.",
-                    "quote": "lives in ingester.py and reads OAUTH_TOKEN",
+                    "body": f"The ingest entry point is ingester.py and it reads {INVENTED}.",
+                    "quote": f"lives in ingester.py and reads {INVENTED}",
                     "tags": [],
                 },
                 {
@@ -190,15 +196,7 @@ def test_invented_identifiers_are_flagged_not_stripped():
 
     items = _items()
     flagged = items["ingest entry point"]
-    # 'proj' has no configured tree, so PATH tokens are deliberately NOT flagged:
-    # a path is only checkable against the repo the knowledge is about, and
-    # accusing every path in every foreign project produced a 97.4% false-positive
-    # rate (703 of 722 open flags, measured 2026-07-30) that buried the real ones.
-    # ENV tokens are still checked — they resolve against this process's
-    # environment and config, which is meaningful whatever the project — so the
-    # OAUTH_TOKEN detection the audit added survives. See
-    # test_a_project_with_a_known_tree_is_still_checked for the path half.
-    assert set(flagged.meta["unresolved_refs"]) == {"OAUTH_TOKEN"}
+    assert set(flagged.meta["unresolved_refs"]) == {"ingester.py", INVENTED}
     assert flagged.body.count("ingester.py") == 1, "the body is untouched (never stripped)"
 
     clean = items["ingest dedupe"]
@@ -208,8 +206,7 @@ def test_invented_identifiers_are_flagged_not_stripped():
     # on the flagged item's row.
     flagged_details = [d for d in _details() if "unresolved_refs" in d]
     assert len(flagged_details) == 1
-    # Same project-aware semantics as the meta assertion above: env token only.
-    assert set(flagged_details[0]["unresolved_refs"]) == {"OAUTH_TOKEN"}
+    assert set(flagged_details[0]["unresolved_refs"]) == {"ingester.py", INVENTED}
 
 
 # --- FIX 3: project router for KB-tooling knowledge ---------------------------
@@ -329,6 +326,35 @@ def test_tag_filter_ignores_hyphens_and_leaves_other_namespaces_alone():
     )
     assert kept == ["hw:sun-grow", "lang:bash", "protocol:modbus", "domain:solar", "os:linux"]
     assert dropped == ["hw:winet"]
+
+
+@pytest.mark.parametrize(
+    ("tag", "text"),
+    [
+        ("hw:raspberry-pi", "The gateway is a Raspberry Pi 5."),
+        ("hw:raspberry-pi", "The gateway is a raspberry-pi."),
+        ("hw:raspberry-pi", "The gateway is a RaspberryPi."),
+        ("hw:raspberrypi", "The gateway is a Raspberry\nPi."),
+        ("hw:rtx-4080", "Two models fit on the RTX 4080 SUPER."),
+        ("framework:react-native", "The React Native build needs Java 17."),
+        ("framework:nextjs", "Next.js caches the page."),
+        ("hw:stm32", "The STM32F103 has no second bank."),  # as before: part of a word
+    ],
+)
+def test_a_product_keeps_its_tag_however_the_text_writes_its_name(tag, text):
+    assert filter_bled_tags([tag], "a note", text) == ([tag], [])
+
+
+@pytest.mark.parametrize(
+    ("tag", "text"),
+    [
+        ("hw:esp", "The service uses port 8080."),  # us(es p)ort
+        ("hw:raspberry-pi", "A raspberry pie needs an hour."),
+        ("framework:react-native", "The native build reacts slowly."),
+    ],
+)
+def test_neighbouring_words_do_not_make_up_a_name(tag, text):
+    assert filter_bled_tags([tag], "a note", text) == ([], [tag])
 
 
 # --- FIX 5: consolidation trust stamp ----------------------------------------

@@ -25,7 +25,13 @@ from kbcore.doc_revisions import same_uri_active_pairs
 from kbcore.errors import KBError
 from kbcore.review import close_contradiction_rows_for
 from kbcore.supersede import supersede
-from kbworker import contradiction_blanks, prep, summary_budget, summary_stamps
+from kbworker import (
+    contradiction_blanks,
+    contradiction_walk,
+    prep,
+    summary_budget,
+    summary_stamps,
+)
 from kbworker.contradiction_budget import _contradiction_pair_cap, no_verdict_guard
 
 logger = logging.getLogger("kbworker.consolidate")
@@ -250,8 +256,9 @@ def _contradictions_all(
 
     The budget is per RUN (a resumed fragment gets a fresh allotment; day-keyed
     caps are Wave I), not per project, so a single large project cannot
-    consume the whole GPU window; projects are taken in order and whatever is not
-    reached is offered again next run (nothing is written, nothing is lost).
+    consume the whole GPU window; each run starts with the project after the last
+    one the previous run reached (:mod:`kbworker.contradiction_walk`), so what is
+    not reached comes first next time (nothing is lost).
     ``stop`` is asked before each project's candidate query: the query alone ran
     for 25 minutes on a night that had already passed its deadline (12-21).
     The default budget is day-aware (:func:`_contradiction_pair_cap`); an
@@ -263,6 +270,7 @@ def _contradictions_all(
     budget = _contradiction_pair_cap() if cap is None else int(cap)
     stop = no_verdict_guard(stop, _CONTRA_STATS)  # a seat that cannot answer stands down
     queued = 0
+    projects = contradiction_walk.from_next(projects)
     for index, project in enumerate(projects):
         remaining = budget - _CONTRA_STATS["judged"]
         if remaining <= 0:
@@ -272,6 +280,7 @@ def _contradictions_all(
             _note_stop("contradiction_projects_deferred", reason, len(projects) - index)
             logger.warning("contradiction projects deferred to the next run: %s", projects[index:])
             break
+        contradiction_walk.reached(project)
         queued += _contradictions(project, stop, remaining)
     return queued
 

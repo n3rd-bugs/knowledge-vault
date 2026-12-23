@@ -48,3 +48,25 @@ def test_migrate_persists_and_is_idempotent(kb_schema):
 
     # Second run must be a no-op (idempotent).
     assert migrate() == []
+
+
+@pytest.mark.parametrize(
+    ("lookup", "index"),
+    [
+        (
+            "SELECT text_hash, embedding::text FROM chunks WHERE text_hash = ANY(%s) "
+            "AND embed_model = 'm' AND embedding IS NOT NULL",
+            "chunks_text_hash_idx",
+        ),
+        (
+            "SELECT id FROM review_queue WHERE item_id = ANY(%s::bigint[]) AND resolved = false",
+            "review_queue_item_idx",
+        ),
+    ],
+)
+def test_a_lookup_for_each_item_has_an_index(kb_schema, lookup, index):
+    """The first one runs for every stored item, and read all chunks each time."""
+    with db.connect() as conn:
+        conn.execute("SET LOCAL enable_seqscan = off")  # the test tables are nearly empty
+        rows = conn.execute(f"EXPLAIN {lookup}", (["1"],)).fetchall()
+    assert index in "\n".join(r[0] for r in rows)

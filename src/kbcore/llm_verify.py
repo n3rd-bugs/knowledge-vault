@@ -44,43 +44,48 @@ def verify_item(
 
     Returns ``{"supported": bool, "reason": str}``. Strict parsing: malformed or
     unparseable output — including a non-bool ``supported`` (the string "true", a
-    number) — raises :class:`ExtractionFailed`, NEVER coerced to a truthy verdict;
-    the caller isolates the item. Connectivity failures surface as
+    number) — is no verdict, NEVER coerced to a truthy one. Such a reply is asked ONCE
+    more at the next seed: the failure belongs to the draw, not to the item (a judge that
+    thinks first can run out of room). Two of them raise :class:`ExtractionFailed`; the
+    caller isolates the item. Connectivity failures surface as
     :class:`ExtractorUnavailable` via ``_chat``. Deterministic per-content seed
     (:func:`_draw_seed`) so re-judging the same item reproduces the same draw;
     ``judge_model``/``keep_alive``/``think`` default to the settings-driven behavior.
     """
     from kbcore import llm
 
-    content = llm._chat(
-        [
-            {"role": "system", "content": _VERIFY_SYSTEM},
-            {
-                "role": "user",
-                "content": (
-                    f"Transcript:\n{transcript}\n\n"
-                    f"Item title: {title}\n"
-                    f"Item body: {body}\n\n"
-                    "Answer with the JSON verdict."
-                ),
-            },
-        ],
-        json_format=True,
-        model=judge_model,
-        keep_alive=keep_alive,
-        seed=llm._draw_seed(title, body),
-        think=think,
-    )
-    try:
-        parsed = parse_model_json(content)
-    except (ValueError, TypeError) as e:
-        raise ExtractionFailed(
-            f"verifier returned unparseable output: {e.__class__.__name__}: {e}"
-        ) from e
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("supported"), bool):
-        raise ExtractionFailed("verifier verdict lacks a boolean 'supported' field")
-    reason = " ".join(str(parsed.get("reason") or "").split())
-    return {"supported": parsed["supported"], "reason": reason}
+    messages = [
+        {"role": "system", "content": _VERIFY_SYSTEM},
+        {
+            "role": "user",
+            "content": (
+                f"Transcript:\n{transcript}\n\n"
+                f"Item title: {title}\n"
+                f"Item body: {body}\n\n"
+                "Answer with the JSON verdict."
+            ),
+        },
+    ]
+    seed, problem = llm._draw_seed(title, body), ""
+    for draw in (seed, seed + 1):
+        content = llm._chat(
+            messages,
+            json_format=True,
+            model=judge_model,
+            keep_alive=keep_alive,
+            seed=draw,
+            think=think,
+        )
+        try:
+            parsed = parse_model_json(content)
+        except (ValueError, TypeError) as e:
+            problem = f"verifier returned unparseable output: {e.__class__.__name__}: {e}"
+            continue
+        if isinstance(parsed, dict) and isinstance(parsed.get("supported"), bool):
+            reason = " ".join(str(parsed.get("reason") or "").split())
+            return {"supported": parsed["supported"], "reason": reason}
+        problem = "verifier verdict lacks a boolean 'supported' field"
+    raise ExtractionFailed(problem)
 
 
 # --- Review-queue triage (WP-2, owner decision 2026-07-18) --------------------
@@ -160,6 +165,12 @@ def triage_extraction(
         if unresolved
         else ""
     )
+    doubted_line = (
+        "A second model read the session transcript and found no support for this item's claim. "
+        "It can be wrong, and you do not have the transcript.\n\n"
+        if item.get("doubted")
+        else ""
+    )
     user = (
         f"Item under review:\n"
         f"type: {item.get('type')}\n"
@@ -167,7 +178,7 @@ def triage_extraction(
         f"title: {title}\n"
         f"tags: {tags}\n"
         f"body:\n{body}\n\n"
-        f"{unresolved_line}"
+        f"{unresolved_line}{doubted_line}"
         f"Times this item was recalled by a user: {usage_count}\n\n"
         f"Similar existing items:\n{sim_lines}\n\n"
         f"Answer with the JSON verdict."

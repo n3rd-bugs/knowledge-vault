@@ -1,0 +1,129 @@
+"""kbcore.quote_rules — when a verbatim quote says enough to carry a note.
+
+The quote is the only proof that a note comes from its session: a find of the primary model,
+or of two models, meets no judge that could refuse it. Being a substring is not enough for
+that. A full stop, "OK" or "3" stands in every transcript, and the repair of a nearly right
+quote (:mod:`kbcore.quote_repair`) asks for 95 % of the characters, which another port number
+or a lost "not" still gives, while the note keeps the model's version.
+
+Pure functions over strings; :func:`kbworker.session_mint.gate_quotes` applies them.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from difflib import SequenceMatcher
+
+#: Characters that a quote of prose needs to point at one passage.
+MIN_CHARS = 15
+_MIN_LETTERS = 4  # letters and digits in any quote; a shorter match can also be chance
+_MAX_WORD = 40  # how far a span may grow to the end of a word: not along a blob
+
+# A dropped or added negation turns a sentence round. English, Urdu in both scripts, German,
+# French and Spanish; other languages have only the numbers. A word that both texts have
+# counts on both sides and changes nothing.
+_NEGATION = re.compile(
+    r"\b(?:not|no|never|none|nor|neither|without|cannot|nothing|nobody"
+    r"|(?:do|does|did|is|are|was|were|ca|wo|has|have|had|should|would|could|must|need)n['’]?t"
+    r"|نہیں|نہ|مت|بغیر|nahi|nahin|nahien|mat|baghair|bina"
+    r"|nicht|kein\w*|nie|niemals|ohne|pas|jamais|sans|nunca|sin)\b",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(r"0x[0-9a-f]+|\d+(?:[.,:]\d+)*", re.IGNORECASE)
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d+[.)][ \t]+")
+# How a model says that the passage goes on: no word of it, and nothing that it changed.
+_LEFT_OUT = re.compile(r"^(?:\s|\.{3,}|…|\[(?:\.{3}|…)\])+|(?:\s|\.{3,}|…|\[(?:\.{3}|…)\])+$")
+
+
+def points_nowhere(quote: str, note: str) -> bool:
+    """Whether ``quote`` is too short to show where ``note`` (its title and body) comes from.
+
+    Prose needs :data:`MIN_CHARS` characters; a Chinese, Japanese or Korean one says as much
+    as three letters. Less is enough for a setting or an identifier (``num_ctx=16384``), and
+    for two words or more that the note repeats as they stand (``git gc``): such a note is
+    about exactly that text. One plain word or a bare number stands in any transcript.
+    """
+    quote = quote.strip()
+    if sum(c.isalnum() for c in quote) < _MIN_LETTERS:
+        return True
+    if len(quote) + 2 * sum(_is_wide(c) for c in quote) >= MIN_CHARS:
+        return False
+    words = [w.strip(".,;:!?()[]\"'`") for w in quote.split()]
+    if any(re.search(r"[^\W\d_]", w) and re.search(r"[\d_=/\\.:@$]", w) for w in words):
+        return False
+    said = " ".join(note.replace("`", "").split()).casefold()
+    return len(words) < 2 or " ".join(words).casefold() not in said
+
+
+def true_span(span: str, quote: str, text: str) -> str:
+    """The passage of ``text`` that ``quote`` copies, in whole words.
+
+    A located ``span`` is a window about as long as the quote. When the copy lost some commas
+    the true passage is longer, so the window ends too early, in the middle of a word or
+    before a last "not". Matching the two texts against each other finds both ends."""
+    at, quote = text.find(span), _LEFT_OUT.sub("", quote)
+    if span == quote:  # only the space around it was wrong, and it can be of any length
+        return span
+    reach = len(quote) // 10 + 8  # more than what 95 % of the characters leaves open
+    left = max(0, at - 2 * reach)
+    region = text[left : at + len(span) + 2 * reach]
+    blocks = SequenceMatcher(None, region, quote, autojunk=False).get_matching_blocks()[:-1]
+    if not blocks:
+        return span
+    longest = max(range(len(blocks)), key=lambda i: blocks[i].size)
+    first = last = blocks[longest]
+    # A letter or two can also match by chance in the text around the passage: only close by.
+    for b in reversed(blocks[:longest]):
+        if (first.a - b.a) - (first.b - b.b) > (reach if b.size >= _MIN_LETTERS else _MIN_LETTERS):
+            break
+        first = b
+    for b in blocks[longest + 1 :]:
+        if (b.a - last.a) - (b.b - last.b) > (reach if b.size >= _MIN_LETTERS else _MIN_LETTERS):
+            break
+        last = b
+    # A changed or lost word at either end has no match, but it has its place in the passage.
+    start, end = left + first.a, left + last.a + last.size
+    start -= _unmatched(quote[: first.b], text[start])
+    end += _unmatched(quote[last.b + last.size :], text[end - 1])
+    start, end = max(0, start), min(len(text), end)
+    for _ in range(_MAX_WORD):
+        start -= _inside_a_word(text, start)
+        end += _inside_a_word(text, end)
+    return text[start:end]
+
+
+def _unmatched(rest: str, neighbour: str) -> int:
+    """How far an end of the quote without a match reaches into the text. Punctuation alone
+    does not, unless it follows a space: then a word is missing before it."""
+    return len(rest) if neighbour.isspace() or any(c.isalnum() for c in rest) else 0
+
+
+def _inside_a_word(text: str, i: int) -> bool:
+    """Chinese and Japanese write no spaces, so there every place counts as a boundary."""
+    pair = text[i - 1 : i + 1] if 0 < i < len(text) else " "
+    return pair.replace("_", "a").isalnum() and not any(map(_is_wide, pair))
+
+
+def _is_wide(c: str) -> bool:
+    return unicodedata.east_asian_width(c) in ("W", "F")
+
+
+def changed_fact(quote: str, span: str) -> str | None:
+    """What the model's ``quote`` says differently from the true ``span``: a number or a
+    negation; None when they agree. The number in front of a list entry is no fact."""
+    quote = _LEFT_OUT.sub("", quote)
+    if _numbers(quote) != _numbers(span) and _numbers(_LIST_NUMBER.sub("", quote)) != _numbers(
+        _LIST_NUMBER.sub("", span)
+    ):
+        return "a number"
+    if len(_NEGATION.findall(quote)) != len(_NEGATION.findall(span)):
+        return "a negation"
+    return None
+
+
+def _numbers(text: str) -> list[str]:
+    """The numbers in order, in ASCII digits and without thousands separators."""
+    found = _NUMBER.findall(_THOUSANDS.sub("", text).lower())
+    return ["".join(str(int(c)) if c.isdecimal() else c for c in n) for n in found]

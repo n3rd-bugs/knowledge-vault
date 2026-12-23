@@ -3,30 +3,42 @@
 Four of the confirmed errors in the code-grounded audit of 30 machine-extracted
 items were INVENTED IDENTIFIERS inside otherwise-correct knowledge: a file that
 does not exist (``ingester.py``), a directory that does not exist (``~/bin``), an
-env var that is not in the config (``OAUTH_TOKEN``). The surrounding claim was
+env var that is not in the config. The surrounding claim was
 right, so rejecting the item would have destroyed real knowledge — hence this
 check NEVER strips and NEVER rejects. It stamps ``meta.unresolved_refs`` and
 rides the review-queue detail, so the human reviewer and the triage LLM see
 exactly which token failed to resolve.
 
-Resolution targets (cheap, no network, cached per process): the repo tree, the
-installed Claude Code hooks dir, and the kbcore settings field names / the shell
-config surface that defines the remaining env vars.
+Resolution targets (cheap, no network, cached per process): the tree of the
+project that the knowledge is about, the installed Claude Code hooks dir, and the
+kbcore settings field names.
 
-DELIBERATE SCOPE-DOWN: env-var candidates must contain an UNDERSCORE. The audit
+NAMES IN CAPITALS look the same whether they are a setting, a constant in the code or
+the setting of something else. The check used to know this server's settings only and
+applied them to every project, so it called ``GPIO_NUM_4`` and each constant of our own
+code invented; a flagged item never feeds a topic summary, and triage reads that its
+names do not exist. Now a name is judged only when it carries the prefix that the
+project gives its own settings (``KB_`` here), and against the whole tree.
+
+DELIBERATE SCOPE-DOWN: these names must contain an UNDERSCORE. The audit
 brief's ``\\b[A-Z][A-Z0-9_]{3,}\\b`` also matches every acronym and part number in
 the corpus (JSON, HTTP, DRV8706, README), and that noise would be actively
 harmful — kbcore.consolidation excludes any item carrying ``unresolved_refs``
 from summary sources, so a flood of acronym false-positives would starve the
-summaries. ``OAUTH_TOKEN`` (the audited miss) is still caught.
+summaries.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import subprocess
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
+
+from kbcore.project_router import KB_TOOLING_PROJECT
 
 # Repo root is two levels up from src/kbcore/ref_check.py (same derivation as
 # kbcore.config._REPO_ROOT — a code-relative path, never a configured one).
@@ -49,8 +61,7 @@ _REPO_PATH = re.compile(r"(?<![\w./-])src/[\w./-]+")
 _HOME_PATH = re.compile(r"~/[\w./-]+")
 # Env-var shape, underscore REQUIRED (see the module docstring's scope-down note).
 _ENV_VAR = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
-# Files whose ALL-CAPS tokens define the env vars the hooks/scripts consume.
-_ENV_SOURCES = ("scripts", "contrib", "docker-compose.yml", "Makefile", ".env.example")
+_MAX_FILE_BYTES = 1_000_000  # a larger file is data, not a place where a name is defined
 
 _TRAILING = ".,;:!?)]}\"'`>"
 
@@ -85,32 +96,60 @@ def _hooks_index(hooks_dir: str) -> frozenset[str]:
     return frozenset(p.name for p in d.iterdir() if p.is_file())
 
 
-@lru_cache(maxsize=4)
-def _known_env_names(root: str) -> frozenset[str]:
-    """Env-var names this system legitimately defines.
+class _Names(NamedTuple):
+    """The names in capitals that a tree uses, and the prefix that most of its settings carry
+    (``.env.example``), empty when they share none. Only a name with that prefix is judged:
+    ``OLLAMA_NUM_PARALLEL`` or ``NODE_ENV`` belongs to something else, and that the tree lacks
+    it says nothing."""
 
-    kbcore.config field names (``kb_token`` → ``KB_TOKEN``) plus the ALL-CAPS
-    tokens in the shell/compose surface that the hooks read (``KB_DIR``,
-    ``KB_MCP_URL``, …), plus the process environment.
-    """
+    known: frozenset[str]
+    prefix: str
+
+    def invented(self, name: str) -> bool:
+        return bool(self.prefix) and name.startswith(self.prefix) and name not in self.known
+
+
+def _tracked_files(root: str) -> list[str]:
+    """What git tracks under ``root``: no build output, no data, no private file. Where git
+    does not answer (a container, a plain folder), every file."""
+    try:
+        listed = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True, timeout=60
+        )
+    except (OSError, subprocess.SubprocessError):
+        return sorted(_repo_index(root)[0])
+    return [rel for rel in listed.stdout.decode("utf-8", errors="replace").split("\0") if rel]
+
+
+@lru_cache(maxsize=32)
+def _names_in(root: str) -> _Names:
+    """Settings, constants and test names alike: every such word in the tree's text files.
+    Only the words are kept, in memory (invariant 9), and a live ``.env`` is not opened."""
     from kbcore.config import Settings
 
-    known = {name.upper() for name in Settings.model_fields}
-    known |= set(os.environ)
-    base = Path(root)
-    for entry in _ENV_SOURCES:
-        target = base / entry
-        files = (
-            [p for p in target.rglob("*") if p.is_file()]
-            if target.is_dir()
-            else ([target] if target.is_file() else [])
-        )
-        for p in files:
-            try:
-                known |= set(_ENV_VAR.findall(p.read_text(encoding="utf-8", errors="replace")))
-            except OSError:
+    found: set[str] = set()
+    settings: Counter[str] = Counter()
+    for rel in _tracked_files(root):
+        path = Path(root, rel)
+        is_env = ".env" in path.name
+        if is_env and not path.name.endswith((".example", ".sample", ".template")):
+            continue
+        try:
+            if path.is_symlink() or path.stat().st_size > _MAX_FILE_BYTES:
                 continue
-    return frozenset(known)
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data[:1024]:
+            continue
+        names = set(_ENV_VAR.findall(data.decode("utf-8", errors="replace")))
+        found |= names
+        settings.update(name.split("_")[0] for name in names if is_env)
+    word, times = (settings.most_common(1) or [("", 0)])[0]
+    return _Names(
+        known=frozenset(found | {name.upper() for name in Settings.model_fields} | set(os.environ)),
+        prefix=f"{word}_" if times > settings.total() / 2 else "",
+    )
 
 
 def _candidates(text: str) -> list[str]:
@@ -127,8 +166,11 @@ def _candidates(text: str) -> list[str]:
 def _resolves(
     tok: str, root: str, rel: frozenset[str], names: frozenset[str], hooks: frozenset[str]
 ) -> bool:
-    """True when a path-shaped token points at something that actually exists."""
+    """True when a path-shaped token points at something that actually exists, or at a place
+    outside the tree (``/etc/…``, another machine), of which the tree says nothing."""
     if tok.startswith("~/") and Path(tok).expanduser().exists():
+        return True
+    if tok.startswith("/") and not tok.startswith(f"{root}/"):
         return True
     cleaned = tok.lstrip("~").lstrip("/")
     if cleaned.startswith("./"):
@@ -155,6 +197,9 @@ def _root_for_project(project: str | None) -> Path | None:
     evidence that a reference is broken, so the caller must SKIP the check rather
     than flag — a false accusation is worse than a missed one for a signal whose
     only job is to draw an owner's attention.
+
+    ``kb-system``, where knowledge about this server is filed (:mod:`kbcore.project_router`),
+    has none either: its notes come from many machines, and name files of theirs.
     """
     if not project:
         return None
@@ -180,34 +225,23 @@ def unresolved_refs(
 
     Never mutates the text and never rejects the item — the caller stamps the
     result on ``meta.unresolved_refs`` and copies it into the review detail.
-    Returns at most ``limit`` tokens, in first-appearance order.
+    Returns at most ``limit`` tokens, in first-appearance order. Files are judged only for a
+    project whose tree is known, names in capitals also for ``kb-system``: our own prefix is
+    ours wherever a note comes from.
     """
-    # PATH tokens are only checkable against the tree the knowledge is about; ENV
-    # tokens are checked against this process's environment and config files, which
-    # is meaningful whatever the project. So a missing tree suppresses paths ONLY —
-    # suppressing both also disabled the env check and dropped the OAUTH_TOKEN
-    # detection that an audit had specifically added.
-    paths_checkable = True
-    if repo_root is None and project is not None:
-        resolved = _root_for_project(project)
-        if resolved is None:
-            paths_checkable = False
-        else:
-            repo_root = resolved
-    root = str(repo_root or _REPO_ROOT)
-    hooks = str(hooks_dir or _HOOKS_DIR)
-    rel, names = _repo_index(root)
-    hook_names = _hooks_index(hooks)
-    env_names = _known_env_names(root)
+    tree = repo_root or (_root_for_project(project) if project is not None else _REPO_ROOT)
+    names_tree = tree or (_REPO_ROOT if project == KB_TOOLING_PROJECT else None)
+    if names_tree is None:
+        return []
+    hook_names = _hooks_index(str(hooks_dir or _HOOKS_DIR))
+    names = _names_in(str(names_tree))
 
     out: list[str] = []
     for tok in _candidates(text):
         if _ENV_VAR.fullmatch(tok):
-            if tok in env_names:
+            if not names.invented(tok):
                 continue
-        elif not paths_checkable:
-            continue  # no tree for this project: cannot verify, so never accuse
-        elif _resolves(tok, root, rel, names, hook_names):
+        elif tree is None or _resolves(tok, str(tree), *_repo_index(str(tree)), hook_names):
             continue
         out.append(tok)
         if len(out) >= limit:

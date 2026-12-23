@@ -155,6 +155,7 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
             raised, error = raised + 1, e
             continue
         judged = True
+        triage_rest.note_asked(row)
         if verdict is None:  # the same draws would fail the same way: rest it (KB 68379)
             triage_rest.rest_failed_triage(row["queue_id"])
         elif store_triage(row["queue_id"], verdict):

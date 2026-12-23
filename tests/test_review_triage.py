@@ -98,7 +98,7 @@ def test_triage_extraction_parses_validates_and_raises(monkeypatch):
 # --- pending_triage ----------------------------------------------------------
 
 
-def test_pending_triage_selects_open_untriaged_oldest_first(kb):
+def test_pending_triage_selects_open_untriaged_rows(kb):
     a, qa = _unverified("p", "a")
     b, qb = _unverified("p", "b")
     _c, qc = _unverified("p", "c")
@@ -110,13 +110,13 @@ def test_pending_triage_selects_open_untriaged_oldest_first(kb):
     _q_contra = queue_review(a, "contradiction", {"a_id": a, "b_id": b})  # wrong reason
 
     rows = review_triage.pending_triage(10)
-    assert [r["queue_id"] for r in rows] == [qa, qb]  # oldest first
-    assert rows[0]["item"]["id"] == a and rows[0]["item"]["title"] == "note a"
-    assert rows[0]["item"]["project"] == "p" and rows[0]["item"]["type"] == "note"
-    assert rows[0]["usage_count"] == 0
-    assert rows[1]["usage_count"] == 2  # access_log counted per item
+    assert [r["queue_id"] for r in rows] == [qb, qa]  # read by a session, then the oldest
+    assert rows[1]["item"]["id"] == a and rows[1]["item"]["title"] == "note a"
+    assert rows[1]["item"]["project"] == "p" and rows[1]["item"]["type"] == "note"
+    assert rows[1]["usage_count"] == 0
+    assert rows[0]["usage_count"] == 2  # access_log counted per item
 
-    assert [r["queue_id"] for r in review_triage.pending_triage(1)] == [qa]  # limit
+    assert [r["queue_id"] for r in review_triage.pending_triage(1)] == [qb]  # limit
     assert review_triage.pending_triage(0) == []  # kill switch
 
 

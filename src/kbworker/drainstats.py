@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from kbcore import ingest_queue, llm
+from kbcore import ingest_queue, llm, llm_items
 from kbcore.config import settings
 from kbworker import ensemble
 from kbworker.session_records import FEW_WORDS, SILENT_MAX_CHARS
@@ -89,10 +89,13 @@ def reset_cohort_stats(cohort_size: int) -> None:
             "extract_json_retry_ok": 0,
             "extract_json_salvaged": 0,
             "extract_json_failed": 0,
+            # Items and replies lost to a shape nobody can read (ADDED 2026-12-23,
+            # kbcore.llm_items). Nested: the report's body is search text.
+            "extract_shape": {},
         }
     )
-    for key in llm.JSON_COUNTERS:
-        llm.JSON_COUNTERS[key] = 0
+    for counters in (llm.JSON_COUNTERS, llm_items.COUNTS):
+        counters.update(dict.fromkeys(counters, 0))
 
 
 def note_transcript(raw_chars: int, text_chars: int, rows: int) -> None:
@@ -141,6 +144,7 @@ def record_deferral_pressure() -> None:
     """
     for key, n in llm.JSON_COUNTERS.items():
         _COHORT_STATS[f"extract_json_{key}"] = n
+    _COHORT_STATS["extract_shape"] = dict(llm_items.COUNTS)
     try:
         _COHORT_STATS["groups_near_deferral_cap"] = ingest_queue.near_deferral_cap_groups()
     except Exception:  # noqa: BLE001 — never let bookkeeping fail the drain

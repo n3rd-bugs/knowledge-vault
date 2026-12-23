@@ -20,8 +20,10 @@ from kbcore import (
     review_promote,
     review_triage,
 )
+from kbcore.config import settings
 from kbcore.db import transaction
-from kbworker import ensemble_yield
+from kbcore.errors import ExtractionFailed
+from kbworker import ensemble, ensemble_yield
 from kbworker.digest_capacity import capacity_lines
 from kbworker.judging import EnsemblePlan
 
@@ -49,6 +51,8 @@ def test_yield_arithmetic_and_digest():
         "sole_survivors": 1,
         "judge_calls_saved": 0,
         "judge_rejected": 0,
+        "judge_doubted": 0,
+        "judge_no_verdict": 0,
     }
     assert counts["extra"] == {
         "windows": 1,
@@ -58,6 +62,8 @@ def test_yield_arithmetic_and_digest():
         "sole_survivors": 0,
         "judge_calls_saved": 1,
         "judge_rejected": 1,
+        "judge_doubted": 0,
+        "judge_no_verdict": 0,
     }
     assert "ensemble_yield" not in report_meta.body_scalars({"ensemble_yield": counts})
     assert capacity_lines({"ensemble_yield": counts}) == [
@@ -65,6 +71,42 @@ def test_yield_arithmetic_and_digest():
     ]
     assert capacity_lines({}) == []
     ensemble_yield.reset()
+
+
+def test_a_silent_judge_is_not_booked_as_a_rejection_and_a_doubt_is_counted(monkeypatch):
+    """The figures decide which extra extractor stays: a judge that ran out of room must not
+    count against the model that found the item."""
+    primary = settings.kb_extract_model
+    monkeypatch.setattr(settings, "kb_extract_ensemble", "extra")
+    monkeypatch.setattr(settings, "kb_ensemble_secondary_judge", "second")
+    said = {"doubted": False, "backed": True, "refused": False}  # any other: no verdict
+
+    def judge(title, body, transcript, *, judge_model=None, keep_alive=None):
+        if title not in said:
+            raise ExtractionFailed("verifier returned unparseable output")
+        return {"supported": said[title], "reason": ""}
+
+    monkeypatch.setattr(llm, "verify_item", judge)
+    text = "One sentence that every item of this window is taken from."
+    found = {
+        primary: ["doubted", "backed", "silent on the primary's"],
+        "extra": ["refused", "silent on the extra's"],
+    }
+    items = {
+        model: [{"title": t, "body": t, "quote": text, "tags": []} for t in titles]
+        for model, titles in found.items()
+    }
+    ensemble_yield.reset()
+    report = ensemble.run_ensemble(text, "acme", "test://yield", pre_extracted=items)
+    counts = ensemble_yield.snapshot()
+    ensemble_yield.reset()
+    keys = ("sole_survivors", "judge_rejected", "judge_doubted", "judge_no_verdict")
+    assert [counts[primary][k] for k in keys] == [3, 0, 1, 1]
+    assert [counts["extra"][k] for k in keys] == [0, 1, 0, 1]
+    assert (report["rejected_reps"], report["no_verdict_reps"]) == (1, 1)
+    assert capacity_lines({"ensemble_yield": counts}) == [
+        f"yield: {primary} 3.0, extra 0.0 sole kept/window; judges silent on 2"
+    ]
 
 
 OLD = "2026-11-01T00:00:00+00:00"  # after the primary swap, past every waiting time
@@ -205,7 +247,7 @@ def test_a_later_promotion_does_not_hide_the_machines_keep(kb):
 
 
 def test_the_queue_is_read_once_however_many_items_there_are(kb):
-    """review_queue has no index on item_id, so a lookup per item is a full scan per item."""
+    """Tens of thousands of items: one pass, not a lookup for each of them."""
     for _ in range(3):
         _found("keep")
     with transaction() as conn:

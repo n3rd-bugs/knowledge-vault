@@ -121,10 +121,10 @@ def test_a_cut_judge_verdict_is_a_per_item_content_failure_never_an_outage(scrip
     # ExtractionFailed stays per item in kbworker.judging; only ExtractorUnavailable
     # abandons (and, fail-closed, defers) the whole group.
     caplog.set_level(logging.WARNING, logger="kbcore.llm_caps")
-    script["queue"] = [_capped('{"supported": true, "reason": "The transcript shows')]
+    script["queue"] = [_capped('{"supported": true, "reason": "The transcript shows')] * 2
     with pytest.raises(ExtractionFailed):
         llm.verify_item("t", "b", "tr")
-    assert llm_caps.take_counts() == {"chat_cap": 1}
+    assert llm_caps.take_counts() == {"chat_cap": 2}  # the first draw and the one re-ask
     assert "reply cut at the output cap" in caplog.text and "read as empty" in caplog.text
 
 
@@ -136,11 +136,12 @@ def test_a_window_cut_verdict_still_counts_but_a_capped_one_never_does(script):
     script["queue"] = [
         _reply(verdict, done_reason="length", eval_count=6800),
         _capped(verdict),
+        _capped(verdict),
     ]
     assert llm.verify_item("t", "b", "tr") == {"supported": False, "reason": "no evidence"}
     with pytest.raises(ExtractionFailed):
         llm.verify_item("t", "b", "tr")
-    assert llm_caps.take_counts() == {"chat_window": 1, "chat_cap": 1}
+    assert llm_caps.take_counts() == {"chat_window": 1, "chat_cap": 2}
 
 
 def test_cut_contradiction_and_evidence_replies_degrade_like_unparseable_ones(script):
@@ -295,9 +296,8 @@ def test_a_lowered_cap_classifies_by_num_predict_not_the_window(script, monkeypa
         _reply(verdict + " \n" * 40, done_reason="length", eval_count=4096),  # at the cap
         _reply(verdict, done_reason="length", eval_count=4000),  # the window stopped it first
     ]
-    with pytest.raises(ExtractionFailed):
-        llm.verify_item("t", "b", "tr")
-    assert llm.verify_item("t", "b", "tr")["supported"] is True
+    assert llm.verify_item("t", "b", "tr")["supported"] is True  # from the second draw
+    assert len(script["payloads"]) == 2, "the capped verdict was not trusted"
     assert llm_caps.take_counts() == {"chat_cap": 1, "chat_window": 1}
 
 

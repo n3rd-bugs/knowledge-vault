@@ -82,9 +82,11 @@ def test_a_plain_500_is_still_an_outage(script):
 def test_judge_abort_is_a_per_item_failure_not_a_dead_judge(script):
     # judging.judge_cohort abandons the whole GROUP (and defers it) on
     # ExtractorUnavailable; ExtractionFailed stays strictly per item.
-    script["queue"] = [_Resp(500, _ABORT)]
+    script["queue"] = [_Resp(500, _ABORT), _Resp(500, _ABORT)]
     with pytest.raises(ExtractionFailed):
         llm.verify_item("title", "body", "transcript")
+    first, second = script["payloads"]  # asked once more, at the next seed
+    assert second["options"]["seed"] == first["options"]["seed"] + 1
 
 
 def test_contradiction_and_evidence_judges_degrade_like_an_unparseable_reply(script):

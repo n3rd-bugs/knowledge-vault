@@ -152,7 +152,7 @@ def ingest_ensemble_report(
     (SEC-2), plus ``meta.extraction_pipeline`` recording provenance (found_by /
     corroboration / quote_state / verified_by — WP-B2). ``rejected`` counts
     unanchored ensemble items (the SEC-3 quote gate runs before any policy) plus
-    representatives that failed verification (judge-fail / judge-error).
+    representatives that the judge found unsupported, not those it gave no verdict on.
     Idempotent like v1: same window re-run dedupes on (kind, uri, content_hash).
     """
     from kbworker import sessions

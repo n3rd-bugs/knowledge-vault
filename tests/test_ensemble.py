@@ -260,7 +260,8 @@ def test_policy_matrix(monkeypatch):
     assert all(c["judge_model"] == "prime" for c in judge_calls), "the judge IS the primary"
     assert report["judged"] == 3
     assert report["judge_errors"] == 1, "judge error counted, run continued"
-    assert report["rejected_reps"] == 2
+    assert report["rejected_reps"] == 1
+    assert report["no_verdict_reps"] == 1, "a judge that says nothing has rejected nothing"
 
 
 def test_secondary_judge_for_primary_singletons(monkeypatch):
@@ -773,11 +774,12 @@ def test_batched_judging_preserves_every_counter_and_label(monkeypatch):
         "p fail": "secondary-judge-failed",  # demote-to-review, still ingests
         "p err": "primary-source",  # judge error, still ingests
         "a pass": "primary-judge",
-    }, "a fail / a err are fail-closed: rejected, not ingested"
+    }, "a fail / a err are fail-closed: not ingested"
     assert report["corroborated"] == 1
     assert report["judged"] == 6, "both branches count a judgement each"
     assert report["judge_errors"] == 2, "one per branch"
-    assert report["rejected_reps"] == 2, "only the fail-closed branch rejects"
+    assert report["rejected_reps"] == 1, "only the fail-closed branch rejects"
+    assert report["no_verdict_reps"] == 1, "a err: dropped, but nobody found it wrong"
     assert _runs([c["judge_model"] for c in judge_calls]) == ["second", "prime"]
     assert [c["title"] for c in judge_calls if c["judge_model"] == "second"] == [
         "p pass",
@@ -1004,13 +1006,14 @@ def test_a_content_error_stays_per_item_across_the_whole_cohort(monkeypatch):
         for r in reports
     ]
     assert labels[0] == {"p0": "secondary-judge", "a0": "primary-judge"}, "untouched neighbour"
-    assert labels[1] == {"p1": "secondary-judge"}, "a1 is fail-closed: rejected, not ingested"
+    assert labels[1] == {"p1": "secondary-judge"}, "a1 is fail-closed: not ingested"
     assert labels[2] == {"p2": "primary-source", "a2": "primary-judge"}, (
         "a secondary-judge error still ingests the primary-sourced item"
     )
     # Attribution: job A's judge error must never surface in job B's counters.
     assert [r["judge_errors"] for r in reports] == [0, 1, 1]
-    assert [r["rejected_reps"] for r in reports] == [0, 1, 0]
+    assert [r["no_verdict_reps"] for r in reports] == [0, 1, 0]
+    assert [r["rejected_reps"] for r in reports] == [0, 0, 0]
     assert [r["judged"] for r in reports] == [2, 2, 2]
 
 

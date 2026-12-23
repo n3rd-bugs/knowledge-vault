@@ -247,8 +247,9 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 ### 7.2 Sessions (`sessions.py`, `contrib/claude/kb-session-flush`)
 
 Hooks on each machine send new transcript text before a compaction and at the end of a session. It is scrubbed
-and queued at once, without the graphics card. At night language models extract items with a word-for-word quote;
-the survivors are stored as `unverified` and go to the review queue. They read what a person or an agent said: the
+and queued at once, without the graphics card. At night language models extract items with a word-for-word quote. A
+quote too short to point at one passage is refused, and so is a repaired one that differs from the source in a number
+or a negation (`quote_rules.py`). The survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
 session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
 notices about background commands. A piece of a session without words is closed unread; one over 100 KB fails, and more
@@ -272,14 +273,17 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    a project it does not reach is scanned on the next night.
 3. Review queue: close what no longer applies, suggest keep or reject, apply rejections after a waiting time,
    let old rows expire. All of it can be undone. Neither side of an open contradiction is retired this way, nor
-   the copy that one of them was folded into.
+   the copy that one of them was folded into. The suggestions go first to items that the second judge found
+   unsupported (at most half of a batch), then to items that a session was shown, the latest first, then to the
+   oldest. The model is told about the judge's doubt; nothing is hidden or rejected because of it.
 4. Remove spent enrolment codes and abandoned upload parts.
 5. Topic summaries (a verified one is never replaced), contradictions, and evidence for both sides. The two sides
    name the items to ask in turn. One session has one vote per side, and its repeats are asked after all others.
    A contradiction is only resolved without the owner when the evidence is clearly one-sided on two nights in a row.
    A pair that would retire a verified item for an unverified one, or an item for a clearly older one, is held for the
    owner and not judged again, unless the owner confirms the item to keep. The push counts the held pairs and names
-   the resolved ones, also those of a pass that was cut before its push.
+   the resolved ones, also those of a pass that was cut before its push. The scan for contradictions starts with the
+   project after the last one it reached, so that each project gets its turn.
 6. Archive what nobody has used for a long time. On days without a time limit also re-embed after a model change
    and use the remaining time for the review queue.
 7. Test search against the golden set (§8), write the report, push a short summary to the owner. The report
@@ -292,7 +296,8 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    reports reach six days back. Both estimates move with the mix of groups. It also gives the share of extracted
    notes that were refused in the last seven days. For each extractor it counts what the model
    added: items only it found that survived, and the primary's single finds it confirmed, which saves a judge
-   call. `kb bench extractor-yield` asks the same of older items, from their review verdicts: what people
+   call. Finds that a judge rejected, doubted or gave no verdict on in two tries are counted apart.
+   `kb bench extractor-yield` asks the same of older items, from their review verdicts: what people
    decided and what the triage model said stand apart, a suggestion applied in bulk stays the model's, and
    duplicates are not counted as rejections.
 

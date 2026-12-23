@@ -389,12 +389,15 @@ def finish_ensemble(plan: EnsemblePlan) -> dict[str, Any]:
         )
 
     # PASS TWO — apply the verdicts. A rejected representative is exactly a
-    # fail-closed judgement that came back unsupported or errored.
+    # fail-closed judgement that came back unsupported; one without a verdict is not
+    # ingested either, but nobody found it wrong.
     survivors: list[dict[str, Any]] = []
-    rejected_reps = 0
+    rejected_reps = no_verdict_reps = 0
     for entry in plan.plan:
         if not entry["survives"]:
-            rejected_reps += 1
+            silent = bool(entry.get("no_verdict"))
+            no_verdict_reps += silent
+            rejected_reps += not silent
             continue
         rep = entry["rep"]
         found_by = entry["found_by"]
@@ -416,6 +419,7 @@ def finish_ensemble(plan: EnsemblePlan) -> dict[str, Any]:
         **plan.partial,
         "judge_errors": plan.judge_errors,
         "rejected_reps": rejected_reps,
+        "no_verdict_reps": no_verdict_reps,
         "survivors": survivors,
     }
 
@@ -434,7 +438,7 @@ def run_ensemble(
     """Extract with every configured model, converge, verify — REPORT only.
 
     The SINGLE-JOB entry point: a cohort of one over the three-stage split, with
-    the same signature, the same 18-key report and the same semantics it always
+    the same signature, the same 19-key report and the same semantics it always
     had. Shadow mode (kbworker.sessions), ``kb reprocess`` (kbcore.reprocess) and
     every direct caller keep using this; only the drain, which has a cohort to
     amortise, drives plan/judge/finish itself.

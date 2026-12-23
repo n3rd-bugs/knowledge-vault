@@ -301,9 +301,9 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # in review_queue.detail.triage); a human applies suggestions in bulk (kb review apply-triage /
     # kb_review_bulk). The LLM never archives anything itself. This caps rows triaged per nightly
     # run. Kill switch: 0 disables the nightly step. COUPLED TO kb_review_expire_days ABOVE — the
-    # pair is what decides whether a bad extraction is ever looked at. Triage is oldest-first
-    # (triage_rest.pending_triage; a retry after a failed attempt comes last, KB 68379), which is
-    # also expiry order, so each night it examines the rows closest to aging out. But a row that
+    # pair is what decides whether a bad extraction is ever looked at. Triage takes the items that
+    # the second judge doubted, then those a session was shown, then the oldest, which are closest
+    # to aging out (triage_rest.pending_triage; a retry comes last, KB 68379). But a row that
     # expires before triage reaches it closes having NEVER been examined, and its item stays live
     # and searchable forever. So this batch must be >= the nightly MINT rate, or the gap silently
     # becomes permanently-unexamined knowledge. Measured 2026-07-30: 8.35 review rows per session

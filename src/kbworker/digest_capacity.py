@@ -44,7 +44,9 @@ def capacity_lines(counts: Mapping[str, Any]) -> list[str]:
             if data.get("windows")
         ]
         if parts:
-            lines.append("yield: " + ", ".join(parts) + " sole kept/window")
+            silent = sum(data.get("judge_no_verdict", 0) for data in yields.values())
+            tail = f"; judges silent on {silent}" if silent else ""
+            lines.append("yield: " + ", ".join(parts) + " sole kept/window" + tail)
     return lines
 
 

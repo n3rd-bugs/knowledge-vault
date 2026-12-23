@@ -160,8 +160,8 @@ _JUDGE_NOTE = """
 priority marker written
   Nothing resolved — rows stay OPEN, no item changed (Inv 5, no promotion); each row gained
   a detail->'priority' marker. review_triage.pending_triage sorts stamped rows first (key
-  EXISTENCE, not a cast — the stamp is an object), so the next nightly triage batch takes
-  these before the FIFO tail.
+  EXISTENCE, not a cast — the stamp is an object), so the next nightly triage batches take
+  these before the FIFO tail, up to half of each batch.
   Inspect: kb review list.   Re-check: kb repair judge-flagged.
 """.strip()
 

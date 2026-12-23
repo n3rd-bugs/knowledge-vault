@@ -98,6 +98,16 @@ def sql_triage_stamped(detail: str = "rq.detail") -> str:
     return f"COALESCE({detail}, '{{}}'::jsonb) ? {TRIAGE_FAILED_KEY_SQL}"
 
 
+#: ``meta.extraction_pipeline.verified_by`` of an item that only the primary model found and
+#: for which the second judge saw no support in the transcript (kbworker.judging).
+JUDGE_DOUBTED = "secondary-judge-failed"
+
+
+def sql_judge_doubted(meta: str = "i.meta") -> str:
+    """Null-safe "the second judge found no support for the row's item"."""
+    return f"COALESCE({meta}->'extraction_pipeline'->>'verified_by' = '{JUDGE_DOUBTED}', false)"
+
+
 def sql_retire_failure_stamp(detail: str = "detail") -> str:
     """``detail`` with its failure stamp moved aside to ``triage_failed_prior`` — the
     expression a stored verdict writes from (a later re-queue must not read as resting).

@@ -41,9 +41,11 @@ from typing import Any
 
 from kbcore.config import settings
 from kbcore.db import connect, transaction
+from kbcore.search_rank import COLLAPSE_PARITY_SUFFIX
 from kbcore.triage_sql import (
     TRIAGE_FAILED_KEY_SQL,
     sql_has_triage,
+    sql_judge_doubted,
     sql_not_triaged,
     sql_triage_attempts,
     sql_triage_resting,
@@ -63,9 +65,12 @@ MAX_ATTEMPT = 50  # draw offsets stay small whatever a stamp says
 BREAKER_CONSECUTIVE = 3
 BREAKER_MIN = 6
 
-#: Since the last :func:`take_counts`: rows rested, verdicts from a draw past the
-#: production seed, and batches stood down by the breaker (the run report's meta).
-STATS: dict[str, int] = {"rested": 0, "later_draw_verdicts": 0, "breaker": 0}
+#: Since the last :func:`take_counts`: rows rested, verdicts from a draw past the production
+#: seed, batches stood down by the breaker, and how many of the rows asked came first because
+#: the second judge doubted them or a session was shown them (the run report's meta).
+STATS: dict[str, int] = dict.fromkeys(
+    ("rested", "later_draw_verdicts", "breaker", "doubted", "shown"), 0
+)
 
 # Reasons a batch gives itself; the others are its caller's guard ("deadline", "battery"...).
 MODEL_UNAVAILABLE = "model unavailable"
@@ -107,37 +112,55 @@ def rest_status(stamp: dict[str, Any], now: datetime | None = None) -> str:
 
 def pending_triage(limit: int) -> list[dict[str, Any]]:
     """Open ``unverified_extraction`` rows with NO stored triage that are not resting:
-    fresh rows first — priority-stamped ones (``yield_hygiene.prioritize_judge_failed``;
-    an existence check, the stamp is an object) ahead of the oldest — then rows due for a
-    retry, each with ``attempt`` = its failures under the current :func:`scope`.
+    fresh rows first, then rows due for a retry, each with ``attempt`` = its failures under
+    the current :func:`scope`.
+
+    The order of the fresh rows: items that the second judge doubted, and rows stamped with a
+    priority (an existence check, the stamp is an object); then items that a session was
+    shown, the latest first; then the rest, oldest first, because a row can only expire after
+    a verdict. The first kind takes at most half of a batch, so that a night with many of them
+    still reaches the others. A copy that search folded into another item was not shown.
 
     Each row joins its item (id/project/type/title/body/tags) plus the item's access_log
-    count — the judge weighs whether the knowledge was ever recalled — and
-    ``unresolved_refs`` (audit 2026-07-26 FIX 2): the identifiers the item cites that
-    resolve to NOTHING, the strongest machine-checkable sign of a confabulated extraction.
+    count — the judge weighs whether the knowledge was ever recalled — whether the second
+    judge ``doubted`` it, and ``unresolved_refs`` (audit 2026-07-26 FIX 2): the identifiers
+    the item cites that resolve to NOTHING.
     One parameterized query; ``limit`` bounds the nightly GPU spend (``<= 0`` returns
     nothing — the kill switch rides the batch knob).
     """
     if limit <= 0:
         return []
+    first = f"({sql_judge_doubted()} OR COALESCE(rq.detail, '{{}}'::jsonb) ? 'priority')"
     with connect() as conn:
         rows = conn.execute(
             f"""
             SELECT rq.id, i.id, i.project, i.type, i.title, i.body, i.tags,
-                   (SELECT count(*) FROM access_log al WHERE al.item_id = i.id),
-                   COALESCE(i.meta, '{{}}'::jsonb),
-                   {sql_triage_attempts()}
+                   COALESCE(seen.times, 0), COALESCE(i.meta, '{{}}'::jsonb),
+                   {sql_triage_attempts()}, {sql_judge_doubted()}, seen.shown_at IS NOT NULL
             FROM review_queue rq
             JOIN items i ON i.id = rq.item_id
+            LEFT JOIN (  -- access_log has no index on item_id: read it once, not per row
+                SELECT item_id, count(*) AS times,
+                       max(ts) FILTER (WHERE tool NOT LIKE %(folded)s) AS shown_at
+                FROM access_log GROUP BY item_id
+            ) seen ON seen.item_id = i.id
             WHERE rq.resolved = false
               AND rq.reason = 'unverified_extraction'
               AND {sql_not_triaged()}
               AND NOT {sql_triage_resting()}
             ORDER BY ({sql_triage_stamped()}),
-                     (COALESCE(rq.detail, '{{}}'::jsonb) ? 'priority') DESC, rq.id
+                     ({first} AND %(half)s >= row_number() OVER (
+                         PARTITION BY ({sql_triage_stamped()}), {first}
+                         ORDER BY seen.shown_at DESC NULLS LAST, rq.id)) DESC,
+                     seen.shown_at DESC NULLS LAST, rq.id
             LIMIT %(limit)s
             """,  # noqa: S608 — constant fragments only; every value rides a parameter
-            {**params(), "limit": limit},
+            {
+                **params(),
+                "limit": limit,
+                "half": (limit + 1) // 2,
+                "folded": f"%{COLLAPSE_PARITY_SUFFIX}",
+            },
         ).fetchall()
     return [
         {
@@ -152,12 +175,20 @@ def pending_triage(limit: int) -> list[dict[str, Any]]:
                 "unresolved_refs": list(
                     (r[8] or {}).get("unresolved_refs") or [] if isinstance(r[8], dict) else []
                 ),
+                "doubted": bool(r[10]),
             },
             "usage_count": int(r[7]),
             "attempt": max(0, min(int(r[9]), MAX_ATTEMPT)),
+            "shown": bool(r[11]),
         }
         for r in rows
     ]
+
+
+def note_asked(row: dict[str, Any]) -> None:
+    """Count why a row of :func:`pending_triage` came before the oldest ones."""
+    for reason, applies in (("doubted", row["item"]["doubted"]), ("shown", row["shown"])):
+        STATS[reason] += applies
 
 
 def rest_failed_triage(queue_id: int) -> bool:

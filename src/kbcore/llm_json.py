@@ -8,7 +8,8 @@ flipped to ``failed`` — with the fixed ``EXTRACT_SEED`` guaranteeing the next 
 nightlies would reproduce the byte-identical bad output and burn the attempts cap.
 
 Layers, tried in order by :func:`recover_items`: strict :func:`parse_model_json`
-(the documented seam, re-exported from ``kbcore.llm``) → ONE re-ask with seed+1
+(the documented seam, re-exported from ``kbcore.llm``), its items brought into shape by
+:mod:`kbcore.llm_items` → ONE re-ask with seed+1
 and a repair hint (``kb_extract_json_retry``) → :func:`salvage_items` (keep every
 ``"items"`` element that parses on its own, drop the one(s) that do not).
 
@@ -32,6 +33,7 @@ from typing import Any
 
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed
+from kbcore.llm_items import NoItems, items_of, looks_like_item, nothing_found
 from kbcore.scrub import scrub
 from kbcore.unicode_safe import clean_obj, clean_result
 
@@ -76,15 +78,6 @@ def parse_model_json(content: str) -> Any:
     raise ValueError("no JSON object found in extractor output")
 
 
-def items_of(data: Any) -> list[dict[str, Any]]:
-    """The extractor schema's item dicts out of a parsed reply. ``{"items": null}``
-    / a bare non-object → ``[]`` (never a TypeError); non-dict entries dropped."""
-    items = data.get("items") if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        return []
-    return [it for it in items if isinstance(it, dict)]
-
-
 # --- Salvage --------------------------------------------------------------------
 
 _ITEMS_ARRAY_RE = re.compile(r'"items"\s*:\s*\[')
@@ -92,12 +85,6 @@ _ITEMS_ARRAY_RE = re.compile(r'"items"\s*:\s*\[')
 # (`}, {` between items, `foo, {` after a stray token). A `{` after a colon is a
 # nested object inside an item, never an item boundary.
 _RESUME_RE = re.compile(r",\s*(\{)")
-_ITEM_KEYS = ("title", "body", "quote")
-
-
-def _looks_like_item(obj: Any) -> bool:
-    """At least one schema field — a `{"b": 2}` fished out of a body is not an item."""
-    return isinstance(obj, dict) and any(k in obj for k in _ITEM_KEYS)
 
 
 def salvage_items(content: str) -> dict[str, Any] | None:
@@ -134,7 +121,7 @@ def salvage_items(content: str) -> dict[str, Any] | None:
             except ValueError:
                 pass
             else:
-                if _looks_like_item(obj):
+                if looks_like_item(obj):
                     items.append(clean_obj(obj))  # same rule as parse_model_json
                 i = end
                 continue
@@ -186,8 +173,9 @@ def _short(err: BaseException) -> str:
 
 def repair_hint(err: BaseException) -> str:
     """System-prompt suffix for the re-ask, naming what went wrong last time."""
+    what = "held no list of items" if isinstance(err, NoItems) else "was not valid JSON"
     return (
-        f"\n\nYour previous answer was not valid JSON ({_short(err)}). Return STRICT "
+        f"\n\nYour previous answer {what} ({_short(err)}). Return STRICT "
         'JSON only, with every double quote inside a string escaped as \\".'
     )
 
@@ -248,11 +236,13 @@ def _re_ask(model: str, ask_again: Callable[[str], str], err: BaseException) -> 
 
 
 def _salvage(model: str, content: str, origin: str) -> list[dict[str, Any]] | None:
-    salvaged = salvage_items(content)
-    if salvaged is None:
+    try:
+        got = items_of(salvage_items(content))
+    except NoItems:
+        got = []
+    if not got:
         return None
     JSON_COUNTERS["salvaged"] += 1
-    got = items_of(salvaged)
     logger.info("extractor %s: salvaged %d item(s) from %s", model, len(got), origin)
     return got
 
@@ -267,6 +257,9 @@ def recover_items(
     :class:`ExtractionFailed` with the scrubbed context. A re-ask that parses
     cleanly but yields NO items is inconclusive (the first reply may still salvage)
     and wins only when nothing salvages. Counted in :data:`JSON_COUNTERS`.
+
+    A reply that is JSON but holds no item (:class:`~kbcore.llm_items.NoItems`) is asked again
+    in the same way; when the second try is no better it reads as nothing found.
     """
     items, err = _try_parse(first_content)
     if err is None:
@@ -274,7 +267,7 @@ def recover_items(
     ctx = describe_json_error(first_content, err)
     logger.warning("extractor %s returned unparseable output (%s): %s", model, _short(err), ctx)
     record_unparseable(model, first_content, err)
-    clean_empty = False
+    clean_empty, err2 = False, None
     if settings.kb_extract_json_retry > 0:
         second = _re_ask(model, ask_again, err)
         if second is not None:
@@ -296,5 +289,7 @@ def recover_items(
         JSON_COUNTERS["retry_ok"] += 1
         logger.info("extractor %s: JSON re-ask parsed cleanly with no items", model)
         return []
+    if isinstance(err, NoItems) or isinstance(err2, NoItems):
+        return nothing_found(model)
     JSON_COUNTERS["failed"] += 1
     raise ExtractionFailed(f"extractor returned unparseable output: {_short(err)}: {ctx}") from err

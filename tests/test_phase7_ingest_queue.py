@@ -148,7 +148,7 @@ def test_consolidate_main_drains_and_reports(kb, monkeypatch):
     monkeypatch.setattr(
         llm,
         "extract_items",
-        lambda text: [{"type": "note", "title": "n", "body": "b", "quote": text[:10], "tags": []}],
+        lambda text: [{"type": "note", "title": "n", "body": "b", "quote": text[:19], "tags": []}],
     )
     monkeypatch.setattr(llm, "summarize_items", lambda topic, items: "summary")
     monkeypatch.setattr(llm, "items_contradict", lambda *a, **k: False)

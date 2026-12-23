@@ -105,18 +105,24 @@ those far higher than `cl100k`. When a window fails, the session's other windows
 out of the cohorts that follow. Three extractors run
 **model-major** (each model loads once per cohort — 0.017 loads/call measured).
 Extracted items must quote the transcript verbatim (fuzzy repair ≥ 0.95) or are
-rejected. Cross-model clusters corroborate; singletons face a judge. Survivors
+rejected, also when a repaired quote changes a number or a negation, or when the quote is
+too short to point at a passage: 15 characters for prose, less for a setting
+(`num_ctx=16384`) or a command that the note repeats. Cross-model clusters corroborate;
+singletons face a judge, which is asked a second time when it gives no verdict. Survivors
 ingest as `unverified` + a review row. One about the KB's own tooling is filed under
 `kb-system` only if the owner sent the text, or a machine of a project in that group;
 rows of several senders under one session address count as nobody's.
 
-**Tail** (reserved 3 h): triage suggests keep/reject per row (500/night);
+**Tail** (reserved 3 h): triage suggests keep/reject per row (500/night, 300 on weekdays;
+first what the second judge doubted, up to half of a batch, then what a session was shown,
+the latest first, then the oldest);
 **reject suggestions auto-apply** after a 3-day cooling window (accessed items and
 both sides of an open contradiction excluded, with the copy that a side was folded into;
 duplicates only within one project and never across a pair the cross-project twin linker
 already joined; cluster-winner closes share the same cap; everything undoable);
 contradiction pairs are judged (budget-fitted prompts) with a per-pair memory (never re-pay
-a verdict; no verdict = re-asked); stable suggestions auto-resolve at streak 2 (one session
+a verdict; no verdict = re-asked), starting each night behind the project the last scan
+reached; stable suggestions auto-resolve at streak 2 (one session
 = one vote per side, its repeats asked last; a verified item that would lose to an unverified
 one is held for the owner); summaries (verified ones stay), evidence, dedupe, doc-refresh
 supersede, 30-day quiet expiry (capped at 500/night by default, `KB_REVIEW_EXPIRE_CAP`, oldest first; untriaged and

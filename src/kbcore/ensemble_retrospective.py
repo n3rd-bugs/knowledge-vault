@@ -83,9 +83,8 @@ _ARGS = {
 
 
 def _query(conn: psycopg.Connection, prefix: str = "") -> list[tuple[Any, ...]]:
-    """Run the query with one pass over the queue. ``review_queue`` has no index on item_id
-    and Postgres expects one item where thousands match, so left to itself it reads the
-    whole queue again for every item."""
+    """Run the query with one pass over the queue. Postgres expects one item where thousands
+    match, so left to itself it looks into the queue again for every item."""
     conn.execute("SET LOCAL enable_nestloop = off")
     return conn.execute(prefix + _SQL, _ARGS).fetchall()
 

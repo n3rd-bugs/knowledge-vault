@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kbcore import extract_hygiene
+from kbcore import extract_hygiene, quote_rules
 from kbcore.db import transaction
 from kbcore.extract_hygiene import Hygiene
 from kbcore.ingest import ingest_in
@@ -41,8 +41,9 @@ def gate_quotes(
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], int, list[dict[str, str]]]:
     """SEC-3 quote gate + the MODALITY gate: exact substring → grounded; near-miss
     → ONE fuzzy relocation attempt (repaired: the LOCATED span replaces the model
-    quote); a quote that states INTENT rather than observation → rejected;
-    anything else is dropped and counted.
+    quote, unless a number or a negation differs); a quote that is too short to prove
+    anything (:mod:`kbcore.quote_rules`) or states INTENT rather than observation →
+    rejected; anything else is dropped and counted.
 
     Returns ``(survivors, rejected, rejections)`` where each survivor is
     ``(item, repair)`` — ``repair`` is None for exact quotes, else the audit
@@ -71,6 +72,10 @@ def gate_quotes(
             rejected += 1  # SEC-3: no grounding quote at all
             sessions._record_reason(rejections, it, "no grounding quote")
             continue
+        if quote_rules.points_nowhere(quote, f"{it.get('title') or ''}\n{it.get('body') or ''}"):
+            rejected += 1
+            sessions._record_reason(rejections, it, "quote too short to prove anything")
+            continue
         repair: dict[str, Any] | None = None
         if quote in text:
             final = quote
@@ -85,7 +90,11 @@ def gate_quotes(
             # item proceeds without weakening SEC-3; the model's near-miss is kept
             # only as audit metadata (scrubbed at store time — SEC-2 applies to
             # hallucinated text too).
-            final = span
+            final = quote_rules.true_span(span, quote, text)
+            if changed := quote_rules.changed_fact(quote, final):
+                rejected += 1  # the note was written from the model's version
+                sessions._record_reason(rejections, it, f"the quote changes {changed}")
+                continue
             repair = {"ratio": round(ratio, 4), "model_quote": quote}
         modality = is_aspirational(without_question(final))
         if modality is not None:

@@ -19,10 +19,10 @@ per cohort go from ``2 * jobs`` to ``2`` (one per distinct judge model).
 
 FAILURE MODEL — split by exception class, the drain's own taxonomy:
 
-- :class:`ExtractionFailed` (content-deterministic: unparseable verdict, non-bool
-  ``supported``) stays STRICTLY per item, exactly as the per-job loop did.
-  Re-running that item fails identically, and no neighbour — in this job or any
-  other — is affected.
+- :class:`ExtractionFailed` (no verdict in either of the judge's two draws: unparseable,
+  non-bool ``supported``) stays STRICTLY per item: no neighbour — in this job or any
+  other — is affected. The entry is marked ``no_verdict``, so that a silent judge is
+  never booked as a rejection; a fail-closed item is still not ingested.
 - :class:`ExtractorUnavailable` (connectivity: the judge model is gone) is NOT
   about the item: every remaining judgement in that group would fail the same
   way. The rest of the GROUP is abandoned into each plan's ``undecided``, the
@@ -49,6 +49,7 @@ from typing import Any
 from kbcore import llm
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
+from kbcore.triage_sql import JUDGE_DOUBTED
 from kbworker import ensemble_yield
 
 # Deliberately the ENSEMBLE logger: the judge-group line is the ensemble stage's
@@ -156,10 +157,10 @@ def _run_group(
                 keep_alive=keep_alive,
             )
         except ExtractionFailed as e:
-            # CONTENT-deterministic: this item's verdict is unparseable, which
-            # says nothing about the model's health. Strictly per item, exactly
-            # as the per-job loop behaved.
+            # No verdict on THIS item, which says nothing about the model's
+            # health. Strictly per item, exactly as the per-job loop behaved.
             plan.judge_errors += 1
+            judgement.entry["no_verdict"] = True
             if judgement.fail_closed:
                 logger.warning("ensemble judge failed for %r: %s", item.get("title"), e)
                 judgement.entry["survives"] = False
@@ -193,9 +194,7 @@ def _run_group(
             else:
                 judgement.entry["survives"] = False
         else:
-            judgement.entry["verified_by"] = (
-                "secondary-judge" if supported else "secondary-judge-failed"
-            )
+            judgement.entry["verified_by"] = "secondary-judge" if supported else JUDGE_DOUBTED
     return True
 
 

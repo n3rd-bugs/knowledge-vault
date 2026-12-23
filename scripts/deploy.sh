@@ -207,6 +207,17 @@ check_db
 OLD_IMAGE="$(running_image)"
 [[ -n "${OLD_IMAGE}" ]] || refuse "cannot read the image kb-mcp runs (the way back): bring the stack up first (make up)"
 say "preflight ok: $(git rev-parse --short HEAD) on ${MAIN_BRANCH}, compose project ${PROJECT}, running kb-app ${OLD_IMAGE:7:12}"
+# The systemd units are installed as COPIES, and nothing here installs them: an old copy goes
+# on running the old command, and the deploy still reads as a success.
+note_stale_units() {
+  local dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user" unit stale=""
+  for unit in systemd/*.service systemd/*.timer; do
+    [[ -f "${dir}/${unit##*/}" ]] || continue # not installed here
+    cmp -s "${unit}" "${dir}/${unit##*/}" || stale+=" ${unit##*/}"
+  done
+  [[ -z "${stale}" ]] && return 0
+  say "NOTE: installed units differ from this commit:${stale}. While the nightly and the backup are idle: bash scripts/install_systemd.sh"
+}
 if ((DRY_RUN)); then
   say "[dry-run] would build kb-app, re-check the nightly and the jobs, ${RESTART[0]} kb-worker, up -d --no-deps ${SERVICES[*]}, then verify"
   exit 0
@@ -378,3 +389,4 @@ if ((${#ISSUES[@]})); then
   exit 1
 fi
 say "deployed $(git rev-parse --short HEAD): kb-worker restarted; ${SERVICES[*]} on kb-app ${NEW_IMAGE:7:12}"
+note_stale_units

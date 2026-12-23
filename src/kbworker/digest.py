@@ -229,9 +229,9 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
                 # A red eval night (review #5 ops-1) or a broken one: the unit still ends
                 # well and OnFailure never fires, so the digest itself must escalate.
                 # Green nights keep the byte-identical default call.
-                pushed = bool(notify.push_digest(lines, title="KB ALERT", priority="high"))
+                pushed = bool(notify.push_until_sent(lines, title="KB ALERT", priority="high"))
             else:
-                pushed = bool(notify.push_digest(lines))
+                pushed = bool(notify.push_until_sent(lines))
         except Exception:  # noqa: BLE001 — a digest can never fail the run that made it
             logger.warning("nightly digest push unavailable", exc_info=True)
     _maybe_weekly(counts)

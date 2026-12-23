@@ -25,6 +25,8 @@ credential embedded in the URL cannot ride an httpx error string into the journa
 from __future__ import annotations
 
 import logging
+import time
+from typing import Any
 
 import httpx
 
@@ -34,6 +36,7 @@ from kbcore.config import settings
 logger = logging.getLogger("kbcore.notify")
 
 PUSH_TIMEOUT = 8.0  # seconds; matches the session hook's --max-time budget
+RETRY_PAUSES = (20.0, 60.0)  # seconds before the second and the third try
 TITLE = "KB nightly"
 # ntfy renders the body as the message; a nightly digest is a handful of lines,
 # and a runaway one must not become a megabyte POST.
@@ -75,3 +78,21 @@ def push_digest(lines: list[str], *, title: str = TITLE, priority: str = "defaul
         logger.warning("digest push failed (%s: %s)", e.__class__.__name__, redacted)
         return False
     return True
+
+
+def push_until_sent(lines: list[str], **how: Any) -> bool:
+    """:func:`push_digest`, tried again after each of :data:`RETRY_PAUSES`.
+
+    For the nightly pass: its push is the only word the owner gets of a broken night, and the
+    report it stores looks fresh to every other check, so a minute without a line must not
+    swallow it. With the channel switched off nothing is tried twice.
+    """
+    if push_digest(lines, **how):
+        return True
+    if not ((settings.kb_notify_url or "").strip() and (settings.kb_notify_topic or "").strip()):
+        return False
+    for pause in RETRY_PAUSES:
+        time.sleep(pause)
+        if push_digest(lines, **how):
+            return True
+    return False

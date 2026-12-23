@@ -23,6 +23,7 @@ import pathlib
 import sqlite3
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -530,6 +531,25 @@ def _tomorrow(env):
     """The same rig on a day whose deadline is still ahead."""
     stub = Path(env["PATH"].split(os.pathsep)[0]) / "probe-python"
     stub.write_text(stub.read_text().replace("echo passed", "echo open"))
+
+
+def test_the_next_night_counts_its_resumes_from_one(tmp_path):
+    """Two resumes on Tuesday and a pause before noon: Wednesday had one resume left of three,
+    although its own night had not begun."""
+    state, calls, env = _rig(tmp_path, deadline="passed")
+    _armed(state)
+    (state / "resume-attempts").write_text("2\n")
+    assert "leaving the paused night" in _run(env).stdout
+    assert not (state / "resume-attempts").exists()
+
+    _tomorrow(env)
+    later = time.time() + 60  # Wednesday's own pause
+    os.utime(state / "battery-pause.json", (later, later))
+    stamp = state / "grid-ok.stamp"
+    stamp.touch()
+    os.utime(stamp, (later - 1000, later - 1000))
+    resumed = _run(env)
+    assert calls.exists() and "resume attempt 1/3" in resumed.stdout, resumed.stdout
 
 
 def test_after_the_deadline_nothing_starts_and_the_marker_stays(tmp_path):

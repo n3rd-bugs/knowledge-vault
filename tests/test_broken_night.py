@@ -173,6 +173,30 @@ def test_only_an_unreachable_model_counts_as_an_outage(kb, monkeypatch, error, w
     assert any("did not answer" in line for line in digest.digest_lines(stats)) is bool(windows)
 
 
+def test_the_push_is_tried_again_when_the_line_is_down(monkeypatch):
+    """Around a power cut the line is often gone for a minute. The report is stored and looks
+    fresh, so nobody would ever send the alert again."""
+    pauses: list[float] = []
+    answers = [False, False, True]
+    sent: list[dict] = []
+
+    def push(lines, **how):
+        sent.append(how)
+        return answers.pop(0)
+
+    monkeypatch.setattr(notify, "push_digest", push)
+    monkeypatch.setattr(notify.time, "sleep", pauses.append)
+    counts = {"steps_failed": ["review_triaged"], "queued_drained": 3}
+    monkeypatch.setattr(settings, "kb_notify_url", "https://ntfy.example.com")
+    monkeypatch.setattr(settings, "kb_notify_topic", "kb")
+    assert digest.push_run_digest(counts) is True
+    assert pauses == [20.0, 60.0] and [h["title"] for h in sent] == ["KB ALERT"] * 3
+
+    answers[:] = [False]
+    monkeypatch.setattr(settings, "kb_notify_url", "")  # the channel is off: no second try
+    assert digest.push_run_digest(counts) is False and answers == []
+
+
 # --- why triage stood down --------------------------------------------------------
 
 

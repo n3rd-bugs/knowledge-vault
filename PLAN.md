@@ -300,13 +300,13 @@ web page reads a small status file instead of the backups folder, which is no lo
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
 line each, when a step failed, when a model did not answer (windows not read, triage stopped), and when the search
-test did not run, or ran and could not be compared. That line gives only the class of the error, because its text may
-quote a private test question; a missing test file counts only if the test ran in the last 30 days. Triage counts as
-failed when at least three rows raised an unexpected error and no other row got an answer. The weekly push says beside
-its trend when the newest night has no completed search test. The push names the steps that were stopped early before
-its optional lines, so its 20-line limit cannot cut that. If the newest nightly report is older than
-`KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker` sends one push of its own per
-missing report, because a pass that hangs or never starts sends none.
+test did not run, or ran and could not be compared. That line gives only the class of the error, because its text
+may quote a private test question; a missing test file counts only if the test ran in the last 30 days. Triage
+counts as failed when at least three rows raised an unexpected error and no other row got an answer. The weekly push
+says beside its trend when the newest night has no completed search test. The push names the steps that were stopped
+early before its optional lines, so its 20-line limit cannot cut that. It is tried three times. If the newest
+nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker`
+sends one push of its own per missing report, because a pass that hangs or never starts sends none.
 
 The push also names machines whose hooks are out of date. A project that has sent nothing since its machine first
 sent with the current hooks is left out: a finished project never sends again.

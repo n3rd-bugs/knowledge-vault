@@ -157,7 +157,9 @@ make migrate
 make deploy
 ```
 
-`make deploy` refuses while the nightly pass is running, or when something is not ready, and says why.
+`make deploy` refuses while the nightly pass is running, or when something is not ready, and says why. It does not
+install systemd units: when the installed ones differ from the new version, it names them, and
+`bash scripts/install_systemd.sh` installs them.
 
 The owner can connect an allowlisted Google Drive account on `/backups`. The web container stores
 the Drive token and account email under `~/kb/webconf/rclone`; the host reads the OAuth client ID

@@ -26,7 +26,8 @@ OLD = "sha256:" + "b" * 64
 FAKE_TOKEN = "kbt_" + "0" * 32  # shaped like a real secret: it must never be printed
 REAL_TOOLS = (
     "bash", "env", "sed", "grep", "awk", "date", "sleep", "readlink", "dirname", "mktemp",
-    "tee", "rm", "flock", "git", "cat", "tail", "head", "tr", "touch", "wc",
+    "tee", "rm", "flock", "git", "cat",
+    "cmp", "tail", "head", "tr", "touch", "wc",
 )  # fmt: skip
 
 _SYSTEMCTL = r"""
@@ -269,6 +270,29 @@ def test_the_script_parses_and_make_deploy_runs_only_it():
         ln for ln in DEPLOY.read_text().splitlines() if not ln.lstrip().startswith("#")
     )
     assert "docker pull" not in code and "set -x" not in code
+
+
+def test_a_deploy_names_the_installed_units_that_are_older_than_the_commit(rig):
+    """Units are installed as copies. A changed one went on running the old command, and the
+    deploy read as a success."""
+    units, installed = rig["repo"] / "systemd", rig["tmp"] / ".config/systemd/user"
+    units.mkdir()
+    installed.mkdir(parents=True)
+    for name in ("same.service", "changed.service", "changed.timer", "elsewhere.service"):
+        (units / name).write_text(f"[Unit]\nDescription={name} new\n")
+        (installed / name).write_text(f"[Unit]\nDescription={name} new\n")
+    (installed / "elsewhere.service").unlink()  # this server never had it
+    _git(rig["repo"], "add", "-A")
+    _git(rig["repo"], "commit", "-q", "-m", "units")
+    quiet, _ = _run(rig)
+    assert quiet.returncode == 0 and "installed units differ" not in quiet.stdout, quiet.stderr
+
+    for name in ("changed.service", "changed.timer"):
+        (installed / name).write_text("[Unit]\nDescription=old\n")
+    told, _ = _run(rig)
+    assert told.returncode == 0
+    (note,) = [ln for ln in told.stdout.splitlines() if "installed units differ" in ln]
+    assert ": changed.service changed.timer." in note and "scripts/install_systemd.sh" in note
 
 
 def test_a_deploy_builds_first_then_restarts_and_recreates_all_four_then_verifies(rig):

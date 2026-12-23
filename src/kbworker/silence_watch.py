@@ -94,7 +94,7 @@ def check(now: datetime | None = None) -> bool:
         sent = notify.push_digest(
             [
                 f"ALERT: no nightly report since {last.astimezone():%Y-%m-%d %H:%M} ({age:.0f} h)",
-                "The pass hangs or did not start: systemctl --user status "
+                "The pass did not start, hangs, or is still reading: systemctl --user status "
                 "kb-consolidate.service kb-consolidate.timer",
             ],
             title="KB ALERT",

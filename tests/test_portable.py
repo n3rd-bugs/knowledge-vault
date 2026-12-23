@@ -64,6 +64,15 @@ def test_the_archive_has_the_same_path_inside_and_outside():
                 assert outside == inside == svc["environment"]["KB_RAW"], name
 
 
+def test_the_database_gets_the_memory_that_the_settings_name():
+    """The image's 128 MB held less than one search reads (KB 116532). A server without the
+    setting gets what the example says."""
+    command = SERVICES["db"]["command"]
+    default = _example()["KB_DB_SHARED_BUFFERS"]
+    assert command == ["postgres", "-c", f"shared_buffers=${{KB_DB_SHARED_BUFFERS:-{default}}}"]
+    assert re.fullmatch(r"\d+[MG]B", default)
+
+
 def test_defaults_name_no_home_directory():
     for path in sorted((ROOT / "src" / "kbcore").glob("config*.py")):
         assert not re.search(r"[\"']/home/", path.read_text(encoding="utf-8")), path.name

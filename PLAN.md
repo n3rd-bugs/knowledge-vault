@@ -87,7 +87,8 @@ This file says how the system is built and which rules it must keep. All phases 
 
 Everything comes from `.env` through `kbcore.config`; `KB_ENV_FILE` names another file, and empty means none (the tests
 start from the code defaults this way). [.env.example](.env.example) is the documented template, and a test checks that it names every setting;
-`COMPOSE_PROFILES` in it decides what runs besides the database and the three local services. A test run that cannot
+`COMPOSE_PROFILES` in it decides what runs besides the database and the three local services, and
+`KB_DB_SHARED_BUFFERS` how much memory the database container gets for its tables. A test run that cannot
 reach its database ends with an error, because most tests are then skipped: `KB_TEST_DB_URL` with a password of its own
 names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run without one.
 

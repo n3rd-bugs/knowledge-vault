@@ -39,6 +39,7 @@ def test_every_setting_is_documented():
     fields = {name.upper() for name in Settings.model_fields}
     assert fields - {"KB_DB_SCHEMA"} <= keys
     shell_only = {"KB_UID", "KB_GID", "KB_SECRETS_RECIPIENT", "KB_SETTINGS_BACKUP_PATHS"}
+    shell_only.add("KB_DB_SHARED_BUFFERS")  # docker-compose.yml
     assert {
         key for key in keys if key.startswith("KB_") and not key.startswith("KB_ARCHIVE_")
     } <= fields | shell_only

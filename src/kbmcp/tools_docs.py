@@ -127,10 +127,16 @@ def register(mcp) -> None:
         """Get a REVOCABLE credential for ONE project, to capture sessions on this
         machine.
 
+        To set a machine up, or to add a project to one that is set up, call
+        kb_setup(project=...) INSTEAD: with its one-time code the machine fetches the
+        token itself. This tool prints the token into the conversation, where the
+        transcript keeps it; it is for what cannot run that block.
+
         The token can search, browse and save in `project` and can do nothing
         anywhere else, so a machine holds one narrow credential per project
         instead of one broad credential for everything. Works for a project that
-        does not exist yet — that is how you start one.
+        does not exist yet — that is how you start one. `project` is the name that the
+        hooks use (a-z, 0-9 and "-"); for another spelling the refusal names it.
 
         You can only get a token for a project you can already write: this
         carries your access to a machine, it never grants access. A machine's own
@@ -153,8 +159,9 @@ def register(mcp) -> None:
             raise ToolError(str(e)) from e
         expiry = f", expires {t.expires_at:%Y-%m-%d}" if t.expires_at else ", no expiry"
         replaced = " (the previous token for this machine is now revoked)" if t.replaced else ""
+        warning = f"WARNING: {t.warning}.\n" if t.warning else ""
         return (
-            f"token for project '{t.project}' on '{t.machine}'{expiry}{replaced}.\n"
+            f"token for project '{t.project}' on '{t.machine}'{expiry}{replaced}.\n{warning}"
             f"Add this line to ~/.claude/kb-tokens.env (chmod 600):\n\n"
             f"    {_env_key(t.project)}={t.token}\n\n"
             f"Revoke later with: kb principal revoke {t.name}"

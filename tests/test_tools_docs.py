@@ -138,6 +138,33 @@ def test_a_document_containing_NUL_round_trips(kb, as_owner):
 # ------------------------------------------------- the token line it prints
 
 
+def _call_token_tool(**args) -> str:
+    import asyncio
+
+    from fastmcp import Client, FastMCP
+
+    from kbmcp import tools_docs
+
+    mcp = FastMCP(name="kb-test")
+    tools_docs.register(mcp)
+
+    async def run() -> str:
+        async with Client(mcp) as client:
+            res = await client.call_tool("kb_project_token", args, raise_on_error=False)
+            return res.content[0].text
+
+    return asyncio.run(run())
+
+
+def test_the_token_tool_names_the_spelling_the_hooks_use(kb, as_owner):
+    """Its printed line worked for the hooks, under the same variable, and every upload with it
+    was refused: they send the project's other name."""
+    said = _call_token_tool(project="my_repo", machine="laptop")
+    assert "project='my-repo'" in said and "KB_TOKEN_" not in said
+    assert "KB_TOKEN_MY_REPO=kbg_" in _call_token_tool(project="my-repo", machine="laptop")
+    assert "WARNING" in _call_token_tool(project="my-repo", machine="laptop"), "replaced, silently"
+
+
 def test_the_printed_token_line_is_what_the_hook_will_read(kb, as_owner):
     """The tool tells the user to paste a line; the hook has to find it."""
     t = project_tokens.issue("data-server", machine="laptop")

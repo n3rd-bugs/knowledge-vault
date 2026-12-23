@@ -470,7 +470,15 @@ are in the journal.
 | Owner | `KB_TOKEN` on the server itself; Google account in `KB_WEB_ALLOWED_EMAILS` remotely | Everything |
 | Person | Google account | The projects granted to them, with a role |
 | Program or machine | `kbg_` token, one project per machine for the hooks | The same |
-| New machine | `kbe_` code, valid once and for minutes | Only its own token |
+| New machine, or one more project on a machine | `kbe_` code, valid once and for minutes | Only its own token |
+
+A machine's token is called `<project>@<machine>`. The project is spelled as the hooks spell it
+(`kbcore/hook_names.py`), before a code is made and before one is used up: they could never use a token for
+another spelling. A code that is refused because of a name stays valid. The machine's name is its host name
+or `KB_MACHINE`; when the owner replaces a live token, the answer says when that one was last used, because it
+may be another machine's with the same name. A person gets a code only for a project that they can write. It
+gives a token with that person's own access, called `<person>-<machine>`. Session mail does not take that one,
+so the installer never puts it in the place of a machine's own token that works.
 
 Projects of one client can read each other. The owner lists them in `KB_PROJECT_GROUPS`, and
 `kb project group sync <group> --apply` gives recently used machine tokens of a member a read grant on the

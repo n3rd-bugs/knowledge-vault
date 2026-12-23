@@ -73,10 +73,12 @@ Four modes, auto-detected by `install.sh` (in priority order):
   (`KB_CONNECTOR_MAX`, default 240 KB); each flush/brief spends Claude usage.
   A recursion guard (`KB_HOOK_GUARD`) keeps the child `claude` run's own hooks
   inert.
-- **REMOTE** (none of the above): the hook POSTs the delta to
+- **REMOTE** (what a one-time code sets up; without one, only if none of the above
+  applies): the hook POSTs the delta to
   `POST /api/ingest-session` over HTTPS with a bearer token, tracking a per-session
-  byte offset so each compaction submits only the new window. Config:
-  `KB_REST_URL` + `KB_TOKEN` in `~/.claude/kb-flush.env`.
+  byte offset so each compaction submits only the new window. Config: `KB_REST_URL` in
+  `~/.claude/kb-flush.env`, and one token per project in `~/.claude/kb-tokens.env`
+  (`KB_TOKEN_<PROJECT>=…`). The KB's master token does not work from another machine.
 
 ## Requirements (NO sudo, ever)
 
@@ -99,38 +101,33 @@ of a package-manager command, and a hook fired in that state writes a
 rate-limited `NOT CONFIGURED` line to `~/.claude/hooks/flush-session.log` — which
 the next session's pre-brief surfaces. A hook never dies silently.
 
-## Steps
+## Set up a machine
 
-1. Run the installer (it writes `~/.claude/hooks/flush-session-to-kb.sh`, creates
-   `~/.claude/kb-flush.env`, and registers the hooks in `~/.claude/settings.json`):
+1. Call the KB tool `kb_setup(project="<the repo's name>")`, connected as the KB's owner or as
+   somebody who may write to the project. (The KB host has the repo and `uv` and needs no code:
+   run `bash "<this skill dir>/install.sh"` there and go on with step 3.)
+2. Run the block from the reply on that machine, within 15 minutes. It fetches the scripts, runs
+   `install.sh`, and trades its one-time code for the machine's own token. Never ask for a token
+   or paste one: a chat keeps what is in it, while a used code is worth nothing.
+3. Read the `config:` line: `REMOTE via https://…` on a new machine, `kept existing …` on one that
+   was set up before, `LOCAL enqueue via …` on the KB host. Exit code 3 means that no token was
+   added; the last lines say why.
+4. Run the smoke test that the installer prints and look in `~/.claude/hooks/flush-session.log`
+   for `flush <proj> ok bytes=…` (REMOTE **and** MCP: one branch), `local <proj> ok bytes=…` or
+   `connector <proj> ok bytes=…`. `partial` means that the rest follows with the next firing.
 
-   ```bash
-   bash "<this skill dir>/install.sh"
-   ```
-
-2. Read the printed `mode:` line.
-   - If it says **REMOTE**, the KB isn't local. Ask the user for the KB REST base
-     URL (default `https://api.example.com`) and a bearer token, then write
-     them into `~/.claude/kb-flush.env` (`chmod 600`), e.g.:
-     ```
-     KB_REST_URL=https://api.example.com
-     KB_TOKEN=<the KB bearer token>
-     ```
-   - If **LOCAL**, nothing more to configure.
-
-3. Run the smoke test the installer prints (feeds a fake `PreCompact` event to the
-   hook) and confirm `~/.claude/hooks/flush-session.log` shows the marker for the
-   installed mode — `local <proj> ok bytes=…` (LOCAL), `flush <proj> ok bytes=…`
-   (MCP **and** REMOTE — they share one branch), or `connector <proj> ok bytes=…`
-   (CONNECTOR). `ok` means fully drained; `partial` means the rest follows on the
-   next firing. (No hook writes `http=`.) Tell the user it's live: every
-   compaction and session-end now flushes to the KB.
-
-## Porting to another machine
-
-Copy this whole skill directory to `~/.claude/skills/kb-session-flush/` on the
-other machine and invoke it there (or run `install.sh` directly). On a non-KB
-host it lands in REMOTE mode — just fill in `KB_REST_URL` + `KB_TOKEN`.
+- **One more project on a machine that is set up:** the same steps. The block then adds that
+  project's line to `~/.claude/kb-tokens.env` and leaves everything else as it is.
+- **The project's name** is spelled as the hooks spell it: `my_repo` files under `my-repo`.
+- **Two machines with one host name** (Git Bash and WSL on one PC, cloned VMs): run
+  `export KB_MACHINE=<name>` before the block. Otherwise the second one takes over the first
+  one's token; the installer warns when a live token was replaced.
+- **`install.sh` without a code** picks the mode itself, in the order above. With a `claude`
+  binary that is CONNECTOR, not REMOTE: each 24 KB costs a Claude call, and of more than 2 MB at
+  once only the last 2 MB are sent. It never changes a `kb-flush.env` that exists: to change the
+  mode, move that file away and run the block or the installer again. That changes the whole
+  machine: CONNECTOR needs no token, but after a change to REMOTE every other project here needs
+  a code of its own.
 
 ## Notes / limits (field-verified — KB items 495-498)
 
@@ -157,12 +154,12 @@ host it lands in REMOTE mode — just fill in `KB_REST_URL` + `KB_TOKEN`.
   the hooks + PATH-prepended, and native `C:\...` event paths converted before
   use. Every one of those decisions lives in ONE shared block (`kb_is_windows`,
   `kb_winpath`, `kb_nativepath`, `kb_detach_cmd`, `kb_timeout`, the JSON
-  backend) that is byte-identical in all four scripts. **cygpath is not
+  backend) that is byte-identical in the five scripts that carry it. **cygpath is not
   required**: `kb_winpath` falls back to the pure-shell mapping
   (`C:\Users\First Last\p` -> `/c/Users/First Last/p`) and `kb_nativepath` falls
   back to `$EXEPATH`, then to a bare `bash.exe` resolved through the Windows
   PATH. Paths with SPACES are the norm there, so every path expansion in the
-  four scripts is quoted (`tests/hookrig/cases/24` drives install + flush +
+  scripts is quoted (`tests/hookrig/cases/24` drives install + flush +
   recall through a `HOME` and a project dir that both contain spaces).
   **Wave C.1 (KB 40411, cases 40-44):** Claude Code spawns the registered
   `bash.exe` as a NON-login shell on the bare Windows PATH, so the dispatcher
@@ -284,8 +281,9 @@ host it lands in REMOTE mode — just fill in `KB_REST_URL` + `KB_TOKEN`.
   masked by an earlier chunk's success and vanish silently. LOCAL enqueue logs the
   same `ok bytes=` marker on success, so a one-off transient failure self-clears at
   the next successful firing instead of nagging every new session.
-- `settings.json` merge is idempotent (matches both command and args forms) and
-  preserves any other hooks you have.
+- `settings.json`: only the KB's own hooks are replaced, also where they share an entry
+  with yours, and the file as it was stays as `settings.json.kb-bak`. A file that is not
+  valid JSON is left alone, and the installer ends with an error that names the line.
 - To disable: remove the entries from `~/.claude/settings.json` `hooks`, or
   delete `~/.claude/kb-flush.env` (the hooks no-op without config).
 
@@ -446,4 +444,6 @@ The pre-brief compares `~/.claude/hooks/.setup-version` with the server's
 when they differ. `bash ~/.claude/hooks/update.sh` then fetches every asset the
 manifest lists into `~/.claude/kb-setup`, verifies each file's sha256 and re-runs
 `install.sh` (`--dry-run` fetches and verifies only). The file list comes from the
-server, never from a hand-kept paste, so it can be neither short nor long.
+server, never from a hand-kept paste, so it can be neither short nor long. Any live
+token will do. It tries four at most, `KB_TOKEN`, the newest lines of `kb-tokens.env` and
+the oldest one, and names the one that the KB accepted.

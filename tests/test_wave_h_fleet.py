@@ -159,6 +159,8 @@ def test_the_tripwire_sees_a_substantive_prompt_try_the_network(tmp_path):
 _UPDATE_CURL = r"""#!/usr/bin/env bash
 # curl stand-in for update.sh: serves the manifest from $CURL_MANIFEST and files
 # from $CURL_FILES_DIR/<name>; records argv + stdin (the -K config). Never a network.
+# Refuses the bearers in $CURL_DEAD as the KB does, and fails like a KB that is not
+# reached while $CURL_DOWN is set. "-w" adds a line with the status, as curl's own does.
 D="$CURL_REC"
 mkdir -p "$D"
 N=$(( $(cat "$D/.n" 2>/dev/null || echo 0) + 1 ))
@@ -167,9 +169,11 @@ printf '%s\n' "$*" >"$D/argv.$N"
 : >"$D/stdin.$N"
 OUT=""
 URL=""
+STATUS=""
 prev=""
 for a in "$@"; do
   [ "$prev" = "-o" ] && OUT="$a"
+  [ "$prev" = "-w" ] && STATUS=1
   case "$a" in http://*|https://*) URL="$a" ;; esac
   prev="$a"
 done
@@ -177,10 +181,19 @@ for a in "$@"; do
   if [ "$a" = "-K" ]; then cat >"$D/stdin.$N"; break; fi
 done
 emit() { if [ -n "$OUT" ]; then cat >"$OUT"; else cat; fi; }
+status() { [ -z "$STATUS" ] || printf '\n%s' "$1"; }
+[ -z "${CURL_DOWN:-}" ] || { status 000; exit 7; }
+for dead in ${CURL_DEAD:-}; do
+  grep -q "Bearer $dead\"" "$D/stdin.$N" || continue
+  [ -n "$STATUS" ] || exit 22
+  printf '{"error": "unauthorized"}'
+  status 401
+  exit 0
+done
 case "$URL" in
   *"/api/setup/manifest.json")
-    [ -n "${CURL_MANIFEST:-}" ] || exit 22
-    printf '%s' "$CURL_MANIFEST" | emit ;;
+    printf '%s' "$CURL_MANIFEST" | emit
+    status 200 ;;
   *"/api/setup/"*)
     name="${URL##*/}"
     [ -f "$CURL_FILES_DIR/$name" ] || exit 22
@@ -195,6 +208,7 @@ exit 0
 STUB_INSTALL = r"""#!/usr/bin/env bash
 printf 'stub installer ran url=%s bearer=%s\n' "${KB_REST_URL:-unset}" "${KB_SETUP_BEARER:+set}" \
   >"$HOME/installer.ran"
+printf '%s|%s\n' "$KB_SETUP_BEARER" "${KB_ENROL_CODE:-no code}" >"$HOME/installer.creds"
 echo 'stub installer ran'
 """
 STUB_BRIEF = "#!/usr/bin/env bash\necho brief\n"
@@ -354,6 +368,86 @@ def test_a_default_enrolled_box_uses_its_per_project_token(tmp_path):
     stdins = _recorded(rec, "stdin")
     assert stdins and all(FAKE_PROJECT_TOKEN in s for s in stdins)
     assert all(FAKE_PROJECT_TOKEN not in a for a in _recorded(rec, "argv"))
+
+
+def _token(letter: str) -> str:
+    return "kbg_" + letter * 43
+
+
+def _bearers(rec: Path, only: str = "") -> list[str]:
+    """Whose credential each request carried, by the letter the token is made of."""
+    pairs = zip(_recorded(rec, "argv"), _recorded(rec, "stdin"), strict=True)
+    return [re.search(r"Bearer kbg_(.)", s).group(1) for a, s in pairs if only in a]
+
+
+@requires_bash
+def test_a_dead_credential_does_not_keep_a_box_on_old_hooks(tmp_path):
+    """The shared token away from the KB server, a re-issued token whose old line stands
+    first, a project that ended: one dead credential, and the box could never update again.
+    The rest is tried, the newest line first, and the variable is named, never a value."""
+    served = _serve(tmp_path, _THREE)
+    cfg = f"KB_REST_URL=http://127.0.0.1:9\nKB_TOKEN={_token('s')}\n"
+    home, env, rec = _update_box(tmp_path, cfg=cfg)
+    (home / ".claude" / "kb-tokens.env").write_text(
+        f"KB_TOKEN_ACME={_token('o')}\r\n"  # re-issued: the hooks use the last line
+        f"KB_TOKEN_OLD_ONE={_token('e')}\n"
+        f'export KB_TOKEN_ACME="{_token("a")}"  # new\n'
+        f"# KB_TOKEN_NOTE={_token('n')}\n"
+        f"KB_TOKEN_GLOBEX='{_token('g')}'\n"
+    )
+    env |= {"CURL_DEAD": " ".join(map(_token, "soeg")), "KB_ENROL_CODE": "kbe_spent"}
+
+    res = _run_update(home, env, served)
+
+    assert res.returncode == 0, res.stderr
+    assert _bearers(rec, "manifest.json") == ["s", "g", "a"]
+    assert _bearers(rec)[3:] == ["a"] * len(_THREE), "the files are fetched with what worked"
+    assert "accepted KB_TOKEN_ACME (it refused KB_TOKEN, KB_TOKEN_GLOBEX)" in res.stdout
+    assert (home / "installer.creds").read_text() == f"{_token('a')}|no code\n"
+    assert "kbg_" not in res.stdout + res.stderr
+    assert not any("kbg_" in a for a in _recorded(rec, "argv"))
+
+
+@requires_bash
+@pytest.mark.parametrize(
+    ("shared", "tried"),
+    [("", ["h", "g", "f", "a"]), (f"KB_TOKEN={_token('s')}\n", ["s", "h", "g", "a"])],
+    ids=["project-tokens", "and-a-shared-one"],
+)
+def test_a_box_with_only_dead_credentials_stops_after_four_tries(tmp_path, shared: str, tried):
+    """The KB counts refusals from all machines together and raises an alarm at 20. The last try
+    is the oldest name: the main project's line comes first, and short projects come and go
+    behind it. Without it, a box whose one live token stood there could not update any more."""
+    served = _serve(tmp_path, _THREE)
+    cfg = f"KB_REST_URL=http://127.0.0.1:9\n{shared}"
+    home, env, rec = _update_box(tmp_path, cfg=cfg)
+    (home / ".claude" / "kb-tokens.env").write_text(
+        "".join(f"KB_TOKEN_P{n}={_token(c)}\n" for n, c in enumerate("abcdefgh"))
+    )
+
+    res = _run_update(home, env | {"CURL_DEAD": " ".join(map(_token, "sabcdefgh"))}, served)
+
+    assert res.returncode == 1 and "Nothing changed" in res.stderr
+    assert _bearers(rec) == tried
+    assert "KB_TOKEN_P7, KB_TOKEN_P6, " in res.stderr and "KB_TOKEN_P0. " in res.stderr
+    assert "kb_setup(project=" in res.stderr, "the way out is not named"
+    assert "kbg_" not in res.stdout + res.stderr
+    assert not (home / "installer.ran").exists()
+
+    res = _run_update(home, env | {"CURL_DEAD": " ".join(map(_token, "sbcdefgh"))}, served)
+    assert res.returncode == 0 and "accepted KB_TOKEN_P0 (" in res.stdout, res.stderr
+
+
+@requires_bash
+def test_a_kb_that_is_not_reached_is_asked_once(tmp_path):
+    served = _serve(tmp_path, _THREE)
+    home, env, rec = _update_box(tmp_path, cfg=_CFG_SHARED)
+    (home / ".claude" / "kb-tokens.env").write_text(f"KB_TOKEN_ACME={_token('a')}\n")
+
+    res = _run_update(home, env | {"CURL_DOWN": "1"}, served)
+
+    assert res.returncode == 1 and "not reached" in res.stderr and "refused" not in res.stderr
+    assert len(_recorded(rec, "argv")) == 1, "a second credential cannot reach it either"
 
 
 @requires_bash

@@ -307,6 +307,37 @@ kb_json_probe || {
 }
 if [ -n "$KB_JQ_BIN" ]; then JSON_MODE="jq ($KB_JQ_BIN)"; else JSON_MODE="python3 fallback ($KB_PY_BIN) -- no jq found"; fi
 
+# settings.json is read BEFORE anything is changed: a file that cannot be parsed can only be
+# corrected by its owner, and until then no hook can be registered in it. Empty counts as {},
+# and a byte-order mark (Windows editors) is fine; both JSON tools must judge alike here.
+kb_settings_verdict() { # -> why settings.json cannot be used, or nothing; may fail instead
+  if [ -n "$KB_JQ_BIN" ]; then
+    "$KB_JQ_BIN" -rs 'if length == 0 or (length == 1 and (.[0] | type) == "object")
+      then empty else "it is not one JSON object" end' "$SETTINGS"
+  else
+    "$KB_PY_BIN" -c 'import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as fh:
+        text = fh.read()
+    if text.strip() and not isinstance(json.loads(text), dict):
+        print("it is not one JSON object")
+except Exception as e:
+    print(str(e) or repr(e))' "$SETTINGS"
+  fi
+}
+SETTINGS_WHY=""
+# What the tool says on stderr counts only when it failed, and then the last line: many print a
+# warning at every start (a locale, a library, JQ_COLORS), and that says nothing about the file.
+if [ -e "$SETTINGS" ] && ! SETTINGS_WHY=$(kb_settings_verdict 2>/dev/null); then
+  SETTINGS_WHY=$(kb_settings_verdict 2>&1 >/dev/null | tail -n 1) || true
+  SETTINGS_WHY=${SETTINGS_WHY:-the JSON tool failed on it}
+fi
+if [ -n "$SETTINGS_WHY" ]; then
+  echo "settings: $SETTINGS cannot be used: $SETTINGS_WHY" >&2
+  echo "settings: nothing was changed, and the KB hooks are NOT registered -- correct that file, then run this again" >&2
+  exit 1
+fi
+
 # ------------------------------------------------ THE CHECKPOINT TRUST STAMP
 # Written ONCE, BEFORE any hook is copied into place, and never overwritten
 # (wave C, proposal_v2 C1/C9; rig case 37). Offset checkpoints are never deleted
@@ -452,15 +483,88 @@ _find_claude() {
 # ever pasted by hand (or left sitting in a chat transcript that the session
 # hooks would then flush into the KB).
 #
-# Only ever runs when there is no config yet — an enrolment must not silently
-# replace a working transport — and the code is sent as a BEARER, never in a URL
-# or a request body, so it cannot leak through a proxy access log.
-if [ -n "${KB_ENROL_CODE:-}" ] && [ ! -f "$CFG" ]; then
+# On a machine that is set up already, a code is for ONE MORE PROJECT: only that
+# project's line in kb-tokens.env is written. kb-flush.env stays, because an
+# enrolment must not silently replace a working transport. The code is sent as a
+# BEARER, never in a URL or a request body, so it cannot leak through a proxy
+# access log. A code that brings no token is never passed over in silence: ENROL_WHY
+# holds the reason, and the run ends with exit 3.
+ENROL_WHY=""
+ENROL_NOT="KB_ENROL_CODE was NOT used"
+ENROL_NEW=0    # 1 = this run writes kb-flush.env
+ENROL_PERSON=0 # 1 = the token is a person's, not this machine's own
+MODE=""
+TOKENS_ENV="$HOME/.claude/kb-tokens.env"
+kb_env_text() { # FILE KEY -> the value on the key's last line, read WITHOUT running the file
+  [ -f "$1" ] || return 0
+  tr -d '\r' 2>/dev/null <"$1" | sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$2=//p" |
+    tail -n 1 | sed 's/[[:space:]].*$//' | tr -d "\"'" || true
+}
+# The machine's name in the KB. The token proves it, and a second machine of the same name
+# would take over the first one's token. So machines that share a host name (Git Bash and
+# WSL on one PC, cloned VMs) get their own: KB_MACHINE, exported or in kb-flush.env.
+kb_machine() {
+  _kbm="${KB_MACHINE:-$(kb_env_text "$CFG" KB_MACHINE)}"
+  printf '%s' "${_kbm:-$(hostname 2>/dev/null || echo machine)}"
+}
+# Is the KB_TOKEN_<PROJECT> that stands there now the machine's own (<project>@<machine>), and
+# does it still work? Only such a token proves the machine to session mail, so mail is asked.
+# 22 is curl's exit for a refusal. Without an answer the token counts as good: it is kept.
+kb_own_token() { # PROJECT KEY
+  _kbot=$(kb_env_text "$TOKENS_ENV" "$2")
+  [ -n "$_kbot" ] || return 1
+  _kbor=0
+  printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$_kbot" |
+    curl -fsS -K - --max-time 8 "${KB_REST_URL%/}/api/mail/whoami?project=$1" >/dev/null 2>&1 || _kbor=$?
+  [ "$_kbor" != 22 ]
+}
+# kb-tokens.env is replaced as a whole and can hold the tokens of a dozen projects. So:
+# * One run at a time, because two sessions may add a project each at the same moment. The shell
+#   itself makes the lock (noclobber), not mkdir: the one of the newest Ubuntu versions lets two
+#   racers in. A lock that is still there after 5 s was left by a run that died.
+# * Every other line is copied as the shell of the hooks reads it. One line that PowerShell
+#   appended makes the file binary to grep, which then prints nothing at all.
+# * The rename comes after everything was written. The file is 0600 from its first byte:
+#   install(1) sets the mode, and `>` and mv keep it.
+kb_store_token() { # KEY TOKEN -> 0 = stored; else kb-tokens.env is as it was
+  _kbtn=0
+  until (
+    set -C
+    : >"$TOKENS_ENV.lock"
+  ) 2>/dev/null || [ "$_kbtn" -ge 25 ]; do
+    _kbtn=$((_kbtn + 1))
+    sleep 0.2 2>/dev/null || sleep 1
+  done
+  _kbtr=0
+  install -m 600 /dev/null "$TOKENS_ENV.$$" && (
+    if [ -f "$TOKENS_ENV" ]; then
+      while IFS= read -r _kbtl || [ -n "$_kbtl" ]; do
+        case "$_kbtl" in "$1="*) continue ;; esac
+        printf '%s\n' "$_kbtl" || exit 1
+      done <"$TOKENS_ENV" || exit 1
+    fi
+    printf '%s=%s\n' "$1" "$2" || exit 1
+  ) >"$TOKENS_ENV.$$" && mv -f "$TOKENS_ENV.$$" "$TOKENS_ENV" || _kbtr=1
+  rm -f "$TOKENS_ENV.$$" "$TOKENS_ENV.lock" 2>/dev/null || true
+  return "$_kbtr"
+}
+if [ -n "${KB_ENROL_CODE:-}" ]; then
   if [ -z "${KB_REST_URL:-}" ]; then
-    echo "enrol:    KB_ENROL_CODE set but KB_REST_URL is not — cannot redeem" >&2
+    ENROL_WHY="KB_REST_URL is not set, so there is no KB to send it to"
   elif ! command -v curl >/dev/null 2>&1; then
-    echo "enrol:    KB_ENROL_CODE set but curl is missing — cannot redeem" >&2
-  else
+    ENROL_WHY="curl is missing"
+  elif [ -f "$CFG" ]; then
+    # Redeeming spends the code, so first ask whether this machine could use the token.
+    _kbcu=$(kb_env_text "$CFG" KB_REST_URL)
+    if [ -n "$(kb_env_text "$CFG" KB_DIR)" ]; then
+      ENROL_WHY="this machine writes into the KB itself (LOCAL mode: KB_DIR in $CFG) and needs no token"
+    elif [ -z "$_kbcu" ]; then
+      ENROL_WHY="this machine sends through the claude.ai connector or over MCP (no KB_REST_URL in $CFG), and a code is for REST only. To change that for the whole machine, move that file away and run the same block again; every other project here then needs a code of its own"
+    elif [ "${_kbcu%/}" != "${KB_REST_URL%/}" ]; then
+      ENROL_WHY="this machine sends to $_kbcu ($CFG), and the code is for $KB_REST_URL. If that is the same KB, run this again with KB_REST_URL=$_kbcu; if not, move that file and $TOKENS_ENV away first"
+    fi
+  fi
+  if [ -z "$ENROL_WHY" ]; then
     # PRE-REDEMPTION FETCHES. /api/setup/notify.env admits the OWNER or an
     # UNREDEEMED enrolment code — deliberately NOT the project-scoped grantee
     # token the POST below returns — so these must run while the code is still
@@ -472,7 +576,8 @@ if [ -n "${KB_ENROL_CODE:-}" ] && [ ! -f "$CFG" ]; then
     # against what actually landed in ~/.claude/hooks.
     PRE_MANIFEST=$(printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" \
       | curl -fsS -K - --max-time 8 "${KB_REST_URL%/}/api/setup/manifest.json" 2>/dev/null || true)
-    PRE_NOTIFY=$(printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" \
+    # Notifications belong to setting a machine up, not to a further project.
+    [ -f "$CFG" ] || PRE_NOTIFY=$(printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" \
       | curl -fsS -K - --max-time 8 "${KB_REST_URL%/}/api/setup/notify.env" 2>/dev/null || true)
     # The code travels as a BEARER on STDIN (curl -K -), never in argv: an
     # enrolment code is a credential, and argv is visible to every process on the
@@ -481,13 +586,17 @@ if [ -n "${KB_ENROL_CODE:-}" ] && [ ! -f "$CFG" ]; then
     # redeem POST takes the same pinned path as every other KB curl — during
     # the AAAA-only transient an unpinned enrol died on a doomed IPv6 connect
     # and the box came up with no credential at all (see setup_auth_config).
+    # `|| ENROL_RC` and `|| true`: under set -e an unreachable KB, or an answer that
+    # is no JSON, ended the whole run here without a word.
+    ENROL_RC=0
     ENROL_OUT=$(printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" \
       | kb_timeout 30 curl -sS -K - --max-time 25 -X POST "${KB_REST_URL%/}/api/enrol" \
         -H "Content-Type: application/json" \
-        -d "$(kb_json_build - machine s "$(hostname 2>/dev/null || echo machine)")" 2>&1)
-    ENROL_TOK=$(printf '%s' "$ENROL_OUT" | kb_json_get token)
-    ENROL_PROJ=$(printf '%s' "$ENROL_OUT" | kb_json_get project)
+        -d "$(kb_json_build - machine s "$(kb_machine)")" 2>/dev/null) || ENROL_RC=$?
+    ENROL_TOK=$(printf '%s' "$ENROL_OUT" | kb_json_get token || true)
     if [ -n "$ENROL_TOK" ]; then
+      ENROL_NOT="the new token was NOT stored"
+      ENROL_PROJ=$(printf '%s' "$ENROL_OUT" | kb_json_get project)
       # CARRY THE REDEEMED CREDENTIAL IN-PROCESS. The manifest and notify fetches
       # at the end of this script need a bearer, and on the default enrolment path
       # the credential is project-scoped: it is written to kb-tokens.env and NOT
@@ -498,69 +607,84 @@ if [ -n "${KB_ENROL_CODE:-}" ] && [ ! -f "$CFG" ]; then
       # credential this run definitely holds is the one it just redeemed; name it
       # explicitly instead of relying on a fallback that cannot work.
       KB_SETUP_BEARER="$ENROL_TOK"
-      # 0600 at CREATION (install(1) sets the mode atomically) so the token is
-      # never briefly world-readable under the default umask.
-      install -m 600 /dev/null "$CFG"
-      {
-        echo "# KB session hooks (REMOTE) — enrolled $(date -Is 2>/dev/null || date)"
-        echo "KB_REST_URL=${KB_REST_URL%/}"
-      } >"$CFG"
-      chmod 600 "$CFG"
+      if [ -f "$CFG" ]; then
+        ENROL_CFG="$CFG stays as it was"
+        # A person's token carries all of that person's projects and names none, and
+        # here it may not become the shared one: file it under the project it was asked for.
+        [ -n "$ENROL_PROJ" ] || {
+          ENROL_PERSON=1
+          ENROL_PROJ=$(printf '%s' "$ENROL_OUT" | kb_json_get code_project)
+        }
+      else
+        ENROL_NEW=1
+        ENROL_CFG="wrote $CFG"
+        MODE="REMOTE via ${KB_REST_URL%/}, enrolled with the one-time code"
+        # 0600 at CREATION (install(1) sets the mode atomically) so the token is
+        # never briefly world-readable under the default umask.
+        install -m 600 /dev/null "$CFG"
+        {
+          echo "# KB session hooks (REMOTE) — enrolled $(date -Is 2>/dev/null || date)"
+          echo "KB_REST_URL=${KB_REST_URL%/}"
+          # Kept for the machine's next code. The hooks run this file: plain names only.
+          case "${KB_MACHINE:-}" in '' | *[!A-Za-z0-9._-]*) ;; *) echo "KB_MACHINE=$KB_MACHINE" ;; esac
+        } >"$CFG"
+        chmod 600 "$CFG"
+      fi
       # A scoped credential goes in kb-tokens.env under its project, so the hook
       # picks it for that project and other projects can be added beside it.
       # Only a credential with NO project (a grantee carrying its own grants)
-      # belongs in the config as the shared fallback.
+      # belongs in the config of a new machine, as the shared fallback.
       if [ -n "$ENROL_PROJ" ]; then
-        TOKENS_ENV="$HOME/.claude/kb-tokens.env"
-        [ -f "$TOKENS_ENV" ] || install -m 600 /dev/null "$TOKENS_ENV"
-        PKEY=$(printf '%s' "$ENROL_PROJ" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
-        # Replace any previous line for this project rather than appending.
-        # The TEMP is 0600 AT CREATION too (the LOW-3 fix, applied to the one
-        # credential write that had missed it): a default-umask `>` creates the
-        # temp 0644 with the token in it, and mv PRESERVES that mode -- so the
-        # file was world-readable until the chmod below, and permanently if the
-        # installer died in between. install(1) sets the mode atomically; the
-        # `>` truncate keeps an existing file's mode.
-        install -m 600 /dev/null "$TOKENS_ENV.t"
-        grep -v "^KB_TOKEN_${PKEY}=" "$TOKENS_ENV" >"$TOKENS_ENV.t" 2>/dev/null || true
-        printf 'KB_TOKEN_%s=%s\n' "$PKEY" "$ENROL_TOK" >>"$TOKENS_ENV.t"
-        mv "$TOKENS_ENV.t" "$TOKENS_ENV"
-        chmod 600 "$TOKENS_ENV"
-        echo "enrol:    project '$ENROL_PROJ' -> KB_TOKEN_$PKEY in $TOKENS_ENV"
-      else
+        PKEY=KB_TOKEN_$(printf '%s' "$ENROL_PROJ" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
+        if [ "$ENROL_PERSON" = 1 ] && kb_own_token "$ENROL_PROJ" "$PKEY"; then
+          # The KB lets only its owner replace such a token, and session mail ends without it.
+          ENROL_WHY="$PKEY in $TOKENS_ENV is this machine's own token and still works, so it stays. The new one carries the access of the person who asked for it, and session mail does not take it"
+        elif kb_store_token "$PKEY" "$ENROL_TOK"; then
+          echo "enrol:    project '$ENROL_PROJ' -> $PKEY in $TOKENS_ENV"
+          [ "$ENROL_PERSON" = 0 ] ||
+            echo "enrol:    it carries the access of the person who asked for it, and session mail does not take it"
+        else
+          ENROL_WHY="$TOKENS_ENV could not be written"
+        fi
+      elif [ "$ENROL_NEW" = 1 ]; then
         printf 'KB_TOKEN=%s\n' "$ENROL_TOK" >>"$CFG"
+      else
+        ENROL_WHY="the KB did not say for which project it is"
       fi
       ENROL_WHO=$(printf '%s' "$ENROL_OUT" | kb_json_get principal)
-      echo "enrol:    redeemed -> $CFG${ENROL_WHO:+ (principal: $ENROL_WHO)}"
+      echo "enrol:    redeemed${ENROL_WHO:+ (principal: $ENROL_WHO)}; $ENROL_CFG"
+      ENROL_WARN=$(printf '%s' "$ENROL_OUT" | kb_json_get warning)
+      [ -z "$ENROL_WARN" ] || echo "enrol:    WARNING: $ENROL_WARN" >&2
     else
       # DISTINGUISH THE FAILURE. This printed one message for every path —
       # network error, timeout, JSON parse failure, refusal — which made a
       # working request indistinguishable from a bad code and cost a user hours
       # (KB 1198). The response body is still never echoed: it is a credential
       # channel. Only the server's own error TEXT is surfaced, which carries no
-      # secret, plus the HTTP status.
-      ENROL_ERR=$(printf '%s' "$ENROL_OUT" | kb_json_get error)
-      ENROL_DET=$(printf '%s' "$ENROL_OUT" | kb_json_get detail)
+      # secret.
+      ENROL_ERR=$(printf '%s' "$ENROL_OUT" | kb_json_get error || true)
+      ENROL_DET=$(printf '%s' "$ENROL_OUT" | kb_json_get detail || true)
       if [ -n "$ENROL_ERR$ENROL_DET" ]; then
-        echo "enrol:    the KB refused this code: ${ENROL_ERR:-$ENROL_DET}" >&2
-      elif [ -z "$ENROL_OUT" ]; then
-        echo "enrol:    NO RESPONSE from $KB_REST_URL — network, DNS or the wrong URL" >&2
+        ENROL_WHY="the KB refused this code: ${ENROL_ERR:-$ENROL_DET}"
+      elif [ "$ENROL_RC" != 0 ] || [ -z "$ENROL_OUT" ]; then
+        ENROL_WHY="NO RESPONSE from $KB_REST_URL — network, DNS or the wrong URL (curl exit $ENROL_RC)"
       else
-        echo "enrol:    unreadable response from $KB_REST_URL (not JSON) — wrong URL, or a proxy in the way" >&2
+        ENROL_WHY="unreadable response from $KB_REST_URL (not JSON) — wrong URL, or a proxy in the way"
       fi
-      # And do NOT fall through to writing a placeholder config. The fallback
-      # below authors KB_REST_URL=https://api.example.com with an empty token,
-      # which reads as a successful install and captures nothing forever.
-      echo "enrol:    NOT configuring this machine — fix the code or the URL and re-run" >&2
-      ENROL_FAILED=1
     fi
-    unset ENROL_TOK ENROL_OUT
+    # Sent, so no more use to the fetches further down. One that was NOT sent still is: it is
+    # good at the KB that these scripts came from, and what is installed is checked there.
+    unset ENROL_TOK ENROL_OUT KB_ENROL_CODE
   fi
 fi
 
-if [ "${ENROL_FAILED:-0}" = "1" ]; then
+if [ -n "$ENROL_WHY" ] && [ ! -f "$CFG" ]; then
   # An attempted-and-failed enrolment is NOT an unconfigured machine: writing the
-  # REMOTE placeholder here is what made a broken install look finished.
+  # REMOTE placeholder here is what made a broken install look finished. It names
+  # KB_REST_URL=https://api.example.com with an empty token, which reads as a
+  # successful install and captures nothing forever.
+  echo "enrol:    KB_ENROL_CODE was NOT used: $ENROL_WHY" >&2
+  echo "enrol:    NOT configuring this machine — fix the code or the URL and re-run" >&2
   echo "config:   left unwritten (enrolment failed)" >&2
   # EXIT NON-ZERO, DELIBERATELY. This used to fail only by ACCIDENT: the summary
   # below referenced an unset $MODE and `set -u` killed the script. Defaulting
@@ -624,10 +748,14 @@ elif [ ! -f "$CFG" ]; then
   fi
   chmod 600 "$CFG"
 else
-  MODE="kept existing $CFG"
+  [ "$ENROL_NEW" = 1 ] || MODE="kept existing $CFG"
 fi
 
-[ -f "$SETTINGS" ] || echo '{}' >"$SETTINGS"
+SETTINGS_NEW=0
+[ -f "$SETTINGS" ] || {
+  SETTINGS_NEW=1
+  echo '{}' >"$SETTINGS"
+}
 # Windows/Git Bash (KB item 496): Claude Code spawns hooks as exe+args, not via
 # a shell, so a bare .sh path never runs — register bash.exe as the command with
 # the script as its argument.
@@ -676,10 +804,15 @@ fi
 # the dispatcher's POSIX `command` is "<path> <event>", so it is matched by
 # prefix rather than equality.
 #
+# An entry may hold hooks of the user beside ours, in any order: only ours are taken
+# out, and the entry goes only when nothing is left in it.
+#
 # The jq and python3 implementations below MUST produce byte-identical
 # settings.json for the same input -- rig case 20 runs the installer once per
 # backend and diffs the result.
-tmp="$SETTINGS.kbtmp.$$"
+tmp="$STATE/.settings.$$"
+install -m 600 /dev/null "$tmp" # `env` in the settings can hold keys
+SETTINGS_RC=0
 if [ -n "$KB_JQ_BIN" ]; then
   # <event> <matcher> <timeout> -> one settings.json entry, in the exec form
   # Windows needs (Claude Code spawns hooks via CreateProcess, not a shell, so a
@@ -698,17 +831,15 @@ if [ -n "$KB_JQ_BIN" ]; then
   start_entry=$(kb_entry SessionStart "startup|clear|resume|compact|fork" 35)
   ups_entry=$(kb_entry UserPromptSubmit "" 40)
   stop_entry=$(kb_entry Stop "" 15)
-  "$KB_JQ_BIN" --argjson pre "$pre_entry" --argjson sessend "$end_entry" --argjson start "$start_entry" \
+  "$KB_JQ_BIN" -s --argjson pre "$pre_entry" --argjson sessend "$end_entry" --argjson start "$start_entry" \
     --argjson ups "$ups_entry" --argjson stop "$stop_entry" \
     --arg d "$DISPATCH" --arg c "$HOOK" --arg bc "$BRIEF" --arg nc "$NOTIFY" --arg tc "$TURNSTART" '
     # A non-array under an event key is malformed, and `// []` would NOT catch
     # it -- jq map()s an object over its VALUES, so the jq branch used to keep
     # garbage the python branch dropped. Same rule in both, explicitly.
     def arr: if type == "array" then . else [] end;
-    def ours:
-      (if type == "object" then (.hooks // []) else [] end) as $hs
-      | (if ($hs | type) == "array" and ($hs | length) > 0 and (($hs[0] | type) == "object")
-         then $hs[0] else {} end) as $h
+    def ours: # one hook of an entry
+      (if type == "object" then . else {} end) as $h
       | (if (($h.command // "") | type) == "string" then ($h.command // "") else "" end) as $cc
       | (if (($h.args // []) | type) == "array" and (($h.args // []) | length) > 0
          then ($h.args[0]) else "" end) as $a0
@@ -717,27 +848,29 @@ if [ -n "$KB_JQ_BIN" ]; then
       | (($known | index($cc)) != null)
         or (($known | index($aa)) != null)
         or ($cc | startswith($d + " "));
-    .hooks = (.hooks // {})
-    | .hooks.PreCompact = ((((.hooks.PreCompact // []) | arr) | map(select(ours | not))) + [$pre])
-    | .hooks.SessionEnd = ((((.hooks.SessionEnd // []) | arr) | map(select(ours | not))) + [$sessend])
-    | .hooks.SessionStart = ((((.hooks.SessionStart // []) | arr) | map(select(ours | not))) + [$start])
-    | .hooks.UserPromptSubmit = ((((.hooks.UserPromptSubmit // []) | arr) | map(select(ours | not))) + [$ups])
-    | .hooks.Stop = ((((.hooks.Stop // []) | arr) | map(select(ours | not))) + [$stop])
-  ' "$SETTINGS" >"$tmp" && mv "$tmp" "$SETTINGS"
+    def others: # the entries of an event without our hooks
+      arr | map(
+        if type == "object" and (.hooks | type) == "array" and (.hooks | map(ours) | any)
+        then (.hooks |= map(select(ours | not))) | select((.hooks | length) > 0)
+        else . end);
+    (.[0] // {})
+    | .hooks = (if (.hooks | type) == "object" then .hooks else {} end)
+    | .hooks.PreCompact = ((.hooks.PreCompact | others) + [$pre])
+    | .hooks.SessionEnd = ((.hooks.SessionEnd | others) + [$sessend])
+    | .hooks.SessionStart = ((.hooks.SessionStart | others) + [$start])
+    | .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit | others) + [$ups])
+    | .hooks.Stop = ((.hooks.Stop | others) + [$stop])
+  ' "$SETTINGS" >"$tmp" || SETTINGS_RC=$?
 else
-  "$KB_PY_BIN" - "$SETTINGS" "$tmp" "$HOOK" "$BRIEF" "$BASHW" "$NOTIFY" "$TURNSTART" "$DISPATCH" <<'PY' && mv "$tmp" "$SETTINGS"
+  "$KB_PY_BIN" - "$SETTINGS" "$tmp" "$HOOK" "$BRIEF" "$BASHW" "$NOTIFY" "$TURNSTART" "$DISPATCH" <<'PY' || SETTINGS_RC=$?
 import json, sys
 
 src, tmp, hook, brief, bashw = sys.argv[1:6]
 notify = sys.argv[6] if len(sys.argv) > 6 else ""
 turnstart = sys.argv[7] if len(sys.argv) > 7 else ""
 dispatch = sys.argv[8] if len(sys.argv) > 8 else ""
-try:
-    data = json.load(open(src, encoding="utf-8"))
-except Exception:
-    data = {}
-if not isinstance(data, dict):
-    data = {}
+text = open(src, encoding="utf-8-sig").read()
+data = json.loads(text) if text.strip() else {}
 
 
 def entry(event, matcher, timeout):
@@ -757,19 +890,31 @@ def entry(event, matcher, timeout):
 KNOWN = [p for p in (dispatch, hook, brief, notify, turnstart) if p]
 
 
-def ours(item):
-    if not isinstance(item, dict):
+def ours(hook):
+    """One hook of an entry."""
+    if not isinstance(hook, dict):
         return False
-    hooks = item.get("hooks")
-    h = hooks[0] if isinstance(hooks, list) and hooks and isinstance(hooks[0], dict) else {}
-    cmd = h.get("command")
+    cmd = hook.get("command")
     cmd = cmd if isinstance(cmd, str) else ""
-    args = h.get("args")
+    args = hook.get("args")
     first = args[0] if isinstance(args, list) and args else ""
     first = first if isinstance(first, str) else ""
     if cmd in KNOWN or first in KNOWN:
         return True
     return bool(dispatch) and cmd.startswith(dispatch + " ")
+
+
+def others(entries):
+    """The entries of an event without our hooks."""
+    kept = []
+    for item in entries if isinstance(entries, list) else []:
+        inner = item.get("hooks") if isinstance(item, dict) else None
+        if isinstance(inner, list) and any(ours(h) for h in inner):
+            item["hooks"] = [h for h in inner if not ours(h)]
+            if not item["hooks"]:
+                continue
+        kept.append(item)
+    return kept
 
 
 hooks = data.get("hooks")
@@ -790,15 +935,46 @@ for ev, matcher, timeout in (
     # absent (2026-07-31). Inert unless notify.env names a channel.
     ("Stop", "", 15),
 ):
-    cur = hooks.get(ev)
-    cur = cur if isinstance(cur, list) else []
-    hooks[ev] = [x for x in cur if not ours(x)] + [entry(ev, matcher, timeout)]
+    hooks[ev] = others(hooks.get(ev)) + [entry(ev, matcher, timeout)]
 
 with open(tmp, "w", encoding="utf-8") as fh:
     json.dump(data, fh, indent=2, ensure_ascii=False)
     fh.write("\n")
 PY
 fi
+if [ "$SETTINGS_RC" != 0 ] || [ ! -s "$tmp" ]; then
+  rm -f "$tmp"
+  echo "settings: $SETTINGS could not be rewritten and stays as it was -- this run has NOT registered the KB hooks" >&2
+  exit 1
+fi
+# Put it in place with a rename, so that a run which dies half-way leaves the old file whole.
+# It is the file BEHIND a symlink that is replaced (a dotfiles repository), with the mode it
+# had; `readlink -f` is missing on older macOS. A copy of the file as it was stays beside it.
+SETTINGS_FILE="$SETTINGS"
+_kbsn=0
+while [ -L "$SETTINGS_FILE" ] && [ "$_kbsn" -lt 20 ]; do
+  _kbsn=$((_kbsn + 1))
+  _kbsl=$(readlink "$SETTINGS_FILE")
+  case "$_kbsl" in
+    /*) SETTINGS_FILE="$_kbsl" ;;
+    *) SETTINGS_FILE="$(dirname "$SETTINGS_FILE")/$_kbsl" ;;
+  esac
+done
+SETTINGS_NOTE=""
+if ! cmp -s "$tmp" "$SETTINGS_FILE" 2>/dev/null; then
+  _kbsm=$(stat -c %a "$SETTINGS_FILE" 2>/dev/null || stat -f %Lp "$SETTINGS_FILE" 2>/dev/null || echo 600)
+  _kbsf="" # what could not be written. -f: the copy of a read-only file is read-only too
+  [ "$SETTINGS_NEW" = 1 ] || cp -pf "$SETTINGS_FILE" "$SETTINGS.kb-bak" || _kbsf="its copy $SETTINGS.kb-bak"
+  [ -n "$_kbsf" ] || { install -m "$_kbsm" "$tmp" "$SETTINGS_FILE.kbtmp.$$" &&
+    mv -f "$SETTINGS_FILE.kbtmp.$$" "$SETTINGS_FILE"; } || _kbsf="it"
+  if [ -n "$_kbsf" ]; then
+    rm -f "$tmp" "$SETTINGS_FILE.kbtmp.$$" 2>/dev/null || true
+    echo "settings: $SETTINGS_FILE stays as it was: $_kbsf could not be written -- this run has NOT registered the KB hooks" >&2
+    exit 1
+  fi
+  [ "$SETTINGS_NEW" = 1 ] || SETTINGS_NOTE="; the file as it was: $SETTINGS.kb-bak"
+fi
+rm -f "$tmp"
 
 # Record WHICH version was installed, so kb-session-brief.sh can tell at session
 # start whether the server has moved on. Without a stamp the brief reports
@@ -855,7 +1031,7 @@ print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/nu
   fi
 }
 
-if [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
+if [ -n "${KB_REST_URL:-}" ] && [ -n "${PRE_MANIFEST:-}${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
   # `|| true` is load-bearing: with `set -e`, a 404 from an older server (curl
   # exit 22) would abort the WHOLE install over an optional stamp. Versioning is
   # a convenience; it must never be able to break the thing it describes.
@@ -1183,8 +1359,9 @@ echo "sweep:    $SWEEP_NOTE"
 # simply means notifications are not configured server-side, which is fine — the
 # hooks stay inert and this install is unaffected. `|| true` because an optional
 # convenience must never be able to fail an install (a 404 is curl exit 22 and
-# `set -e` would abort the whole thing).
-if [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
+# `set -e` would abort the whole thing). Not with a code that was not used: it is
+# for a further project, and does not turn notifications on.
+if [ -z "$ENROL_WHY" ] && [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
   _notify="${PRE_NOTIFY:-}"
   [ -n "$_notify" ] || _notify=$(setup_auth_config | curl -fsS -K - --max-time 8 \
     "${KB_REST_URL%/}/api/setup/notify.env" 2>/dev/null || true)
@@ -1219,7 +1396,7 @@ echo "brief:    $BRIEF (SessionStart -> pre-brief; UserPromptSubmit -> per-promp
 echo "dispatch: $DISPATCH (the ONLY hook registered per event; it fans stdin out)"
 echo "config:   $CFG  ($MODE)"
 echo "json:     $JSON_MODE"
-echo "settings: $SETTINGS  (PreCompact + SessionEnd + SessionStart + UserPromptSubmit + Stop registered)"
+echo "settings: $SETTINGS  (PreCompact + SessionEnd + SessionStart + UserPromptSubmit + Stop registered$SETTINGS_NOTE)"
 echo "stamp:    $STAMP  ($STAMP_NOTE)"
 if [ -f "$BACKFILL" ]; then
   echo "backfill: $BACKFILL  (the sweep; NOT registered as a hook -- run by the timer above and by the hooks' piggyback trigger)"
@@ -1246,3 +1423,9 @@ echo "  # expect one of:  local <proj> ok bytes=N (offset N/N)      [LOCAL]"
 echo "  #                 flush <proj> ok bytes=N (offset X/Y)      [MCP or REMOTE]"
 echo "  #                 connector <proj> ok bytes=N (offset X/Y)  [CONNECTOR]"
 echo "  # 'ok' means fully drained; 'partial' means more bytes follow next firing."
+if [ -n "$ENROL_WHY" ]; then # on a machine that was set up before: last, where it is seen
+  echo
+  echo "enrol:    $ENROL_NOT: $ENROL_WHY" >&2
+  echo "enrol:    the hooks are installed all the same, and this machine's tokens are as they were" >&2
+  exit 3
+fi

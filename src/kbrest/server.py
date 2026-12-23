@@ -217,11 +217,9 @@ def _register_write(app: FastAPI) -> None:
     def api_enrol(payload: EnrolRequest, request: Request) -> dict:
         """Exchange a one-time enrolment code for this machine's credential.
 
-        This is the ONLY route an enrolment code can usefully reach. The code
-        authenticated like any other bearer (so the SEC-1 check is untouched and
-        no path is exempt), but it resolves to an identity with no projects and
-        no capabilities — every other route therefore sees a caller that can
-        read nothing and write nothing.
+        This is the ONLY route an enrolment code can usefully reach: it authenticated
+        like any other bearer (no path is exempt from the SEC-1 check), but as an
+        identity with no projects and no capabilities.
 
         Redemption is single-use and atomic in kbcore; unknown, expired and
         already-redeemed codes are refused identically.
@@ -242,6 +240,8 @@ def _register_write(app: FastAPI) -> None:
             "is_owner": cred.is_owner,
             "principal": cred.principal_name,
             "project": cred.project,
+            "code_project": cred.code_project,
+            "warning": cred.warning,
             "expires_at": cred.expires_at.isoformat() if cred.expires_at else None,
         }
 

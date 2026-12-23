@@ -23,12 +23,13 @@
 # install.sh. A failed or mismatching download leaves EVERYTHING as it was.
 #
 # CREDENTIALS. KB_REST_URL and a bearer come from ~/.claude/kb-flush.env (the
-# environment overrides it); a default-enrolled box has no shared KB_TOKEN, so
-# the first per-project token in ~/.claude/kb-tokens.env is used instead -- any
-# live credential may fetch the setup assets. The bearer reaches curl on STDIN
-# (`-K -`), never in argv, like every other KB curl on this box, and `ipv4` pins
-# the address family for the same reason the hooks do. Nothing here prints a
-# secret.
+# environment overrides it). Any live credential may fetch the setup assets, so
+# the shared KB_TOKEN is tried first and then the machine's project tokens in
+# ~/.claude/kb-tokens.env, until the KB accepts one, four at most: a single dead token
+# (revoked, re-issued, a master token away from the server) must not keep a box on old
+# hooks for good. The bearer reaches curl on STDIN (`-K -`), never in argv, like every
+# other KB curl on this box, and `ipv4` pins the address family for the same
+# reason the hooks do. A variable is named here, its value never.
 set -uo pipefail
 
 DRY_RUN=0
@@ -78,13 +79,26 @@ if [ -z "$KB_REST_URL" ]; then
 fi
 BASE="${KB_REST_URL%/}"
 
-# Per-project token fallback: the default enrolment path writes NO shared
-# KB_TOKEN, only KB_TOKEN_<PROJECT>=... lines. Any one of them may fetch assets.
+# "NAME VALUE" lines, in the order to try them. Of a name the LAST line counts, as for
+# the hooks, which run the file; and the newest line comes first, because a new token is
+# appended, so the old ones are the likely dead ones. Four at most: the KB raises an alarm
+# when it had to refuse 20 requests in 10 minutes, from all machines together. The last of
+# the four is the oldest name, which may well be the machine's main project.
 TOKENS="$HOME/.claude/kb-tokens.env"
-if [ -z "$KB_TOKEN" ] && [ -f "$TOKENS" ]; then
-  KB_TOKEN=$(grep -m1 '^KB_TOKEN_[A-Z0-9_]*=' "$TOKENS" 2>/dev/null | cut -d= -f2- | tr -d ' \r"' || true)
-fi
-if [ -z "$KB_TOKEN" ]; then
+MOST=4
+[ -z "$KB_TOKEN" ] || MOST=3
+CANDIDATES=$(
+  [ -z "$KB_TOKEN" ] || printf 'KB_TOKEN %s\n' "$KB_TOKEN"
+  [ ! -f "$TOKENS" ] || tr -d '\r' <"$TOKENS" |
+    sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\(KB_TOKEN_[A-Z0-9_]*\)=[\"']\{0,1\}\([^\"'[:space:]]\{1,\}\).*/\2 \3/p" |
+    awk -v most="$MOST" '
+      { line[NR] = $0; name[NR] = $1 }
+      END {
+        for (i = NR; i > 0; i--) if (!seen[name[i]]++) { if (++n < most) print line[i]; else oldest = line[i] }
+        if (oldest != "") print oldest
+      }'
+)
+if [ -z "$CANDIDATES" ]; then
   echo "update.sh: no bearer found (KB_TOKEN in $CFG, or a KB_TOKEN_<PROJECT> line in $TOKENS)." >&2
   exit 2
 fi
@@ -112,10 +126,29 @@ print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/nu
 }
 
 # 1. The manifest: {"version":"<12 hex>","files":{"<name>":"<sha256>",...},"count":N}
-MANIFEST=$(kb_curl_auth_config | curl -fsS -K - --max-time 20 \
-  "$BASE/api/setup/manifest.json" 2>/dev/null) || MANIFEST=""
+#    It also tells which credential works.
+MANIFEST=""
+REFUSED=""
+CODE=000
+while read -r NAME KB_TOKEN; do
+  OUT=$(kb_curl_auth_config | curl -sS -K - --max-time 20 -w '\n%{http_code}' \
+    "$BASE/api/setup/manifest.json" 2>/dev/null) || OUT=$'\n000'
+  CODE=${OUT##*$'\n'}
+  if [ "$CODE" = 200 ]; then
+    MANIFEST=${OUT%$'\n'*}
+    echo "update.sh: the KB accepted $NAME${REFUSED:+ (it refused $REFUSED)}"
+    break
+  fi
+  [ "$CODE" = 401 ] || break # not reached, or a KB in trouble: another token changes nothing
+  REFUSED="$REFUSED${REFUSED:+, }$NAME"
+done < <(printf '%s\n' "$CANDIDATES")
 if [ -z "$MANIFEST" ]; then
-  echo "update.sh: could not fetch $BASE/api/setup/manifest.json (server unreachable, or this credential was refused). Nothing changed." >&2
+  if [ "$CODE" = 401 ]; then
+    echo "update.sh: the KB refused every credential tried here: $REFUSED. Nothing changed." >&2
+    echo "           It needs a new token: kb_setup(project=\"...\") in a session that is connected to the KB prints one block to run here." >&2
+  else
+    echo "update.sh: could not fetch $BASE/api/setup/manifest.json (HTTP $CODE; 000 = not reached). Nothing changed." >&2
+  fi
   exit 1
 fi
 VERSION=$(printf '%s' "$MANIFEST" | tr -d ' \n\r\t' | sed -n 's/.*"version":"\([a-f0-9]*\)".*/\1/p')
@@ -189,4 +222,5 @@ fi
 export KB_REST_URL="$BASE"
 KB_SETUP_BEARER="$KB_TOKEN"
 export KB_SETUP_BEARER
+unset KB_ENROL_CODE # left in this shell by the setup block; an update has no use for it
 exec bash "$SETUP/install.sh"

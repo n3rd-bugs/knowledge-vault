@@ -44,6 +44,7 @@ FLUSH = CONTRIB / "flush-session-to-kb.sh"
 BRIEF = CONTRIB / "kb-session-brief.sh"
 INSTALL = CONTRIB / "install.sh"
 NOTIFY = CONTRIB / "notify-complete.sh"
+TURNSTART = CONTRIB / "turn-start.sh"
 BACKFILL = CONTRIB / "kb-flush-backfill.sh"
 DISPATCH = CONTRIB / "kb-hook-dispatch.sh"
 MCPCALL = CONTRIB / "kb-mcp-call.sh"
@@ -1413,9 +1414,8 @@ def test_the_published_body_is_pure_ascii_in_its_fullest_shape(tmp_path):
     transcript = _sized_transcript(work / "t.jsonl", _KB_SIZE)
     state = home / ".claude" / "hooks" / "state"
     (state / f"{_flush_okey('s-ascii')}.offset").write_text(str(_KB_FLUSHED))
-    mark_dir = tmp_path / "claude-turns"
-    mark_dir.mkdir()
-    (mark_dir / "s-ascii").write_text(str(int(time.time()) - 200))
+    (state / "turns").mkdir()
+    (state / "turns" / "s-ascii").write_text(str(int(time.time()) - 200))
 
     res = _run_hook(
         NOTIFY,
@@ -1429,16 +1429,47 @@ def test_the_published_body_is_pure_ascii_in_its_fullest_shape(tmp_path):
         {
             "PATH": f"{binp}:{os.environ.get('PATH', '')}",
             "CURL_REC": str(rec_dir),
-            "TMPDIR": str(tmp_path),
         },
     )
     assert res.returncode == 0, res.stderr
     msg = _notify_message(rec_dir)
-    assert "kb " in msg and "m" in msg, f"expected the fullest shape, got {msg!r}"
+    assert "(3m2" in msg and ", kb " in msg, f"expected the fullest shape, got {msg!r}"
     assert msg.isascii(), (
         f"a non-ASCII byte is back in the published body — this is the Windows-killing "
         f"regression KB 12885 documents: {msg!r}"
     )
+
+
+def test_a_turns_stamp_is_kept_where_nobody_else_can_reach_it(tmp_path):
+    """The stamp lay in a folder of fixed name under /tmp. Whoever made that folder first owned
+    it: another user's pushes lost their duration, and a link in it was written through."""
+    home, rec_dir, binp = _notify_home(tmp_path)
+    shared, victim = tmp_path / "tmp" / "claude-turns", tmp_path / "authorized_keys"
+    shared.mkdir(parents=True)
+    victim.write_text("ssh-ed25519 a key\n")
+    (shared / "s-turn").symlink_to(victim)
+    env = {
+        "PATH": f"{binp}:{os.environ.get('PATH', '')}",
+        "CURL_REC": str(rec_dir),
+        "TMPDIR": str(shared.parent),
+    }
+    event = {"session_id": "s-turn", "cwd": str(tmp_path / "proj")}
+
+    res = _run_hook(TURNSTART, event | {"hook_event_name": "UserPromptSubmit"}, home, env)
+
+    assert res.returncode == 0, res.stderr
+    assert victim.read_text() == "ssh-ed25519 a key\n"
+    turns = home / ".claude" / "hooks" / "state" / "turns"
+    assert [p.name for p in turns.iterdir()] == ["s-turn"]
+    assert (turns.stat().st_mode & 0o777, (turns / "s-turn").stat().st_mode & 0o777) == (
+        0o700,
+        0o600,
+    )
+    (turns / "s-turn").write_text(str(int(time.time()) - 65))
+    res = _run_hook(NOTIFY, event | {"hook_event_name": "Stop"}, home, env)
+    assert res.returncode == 0, res.stderr
+    assert "(1m" in _notify_message(rec_dir), "the push carries no duration any more"
+    assert not list(turns.iterdir()), "a used stamp stays behind"
 
 
 def test_a_network_box_with_no_capture_record_reports_the_honest_zero(tmp_path):
@@ -3468,6 +3499,20 @@ def test_the_per_child_budgets_fit_inside_the_registered_hook_slots():
     assert 'kb_timeout "$_kbb" "${BASH:-bash}" "$_kbs" "$EV"' in text, (
         "the fan-out no longer bounds each child AND forwards the event as $1"
     )
+
+
+def test_the_finished_push_gives_up_inside_its_own_slot():
+    """``--max-time`` starts anew with each retry, so the chain is what must fit. 8 s with two
+    retries could need 26 s in a slot of 11: with a hanging ntfy the end of every turn waited
+    the whole slot, and the ``push rc=`` line that makes a failure visible was never written."""
+    (push,) = [c for c in _executed_curl_commands(NOTIFY.read_text()) if "NTFY_TOPIC" in c]
+    seconds, retries, pause = (
+        int(re.search(rf"--{flag} (\d+)", push).group(1))
+        for flag in ("max-time", "retry", "retry-delay")
+    )
+    chain = seconds * (retries + 1) + pause * retries
+    slot = _dispatcher_budgets()["Stop"]["notify-complete.sh"]
+    assert chain + 2 <= slot, f"up to {chain}s of push in a slot of {slot}s"
 
 
 # ---------------------------------------------------------------------------

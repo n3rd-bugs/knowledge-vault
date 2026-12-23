@@ -13,7 +13,8 @@ A project token is the narrow version:
   group (:mod:`kbcore.project_groups`).
 * **Per machine.** Named ``<project>@<machine>``, so revoking one laptop does
   not disturb the same project on another, and the audit log names which
-  machine wrote what.
+  machine wrote what. Both parts follow :mod:`kbcore.hook_names`: a token for a
+  spelling that the hooks do not use would never be used.
 * **Revocable.** ``kb principal revoke <name>`` (a timestamp flip, never a
   delete) stops it at the next request. Nothing else has to change.
 * **Self-service, within the caller's own authority.** The requester's scope
@@ -38,7 +39,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from kbcore import principals, scope
+from kbcore import hook_names, principal_activity, principals, scope
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 
@@ -48,8 +49,8 @@ log = logging.getLogger("kbcore.project_tokens")
 # Deliberately NOT reviewer (no review-resolve) and never owner.
 TOKEN_ROLE = "contributor"
 
+# Any project name the KB may hold, which is more than the hooks' spelling allows.
 _SLUG_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,62}\Z")
-_MACHINE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,40}\Z")
 
 
 @dataclass(frozen=True)
@@ -62,24 +63,11 @@ class ProjectToken:
     token: str
     expires_at: datetime | None
     replaced: bool  # True when an older token for the same (project, machine) was revoked
+    warning: str | None = None  # the owner replaced one that another machine may be using
 
 
 def principal_name(project: str, machine: str) -> str:
     return f"{project}@{machine}"
-
-
-def _validate(project: str, machine: str) -> tuple[str, str]:
-    proj = (project or "").strip().lower()
-    mach = (machine or "").strip() or "default"
-    if not _SLUG_RE.match(proj):
-        raise InvalidOperation(
-            "project must be 1-63 chars of [a-z0-9._-] (lowercase, as the hooks slugify it)"
-        )
-    if not _MACHINE_RE.match(mach):
-        raise InvalidOperation("machine must be 1-41 chars of [A-Za-z0-9._-]")
-    if mach.lower() == "owner":
-        raise InvalidOperation("'owner' cannot be a machine name: it would read as the KB owner")
-    return proj, mach
 
 
 def refuse_machine_token(me: scope.Principal) -> None:
@@ -89,6 +77,16 @@ def refuse_machine_token(me: scope.Principal) -> None:
         raise InvalidOperation(
             f"{me.name} is a machine's own project token. It can renew itself, but only the "
             "KB owner can set up another machine."
+        )
+
+
+def refuse_unwritable(me: scope.Principal, project: str | None) -> None:
+    """A credential for a project that its person cannot write looks like a success, and then
+    the KB refuses every session. So it is refused before a token or a code is made."""
+    if project and project not in me.write_projects:
+        raise InvalidOperation(
+            f"you have no write access to {project!r}, which is how the hooks spell this project, "
+            "so the KB would refuse every session. Ask its owner for write access to that name"
         )
 
 
@@ -115,30 +113,34 @@ def issue(
     marker sentence: :data:`kbcore.scrub.MINTED_SECRETS` must list this
     function).
     """
-    proj, mach = _validate(project, machine)
+    proj, mach = hook_names.require_slug(project), hook_names.machine_name(machine)
     me = scope.current()
 
     if not me.is_owner:
         # A grantee may only carry access it already holds. Owners skip this:
         # assert_writable would reject a project that does not exist yet, which
         # is precisely the case they are allowed to open.
-        if proj not in me.write_projects:
-            raise InvalidOperation(
-                f"you do not have write access to {proj!r}, so no token can be issued for it"
-            )
+        refuse_unwritable(me, proj)
         if me.name != principal_name(proj, mach):
             refuse_machine_token(me)
 
     name = principal_name(proj, mach)
     expires_at = datetime.now(UTC) + timedelta(days=int(expires_days)) if expires_days else None
 
-    replaced = False
+    replaced, warning = False, None
     with transaction() as conn:
         row = conn.execute(
-            "SELECT id FROM principals WHERE name = %s AND revoked_at IS NULL", (name,)
+            "SELECT id, revoked_at FROM principals WHERE name = %s", (name,)
         ).fetchone()
+        if row is not None and row[1] is not None:
+            raise InvalidOperation(
+                f"{name} was revoked, and a revoked name is not used again. KB_MACHINE on that "
+                "machine gives it another name"
+            )
         if row is not None and not me.is_owner and me.name != name:
             raise InvalidOperation(f"{name} already exists; only the KB owner can replace it")
+        if row is not None and me.is_owner:
+            warning = _replaced_warning(name, principal_activity.last_seen(conn))
         if row is not None:
             # Rotate rather than accumulate: the old secret stops working now.
             conn.execute("UPDATE principals SET revoked_at = now() WHERE id = %s", (row[0],))
@@ -149,7 +151,7 @@ def issue(
             # rather than deleting it (Invariant 5).
             conn.execute(
                 "UPDATE principals SET name = %s WHERE id = %s",
-                (f"{name}#revoked-{datetime.now(UTC):%Y%m%d%H%M%S}", row[0]),
+                (f"{name}#revoked-{datetime.now(UTC):%Y%m%d%H%M%S%f}", row[0]),
             )
 
     _, token = principals.create_principal(
@@ -173,13 +175,30 @@ def issue(
         token=str(token),
         expires_at=expires_at,
         replaced=replaced,
+        warning=warning,
+    )
+
+
+def _replaced_warning(name: str, seen: dict[str, datetime | None]) -> str | None:
+    """The owner may replace a live token, for a machine that was set up anew. But the name
+    comes from the machine itself, so the token may be another machine's that has the same
+    one, and nobody else would tell that it is shut out from now on."""
+    if name not in seen:  # it had expired, so this shuts nobody out
+        return None
+    last = seen[name]
+    used = f"last used {last.astimezone(UTC):%Y-%m-%d %H:%M} UTC" if last else "never seen in use"
+    return (
+        f"this replaced the live token {name} ({used}). If another machine with the same name "
+        "was using it, that one is shut out from now on: give one of the two its own name with "
+        "KB_MACHINE and set it up again"
     )
 
 
 def revoke(project: str, machine: str = "default") -> bool:
-    """Revoke the token for one (project, machine). True if one was live."""
-    proj, mach = _validate(project, machine)
-    name = principal_name(proj, mach)
+    """Revoke the token for one (project, machine). True if one was live. Takes any
+    spelling of the project: tokens from before the hooks' rule can still be revoked."""
+    proj = (project or "").strip().lower()
+    name = principal_name(proj, hook_names.machine_name(machine))
     scope.assert_writable(proj)
     with transaction() as conn:
         row = conn.execute(

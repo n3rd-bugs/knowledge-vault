@@ -152,6 +152,31 @@ def test_enrol_redeems_a_code_for_the_machines_own_credential(client, monkeypatc
     assert body["principal"] == "myproj@laptop"
 
 
+def test_the_enrol_answer_says_what_the_installer_has_to_pass_on(client):
+    """Whose live token was replaced, and the project that a grantee's code was asked for:
+    their token carries all their projects, so ``project`` is empty and the line in
+    kb-tokens.env would have no name."""
+    from kbcore import enrolment, principals, scope
+
+    def redeem(issuer: scope.Principal) -> dict:
+        with scope.use_principal(issuer):
+            code = enrolment.create_code(project="My_Proj").code
+        r = client.post(
+            "/api/enrol", json={"machine": "pc"}, headers={"Authorization": f"Bearer {code}"}
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert redeem(scope.OWNER)["warning"] is None
+    again = redeem(scope.OWNER)
+    assert "my-proj@pc" in again["warning"] and again["code_project"] == "my-proj"
+
+    principals.create_principal("alice", kind="token", role="contributor")
+    principals.grant("alice", "my-proj", rw=True)
+    hers = redeem(principals.resolve_name("alice"))
+    assert (hers["project"], hers["code_project"]) == (None, "my-proj")
+
+
 def test_enrol_is_single_use_over_http(client):
     from kbcore import enrolment, scope
 

@@ -14,8 +14,7 @@ Authority rules (all enforced here, never in a caller — Invariant 2):
   for someone else's authority.
 * An OWNER's code redeems to a narrow per-project ``kbg_`` token like any
   other; the code must NAME the project. (It used to return the master
-  credential so hooks could write not-yet-existing projects — per-project
-  tokens removed that need, and the exception with it; see ``redeem`` below.)
+  credential; per-project tokens removed that exception.)
 * A GRANTEE's code mints a fresh per-machine ``kbg_`` principal carrying exactly
   that grantee's grants and role. Every machine is then revocable on its own.
 * An identity with no authority (authenticated but ungranted) cannot get a code
@@ -35,7 +34,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from kbcore import principals, project_tokens, scope
+from kbcore import hook_names, principals, project_tokens, scope
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
 
@@ -86,6 +85,8 @@ class RedeemedCredential:
     principal_name: str | None  # the per-machine principal, when one was minted
     expires_at: datetime | None
     project: str | None = None  # the project this credential is scoped to
+    code_project: str | None = None  # the one the code was asked for, a grantee's too
+    warning: str | None = None  # what the person at the machine must hear
 
 
 def _looks_like_code(value: str | None) -> bool:
@@ -101,8 +102,10 @@ def create_code(
     """Issue a one-time enrolment code for the CURRENT principal.
 
     The authority is read from :mod:`kbcore.scope` rather than taken as an
-    argument: a caller can only ever obtain a code for itself.
+    argument: a caller can only ever obtain a code for itself. The project is
+    settled here, in the hooks' spelling, not on the machine with the code spent.
     """
+    project = hook_names.project_slug(project) if project else None
     principal = scope.current()
     project_tokens.refuse_machine_token(principal)
     ttl = max(1, min(int(ttl_minutes or DEFAULT_TTL_MINUTES), MAX_TTL_MINUTES))
@@ -120,6 +123,7 @@ def create_code(
                 "this identity has no access to enrol a machine with; "
                 "ask the owner for a project grant first"
             )
+        project_tokens.refuse_unwritable(row, project)
         principal_id = _principal_row_id(principal.name)
 
     code = mint_code()
@@ -150,7 +154,7 @@ def create_code(
                 principal_id,
                 expires_at,
                 note,
-                (project or "").strip().lower() or None,
+                project,
             ),
         )
     # The plaintext is never logged — only that one was issued, and to whom.
@@ -160,7 +164,7 @@ def create_code(
         expires_at=expires_at,
         grants_owner=grants_owner,
         issued_to=principal.name,
-        project=(project or "").strip().lower() or None,
+        project=project,
     )
 
 
@@ -188,7 +192,7 @@ def redeem(
     """
     if not _looks_like_code(code):
         raise InvalidOperation(_REFUSED)
-    label = (machine or "machine").strip()[:60] or "machine"
+    machine = (machine or "").strip() or "machine"
 
     with transaction() as conn:
         # Single atomic claim: the WHERE clause is the mutual exclusion, so two
@@ -202,7 +206,7 @@ def redeem(
                AND expires_at > now()
          RETURNING id, issued_to, grants_owner, principal_id, project
             """,
-            (from_addr, label, _hash(str(code))),
+            (from_addr, machine[:60], _hash(str(code))),
         ).fetchone()
         if row is None:
             log.warning("enrolment refused (unknown/expired/already used) from %s", from_addr)
@@ -214,40 +218,14 @@ def redeem(
             row[3],
             row[4],
         )
-
-    if grants_owner and not project:
-        # VALIDATE BEFORE CLAIMING. This check used to sit AFTER the atomic
-        # UPDATE, so a refusal still marked the code redeemed — the user got an
-        # error, then found the code dead and could not even fetch the scripts
-        # (401), because a spent code no longer authenticates. Reported from
-        # repeater after three codes were burned in a row (KB 1198).
-        with transaction() as conn:
-            conn.execute(
-                "UPDATE enrolment_codes SET redeemed_at = NULL, redeemed_from = NULL WHERE id = %s",
-                (code_id,),
-            )
-        raise InvalidOperation(
-            "this enrolment code names no project. Ask for one with "
-            "kb_setup(project='<the project this machine will capture>') — the "
-            "code is still valid and can be redeemed once you have a scoped one."
-        )
+        if grants_owner:
+            # INSIDE THE CLAIM: what is refused here (no project, a name that the KB does
+            # not accept or that was revoked) rolls the claim back. Refused after the
+            # commit, every try cost a code, and a spent one cannot even fetch the
+            # scripts any more (KB 1198).
+            issued = _issue_to_owners_machine(project, machine, code_id)
 
     if grants_owner:
-        # An owner enrolment used to return settings.kb_token itself, because a
-        # fixed-grant token cannot write a project that does not exist yet and
-        # the hooks name projects from the cwd. That handed the MASTER KEY to a
-        # machine — unrevocable without rotating it everywhere, and extractable
-        # from an OAuth session in two calls.
-        #
-        # Per-project tokens removed the reason: the machine now asks for a
-        # narrow, revocable credential per project (kb_project_token) and the
-        # hook selects it. So enrolment issues a token for the machine's DEFAULT
-        # project rather than the master, and the machine collects the rest as it
-        # needs them. Nothing here can be more than the owner already had.
-        with scope.use_principal(scope.OWNER):
-            issued = project_tokens.issue(
-                project, machine=label, note=f"enrolled machine (code {code_id})"
-            )
         log.info("enrolment redeemed by %s -> project token %s", from_addr, issued.name)
         return RedeemedCredential(
             token=issued.token,
@@ -255,6 +233,8 @@ def redeem(
             principal_name=issued.name,
             expires_at=issued.expires_at,
             project=issued.project,
+            code_project=issued.project,
+            warning=issued.warning,
         )
 
     # A grantee code mints a machine-specific principal carrying EXACTLY the
@@ -265,7 +245,7 @@ def redeem(
         # The requesting grantee was revoked or removed between issue and
         # redemption. Same refusal as any other bad code — no oracle.
         raise InvalidOperation(_REFUSED)
-    name = _unique_machine_name(issued_to, label)
+    name = _unique_machine_name(issued_to, machine)
     new_id, token = principals.create_principal(
         name,
         kind="token",
@@ -273,8 +253,8 @@ def redeem(
         note=f"enrolled machine for {issued_to} (code {code_id})",
         expires_at=src.expires_at,
     )
-    for project, rw in src.grants:
-        principals.grant(name, project, rw=rw)
+    for granted, rw in src.grants:
+        principals.grant(name, granted, rw=rw)
     with transaction() as conn:
         conn.execute(
             "UPDATE enrolment_codes SET issued_principal_id = %s WHERE id = %s",
@@ -282,8 +262,28 @@ def redeem(
         )
     log.info("enrolment redeemed by %s -> principal %s", from_addr, name)
     return RedeemedCredential(
-        token=str(token), is_owner=False, principal_name=name, expires_at=src.expires_at
+        token=str(token),
+        is_owner=False,
+        principal_name=name,
+        expires_at=src.expires_at,
+        code_project=project,
     )
+
+
+def _issue_to_owners_machine(
+    project: str | None, machine: str, code_id: int
+) -> project_tokens.ProjectToken:
+    """The token an owner's code redeems to: for the one project it names, revocable on its
+    own, and never the master, which opened everything and could not be revoked alone."""
+    if not project:
+        raise InvalidOperation(
+            "this enrolment code names no project. Ask for one with "
+            "kb_setup(project='<the project this machine will capture>')"
+        )
+    with scope.use_principal(scope.OWNER):
+        return project_tokens.issue(
+            project, machine=machine, note=f"enrolled machine (code {code_id})"
+        )
 
 
 def _principal_info(pid: int) -> principals.PrincipalInfo | None:
@@ -305,7 +305,8 @@ def _principal_info(pid: int) -> principals.PrincipalInfo | None:
 def _unique_machine_name(issued_to: str, label: str) -> str:
     """A readable, collision-free principal name for an enrolled machine."""
     base = f"{issued_to}-{label}".lower()
-    base = "".join(c if c.isalnum() or c in "-_." else "-" for c in base)[:48].strip("-")
+    base = "".join(c if c.isalnum() or c in "-_." else "-" for c in base).strip("-")
+    base = hook_names.fit(base, 48)
     with transaction() as conn:
         for suffix in ("", *(f"-{n}" for n in range(2, 50))):
             candidate = f"{base}{suffix}" or "enrolled-machine"

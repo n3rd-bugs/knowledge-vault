@@ -64,6 +64,7 @@ DELAY_MS_DEFAULT = int(os.environ.get("RIG_DELAY_MS", "0") or 0)
 # tell "the machine used the credential it just redeemed" from "it fell back to
 # something else it happened to have".
 PROJECT_TOKEN = os.environ.get("RIG_PROJECT_TOKEN", "kbg_" + "a" * 43)
+PERSON_TOKEN = "kbg_" + "b" * 43  # and a person's code: all their projects, no machine
 RECORD_PATH = os.environ.get("RIG_RECORD", "/tmp/requests.jsonl")
 PORT = int(os.environ.get("RIG_PORT", "8000"))
 # 0.0.0.0 is right inside the --internal network; a desk-check outside docker
@@ -104,6 +105,9 @@ class State:
     # Enrolment codes already redeemed. Single-use is the property under test,
     # so the stub must enforce it rather than accept a code repeatedly.
     spent_codes: set[str] = set()
+    # <project>@<machine> of every token handed out: a second one for the same name
+    # replaces the first, and the KB says so (kbcore.project_tokens).
+    machines: set[str] = set()
     # The project the NEXT redemption hands back, set by the harness through
     # POST /__enrol_project. Default enrolment is project-scoped — the credential
     # goes to kb-tokens.env and NO shared KB_TOKEN is ever written — and that is
@@ -125,6 +129,7 @@ class State:
             cls.seq = 0
             cls.sessions = set()
             cls.spent_codes = set()
+            cls.machines = set()
             cls.enrol_project = ""
             cls.fail_times = 0
             cls.fail_code = 0
@@ -243,6 +248,11 @@ class Handler(BaseHTTPRequestHandler):
         h = self.headers.get("Authorization", "")
         return h[7:].strip() if h[:7].lower() == "bearer " else ""
 
+    def _no_credential(self) -> bool:
+        """No bearer, or one that the KB refuses: any other live one may fetch the scripts,
+        so a case makes a revoked token by its name, ``kbg_dead…``."""
+        return self._auth() == "missing" or self._bearer().startswith("kbg_dead")
+
     # ------------------------------------------------------------------ routes
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
@@ -262,6 +272,9 @@ class Handler(BaseHTTPRequestHandler):
             self._rest_search()
         elif path == "/api/mail/note":
             self._mail_note()
+        elif path == "/api/mail/whoami":  # session mail takes a machine's own token only
+            own = self._bearer() == PROJECT_TOKEN
+            self._done({"path": path}, 200 if own else 400, {"own": own})
         elif path == "/api/setup/manifest.json":
             self._serve_manifest()
         elif path.startswith("/api/setup/"):
@@ -393,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
         import hashlib as _h
 
         rec = {"transport": "http", "method": "GET", "path": self.path, "script": "manifest.json"}
-        if self._auth() == "missing":
+        if self._no_credential():
             self._done(rec, 401, {"error": "unauthorized"})
             return
         files = {
@@ -413,7 +426,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _serve_script(self, name: str) -> None:
         rec = {"transport": "http", "method": "GET", "path": self.path, "script": name}
-        if self._auth() == "missing":
+        if self._no_credential():
             self._done(rec, 401, {"error": "unauthorized"})
             return
         if name not in SETUP_SCRIPTS:
@@ -436,16 +449,24 @@ class Handler(BaseHTTPRequestHandler):
             self._done(rec, 400, {"error": "enrolment code is not valid"})
             return
         State.spent_codes.add(code)
+        rec["machine"] = machine = json.loads(raw or b"{}").get("machine")
         body: dict[str, Any] = {"token": TOKEN, "is_owner": True, "principal": None}
         if State.enrol_project:
-            # A project-scoped grantee, exactly like the real endpoint returns for
-            # a per-project enrolment code.
+            # A project-scoped grantee, exactly like the real endpoint returns for a
+            # per-project enrolment code; "alice:project" is what alice's own code gets.
+            person, _, project = State.enrol_project.rpartition(":")
+            name = f"{person}-{machine}" if person else f"{project}@{machine}"
             body = {
-                "token": PROJECT_TOKEN,
+                "token": PERSON_TOKEN if person else PROJECT_TOKEN,
                 "is_owner": False,
-                "principal": "rig-machine",
-                "project": State.enrol_project,
+                "principal": name,
+                "project": None if person else project,
+                "code_project": project,
+                "warning": f"this replaced the live token {name}"
+                if name in State.machines
+                else None,
             }
+            State.machines.add(name)
         self._done(rec, 200, body)
 
     # --------------------------------------------------------------------- MCP

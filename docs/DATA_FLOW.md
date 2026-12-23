@@ -54,7 +54,7 @@ flowchart TB
 Every session on every machine flushes its transcript before compaction and at
 session end. Transport order: **LOCAL** enqueue → **MCP** → **CONNECTOR** →
 **REST** (900 KB chunks, resumable offsets). Per-project tokens are auto-minted
-on the owner box; remote boxes enrol once with a one-shot `kbe_` code. Text is
+on the owner box; a remote box gets each one with a one-shot `kbe_` code. Text is
 scrubbed **before** it is stored: a credential in a form that the rules know
 (PLAN.md §5.3) is not stored, one in no such form is. A transcript line stays
 valid JSON. Text from before a rule keeps what it held; that is hidden when the

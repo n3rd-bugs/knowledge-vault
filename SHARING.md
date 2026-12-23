@@ -210,7 +210,9 @@ kb principal ungrant alice acme-infra   # remove one project, keep the rest
 
 A machine that works across several projects should carry one **narrow,
 revocable** credential per project rather than one broad credential for all of
-them. Ask the KB for one:
+them. It gets each one with a one-time code: `kb_setup(project="myproj")`, and run
+the block on the machine (§2.5). What cannot run that block gets its token here, and
+the token then stands in that conversation:
 
 ```
 kb_project_token(project="myproj", machine="laptop")
@@ -220,9 +222,9 @@ kb_project_token(project="myproj", machine="laptop")
 | Property | Behaviour |
 | --- | --- |
 | Scope | `contributor` role + exactly ONE read-write grant. It can search, browse and save in that project and **nothing anywhere else**, unless you put the project in a group (`KB_PROJECT_GROUPS`): then it also reads the other members, and if `kb-system` is one of them, what its sessions report about the KB's own files is filed there |
-| Naming | `<project>@<machine>`, so `access_log` names the machine and revocation is per machine |
+| Naming | `<project>@<machine>`, so `access_log` names the machine and revocation is per machine. The project is always spelled as the hooks spell it (`my_repo` → `my-repo`); another spelling is refused, because no hook could use the token. A machine's name over 41 characters becomes its beginning and a short hash |
 | Revoke | `kb principal revoke myproj@laptop` — a timestamp flip; the next request stops |
-| Re-issue | Issuing again for the same (project, machine) **revokes the previous token**, so a leaked one dies when you replace it. Only the owner can replace a live token; a machine can renew its own. Do not revoke first: a revoked name cannot be issued again |
+| Re-issue | Issuing again for the same (project, machine) **revokes the previous token**, so a leaked one dies when you replace it. Only the owner can replace a live token, and is told when it was last used: it may be another machine's with the same host name (§2.5, `KB_MACHINE`). A machine can renew its own. Do not revoke first: a revoked name cannot be issued again |
 | New projects | An owner may take a token for a project that does not exist yet — that is how you start one |
 | Never an escalation | You can only get a token for a project you can already write; it carries access, it never grants it |
 | Proves its machine | A machine's own token cannot get a token for another machine, nor an enrolment code: session mail shows the machine name as proven ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)) |
@@ -242,8 +244,8 @@ machine that still uses it is refused (it came through the tunnel).
 
 ## 2.5 Enrolment codes
 
-A machine sets itself up by redeeming a **one-time code** (`kbe_…`) rather than
-by having a bearer pasted into it:
+A machine sets itself up, and later gets the token of each further project, by
+redeeming a **one-time code** (`kbe_…`) rather than by having a bearer pasted into it:
 
 ```bash
 export KB_ENROL_CODE=kbe_…            # from kb_setup; single use, ~15 min
@@ -264,7 +266,25 @@ list is `GET /api/setup/manifest.json` (a content-derived version plus a sha256
 per file); a mechanical test keeps this block equal to the served set. Once a
 box is installed, `~/.claude/hooks/update.sh` refreshes everything from that
 manifest with one command and re-runs the installer — the pre-brief's
-`[KB setup] ... OUT OF DATE` banner points at it.
+`[KB setup] ... OUT OF DATE` banner points at it. Any live token of the machine will do: it
+tries `KB_TOKEN`, the newest lines of `kb-tokens.env` and the oldest one, four at most.
+
+**On a machine that is set up already** the same block is for one more project: it adds or
+replaces that project's `KB_TOKEN_<PROJECT>` line in `~/.claude/kb-tokens.env` and nothing
+else; `kb-flush.env` stays. It works where that file names the same KB over REST. In LOCAL,
+MCP or CONNECTOR mode the code is not used. Whenever no token is added, the last lines of the
+output say why, and the exit code is 3.
+
+**A grantee's code** gives a token with that person's own access to all their projects, called
+`<person>-<machine>`. A new machine uses it for every project; on one that is set up it goes into
+the line of the project that it was asked for. It never replaces the machine's own token
+(`<project>@<machine>`) while that one works, because session mail takes only that one.
+
+**Two machines with one host name** (Git Bash and WSL on one PC, cloned VMs) must not share
+one: the second would take over the first one's token, and with it its session mail. Run
+`export KB_MACHINE=<name>` before the block on one of them. A new machine keeps the name in
+`kb-flush.env` for its next code; on one that is set up already, add that line there yourself
+(`KB_MACHINE=<name>`).
 
 ## 2.6 After install: checkpoints, seeding and the sweep
 
@@ -328,7 +348,7 @@ Since wave C.1 (KB 40411) the hooks repair their own PATH under `$OSTYPE=msys`,
 so the `-l` here is belt-and-braces rather than load-bearing, and `install.sh`
 registers Git's launcher `C:\Program Files\Git\bin\bash.exe` for the five hook
 events when it exists. Run `update.sh` from a LOGIN Git Bash (Start menu "Git
-Bash"): the updater itself still uses sed/cut/tr/curl unguarded.
+Bash"): the updater itself still uses sed/cut/tr/awk/curl unguarded.
 
 Why a code rather than the credential: `kb_setup` answers into a chat
 transcript, and the session hooks flush transcripts **into the KB**, which is
@@ -338,9 +358,9 @@ transcript holds a dead string.
 
 | Property | Behaviour |
 | --- | --- |
-| Authority | Never more than the identity that asked. Owner → a per-project token for the project the code names; grantee → a fresh per-machine `kbg_` with exactly their grants; ungranted identity → no code at all |
+| Authority | Never more than the identity that asked. Owner → a per-project token for the project the code names; grantee → a fresh per-machine `kbg_` with exactly their grants, and only for a project that they can write; ungranted identity → no code at all |
 | Lifetime | ~15 min (clamped to 60), max 5 unredeemed per identity |
-| Single use | One atomic `UPDATE … WHERE redeemed_at IS NULL`; two racing redemptions cannot both win |
+| Single use | One atomic `UPDATE … WHERE redeemed_at IS NULL`; two racing redemptions cannot both win. A code that is refused because of a name (the machine's, or one that was revoked) is not used up |
 | At rest | SHA-256 only (`enrolment_codes.code_hash`); plaintext shown once |
 | Refusals | Unknown / malformed / expired / already-used are **byte-identical** — no oracle |
 | Authentication | A `kbe_` code authenticates as an identity with **no projects and no capabilities**, so `POST /api/enrol` needs no auth exemption and every other route sees a caller that can read and write nothing |
@@ -362,10 +382,9 @@ both match the scrubber).
   hand over `KB_TOKEN`, because a fixed-grant credential cannot write a project
   that does not exist yet. [Per-project tokens](#24-per-project-capture-tokens)
   removed that reason: an owner code names the project the machine will capture
-  and redeems to a narrow, revocable token for exactly it, and the machine
-  requests more with `kb_project_token` as it starts working elsewhere. No
-  enrolled machine holds owner authority, and any one of them can be revoked on
-  its own.
+  and redeems to a narrow, revocable token for exactly it; each further project
+  takes another code. No enrolled machine holds owner authority, and any one of
+  them can be revoked on its own.
 - **Audit.** Grantee reads are attributed by name in `access_log.principal`
   (NULL = owner/legacy).
 - **One manual step that is NOT code:** the Google OAuth app must be

@@ -641,3 +641,84 @@ def test_an_already_expired_code_does_not_crash_the_guide():
     between issue and render must not take kb_setup down with it."""
     guide = _prose(tools_setup.build_setup_guide(enrol=_issued(minutes=-5)))
     assert "KB_ENROL_CODE" in guide
+
+
+# --------------------------------------------------------------------------
+# The project's name, and the machine that is set up already
+# --------------------------------------------------------------------------
+
+
+def _kb_setup(**args) -> str:
+    from fastmcp import Client, FastMCP
+
+    mcp = FastMCP(name="kb-test")
+    tools_setup.register(mcp)
+
+    async def run() -> str:
+        async with Client(mcp) as client:
+            return (await client.call_tool("kb_setup", args)).content[0].text
+
+    return asyncio.run(run())
+
+
+def test_the_guide_names_the_project_as_the_hooks_spell_it(kb):
+    """For the folder my_repo it made a token for my_repo. The hooks file under my-repo, so the
+    installer reported success and every upload was refused."""
+    guide = _kb_setup(project="My_Repo")
+    assert "KB_ENROL_CODE=kbe_" in guide and "project 'my-repo'" in guide
+    assert "My_Repo" not in guide
+
+
+def test_a_project_without_such_a_name_is_told_so_instead_of_getting_a_code(kb):
+    from kbcore import db
+
+    guide = _kb_setup(project="...")
+    assert "Not available here" in guide and ".kbproject" in guide
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM enrolment_codes").fetchone()[0] == 0
+
+
+def test_a_person_is_told_which_access_is_missing_instead_of_getting_a_code(kb):
+    """The block for a project they cannot write ended well, and every upload was refused."""
+    from kbcore import principals, scope
+
+    principals.create_principal("alice", kind="token", role="contributor")
+    principals.grant("alice", "my_repo", rw=True)
+    with scope.use_principal(principals.resolve_name("alice")):
+        guide = _kb_setup(project="my_repo")
+    assert "kbe_" not in guide and "Not available here" in guide
+    assert "no write access to 'my-repo'" in guide
+
+
+def test_a_further_project_is_not_sent_to_the_tool_that_prints_a_token():
+    """kb_project_token puts the live token into the chat, which codes are there to avoid."""
+    guide = _prose(tools_setup.build_setup_guide(enrol=_issued()))
+    assert "kb_project_token" not in guide
+    assert "For each further project" in guide and "KB_MACHINE" in guide
+
+
+def test_the_guide_names_the_refusal_the_kb_really_sends():
+    """A project that the token may not write is HTTP 400; no surface ever answers 403."""
+    guide = _prose(tools_setup.build_setup_guide())
+    assert "(400)" in guide and "403" not in guide
+
+
+def test_a_code_that_was_not_used_is_the_last_thing_the_block_says(tmp_path):
+    import re
+    import subprocess
+
+    guide = tools_setup.build_setup_guide(enrol=_issued())
+    block = re.search(r"```bash\n(export KB_REST_URL=.*?)```", guide, re.S).group(1)
+    (tmp_path / "bin").mkdir()
+    curl = tmp_path / "bin" / "curl"  # hands out an installer that has no use for the code
+    said = "echo config: as it was\\necho enrol: NOT used, because ...\\nexit 3\\n"
+    curl.write_text(f"#!/bin/bash\nprintf '{said}' >\"${{@: -1}}\"\n")
+    curl.chmod(0o755)
+    hooks = tmp_path / ".claude" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / "kb-flush-backfill.sh").write_text("#!/bin/bash\necho a long table\n")
+    (hooks / "kb-flush-backfill.sh").chmod(0o755)
+    env = {"HOME": str(tmp_path), "PATH": f"{curl.parent}:/usr/bin:/bin"}
+    res = subprocess.run(["bash", "-c", block], env=env, capture_output=True, text=True)
+    assert res.returncode == 3, res.stderr
+    assert res.stdout.splitlines()[-1] == "enrol: NOT used, because ..."

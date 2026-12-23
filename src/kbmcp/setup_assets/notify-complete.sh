@@ -43,7 +43,7 @@ WHERE=$(basename "${CWD:-$PWD}")
 # so a missed completion costs more than an extra ping. Set NTFY_MIN_SECONDS to a
 # positive number of seconds to suppress turns shorter than that.
 SID=$(printf '%s' "$INPUT" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
-MARK="${TMPDIR:-/tmp}/claude-turns/${SID:-none}"
+MARK="$HOME/.claude/hooks/state/turns/${SID:-none}"
 SECS=""
 if [ -n "${SID:-}" ] && [ -r "$MARK" ]; then
   START=$(cat "$MARK" 2>/dev/null || echo "")
@@ -448,14 +448,16 @@ if [ -n "${NTFY_TOPIC:-}" ]; then
     # was still in flight, and Claude Code reaps the hook's process group on exit,
     # so the push was killed mid-request. Delivery became a race that mostly lost:
     # notifications stopped arriving while the hook still reported success.
-    # --max-time 8 against the hook's own 10s timeout bounds the wait, so the
-    # original concern (never delay the session) is still satisfied without the race.
+    # The wait is bounded, so a dead push still cannot hold up the session for long.
+    # --max-time starts anew with each retry, so the WHOLE chain counts: 4 + 1 + 4 s,
+    # inside the 11 s that kb-hook-dispatch.sh gives this script. Longer, and it is
+    # killed before it can write the line below.
     # -4: the AAAA record resolves first here and IPv6 egress fails, so happy-eyeballs
-    # wastes part of the budget on a doomed attempt. --retry 2 covers a transient
+    # wastes part of the budget on a doomed attempt. --retry 1 covers a transient
     # tunnel blip. The exit code is LOGGED: `|| true` alone made every failure
     # invisible, which is why a broken push looked identical to a working one for
     # two rounds of debugging.
-    ERR=$(ntfy_auth_config | curl -fsS -4 -K - --max-time 8 --retry 2 --retry-delay 1 \
+    ERR=$(ntfy_auth_config | curl -fsS -4 -K - --max-time 4 --retry 1 --retry-delay 1 \
         -H "Title: Claude Code" -H "Priority: default" \
         -d "$MSG" "${BASE%/}/$NTFY_TOPIC" 2>&1 >/dev/null)
     RC=$?

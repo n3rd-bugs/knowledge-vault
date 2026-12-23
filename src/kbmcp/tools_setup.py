@@ -128,20 +128,15 @@ def build_setup_guide(
         )
     )
     # A one-time enrolment code turns steps 2-4 into a single command. The code is what travels
-    # through the transcript, NOT the credential: it is single use and expires in minutes, so once
-    # the machine has redeemed it the transcript holds a dead string. That matters here
-    # specifically because the session hooks flush transcripts into the KB, which is then backed
-    # up. A code with no project cannot redeem (an owner enrolment must name the project it scopes
-    # to), so emitting a bootstrap block for one advertises a command that always fails — exactly
-    # what happened in the field (KB 1198).
+    # through the transcript, NOT the credential: once the machine has redeemed it, what the
+    # session hooks send into the KB and its backups is a dead string. A code with no project
+    # cannot be redeemed, so a block for one would advertise a command that always fails (KB 1198).
     if enrol is not None and not getattr(enrol, "project", None):
         enrol = None
     if enrol is not None:
         mins = max(1, round((enrol.expires_at - datetime.now(UTC)).total_seconds() / 60))
         auth = (
-            f"a narrow, revocable credential for project "
-            f"'{getattr(enrol, 'project', None) or '?'}' (ask for another with "
-            "kb_project_token as you start other projects)"
+            f"a narrow, revocable credential for project '{enrol.project}'"
             if enrol.grants_owner
             else "a credential for THIS MACHINE carrying exactly your own grants, "
             "revocable on its own"
@@ -158,17 +153,22 @@ for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
          kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do
   curl -4 -fsS -H "Authorization: Bearer $KB_ENROL_CODE" "$KB_REST_URL/api/setup/$f" -o "$f"
 done
-bash install.sh
-~/.claude/hooks/kb-flush-backfill.sh          # what this box never captured
-~/.claude/hooks/kb-flush-backfill.sh --push   # send it
+bash install.sh && {{
+  ~/.claude/hooks/kb-flush-backfill.sh          # what this box never captured
+  ~/.claude/hooks/kb-flush-backfill.sh --push   # send it
+}}
 ```
 
-That fetches the hooks, redeems the code for {auth}, writes `~/.claude/kb-flush.env`
-(mode 600) and registers the four hook events. The installer prints the mode it
-chose and a smoke test.
+That fetches the hooks, redeems the code for {auth}, and registers the hooks. The project is
+**`{enrol.project}`**: the hooks file a folder under its name in lower case, with `-` for whatever
+is no letter or digit. The installer's `config:` line says how this machine sends.
 
-If the code is refused it was already redeemed or it expired — ask for a new one
-rather than reusing this message.
+**For each further project** run the block of a new `kb_setup(project=...)`: on a machine that is
+set up it adds that project's token and leaves the rest alone. `export KB_MACHINE=<name>` first if
+another machine has the same host name (Git Bash and WSL on one PC, cloned VMs).
+
+If no token was added, the installer's last lines say why (exit code 3). A code works once and
+not for long: ask for a new one rather than reusing this message.
 """
     else:
         why = no_code or (
@@ -334,8 +334,8 @@ heavy sessions.
 The **git root's** directory name, slugified — a session started in a subdirectory
 files under the repo, not the subdirectory. To name a workspace explicitly, put one
 line in `.kbproject` at the repo root (e.g. `wonka`), or without git in the
-folder or one above it. Each project needs its own token (`kb_project_token`), and the
-hooks say `NEEDS TOKEN` naming the exact call when one is missing.
+folder or one above it. Each project needs its own token (`kb_setup(project=...)` again), and
+the hooks say `NEEDS TOKEN` with the project's name when one is missing.
 
 ## If it does not work
 
@@ -347,8 +347,8 @@ place a problem shows up**. What to look for:
   **not** captured. Write `~/.claude/kb-flush.env` (step 3) and re-run step 4.
 - `NOT CONFIGURED: no JSON tool …` — neither jq nor python3 was found. Drop a
   static `jq` in `~/.claude/hooks/`, or set `KB_JQ=/path/to/jq` in the config.
-- `chunk FAILED (401)` / `(403)` — the bearer is wrong or lacks write access to
-  that project. `(000)` means the endpoint was unreachable at all.
+- `chunk FAILED (401)` — the token is wrong, revoked or replaced; `(400)` — it may not
+  write the project in that line; `(000)` — the KB was not reached at all.
 - `chunk FAILED (…)` in CONNECTOR mode — the relay could not reach the KB tool;
   confirm the KB connector is enabled for your claude.ai account.
 - `NOT CAPTURED <n> bytes` — the session was too large for CONNECTOR mode and
@@ -428,10 +428,10 @@ def register(mcp) -> None:
         anything gets the manual guide instead. A caller's own kbg_ token is
         embedded directly; the master token never is (it works only on the server).
 
-        Pass `project` to scope the machine's first credential (usually the repo
-        you are in). The machine gets a NARROW, revocable token for that project
-        — never the master key — and can request more later with
-        kb_project_token as it starts working in other projects.
+        Pass `project` to scope the credential (usually the repo you are in; my_repo
+        becomes my-repo, as the hooks spell it). The machine gets a NARROW, revocable
+        token for it, never the master key. For a further project call this again: on
+        a machine that is set up the block only adds that project's token.
 
         The reply does NOT include the hook scripts: they are ~23k tokens that
         get written to disk and executed verbatim, and the bootstrap command

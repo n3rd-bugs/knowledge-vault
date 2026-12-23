@@ -105,6 +105,7 @@ def test_names_are_validated(kb, as_owner):
     for bad in ("Has Caps", "with/slash", "", "x" * 80, "../escape"):
         with pytest.raises(InvalidOperation):
             project_tokens.issue(bad, machine="laptop")
-    for bad_machine in ("has space", "a/b", "x" * 80):
+    for bad_machine in ("has space", "a/b", "-x"):
         with pytest.raises(InvalidOperation):
             project_tokens.issue("alpha", machine=bad_machine)
+    assert len(project_tokens.issue("alpha", machine="x" * 80).machine) <= 41  # test_hook_names

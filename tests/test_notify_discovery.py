@@ -238,8 +238,8 @@ def test_a_grantee_issued_enrolment_code_cannot_launder_the_channel(served, monk
         principals.grant("launderer", "alpha", rw=False)
         owner_code = enrolment.create_code(project="newbox")
     grantee = principals.resolve_token(gtoken)
-    with scope.use_principal(grantee):
-        grantee_code = enrolment.create_code(project="alpha")
+    with scope.use_principal(grantee):  # may only read, so it gets no code for a project
+        grantee_code = enrolment.create_code()
 
     refused = served.get("/api/setup/notify.env", headers=_bearer(grantee_code.code))
     assert refused.status_code == 404
@@ -274,8 +274,8 @@ def test_resolve_bearer_splits_the_enrolling_sentinel_by_issuer(kb):
         principals.grant("sentinel-grantee", "alpha", rw=False)
         owner_code = enrolment.create_code(project="newbox")
     grantee = principals.resolve_token(gtoken)
-    with scope.use_principal(grantee):
-        grantee_code = enrolment.create_code(project="alpha")
+    with scope.use_principal(grantee):  # may only read, so it gets no code for a project
+        grantee_code = enrolment.create_code()
 
     po = principal_ctx.resolve_bearer("Bearer " + owner_code.code)
     pg = principal_ctx.resolve_bearer("Bearer " + grantee_code.code)

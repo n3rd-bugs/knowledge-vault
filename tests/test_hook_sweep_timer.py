@@ -33,7 +33,13 @@ from pathlib import Path
 import pytest
 
 from tests.test_capture_funnel import INSTALL
-from tests.test_wave_h_fleet import _CFG_SHARED, _run_update, _serve, _update_box
+from tests.test_wave_h_fleet import (
+    _CFG_SHARED,
+    STUB_INSTALL,
+    _run_update,
+    _serve,
+    _update_box,
+)
 
 FAKE_KBG = "kbg_" + "0" * 43
 UNIT = "kb-flush-sweep.timer"
@@ -383,8 +389,7 @@ def test_no_bus_without_a_link_and_an_answering_bus_print_no_hint(tmp_path: Path
 # exported KB_SWEEP_* must still win, and a file line must not arrive as if it
 # were the caller's (install.sh greps the file itself and labels it).
 _PROBE_INSTALL = (
-    "#!/usr/bin/env bash\n"
-    'printf "I=%s T=%s\\n" "${KB_SWEEP_INTERVAL-unset}" "${KB_SWEEP_TIMER-unset}" '
+    STUB_INSTALL + 'printf "I=%s T=%s\\n" "${KB_SWEEP_INTERVAL-unset}" "${KB_SWEEP_TIMER-unset}" '
     '>"$HOME/installer.env"\n'
 )
 

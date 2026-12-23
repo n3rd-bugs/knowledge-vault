@@ -206,6 +206,8 @@ def test_a_drop_stays_in_the_digest_until_it_has_recovered(kb, monkeypatch):
         lines, priority = pushed[-1]
         return counts, [line for line in lines if line.startswith("EVAL RED")], priority
 
+    # Only the search test may make a night loud here, not a missing backup.
+    monkeypatch.setattr(digest, "backup_alert_lines", lambda *_a, **_k: [])
     healthy = (53 + 1 / 3) / 59  # a real mean: stored and shown as 0.904, a little above itself
     assert night(1.0, healthy)[1:] == ([], "default")
     counts, red, priority = night(1.0, 0.8)  # above both floors: only the drop trips

@@ -63,7 +63,8 @@ def pushes(monkeypatch):
     """Every push as ``(lines, title, priority)``."""
     sent: list[tuple[list[str], str, str]] = []
 
-    def push(lines, *, title="KB nightly", priority="default"):
+    def push(lines, *, title="KB nightly", priority="default", page=""):
+        assert page == "/review", "a tap opens what waits for the owner"
         sent.append((list(lines), title, priority))
         return True
 

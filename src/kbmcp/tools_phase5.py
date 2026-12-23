@@ -19,6 +19,7 @@ from kbcore import (
     items,
     render,
     review_auto,
+    review_list,
     review_triage,
     scope,
     stats,
@@ -90,26 +91,27 @@ def register(mcp) -> None:
             raise _wrap(e) from e
 
     @mcp.tool(annotations=ANNOTATIONS_READ)
-    def kb_review_list(limit: int = _REVIEW_LIST_DEFAULT) -> str:
-        """List open review-queue entries (unverified extractions + contradictions).
+    def kb_review_list(
+        limit: int = _REVIEW_LIST_DEFAULT,
+        show: str = review_list.WAITING,
+        project: str | None = None,
+        before: int | None = None,
+    ) -> str:
+        """List open rows of the review queue, newest first, with the text of the notes that
+        each one asks about.
 
-        limit caps how many rows are returned (default 25, max 100), oldest first,
-        so a big nightly extraction can't blow the connector's context budget. When
-        the queue is longer than the limit, a '(showing N of M open)' footer is
-        appended so you know to page with a larger limit or resolve some first."""
+        show='waiting' (default) lists only what the owner alone can settle: proposals from
+        the web page, a failed search test, and contradictions that a guard keeps from being
+        resolved at night. 'contradiction' lists every contradiction, 'unverified_extraction'
+        the machine notes, 'all' everything. project narrows the list. limit is 1 to 100
+        (default 25); for the next page pass before= as the last line says."""
         try:
             # Owner-only (v1): review detail JSONB can carry cross-project titles/ids
             # a grantee must not see (the row-level scope gate does not cover detail).
             scope.require_owner("kb_review_list")
-            lim = max(1, min(int(limit), _REVIEW_LIST_MAX))
-            entries = review_mod.list_open_review(limit=lim)
-            text = render.render_review(entries)
-            if len(entries) == lim:
-                total = review_mod.count_open_review()
-                if total > lim:
-                    text += f"\n(showing {lim} of {total} open — raise limit or resolve some)"
-            return text
-        except (KBError, ValueError) as e:
+            page = review_list.page(show, project, before, min(limit, _REVIEW_LIST_MAX))
+            return render.render_review_page(page, show)
+        except KBError as e:
             raise _wrap(e) from e
 
     @mcp.tool(annotations=ANNOTATIONS_WRITE)

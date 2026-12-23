@@ -468,7 +468,7 @@ def test_mcp_dismiss_itemless_row_and_bulk_apply_triage(kb):
     # bulk apply_triage happy path over a stored suggestion
     _item, q = _unverified("p", "mcp-tri")
     _store(q, "keep")
-    listing = _call(mcp, "kb_review_list", {})
+    listing = _call(mcp, "kb_review_list", {"show": "unverified_extraction"})
     assert "triage: keep" in listing  # the suggestion line renders on open rows
     assert f"apply-triage --ids {q}" in listing, "the hint under a row is about that row"
     for selection in ({}, {"queue_ids": []}):
@@ -484,5 +484,5 @@ def test_mcp_dismiss_itemless_row_and_bulk_apply_triage(kb):
 def test_toolset_version_bumped_for_new_tool():
     from kbmcp import KB_TOOLSET_VERSION
 
-    # kb_timeline takes types and trust, kb_supersede takes a title
-    assert KB_TOOLSET_VERSION == "2026-12-23"
+    # kb_review_list takes show, project and before
+    assert KB_TOOLSET_VERSION == "2026-12-29"

@@ -180,7 +180,11 @@ READ_ALLOWLIST = {
     "principals.resolve_name",
     "principals.resolve_token",
     "principals.ungrant",
-    "review.list_open_review",
+    # One page of the review queue, and the names of its lists (read only).
+    "review_list.ALL",
+    "review_list.SHOWS",
+    "review_list.WAITING",
+    "review_list.page",
     "scope.OWNER",
     "scope.Principal",
     # Phase 2 (tiered access): the ROUTE_CAPS zone table in kbweb.server names

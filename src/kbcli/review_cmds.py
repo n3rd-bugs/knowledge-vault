@@ -16,6 +16,7 @@ from kbcli.repair_shared import _locked_apply
 from kbcore import (
     render,
     review_apply,
+    review_list,
     review_restore,
     review_triage,
     review_trust_guard,
@@ -53,11 +54,21 @@ def _fail(err: Exception) -> None:
 
 
 @review_app.command("list")
-def review_list() -> None:
-    """List open review-queue entries (unverified extractions, contradictions)."""
-    # Delegates to render_review so CLI/MCP output stays identical (incl. the
-    # contradiction evidence-count lines).
-    typer.echo(render.render_review(review_mod.list_open_review()))
+def review_list_cmd(
+    show: str = typer.Option(
+        review_list.WAITING, "--show", help=f"one of: {', '.join(review_list.SHOWS)}"
+    ),
+    project: str | None = typer.Option(None, "--project", help="only this project's rows"),
+    before: int | None = typer.Option(None, "--before", help="next page, as the last line says"),
+    limit: int = typer.Option(review_list.PAGE, "--limit", help=f"at most {review_list.MAX_PAGE}"),
+) -> None:
+    """The open rows of the review queue, the newest first, with the text of the notes. Without
+    --show only those that nobody but you can settle."""
+    try:
+        page = review_list.page(show, project, before, limit)
+    except KBError as e:
+        _fail(e)
+    typer.echo(render.render_review_page(page, show))
 
 
 @review_app.command("promote")
@@ -217,7 +228,7 @@ def review_apply_suggestion(
     try:
         if apply_all:
             applied = skipped = 0
-            for e in review_mod.list_open_review():
+            for e in review_mod.list_open_review(reason="contradiction"):
                 sugg = e.detail.get("suggested_resolution")
                 if not sugg:
                     continue

@@ -339,7 +339,7 @@ def test_review_renders_triage_enumerated_never_raw_detail(app, world):
             "smuggled_cross_title": "NDA-SECRET-TITLE",
         },
     )
-    page = _owner(app).get("/review")
+    page = _owner(app).get("/review?show=all")
     assert page.status_code == 200
     assert "triaged item title" in page.text
     assert "reject_duplicate" in page.text and "same fact as the dup target" in page.text
@@ -379,7 +379,7 @@ def test_review_contradiction_renders_evidence_and_apply_command(app, world):
             "suggestion_streak": 1,
         },
     )
-    page = _owner(app).get("/review").text
+    page = _owner(app).get("/review?show=contradiction").text
     assert "Evidence:" in page and f'href="/item/{ev}"' in page
     assert f'href="/item/{a}"' in page and f'href="/item/{b}"' in page
     assert f"kb review apply {qid}" in page and f"kb review dismiss {qid}" in page

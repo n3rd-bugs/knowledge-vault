@@ -181,7 +181,7 @@ article.hit h3 a:hover { color: var(--accent); }
   padding: .06rem .5rem; border-radius: 99px; margin: .08rem .18rem .08rem 0;
 }
 .tag { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--border); }
-a.tag:hover { color: var(--accent); text-decoration: none; border-color: var(--accent); }
+a.tag:hover, .tag.current { color: var(--accent); text-decoration: none; border-color: var(--accent); }
 .badge { border: 1px solid var(--border); color: var(--ink-2); }
 /* trust + positive states */
 .badge.verified, .badge.active, .badge.done, .badge.completed {

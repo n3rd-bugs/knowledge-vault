@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from kbcore import db, llm, review, review_triage, triage_rest
+from kbcore import db, llm, review, review_list, review_triage, triage_rest
 from kbcore.config import settings
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed, ExtractorUnavailable
 from kbcore.ingest import ingest
@@ -366,7 +366,7 @@ def test_the_owner_sees_why_a_row_waits_and_a_grantee_does_not(kb):
     assert "due again" in line(_stamp(days_ago=8))  # the rest is over: never "resting"
     assert "asked afresh" in line(_stamp(scope="another:12b|ctx=1|np=1"))
     detail = {"rejected_count": 0, "triage_failed": _stamp()}
-    assert "triage_failed" not in review._scrub_node(detail, set())  # the allowlist drops it
+    assert "triage_failed" not in review_list._scrub_node(detail, set())  # the allowlist drops it
 
 
 # --- the breaker --------------------------------------------------------------------

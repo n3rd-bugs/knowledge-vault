@@ -214,6 +214,19 @@ class DeepSearchResult(BaseModel):
     item_id: int | None = None  # saved report item; None when save=False or no hits
 
 
+class ReviewNote(BaseModel):
+    """A note that a review row asks about, with what it takes to decide."""
+
+    role: str = ""  # its part in the question: "A" or "B" of a contradiction, "duplicate of", …
+    item_id: int
+    title: str
+    project: str
+    trust: str
+    status: str
+    created_at: datetime
+    says: str  # the start of its text
+
+
 class ReviewEntry(BaseModel):
     """One open review-queue row for `kb review list` (PLAN.md §7.4)."""
 
@@ -225,6 +238,7 @@ class ReviewEntry(BaseModel):
     trust: str | None = None
     detail: dict = Field(default_factory=dict)
     waits: str | None = None  # why its suggestion waits for the owner: a hold in force
+    notes: list[ReviewNote] = Field(default_factory=list)  # filled on a page of the list
 
 
 class SessionSummary(BaseModel):

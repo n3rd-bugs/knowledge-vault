@@ -260,7 +260,7 @@ def test_render_and_cli_show_evidence_counts(kb):
     evidence.update_review_detail(
         qid, {"in_favor_a": 2, "weighted_a": 4, "in_favor_b": 0, "weighted_b": 0}
     )
-    result = CliRunner().invoke(app, ["review", "list"])
+    result = CliRunner().invoke(app, ["review", "list", "--show", "contradiction"])
     assert result.exit_code == 0
     assert "evidence: A 2 (w4) vs B 0 (w0)" in result.output
 
@@ -289,7 +289,7 @@ def test_web_review_shows_evidence_block(kb, monkeypatch):
 
     client = TestClient(build_app(), base_url="https://testserver")
     client.post("/login", data={"token": token})
-    r = client.get("/review")
+    r = client.get("/review?show=contradiction")
     assert r.status_code == 200
     assert "Evidence:" in r.text
     assert "A\n      2 (w4)" in r.text or "2 (w4)" in r.text
@@ -690,7 +690,7 @@ def test_web_review_shows_suggestion_block(kb, monkeypatch):
 
     client = TestClient(build_app(), base_url="https://testserver")
     client.post("/login", data={"token": token})
-    r = client.get("/review")
+    r = client.get("/review?show=contradiction")
     assert r.status_code == 200
     assert "Suggested:" in r.text and f"kb review apply {qid}" in r.text
 
@@ -812,7 +812,7 @@ def test_owner_views_mark_a_no_verdict(kb, monkeypatch):
     evidence.update_review_detail(qid, detail)
     client = TestClient(build_app(), base_url="https://testserver")
     client.post("/login", data={"token": token})
-    page = client.get("/review").text
+    page = client.get("/review?show=contradiction").text
     assert "cut ev" in page and "neither (no verdict)" in page
 
 

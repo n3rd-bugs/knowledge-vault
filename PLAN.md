@@ -378,6 +378,12 @@ measurements: [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
 
 ### 7.4 Review
 
+Every list of the review queue (command line, MCP, REST, web page; `review_list.py`) starts with what only the owner
+can settle: web proposals, a failed search test, and contradictions that a guard holds (§7.3). The nightly pass works
+through the rest, which is a filter away. A list shows a page at a time, the newest rows first, each with the text of
+the notes that it asks about. A reviewer's web page starts with all rows of their projects. With `KB_WEB_PUBLIC_URL`
+set, a tap on the morning push opens that page.
+
 `kb review` lists, promotes, rejects, supersedes, and applies or undoes suggestions, singly or in batches. The MCP
 review tools and the web page offer parts of it. Promoting and rejecting refuse an item that was replaced or folded
 meanwhile and name its successor. A promoted web proposal is applied whole or not at all; if the item it corrects was

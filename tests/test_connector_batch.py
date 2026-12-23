@@ -247,7 +247,7 @@ def test_resources_respect_public_only_walling(kb, monkeypatch):
 
 def test_review_list_limit_and_footer(kb):
     from kbcore.ingest import ingest
-    from kbcore.review import count_open_review, list_open_review, queue_review
+    from kbcore.review import list_open_review, queue_review
     from kbmcp.server import mcp
 
     for i in range(3):
@@ -256,18 +256,17 @@ def test_review_list_limit_and_footer(kb):
         )
         queue_review(iid, "unverified_extraction")
 
-    # kbcore layer: limit caps, count reports the true total
-    assert count_open_review() == 3
+    # kbcore layer: limit caps
     assert len(list_open_review(limit=2)) == 2
     assert len(list_open_review()) == 3
 
-    # MCP layer: truncation footer only when the queue exceeds the limit
-    truncated = _call(mcp, "kb_review_list", {"limit": 2})
-    assert "showing 2 of 3 open" in truncated
-    full = _call(mcp, "kb_review_list", {"limit": 50})
-    assert "showing" not in full
+    # MCP layer: the last line says how to go on when the queue exceeds the limit
+    truncated = _call(mcp, "kb_review_list", {"limit": 2, "show": "all"})
+    assert "(2 of 3 shown; next page: before=" in truncated
+    full = _call(mcp, "kb_review_list", {"limit": 50, "show": "all"})
+    assert "(3 of 3 shown. " in full
     # limit is clamped to >=1 (0 → 1 row, no crash)
-    assert _call(mcp, "kb_review_list", {"limit": 0}).strip() != ""
+    assert "(1 of 3 shown; " in _call(mcp, "kb_review_list", {"limit": 0, "show": "all"})
 
 
 # --- TASK 8a: permanently-failed ingest message (MCP layer) ------------------

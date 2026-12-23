@@ -27,7 +27,6 @@ from kbcore import (
     jobs,
     logsafe,
     render,
-    review,
     scope,
     search,
     search_expand,
@@ -46,17 +45,16 @@ from kbcore.errors import (
     NotFound,
     client_text,
 )
-from kbcore.models import ItemDetail, ProjectInfo, ReviewEntry, SearchHit, SimilarHit
+from kbcore.models import ItemDetail, ProjectInfo, SearchHit, SimilarHit
 from kbmcp import principal_ctx
 from kbmcp.bearer import BearerAuthMiddleware
 from kbmcp.server import _validate_runtime_config
-from kbrest import auth_alert, mail, mail_channels, mail_note, recall
+from kbrest import auth_alert, mail, mail_channels, mail_note, recall, review
 from kbrest.schemas import (
     EnrolRequest,
     IngestSessionRequest,
     ItemCreate,
     LinkRequest,
-    ReviewResolveRequest,
     SupersedeRequest,
 )
 
@@ -107,7 +105,7 @@ def create_app() -> FastAPI:
 
     _register_read(app)
     _register_write(app)
-    for part in (mail, mail_channels, mail_note, recall):
+    for part in (mail, mail_channels, mail_note, recall, review):
         app.include_router(part.router)
     return app
 
@@ -182,12 +180,6 @@ def _register_read(app: FastAPI) -> None:
     @app.get("/api/stats")
     def api_stats() -> dict:
         return stats.stats()
-
-    @app.get("/api/review")
-    def api_review() -> list[ReviewEntry]:
-        # Owner-only (v1): review detail JSONB can carry cross-project titles/ids.
-        scope.require_owner("the review queue")
-        return review.list_open_review()
 
 
 def _register_write(app: FastAPI) -> None:
@@ -391,21 +383,6 @@ def _register_write(app: FastAPI) -> None:
         if st is not None and not scope.current().is_owner:
             st = {k: v for k, v in st.items() if k != "result"}
         return {"status": st}
-
-    @app.post("/api/review/{queue_id}/resolve")
-    def api_review_resolve(queue_id: int, payload: ReviewResolveRequest) -> dict:
-        scope.require_owner("the review queue")  # owner-only (v1), see GET /api/review
-        action = payload.action
-        if action == "promote":
-            return {"item_id": review.promote(queue_id), "action": action}
-        if action == "reject":
-            return {"item_id": review.reject(queue_id), "action": action}
-        if action == "supersede":
-            if payload.new_item_id is None:
-                raise ValueError("action='supersede' requires new_item_id")
-            old = review.resolve_via_supersede(queue_id, payload.new_item_id)
-            return {"item_id": old, "new_item_id": payload.new_item_id, "action": action}
-        raise ValueError(f"unknown action {action!r}; one of promote|reject|supersede")
 
 
 def build_app():

@@ -49,9 +49,9 @@ def _queued_unverified(
 
 
 def _open_qids(client) -> set[int]:
-    r = client.get("/api/review", headers=AUTH)
+    r = client.get("/api/review", params={"show": "all"}, headers=AUTH)
     assert r.status_code == 200, r.text
-    return {e["queue_id"] for e in r.json()}
+    return {e["queue_id"] for e in r.json()["entries"]}
 
 
 # --- GET /api/timeline --------------------------------------------------------------

@@ -16,9 +16,11 @@ from kbcore.models import (
     ProjectInfo,
     Relation,
     ReviewEntry,
+    ReviewNote,
     SearchHit,
     SimilarHit,
 )
+from kbcore.review_list import ReviewPage
 from kbcore.triage_sql import TRIAGE_FAILED_KEY
 
 #: How many sources of a topic summary are named, the newest ones. It can have more than a
@@ -222,6 +224,7 @@ def render_review(entries: list[ReviewEntry]) -> str:
         title = one_line(e.title or "(no item)")
         item = e.item_id if e.item_id is not None else "—"
         lines.append(f"[{e.queue_id}] {e.reason} · item {item} · {e.trust or '-'} · {title}")
+        lines += [_review_note(note) for note in e.notes]
         d = e.detail
         _reg_keys = ("observed_hit_at_5", "observed_mrr", "baseline_hit_at_5", "baseline_mrr")
         if e.reason == "search_regression" and all(k in d for k in _reg_keys):
@@ -267,6 +270,25 @@ def render_review(entries: list[ReviewEntry]) -> str:
                 f"{triage_rest.rest_status(failed)}"
             )
     return "\n".join(lines)
+
+
+def _review_note(note: ReviewNote) -> str:
+    """`    B: item 12 · unverified · motor-ctl · 2026-12-01 · title — what it says`. The row's own
+    item is named in the line above, so only the rest of it follows there."""
+    facts = [note.trust, note.project, note.created_at.date().isoformat()]
+    if note.status != "active":
+        facts.append(note.status)
+    who = f"{note.role}: item {note.item_id}" if note.role else "says"
+    title = f"{one_line(note.title)} — " if note.role else ""
+    return f"    {who} · {' · '.join(facts)} · {title}{one_line(note.says)}"
+
+
+def render_review_page(page: ReviewPage, show: str) -> str:
+    """The rows, then how many there are of each kind and how to get the next page."""
+    text = render_review(page.entries) if page.entries else "nothing open here"
+    more = f"; next page: before={page.before}" if page.before else ""
+    kinds = ", ".join(f"{name} {n}" for name, n in page.open.items() if n) or "none"
+    return f"{text}\n({len(page.entries)} of {page.open[show]} shown{more}. Open rows: {kinds})"
 
 
 def render_deep_search(res) -> str:

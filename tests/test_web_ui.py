@@ -311,7 +311,7 @@ def test_review_page_lists_entries_and_owner_sees_resolve_controls(client):
 
     item = ingest("revweb", "note", "needs review title", "b", trust="unverified")
     queue_review(item, "unverified_extraction", {"rejected_count": 2})
-    r = client.get("/review")
+    r = client.get("/review?show=unverified_extraction")
     assert r.status_code == 200
     assert "needs review title" in r.text
     assert "unverified_extraction" in r.text

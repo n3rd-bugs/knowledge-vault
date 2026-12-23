@@ -74,7 +74,8 @@ tokens are long-lived and refresh silently.
 | `kb_trace(node_id, node_kind?, depth?)` | BFS the relation + supersession graph as a tree |
 | `kb_similar(item_id, k?)` | Nearest items by meaning — "have we hit this before?" |
 | `kb_stats()` | Corpus snapshot (counts by type/project/trust, entities, queue depth) |
-| `kb_review_list()` / `kb_review_resolve(queue_id, action)` | Triage the unverified/contradiction queue |
+| `kb_review_list(show?, project?, before?, limit?)` | Open rows of the review queue with the text of their notes; first those that only the owner can settle, `show=` for the rest |
+| `kb_review_resolve(queue_id, action)` | Settle one of them: promote, reject, supersede or dismiss |
 | `kb_ingest_session(project, transcript, kind?, repo?, branch?, commit?)` | **Submit a conversation or memory dump** (see §6) |
 | `kb_consolidate()` | Request an on-demand nightly refine pass (dedupe, summaries, contradictions, archive, re-embed) |
 | `kb_setup(rest_url?, include_scripts?)` | Returns a short setup guide **plus a one-time enrolment code** so a machine credentials itself (see §6). The hook scripts are fetched, not embedded — pass `include_scripts=true` only for a machine with no HTTP access to the KB |
@@ -155,6 +156,7 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   whose project shares a group with `kb-system` in `KB_PROJECT_GROUPS`. Any other stays in its project,
   marked `meta.kb_tooling`. A session that more than one sender added to counts as nobody's.
 - Nothing is trusted automatically — review with `kb review list` / `kb_review_resolve`, or the web UI.
+  The lists start with what only you can settle; `--show all` lists the rest, which the nightly pass works through.
   Promote and reject refuse an item that was replaced meanwhile and name its successor. If the item that a
   web proposal corrects was replaced, `kb review promote <id> --replaces <item>` applies the proposal to
   another one. Each promotion records when and by which sign-in it was made, and the morning push counts
@@ -261,7 +263,8 @@ Light and dark theme.
   grounding quote), and relation cards with real titles.
 - **Projects**, **tags**, `/timeline` with date filters, and `/trace` for how knowledge developed.
 - **Statistics** (`/stats`): tiles and bar charts by type, project, status and trust.
-- **Review** (`/review`): the queue with evidence counts and suggested resolutions.
+- **Review** (`/review`): what only you can settle, with the text of both notes, the evidence and the suggested
+  resolution; tabs lead to the rest of the queue. A tap on the morning push opens this page.
 - **Session mail** (`/mail`): mailboxes, pools and channels ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)).
 - **Setup** (`/setup`): how to connect a client or a machine.
 

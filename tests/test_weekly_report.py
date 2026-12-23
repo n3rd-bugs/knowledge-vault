@@ -142,6 +142,7 @@ def test_the_weekly_run_writes_the_item_and_pushes_ascii_under_20_lines(kb, week
 
     ((lines, kw),) = sent
     assert kw.get("title") == "KB weekly", "the weekly names its own ntfy title (ops-1)"
+    assert kw["page"] == f"/item/{counts['weekly_report_item_id']}", "a tap opens the report"
     assert lines[0].startswith("KB weekly ")
     assert len(lines) < weekly.PUSH_MAX_LINES
     assert all(line.isascii() for line in lines), "ntfy to a phone: pure ASCII"

@@ -47,9 +47,15 @@ MAX_BODY_CHARS = 3500
 
 
 def push_digest(
-    lines: list[str], *, title: str = TITLE, priority: str = "default", unanswered: bool = False
+    lines: list[str],
+    *,
+    title: str = TITLE,
+    priority: str = "default",
+    page: str = "",
+    unanswered: bool = False,
 ) -> bool:
-    """POST ``lines`` as one ntfy message. True iff delivered.
+    """POST ``lines`` as one ntfy message. True iff delivered. A tap on it opens ``page``, a
+    path of the KB's web page such as ``/review``.
 
     Defaults are byte-identical to the historical behavior (title "KB nightly",
     priority "default") — the keyword overrides exist because a red-eval night
@@ -73,6 +79,9 @@ def push_digest(
     if not (base and topic and body):
         return False
     headers = {"Title": title, "Priority": priority}
+    web = settings.kb_web_public_url.strip().rstrip("/")
+    if page and web:
+        headers["Click"] = web + page
     if settings.kb_notify_token:
         headers["Authorization"] = f"Bearer {settings.kb_notify_token}"
     try:

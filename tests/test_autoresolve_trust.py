@@ -241,16 +241,18 @@ def test_the_review_page_says_that_a_pair_waits_for_the_owner(night, monkeypatch
     client = TestClient(build_app(), base_url="https://testserver")
     client.post("/login", data={"token": settings.kb_token})
 
-    def page() -> str:
-        return " ".join(client.get("/review").text.split())
+    def page(show: str = "?show=contradiction") -> str:
+        return " ".join(client.get(f"/review{show}").text.split())
 
     _old, _new, qid = _pair("web", "verified", "unverified")
     night()
     promise = "auto-resolves after 2 stable nights unless a guard holds it for the owner"
     assert promise in page() and "held: would retire" not in page()
+    assert "Nothing open here" in page(""), "the list starts with what waits for the owner"
     night()
     assert "held: would retire a verified item for an unverified one - owner decision" in page()
     assert "auto-resolves after" not in page() and f"kb review apply {qid}" in page()
+    assert "held: would retire a verified item" in page("")
 
 
 # --- the digest -------------------------------------------------------------------------

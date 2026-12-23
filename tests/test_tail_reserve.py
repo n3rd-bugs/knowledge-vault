@@ -581,7 +581,7 @@ def test_a_real_run_whose_step_raises_prints_no_zero_for_it(kb, monkeypatch, tmp
 def test_push_digest_is_best_effort_and_NEVER_raises(monkeypatch):
     fake = type(sys)("kbcore.notify")
     sent: list[list[str]] = []
-    fake.push_until_sent = lambda lines: sent.append(lines) or True
+    fake.push_until_sent = lambda lines, **how: sent.append(lines) or True
     monkeypatch.setitem(sys.modules, "kbcore.notify", fake)
     import kbcore
 
@@ -589,6 +589,6 @@ def test_push_digest_is_best_effort_and_NEVER_raises(monkeypatch):
     assert tail_steps.push_run_digest({"queued_drained": 1}) is True
     assert sent == [["drained: 1"]]
 
-    fake.push_until_sent = lambda lines: (_ for _ in ()).throw(RuntimeError("ntfy is down"))
+    fake.push_until_sent = lambda lines, **how: (_ for _ in ()).throw(RuntimeError("down"))
     assert tail_steps.push_run_digest({"queued_drained": 1}) is False, "a dead ntfy failed the run"
     assert tail_steps.push_run_digest({}) is False, "nothing to say, nothing to send"

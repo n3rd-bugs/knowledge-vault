@@ -1,10 +1,10 @@
 """kbweb.views_meta — projects, dashboard, review cockpit (Inv. 11, amended A11-3).
 
-``list_open_review`` is a pure read. This module imports NO kbcore knowledge-write
+``review_list.page`` is a pure read. This module imports NO kbcore knowledge-write
 function (the per-module write-name test enforces it); the /review cockpit's
 reject/dismiss buttons POST to the CONFINED kbweb.views_write routes, whose caps
 and CSRF context come from :func:`views_write.review_resolve_ctx` (rendering, not
-mutation). The detail-JSONB scrub for non-owner reviewers lives in kbcore.review.
+mutation). The detail-JSONB scrub for non-owner reviewers lives in kbcore.review_list.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from kbcore.browse import list_tags
 from kbcore.config import settings
 from kbcore.errors import NotFound
 from kbcore.items import list_projects, timeline
-from kbcore.review import list_open_review
+from kbcore.review_list import ALL, SHOWS, WAITING, page
 from kbcore.stats import stats, usage_stats
 from kbweb import views_admin_invite, views_write
 from kbweb.charts import bar_rows, stacked_segments, trend_rows
@@ -83,9 +83,21 @@ def stats_view(request: Request) -> Response:  # GET /stats — the dashboard
     )
 
 
+# What the tabs of /review are called. A kind without open rows has none.
+_REVIEW_TABS = {
+    WAITING: "waits for you",
+    "web_contribution": "web proposals",
+    "search_regression": "search test",
+    "contradiction": "contradictions",
+    "dup_cluster": "duplicates",
+    "unverified_extraction": "machine notes",
+    ALL: "everything",
+}
+
+
 def review_view(request: Request) -> Response:  # GET /review — cockpit (list + resolve buttons)
     # A11-3 deliverable 4: no longer owner-only. The review_queue.detail JSONB scrub
-    # landed in kbcore.review.list_open_review (an allowlist projection that drops
+    # landed in kbcore.review_list (an allowlist projection that drops
     # cross-project titles/ids for non-owners), so a reviewer may list its granted
     # rows safely. CAP_REVIEW_READ gates the zone (SessionAuthMiddleware); this is
     # the byte-404 layer-2 backstop (the views_export/_owner_or_404 pattern).
@@ -94,10 +106,29 @@ def review_view(request: Request) -> Response:  # GET /review — cockpit (list 
             raise HTTPException(status_code=404)
     except RuntimeError:  # unset principal under server mode — never assume owner
         raise HTTPException(status_code=404) from None
+    asked = request.query_params
+    start = WAITING if scope.current().is_owner else ALL  # nothing waits for a reviewer alone
+    show = asked["show"] if asked.get("show") in SHOWS else start
+    project, before = asked.get("project", ""), asked.get("before", "")
+    if not (before.isascii() and before.isdigit() and len(before) < 19):  # a bigint
+        before = ""
+    found = page(show, project or None, int(before) if before else None)
+    url = views_write.review_url
     return templates.TemplateResponse(
         request,
         "review.html",
-        {"entries": list_open_review(), **views_write.review_resolve_ctx(request)},
+        {
+            "entries": found.entries,
+            "tabs": [
+                (label, found.open[name], url(name, project), name == show)
+                for name, label in _REVIEW_TABS.items()
+                if name in (start, show, ALL) or (found.open[name] and name != WAITING)
+            ],
+            "here": {"show": show, "project": project, "before": before},
+            "older": url(show, project, str(found.before)) if found.before else "",
+            "all_projects": url(show),
+            **views_write.review_resolve_ctx(request),
+        },
     )
 
 

@@ -70,7 +70,7 @@ def test_review_cli_list_and_promote_roundtrip(kb):
     item_id = ingest("p", "note", "cli note", "unverified via cli", trust="unverified")
     q = queue_review(item_id, "unverified_extraction")
 
-    listed = runner.invoke(app, ["review", "list"])
+    listed = runner.invoke(app, ["review", "list", "--show", "all"])
     assert listed.exit_code == 0
     assert f"[{q}]" in listed.stdout and "cli note" in listed.stdout
 
@@ -79,8 +79,8 @@ def test_review_cli_list_and_promote_roundtrip(kb):
     assert get_item(item_id).trust == "verified"
     assert _resolved(q) is True
 
-    empty = runner.invoke(app, ["review", "list"])
-    assert "review queue is empty" in empty.stdout
+    empty = runner.invoke(app, ["review", "list", "--show", "all"])
+    assert empty.stdout == "nothing open here\n(0 of 0 shown. Open rows: none)\n"
 
 
 def test_promote_missing_queue_row_errors(kb):

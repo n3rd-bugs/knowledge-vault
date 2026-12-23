@@ -2,59 +2,73 @@
 {% block title %}Review queue · Knowledge Vault{% endblock %}
 {% block content %}
 <h2>Review queue</h2>
+<p>
+  {% for label, count, href, current in tabs %}
+  <a class="tag{% if current %} current{% endif %}" href="{{ href }}">{{ label }} {{ count }}</a>
+  {% endfor %}
+</p>
+{% if here.project %}
+<p class="prov">Only the project <strong>{{ here.project }}</strong> · <a href="{{ all_projects }}">all projects</a></p>
+{% endif %}
 {% if can_resolve %}
-<p class="prov">Reject or dismiss entries below. <strong>Promotion (trust escalation) stays
-  owner-only</strong> — there is no web promote. Reject archives an unverified item;
-  dismiss closes the row untouched. Both need a write grant on the item's project.</p>
+<p class="prov"><strong>Reject</strong> archives a note, <strong>dismiss</strong> closes the row and changes
+  no note. Both need a write grant on the note's project. <strong>Promotion (trust escalation) stays
+  owner-only</strong>: there is no web promote.</p>
 {% else %}
 <p class="prov">Read-only view. Resolve entries with the <span class="mono">kb review</span> CLI
   or the <span class="mono">kb_review_resolve</span> MCP tool.</p>
 {% endif %}
 
-{% if not entries %}<p>Nothing awaiting review. ✨</p>{% endif %}
+{% if not entries %}<p>Nothing open here. ✨</p>{% endif %}
 {% for e in entries %}
+{% set pair = e.reason == 'contradiction' and e.notes | length == 2 %}
 <div class="card">
   <div>
     <span class="badge reason">{{ e.reason }}</span>
-    {% if e.trust %}<span class="badge {{ e.trust }}">{{ e.trust }}</span>{% endif %}
-    {% if e.status and e.status != 'active' %}<span class="badge {{ e.status }}">{{ e.status }}</span>{% endif %}
     <span class="prov">queue #{{ e.queue_id }}</span>
   </div>
-  {% if e.item_id %}
-  <h3 style="margin:.3rem 0"><a href="/item/{{ e.item_id }}">{{ e.title or ('item ' ~ e.item_id) }}</a></h3>
-  {% elif e.title %}
-  <h3 style="margin:.3rem 0">{{ e.title }}</h3>
+  {% for n in e.notes %}
+  <h3 style="margin:.5rem 0 0">{% if n.role %}{{ n.role }}: {% endif %}<a href="/item/{{ n.item_id }}">{{ n.title }}</a></h3>
+  <div class="prov">
+    <span class="badge {{ n.trust }}">{{ n.trust }}</span>
+    {% if n.status != 'active' %}<span class="badge {{ n.status }}">{{ n.status }}</span>{% endif %}
+    {{ n.project }} · {{ n.created_at.date().isoformat() }} · item {{ n.item_id }}
+  </div>
+  <p style="margin:.2rem 0 .4rem">{{ n.says }}</p>
+  {% endfor %}
+  {% if e.detail.supersede_reason %}
+  <p style="margin:.3rem 0"><strong>Proposed by {{ e.detail.principal }}:</strong> {{ e.detail.supersede_reason }}</p>
   {% endif %}
-  {% if e.detail.in_favor_a is defined %}
-  {# Corroboration counts (nightly-refreshed); the trust-weighted favorite is highlighted. #}
-  <p style="margin:.3rem 0">
-    <strong>Evidence:</strong>
-    <span class="badge {% if e.detail.weighted_a >= e.detail.weighted_b %}verified{% endif %}">A
-      {{ e.detail.in_favor_a }} (w{{ e.detail.weighted_a }})</span>
-    vs
-    <span class="badge {% if e.detail.weighted_b > e.detail.weighted_a %}verified{% endif %}">B
-      {{ e.detail.in_favor_b }} (w{{ e.detail.weighted_b }})</span>
-  </p>
-  {% if e.detail.evidence %}
-  <ul style="margin:.2rem 0 .4rem; font-size:.88rem">
-    {% for ev in e.detail.evidence %}
-    <li><a href="/item/{{ ev.item_id }}">{{ ev.title or ('item ' ~ ev.item_id) }}</a>
-      → {{ ev.side }}{% if ev.no_verdict %} (no verdict){% endif %} <span class="prov">({{ ev.trust }})</span></li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-  {% endif %}
+  {% if e.waits %}<p style="margin:.3rem 0"><strong>Waits for you:</strong> {{ e.waits }}</p>{% endif %}
   {% if e.detail.suggested_resolution %}
   {% set sg = e.detail.suggested_resolution %}
+  {% set side = {e.notes[0].item_id: 'A', e.notes[1].item_id: 'B'} if pair else {} %}
   <p style="margin:.3rem 0">
     <strong>Suggested:</strong>
-    keep <a href="/item/{{ sg.keep }}">item {{ sg.keep }}</a>,
-    retire <a href="/item/{{ sg.retire }}">item {{ sg.retire }}</a>
-    <span class="prov">({{ sg.rule }} · streak {{ e.detail.suggestion_streak or 1 }} —
-      {% if e.waits %}{{ e.waits }}{% else %}auto-resolves after 2 stable nights unless a guard
+    keep <a href="/item/{{ sg.keep }}">{{ side[sg.keep] or 'item ' ~ sg.keep }}</a>,
+    retire <a href="/item/{{ sg.retire }}">{{ side[sg.retire] or 'item ' ~ sg.retire }}</a>
+    <span class="prov">({{ sg.rule }} · streak {{ e.detail.suggestion_streak or 1 }}
+      {%- if not e.waits %} — auto-resolves after 2 stable nights unless a guard
       holds it for the owner{% endif %}; apply now:
       <span class="mono">kb review apply {{ e.queue_id }}</span>)</span>
   </p>
+  {% endif %}
+  {% if e.detail.in_favor_a is defined %}
+  {# Corroboration counts (nightly-refreshed); the trust-weighted favorite is highlighted. #}
+  <details style="margin:.3rem 0">
+    <summary><strong>Evidence:</strong>
+      <span class="badge {% if e.detail.weighted_a >= e.detail.weighted_b %}verified{% endif %}">A
+        {{ e.detail.in_favor_a }} (w{{ e.detail.weighted_a }})</span>
+      vs
+      <span class="badge {% if e.detail.weighted_b > e.detail.weighted_a %}verified{% endif %}">B
+        {{ e.detail.in_favor_b }} (w{{ e.detail.weighted_b }})</span></summary>
+    <ul style="margin:.2rem 0 .4rem; font-size:.88rem">
+      {% for ev in e.detail.evidence or [] %}
+      <li><a href="/item/{{ ev.item_id }}">{{ ev.title or ('item ' ~ ev.item_id) }}</a>
+        → {{ ev.side }}{% if ev.no_verdict %} (no verdict){% endif %} <span class="prov">({{ ev.trust }})</span></li>
+      {% endfor %}
+    </ul>
+  </details>
   {% endif %}
   {# ENUMERATED known-safe fields ONLY — never a raw detail dump (Phase 3,
      PLAN.md §10): the JSONB can carry cross-project titles/ids past the row gate,
@@ -65,9 +79,6 @@
   <div style="margin:.3rem 0">
     <strong>Triage suggestion:</strong>
     <span class="badge {% if tg.action == 'keep' %}verified{% endif %}">{{ tg.action }}</span>
-    {% if tg.action == 'reject_duplicate' and tg.dup_of %}
-    → duplicate of <a href="/item/{{ tg.dup_of }}">item {{ tg.dup_of }}</a>
-    {% endif %}
     {% if tg.rationale %}<div class="prov" style="margin:.15rem 0">{{ tg.rationale }}</div>{% endif %}
     <div class="prov">{% if tg.model %}model {{ tg.model }}{% endif %}
       {% if tg.at %} · {{ tg.at[:19] }}{% endif %}</div>
@@ -91,24 +102,30 @@
      only — promote is owner-only in kbcore and is NOT a web action. Each POSTs to
      /resolve/{qid} with the live-identity CSRF token. Owners also keep the copyable
      CLI commands (promote lives there). kbcore refuses to reject or promote an item
-     that was replaced or folded, so such a row can only be dismissed. #}
+     that was replaced or folded, so such a row can only be dismissed. Of a pair the row
+     belongs to A, the older note, so that is the one a reject archives. #}
   {% set current = e.item_id and e.status in ('active', 'pending') %}
   {% if can_resolve %}
   <form method="post" action="/resolve/{{ e.queue_id }}" style="display:inline; margin:.3rem 0 0">
     <input type="hidden" name="csrf" value="{{ resolve_csrf }}">
-    {% if current %}<button type="submit" name="action" value="reject" class="danger">reject</button>{% endif %}
-    <button type="submit" name="action" value="dismiss" class="secondary">dismiss</button>
+    {% for name, value in here.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    {% if current %}<button type="submit" name="action" value="reject" class="danger">{{ 'archive A' if pair else 'reject' }}</button>{% endif %}
+    <button type="submit" name="action" value="dismiss" class="secondary">{{ 'both can stay' if pair else 'dismiss' }}</button>
   </form>
   {% endif %}
   {# Copyable OWNER commands — promote (trust escalation) is CLI/MCP-only. #}
   {% if is_owner %}
-  <p class="prov" style="margin:.3rem 0 0">resolve via CLI:
+  <p class="prov" style="margin:.3rem 0 0">
+    {% if pair %}B replaces A: <span class="mono">kb review supersede {{ e.queue_id }} --new-item {{ e.notes[1].item_id }}</span>
+    · A replaces B: <span class="mono">kb supersede {{ e.notes[1].item_id }} --new-item {{ e.notes[0].item_id }} --reason review</span>
+    · both can stay: <span class="mono">kb review dismiss {{ e.queue_id }}</span>
+    {% else %}resolve via CLI:
     {% if current %}<span class="mono">kb review promote {{ e.queue_id }}</span>
     · <span class="mono">kb review reject {{ e.queue_id }}</span>
     · {% endif %}<span class="mono">kb review dismiss {{ e.queue_id }}</span>
-    {%- if e.detail.triage %} · <span class="mono">kb review apply-triage --ids {{ e.queue_id }}</span>{% endif %}
-    {%- if e.detail.suggested_resolution %} · <span class="mono">kb review apply {{ e.queue_id }}</span>{% endif %}</p>
+    {%- if e.detail.triage %} · <span class="mono">kb review apply-triage --ids {{ e.queue_id }}</span>{% endif %}{% endif %}</p>
   {% endif %}
 </div>
 {% endfor %}
+{% if older %}<p><a href="{{ older }}">older rows</a></p>{% endif %}
 {% endblock %}

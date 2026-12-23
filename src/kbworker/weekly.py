@@ -208,7 +208,7 @@ def _run(counts: dict[str, Any]) -> bool | None:
         typed_totals=typed_totals,
         typed_diff=typed_diff,
     )
-    pushed = bool(notify.push_digest(lines, title="KB weekly"))
+    pushed = bool(notify.push_digest(lines, title="KB weekly", page=f"/item/{item_id}"))
     logger.info(
         "weekly report written (item %s), push %s", item_id, "sent" if pushed else "not sent"
     )

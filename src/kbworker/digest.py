@@ -232,13 +232,13 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
         try:
             from kbcore import notify
 
+            how = {"page": "/review"}  # what waits for the owner
             broken = health_alert_lines(counts) or backup_alert_lines(counts, unpaged=True)
             if escalates(counts) or broken:
                 # A red eval night (review #5 ops-1) or a broken one: no unit failed, so
-                # OnFailure never fires. Green nights keep the byte-identical default call.
-                pushed = bool(notify.push_until_sent(lines, title="KB ALERT", priority="high"))
-            else:
-                pushed = bool(notify.push_until_sent(lines))
+                # OnFailure never fires. Green nights keep the defaults.
+                how |= {"title": "KB ALERT", "priority": "high"}
+            pushed = bool(notify.push_until_sent(lines, **how))
         except Exception:  # noqa: BLE001 — a digest can never fail the run that made it
             logger.warning("nightly digest push unavailable", exc_info=True)
     _maybe_weekly(counts)

@@ -31,6 +31,7 @@ GET renders forms (mint CSRF); POST mutates. All SQL stays in kbcore.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlencode
 
 from pydantic import ValidationError
 from starlette.datastructures import FormData
@@ -184,6 +185,13 @@ def review_resolve_ctx(request: Request) -> dict[str, object]:
     }
 
 
+def review_url(show: str = "", project: str = "", before: str = "") -> str:
+    """A page of the review list. All three are quoted, so a form cannot lead anywhere else."""
+    wanted = {"show": show, "project": project, "before": before}
+    query = urlencode({name: value[:100] for name, value in wanted.items() if value})
+    return f"/review?{query}" if query else "/review"
+
+
 # --- the four confined write routes -------------------------------------------
 
 
@@ -305,7 +313,8 @@ async def resolve(request: Request) -> Response:  # POST /resolve/{qid} — reje
         return _uniform_reject()
     except KBError:
         return _unavailable()  # FIX 2: constant 503, never fall through to _bad_request
-    return RedirectResponse("/review", status_code=303)
+    here = {name: str(form.get(name) or "") for name in ("show", "project", "before")}
+    return RedirectResponse(review_url(**here), status_code=303)
 
 
 ROUTES = [

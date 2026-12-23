@@ -220,6 +220,7 @@ def test_a_backup_alert_makes_the_push_a_kb_alert_unless_a_unit_has_paged(
     assert digest.push_run_digest({"queued_drained": 1, **counts}) is True
     ((sent, how),) = calls
     assert sent[: len(found)] == found, "the line stands first either way"
+    assert how.pop("page") == "/review"
     assert how == ({"title": "KB ALERT", "priority": "high"} if alarm else {})
 
 

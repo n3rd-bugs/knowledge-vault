@@ -107,6 +107,7 @@ def enqueue(
     source_uri: str | None = None,
     allow_reserved: bool = False,
     hook_version: str | None = None,
+    hook_update: str | None = None,
     flush: FlushStamp | None = None,
 ) -> EnqueueResult:
     """Scrub and enqueue a submission. Returns an :class:`EnqueueResult`.
@@ -189,6 +190,7 @@ def enqueue(
         ("branch", branch),
         ("commit", commit),
         ("hook_version", hook_version),  # review #8 H15: fleet version column
+        ("hook_update", hook_update),
     ):
         if value:
             meta[key] = scrub(value)[0]

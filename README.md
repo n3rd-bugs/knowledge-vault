@@ -173,8 +173,9 @@ export KB_ENROL_CODE=kbe_…   KB_REST_URL=https://api.<host>
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
          kb-mcp-call.sh notify-complete.sh turn-start.sh \
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do
-  curl -fsS -H "Authorization: Bearer $KB_ENROL_CODE" "$KB_REST_URL/api/setup/$f" -o "$f"
+         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+  printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" |
+    curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
 done
 bash install.sh
 ```
@@ -199,6 +200,11 @@ running the installer — an existing config is never overwritten.
 - **Per-prompt recall** (`UserPromptSubmit`): each substantive prompt also gets a KB search seeded by
   the prompt itself. A session is shown a note once, until its context is compacted. Self-throttling;
   `KB_PROMPT_RECALL=0` turns just this off.
+- **Updates.** `make deploy` signs the scripts, and every machine installs a release by itself when it
+  is a week old: after checking the signature, and after trying the scripts in an empty home folder.
+  What goes wrong leaves the old ones in place, and the next session says so.
+  `~/.claude/hooks/update.sh` does the same by hand, without the week.
+  See [SHARING.md §2.5](SHARING.md#25-enrolment-codes).
 
 **Which project a session files under.** The **git root's** directory name, slugified — so a
 session started in a subdirectory files under the repo, not the subdirectory. A workspace can name

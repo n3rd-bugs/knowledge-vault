@@ -80,7 +80,7 @@ mk_transcript '/c/Users/First Last/winproj/t.jsonl' 13 nocyg
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WIN_T" "$WIN_DIR" sess-nocyg PreCompact)"
 assert_eq "0" "$RC" "hook exits 0"
-if wait_stub 1 25; then pass "the flush submitted with no cygpath anywhere"; else fail "SILENT NO-OP: the C:\\ path never resolved"; fi
+if wait_stub 3 25; then pass "the flush submitted with no cygpath anywhere"; else fail "SILENT NO-OP: the C:\\ path never resolved"; fi
 assert_eq "winproj" "$(stub_field '.tool=="kb_ingest_session"' '.project')" "cwd converted, project = winproj"
 assert_eq "13" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_lines')" "whole transcript arrived"
 assert_contains "$(cat "$HOME/detach.calls")" "nohup" "still detached with nohup (no setsid on Git Bash)"
@@ -91,7 +91,7 @@ if [ -d '/d/data/proj two' ]; then
   mk_transcript '/d/data/proj two/t.jsonl' 4 nocyg2
   stub_reset
   fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event 'd:/data/proj two/t.jsonl' 'd:/data/proj two' sess-nocyg2 PreCompact)"
-  if wait_stub 1 25; then pass "d:/ forward-slash form resolved"; else fail "d:/ form did not resolve"; fi
+  if wait_stub 3 25; then pass "d:/ forward-slash form resolved"; else fail "d:/ form did not resolve"; fi
   assert_eq "proj-two" "$(stub_field '.tool=="kb_ingest_session"' '.project')" "slug from the converted spacey dir"
 else
   note "skipped: /d is not writable in this image"

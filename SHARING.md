@@ -253,8 +253,9 @@ export KB_REST_URL=https://api.<host>
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
          kb-mcp-call.sh notify-complete.sh turn-start.sh \
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do
-  curl -4 -fsS -H "Authorization: Bearer $KB_ENROL_CODE" "$KB_REST_URL/api/setup/$f" -o "$f"
+         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+  printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" |
+    curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
 done
 bash install.sh
 ```
@@ -263,11 +264,30 @@ Fetch **every served asset, not just the four hook scripts**: `install.sh`
 installs `kb-hook-dispatch.sh` unconditionally (it is the only script registered
 with Claude Code), so a four-file fetch dies at the installer. The authoritative
 list is `GET /api/setup/manifest.json` (a content-derived version plus a sha256
-per file); a mechanical test keeps this block equal to the served set. Once a
-box is installed, `~/.claude/hooks/update.sh` refreshes everything from that
-manifest with one command and re-runs the installer — the pre-brief's
-`[KB setup] ... OUT OF DATE` banner points at it. Any live token of the machine will do: it
-tries `KB_TOKEN`, the newest lines of `kb-tokens.env` and the oldest one, four at most.
+per file); a mechanical test keeps this block equal to the served set.
+
+**After that the machine keeps the scripts up to date by itself.** The KB server signs every release
+of them, and `install.sh` learns its public key, once, into `~/.claude/kb-trust/allowed_signers` (the
+line `updates:` in its output says whether). A starting session looks for a new release once a day and
+installs it when it is a week old, or at once when the owner marked it as stable. It takes only what
+that key has signed, tries the scripts in an empty home folder first, and puts the old ones back if the
+installation does not end well. If anything goes wrong, the next session says so, once;
+`~/.claude/kb-setup/update.log` has the details.
+
+| In `~/.claude/kb-flush.env` | |
+|---|---|
+| `KB_HOOK_AUTO_UPDATE=0` | no updates by themselves; the pre-brief then says when the scripts are `OUT OF DATE` |
+| `KB_HOOK_UPDATE_DAYS=14` | wait two weeks instead of one; `0` takes every release on the day it comes |
+
+`~/.claude/hooks/update.sh` takes the newest release at once (`--dry-run` only gets and tries it). Any
+live token of the machine will do: it tries `KB_TOKEN`, the newest lines of `kb-tokens.env` and the
+oldest one, four at most. It checks signatures with `ssh-keygen` of OpenSSH 8.1 or newer (2019; Git for
+Windows and macOS bring it). On a machine without that, or with a KB that signs nothing, it takes what
+the KB serves, compared with the KB's own digests, and only when somebody runs it.
+
+**"REFUSED an update"** means that a release was not signed with the key that this machine knows. If the
+KB itself moved, or its owner made a new key, delete `~/.claude/kb-trust` and run `update.sh`: it learns
+the new one. If you know of no such change, ask the owner of the KB before you do that.
 
 **On a machine that is set up already** the same block is for one more project: it adds or
 replaces that project's `KB_TOKEN_<PROJECT>` line in `~/.claude/kb-tokens.env` and nothing
@@ -349,8 +369,7 @@ MSYS_NO_PATHCONV=1 schtasks //Create //F //TN "KB Flush Sweep" //SC MINUTE //MO 
 Since wave C.1 (KB 40411) the hooks repair their own PATH under `$OSTYPE=msys`,
 so the `-l` here is belt-and-braces rather than load-bearing, and `install.sh`
 registers Git's launcher `C:\Program Files\Git\bin\bash.exe` for the five hook
-events when it exists. Run `update.sh` from a LOGIN Git Bash (Start menu "Git
-Bash"): the updater itself still uses sed/cut/tr/awk/curl unguarded.
+events when it exists. `update.sh` repairs its PATH the same way.
 
 Why a code rather than the credential: `kb_setup` answers into a chat
 transcript, and the session hooks flush transcripts **into the KB**, which is

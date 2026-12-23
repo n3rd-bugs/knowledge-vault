@@ -160,7 +160,7 @@ _UPDATE_CURL = r"""#!/usr/bin/env bash
 # curl stand-in for update.sh: serves the manifest from $CURL_MANIFEST and files
 # from $CURL_FILES_DIR/<name>; records argv + stdin (the -K config). Never a network.
 # Refuses the bearers in $CURL_DEAD as the KB does, and fails like a KB that is not
-# reached while $CURL_DOWN is set. "-w" adds a line with the status, as curl's own does.
+# reached while $CURL_DOWN is set. "-w" prints the status, as curl's own does.
 D="$CURL_REC"
 mkdir -p "$D"
 N=$(( $(cat "$D/.n" 2>/dev/null || echo 0) + 1 ))
@@ -181,12 +181,11 @@ for a in "$@"; do
   if [ "$a" = "-K" ]; then cat >"$D/stdin.$N"; break; fi
 done
 emit() { if [ -n "$OUT" ]; then cat >"$OUT"; else cat; fi; }
-status() { [ -z "$STATUS" ] || printf '\n%s' "$1"; }
+status() { [ -z "$STATUS" ] || printf '%s' "$1"; }
 [ -z "${CURL_DOWN:-}" ] || { status 000; exit 7; }
 for dead in ${CURL_DEAD:-}; do
   grep -q "Bearer $dead\"" "$D/stdin.$N" || continue
-  [ -n "$STATUS" ] || exit 22
-  printf '{"error": "unauthorized"}'
+  printf '{"error": "unauthorized"}' | emit
   status 401
   exit 0
 done
@@ -196,8 +195,9 @@ case "$URL" in
     status 200 ;;
   *"/api/setup/"*)
     name="${URL##*/}"
-    [ -f "$CURL_FILES_DIR/$name" ] || exit 22
-    emit <"$CURL_FILES_DIR/$name" ;;
+    [ -f "$CURL_FILES_DIR/$name" ] || { status 404; exit 0; }
+    emit <"$CURL_FILES_DIR/$name"
+    status 200 ;;
   *) exit 22 ;;
 esac
 exit 0
@@ -210,6 +210,9 @@ printf 'stub installer ran url=%s bearer=%s\n' "${KB_REST_URL:-unset}" "${KB_SET
   >"$HOME/installer.ran"
 printf '%s|%s\n' "$KB_SETUP_BEARER" "${KB_ENROL_CODE:-no code}" >"$HOME/installer.creds"
 echo 'stub installer ran'
+mkdir -p "$HOME/.claude/hooks"
+sed 's/.*"version":"\([0-9a-f]*\)".*/\1/' "$KB_SETUP_MANIFEST_FILE" \
+  >"$HOME/.claude/hooks/.setup-version"
 """
 STUB_BRIEF = "#!/usr/bin/env bash\necho brief\n"
 
@@ -282,7 +285,7 @@ def test_update_fetches_verifies_and_hands_over_to_the_fetched_installer(tmp_pat
         assert (setup / name).stat().st_mode & 0o111, f"{name} is not executable"
     ran = (home / "installer.ran").read_text()
     assert ran.startswith("stub installer ran url=http://127.0.0.1:9 bearer=set"), ran
-    assert f"fetched and verified 3 file(s) (server version {served['version']})" in res.stdout
+    assert f"fetched and verified 3 file(s) (version {served['version']})" in res.stdout
     # The bearer rode the -K config on stdin — never argv — and every config is ipv4-pinned.
     argvs, stdins = _recorded(rec, "argv"), _recorded(rec, "stdin")
     assert len(argvs) == 4, "one manifest fetch + one per served file"
@@ -489,9 +492,7 @@ def test_update_sh_is_served_installed_verified_and_pointed_at():
 
     assert "update.sh" in _SETUP_SCRIPTS
     install = INSTALL.read_text()
-    assert 'install -m 0755 "$SKILL_DIR/update.sh"' in install, (
-        "install.sh must place it beside the hooks"
-    )
+    assert "\nplace update.sh optional\n" in install, "install.sh must place it beside the hooks"
     verify = re.search(r"for _hf in (.*?);\s*do", install, re.S)
     assert verify and "update.sh" in verify.group(1), "and verify its sha256 like every hook"
     brief = BRIEF.read_text()

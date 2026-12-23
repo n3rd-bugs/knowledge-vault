@@ -86,7 +86,9 @@ last=""
 for a in "$@"; do last="$a"; done
 st="absent"; [ -e "$HOME/.claude/hooks/state/.checkpoints-trusted-since" ] && st="present"
 sv="absent"; [ -e "$HOME/.claude/hooks/.setup-version" ] && sv="present"
-printf '%s trust=%s version=%s\n' "$(basename "$last")" "$st" "$sv" >>"$HOME/install.order"
+name=$(basename "$last")
+case "$name" in .*.sh.*) name=${name#.} name=${name%.*} ;; esac # a hook gets a temporary name first
+printf '%s trust=%s version=%s\n' "$name" "$st" "$sv" >>"$HOME/install.order"
 exec /usr/bin/install "$@"
 EOF
   chmod +x "$HOME/bin/install"
@@ -189,7 +191,9 @@ esac
 exit 0
 EOF
 chmod +x "$HOME/bin/systemctl"
-printf 'KB_SWEEP_INTERVAL=$(touch %s/pwned)\nexport KB_SWEEP_INTERVAL="0"\n' "$HOME" >>"$CFG"
+# update.sh, which the installer starts, reads the file as every hook does: by running it. The
+# installer itself must not, or a value in there would count as one that its caller gave.
+printf 'KB_SWEEP_INTERVAL=$(case $0 in (*/install.sh) touch %s/pwned ;; esac)\nexport KB_SWEEP_INTERVAL="0"\n' "$HOME" >>"$CFG"
 CFG_BEFORE=$(cat "$CFG")
 : >"$HOME/systemctl.calls"
 run_install
@@ -200,7 +204,7 @@ assert_contains "$(sweep_line)" "disabled now)" "...and the line says the runnin
 CALLS=$(cat "$HOME/systemctl.calls" 2>/dev/null)
 assert_contains "$CALLS" "--user disable --now kb-flush-sweep.timer" "disable --now was issued"
 assert_not_contains "$CALLS" "--user enable --now" "nothing was enabled"
-assert_file_missing "$HOME/pwned" "the file was grepped, never sourced"
+assert_file_missing "$HOME/pwned" "the installer grepped the file and never sourced it"
 assert_not_contains "$OUT_I" "$RIG_TOKEN" "the token in kb-flush.env never reaches the output"
 assert_eq "$CFG_BEFORE" "$(cat "$CFG")" "kb-flush.env untouched"
 

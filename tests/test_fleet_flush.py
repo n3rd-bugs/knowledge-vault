@@ -16,7 +16,16 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 from kbcli import queue_cmds
-from kbcore import db, fleet_coverage, fleet_flush, fleet_rows, ingest_queue, scope, setup_manifest
+from kbcore import (
+    db,
+    fleet_coverage,
+    fleet_flush,
+    fleet_rows,
+    hook_release,
+    ingest_queue,
+    scope,
+    setup_manifest,
+)
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbworker import digest, digest_fleet_lines, weekly_fleet, weekly_render
@@ -351,6 +360,61 @@ def test_another_machine_or_label_clears_nobody(kb):
         "done@globex-pc/lab",
         "done@acme-pc/container",
     }
+
+
+def test_a_machine_that_waits_for_the_week_of_a_release_is_not_stale(kb, monkeypatch, tmp_path):
+    """Machines install a release a week after it was signed, so for that week they rightly run
+    the one before it. Named in every morning message, the list would say nothing any more."""
+    now, day, served = 1_800_000_000, 86_400, setup_manifest.version()
+    made: list[hook_release.Release] = []
+
+    def release(version: str, days_ago: float, **more) -> None:
+        seconds = int(now - days_ago * day)
+        one = hook_release.Release(seconds, version, more.pop("stable", False), {}, **more)
+        made.insert(0, one)
+
+    monkeypatch.setattr(hook_release, "releases", lambda: made)
+    monkeypatch.setattr(hook_release.time, "time", lambda: now)
+    assert hook_release.current_versions() == {served}, "a KB that signs nothing"
+
+    release("aaaaaaaaaaaa", 30)
+    release("bbbbbbbbbbbb", 8)
+    release(served, 1)
+    for name, version in (("old", "a" * 12), ("waits", "b" * 12), ("tester", served)):
+        _row(name, box=name, hook_version=version, stamp=_stamp(0, 1, 1))
+    assert fleet_flush.stale_hook_boxes() == {}, "bbb is due for a day: two days to install it"
+
+    made.clear()
+    release("aaaaaaaaaaaa", 30)
+    release("bbbbbbbbbbbb", 10)
+    release(served, 1)
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {"old/lab": "a" * 12}
+
+    release("cccccccccccc", 3, stable=True)
+    made.sort(key=lambda one: one.released, reverse=True)
+    assert set(fleet_flush.stale_hook_boxes()["boxes"]) == {"old/lab", "waits/lab"}, (
+        "a stable release goes out at once, so whoever has not installed it is behind"
+    )
+    made[1] = hook_release.Release(made[1].released, "c" * 12, True, {}, withdrawn=True)
+    assert set(fleet_flush.stale_hook_boxes()["boxes"]) == {"old/lab"}, (
+        "nobody gets a withdrawn one"
+    )
+
+
+@pytest.mark.parametrize("said", ["ok", "new", "by-hand", "off", "no-signer", None])
+def test_a_machine_whose_update_failed_is_named_at_once(kb, said):
+    current = setup_manifest.version()
+    _row("then", box="acme", hook_version=current, stamp=_stamp(0, 1, 1), hours_ago=2)
+    for bad in ("failed", "refused"):
+        extra = {"hook_update": bad}
+        _row(bad, box="acme", hook_version=current, stamp=_stamp(1, 1, 2), extra_meta=extra)
+        assert fleet_flush.stale_hook_boxes() == {
+            "server": current,
+            "boxes": {"acme/lab": f"{current} (update {bad})"},
+        }, "its hooks stay as they are until somebody looks, so waiting for the version is too late"
+    extra = {"hook_update": said} if said else {}
+    _row("after", box="acme", hook_version=current, stamp=_stamp(2, 1, 3), extra_meta=extra)
+    assert fleet_flush.stale_hook_boxes() == {}
 
 
 # --- resend_summary ----------------------------------------------------------

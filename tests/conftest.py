@@ -63,6 +63,8 @@ TEST_OVERRIDES = {
     "kb_raw": _test_tmp / "raw",
     "kb_backups": _test_tmp / "backups",
     "kb_state_dir": _test_tmp / "state",
+    "kb_hook_releases": _test_tmp / "hook-releases",
+    "kb_hook_signing_key": _test_tmp / "hook-release.key",
     # A closed port, so that a child process cannot reach the live Ollama either.
     "ollama_url": "http://127.0.0.1:2",
 }

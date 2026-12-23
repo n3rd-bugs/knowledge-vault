@@ -56,7 +56,7 @@
 - Keep files under ~300 lines of CODE; comments, docstrings and blank lines are free (owner, 2026-12-23). Split modules rather than growing gods. This is **ratcheted, not aspirational**: `tests/test_size_ratchet.py` fails any new `src/**/*.py` over 300 lines of code, and fails any already-oversized file that grows past its recorded size in `tests/size_ratchet.json` (25-line slack). The baseline only moves DOWN — split a file, then lower its entry.
 
 ## Secrets & data hygiene
-- Never commit `.env`, dumps, `~/kb/raw` contents, or anything under `backups/`. Keep `.gitignore` current.
+- Never commit `.env`, `hook-release.key`, dumps, `~/kb/raw` contents, or anything under `backups/`. Keep `.gitignore` current.
 - This repository is PUBLIC. No client or client-project names, private addresses or email addresses in files, tests or commit messages; use invented ones (`acme`, `example.com`).
 - Commit messages name no AI as author or co-author: no `Co-Authored-By` or "Generated with" lines.
 - Never print `KB_TOKEN` or `KB_DB_PASSWORD` in logs or AC output — show `***`.

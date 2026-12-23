@@ -42,7 +42,7 @@ stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/session transcript.jsonl" "$WORK" "sess spacey" PreCompact)"
 assert_eq "0" "$RC" "hook exits 0"
 assert_empty_file "$OUT_FILE" "stdout empty"
-if wait_stub 1 25; then pass "the submission landed"; else fail "nothing submitted -- a path was probably word-split"; fi
+if wait_stub 3 25; then pass "the submission landed"; else fail "nothing submitted -- a path was probably word-split"; fi
 assert_eq "kb-hook-rig" "$(stub_field '.tool=="kb_ingest_session"' '.project')" "spacey dir -> kb-hook-rig slug"
 assert_eq "14" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_lines')" "all 14 lines arrived"
 if wait_log ' ok bytes=' 15; then pass "logged to the spacey log path"; else fail "no ok line in $LOGF"; fi
@@ -58,7 +58,7 @@ mk_transcript "$HOME/more.jsonl" 6 spacey2
 cat "$HOME/more.jsonl" >>"$WORK/session transcript.jsonl"
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/session transcript.jsonl" "$WORK" "sess spacey" SessionEnd)"
-if wait_stub 1 25; then pass "the delta submission landed"; else fail "nothing submitted"; fi
+if wait_stub 3 25; then pass "the delta submission landed"; else fail "nothing submitted"; fi
 assert_eq "6" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_lines')" "only the 6 NEW lines were sent"
 
 step "per-prompt recall and the pre-brief work from a spacey cwd"

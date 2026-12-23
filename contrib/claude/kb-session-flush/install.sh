@@ -370,18 +370,24 @@ else
   STAMP_NOTE="written $_stamp_ts (pre-existing transcripts need --seed before they drain; see SKILL.md)"
 fi
 
-install -m 0755 "$SKILL_DIR/flush-session-to-kb.sh" "$HOOK"
+# Each script gets its place with a rename: a hook that starts in this very moment finds the old
+# one or the new one, never half of one.
+place() { # <name> [optional]
+  [ -z "${2:-}" ] || [ -f "$SKILL_DIR/$1" ] || return 0
+  install -m 0755 "$SKILL_DIR/$1" "$HOOKS/.$1.$$" && mv -f "$HOOKS/.$1.$$" "$HOOKS/$1"
+}
+place flush-session-to-kb.sh
 BRIEF="$HOOKS/kb-session-brief.sh"
-install -m 0755 "$SKILL_DIR/kb-session-brief.sh" "$BRIEF"
+place kb-session-brief.sh
 # Completion notifications. OPTIONAL and inert by default: notify-complete.sh does
 # nothing at all unless ~/.claude/notify.env names a channel, so installing it
 # costs one process spawn per response and never fails a session. turn-start.sh
 # stamps the turn so the notice can carry a duration.
 NOTIFY="$HOOKS/notify-complete.sh"
 TURNSTART="$HOOKS/turn-start.sh"
-[ -f "$SKILL_DIR/notify-complete.sh" ] && install -m 0755 "$SKILL_DIR/notify-complete.sh" "$NOTIFY"
-[ -f "$SKILL_DIR/turn-start.sh" ] && install -m 0755 "$SKILL_DIR/turn-start.sh" "$TURNSTART"
-install -m 0755 "$SKILL_DIR/kb-mcp-call.sh" "$HOOKS/kb-mcp-call.sh"
+place notify-complete.sh optional
+place turn-start.sh optional
+place kb-mcp-call.sh
 # THE ONLY THING REGISTERED WITH CLAUDE CODE (2026-08-06). Claude Code on Windows
 # has an open upstream bug (GH #77078 + siblings): with MORE THAN ONE hook on one
 # event, only one of the processes gets the event JSON on stdin and the rest read
@@ -390,30 +396,26 @@ install -m 0755 "$SKILL_DIR/kb-mcp-call.sh" "$HOOKS/kb-mcp-call.sh"
 # healthy empty KB. The dispatcher reads stdin ONCE and fans the same bytes out to
 # the event's scripts itself, which is the documented workaround.
 DISPATCH="$HOOKS/kb-hook-dispatch.sh"
-install -m 0755 "$SKILL_DIR/kb-hook-dispatch.sh" "$DISPATCH"
+place kb-hook-dispatch.sh
 # The backfill sweep. NOT A HOOK -- it is installed but deliberately registered
 # for NO event in settings.json: it is an owner-run recovery that walks every
 # transcript on the box and pushes each one's unflushed remainder through the
 # hook above. A freshly (re-)onboarded machine has a disk full of sessions the
 # hooks never saw, and until this shipped that recovery was a manual per-file
-# hook-firing. Optional (`[ -f ]`) like the notify pair, so an older skill
-# directory still installs.
+# hook-firing. Optional like the notify pair, so an older skill directory still
+# installs.
 BACKFILL="$HOOKS/kb-flush-backfill.sh"
-[ -f "$SKILL_DIR/kb-flush-backfill.sh" ] && install -m 0755 "$SKILL_DIR/kb-flush-backfill.sh" "$BACKFILL"
-# The self-update (review #8 H15). NOT A HOOK -- registered for no event: an
-# owner-run refresh that fetches whatever the server MANIFEST lists into
-# ~/.claude/kb-setup, verifies each file's sha256 and re-runs this installer. It
-# is the one command the pre-brief's OUT OF DATE banner points at, replacing a
-# hand-maintained paste that had gone stale (SHARING.md named 4 of 8 assets and
-# died right here at the dispatcher). Optional (`[ -f ]`) like the rest, so an
-# older skill directory still installs.
+place kb-flush-backfill.sh optional
+# The self-update. NOT A HOOK -- registered for no event: a starting session runs it (--auto),
+# and it runs this installer when the KB has signed a new release of these scripts. By hand it
+# is the one command that brings a machine up to date.
 UPDATE="$HOOKS/update.sh"
-[ -f "$SKILL_DIR/update.sh" ] && install -m 0755 "$SKILL_DIR/update.sh" "$UPDATE"
+place update.sh optional
 # Session mail (docs/SESSION_MAIL.md). NOT A HOOK: a session runs it itself. It comes
 # with the hooks so that every machine has the same version, and the pre-brief tells
 # each session about it ("kb-mail.sh note").
 MAIL="$HOOKS/kb-mail.sh"
-[ -f "$SKILL_DIR/kb-mail.sh" ] && install -m 0755 "$SKILL_DIR/kb-mail.sh" "$MAIL"
+place kb-mail.sh optional
 
 # Co-locate the jq we just used NEXT TO THE HOOKS (originally a Windows fix, KB
 # item 496: Claude Code may have inherited a PATH from before jq was installed).
@@ -1033,11 +1035,16 @@ print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/nu
   fi
 }
 
-if [ -n "${KB_REST_URL:-}" ] && [ -n "${PRE_MANIFEST:-}${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
+# update.sh brings the list of what it fetched (KB_SETUP_MANIFEST_FILE): a signed release may be
+# older than what the KB serves now. .setup-release is the second in which that release was
+# signed (KB_SETUP_RELEASED). Without a release it is now, because what the KB serves now is newer
+# than every release up to now. update.sh installs nothing by itself that was signed before that.
+if [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_MANIFEST_FILE:-}${PRE_MANIFEST:-}${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
   # `|| true` is load-bearing: with `set -e`, a 404 from an older server (curl
   # exit 22) would abort the WHOLE install over an optional stamp. Versioning is
   # a convenience; it must never be able to break the thing it describes.
   _manifest="${PRE_MANIFEST:-}"
+  [ -z "${KB_SETUP_MANIFEST_FILE:-}" ] || _manifest=$(cat "$KB_SETUP_MANIFEST_FILE" 2>/dev/null || true)
   [ -n "$_manifest" ] || _manifest=$(setup_auth_config | curl -fsS -K - --max-time 8 \
     "${KB_REST_URL%/}/api/setup/manifest.json" 2>/dev/null || true)
   _v=$(printf '%s' "$_manifest" | kb_json_get version || true)
@@ -1051,6 +1058,7 @@ if [ -n "${KB_REST_URL:-}" ] && [ -n "${PRE_MANIFEST:-}${KB_SETUP_BEARER:-}${KB_
     # minimal still passed the JSON probe via jq). Verification is impossible,
     # not failed: stamp exactly as before rather than punish the box.
     printf '%s\n' "$_v" >"$HOOKS/.setup-version" 2>/dev/null || true
+    printf '%s\n' "${KB_SETUP_RELEASED:-$(date +%s)}" >"$HOOKS/.setup-release" 2>/dev/null || true
     echo "version:  $_v (recorded UNVERIFIED -- no sha256 backend on this box)"
   else
     _vfiles=$(printf '%s' "$_manifest" | kb_json_get files || true)
@@ -1077,17 +1085,25 @@ if [ -n "${KB_REST_URL:-}" ] && [ -n "${PRE_MANIFEST:-}${KB_SETUP_BEARER:-}${KB_
     done
     if [ "$_vbad" = 0 ]; then
       printf '%s\n' "$_v" >"$HOOKS/.setup-version" 2>/dev/null || true
+      printf '%s\n' "${KB_SETUP_RELEASED:-$(date +%s)}" >"$HOOKS/.setup-release" 2>/dev/null || true
       echo "version:  $_v (every installed hook verified against the manifest sha256; recorded in $HOOKS/.setup-version)"
     else
       # UNVERSIONED, deliberately — and strip any stamp an earlier run left:
       # a stale stamp over corrupted files silences the staleness banner, which
       # is the exact trust gap this check closes. The banner reports an
       # unversioned box honestly, so the failure stays visible every session.
-      rm -f "$HOOKS/.setup-version" 2>/dev/null || true
+      rm -f "$HOOKS/.setup-version" "$HOOKS/.setup-release" 2>/dev/null || true
       echo "verify:   INSTALLED HOOKS DO NOT MATCH THE SERVER -- .setup-version NOT stamped; this box stays UNVERSIONED until a clean re-install" >&2
       echo "verify:   (an every-file mismatch is usually CRLF mangling -- Git Bash autocrlf rewrites LF; re-fetch the scripts with curl and re-run)" >&2
     fi
   fi
+fi
+
+# From now on the scripts keep themselves up to date: update.sh learns the KB's public key, once,
+# and says how it goes on. Best-effort, like the stamp.
+if [ -f "$UPDATE" ] && [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_BEARER:-${KB_TOKEN:-}}" ]; then
+  KB_TOKEN="${KB_SETUP_BEARER:-$KB_TOKEN}" KB_REST_URL="${KB_REST_URL%/}" \
+    "${BASH:-bash}" "$UPDATE" --trust </dev/null || true
 fi
 
 # ------------------------------------------------------------ THE SWEEP TIMER

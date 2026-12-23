@@ -610,6 +610,28 @@ if [ "$EV" = "UserPromptSubmit" ]; then
   ASK=prompt
   ABOUT="$PROMPT"
 else
+  # THE SCRIPTS KEEP THEMSELVES UP TO DATE. update.sh --auto looks for a signed release, at
+  # most once in 20 hours. It runs on its own, so no session waits for it. What went wrong is
+  # said here once, by the next start. Without the KB's key (kb-trust) a machine is updated by
+  # hand, and the check further down says when.
+  _upd_auto=0
+  _upd_state="$BRK_DIR/.update"
+  if [ "${KB_HOOK_AUTO_UPDATE:-1}" != 0 ] && [ -n "${KB_REST_URL:-}" ] &&
+    [ -s "$HOME/.claude/kb-trust/allowed_signers" ] && [ -f "$HOOKDIR/update.sh" ]; then
+    _upd_auto=1
+    $(kb_detach_cmd) "${BASH:-bash}" "$HOOKDIR/update.sh" --auto </dev/null >/dev/null 2>&1 &
+  fi
+  _upd_how=$(sed -n 's/^result=//p' "$_upd_state" 2>/dev/null)
+  [ "$_upd_how" != no-signer ] || _upd_auto=0
+  case "$_upd_how" in failed | refused | no-signer)
+    _upd_why=$(sed -n 's/^why=//p' "$_upd_state" 2>/dev/null)
+    if [ -n "$_upd_why" ] && [ "$_upd_why" != "$(cat "$_upd_state.told" 2>/dev/null)" ]; then
+      printf '%s\n' "$_upd_why" >"$_upd_state.told" 2>/dev/null
+      printf '[KB setup] Tell your user: %s Details: ~/.claude/kb-setup/update.log\n\n' "$_upd_why"
+    fi
+    ;;
+  esac
+
   # SESSION MAIL (docs/SESSION_MAIL.md). A session cannot use what it has never heard of,
   # so it is told at its start, and again when a resume or a compaction may have dropped
   # that: its address, its new mail, who it can write to, the channels. The KB writes the
@@ -717,7 +739,7 @@ else
       # Compare against the version recorded at install time. A missing stamp
       # means these hooks predate versioning, which is itself worth reporting.
       _local=$(cat "$_stamp" 2>/dev/null || echo "")
-      if [ "$_local" != "$_remote" ]; then
+      if [ "$_local" != "$_remote" ] && [ "$_upd_auto" = 0 ]; then
         printf '[KB setup] Your hook scripts are OUT OF DATE (installed %s, server %s).\n' \
           "${_local:-unversioned}" "$_remote"
         printf 'One command refreshes every script from the server manifest and re-installs:\n'

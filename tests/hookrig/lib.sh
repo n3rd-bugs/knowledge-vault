@@ -113,6 +113,15 @@ stub_delay() { # [ms]
 # What POST /api/recall answers until the next reset: {"status": 404} is a KB from before
 # that route, {"body": "..."} replaces the whole answer, {"ms": N} makes it slow.
 stub_recall() { stub_knob __recall "$1" stub_recall; }
+# A signed release of the scripts, of so many days ago (stub_releases.py) -> VERSION, RELEASED.
+# {"add": {"kb-mail.sh": "# a line"}} makes it another version than the one under test.
+stub_release() {
+  local said
+  said=$("$RIG_CURL" -sS -X POST "$STUB/__release" --data "$1")
+  VERSION=$(printf '%s' "$said" | "$RIG_JQ" -r .version 2>/dev/null)
+  RELEASED=$(printf '%s' "$said" | "$RIG_JQ" -r .released 2>/dev/null)
+  [ -n "$VERSION" ] || fail "stub_release: the stub made no release of $1: $said"
+}
 stub_count() { # jq-filter -> count of matching records
   stub_requests | "$RIG_JQ" -c "select($1)" 2>/dev/null | wc -l | tr -d ' '
 }
@@ -160,6 +169,8 @@ EOF
   fail "the local relay to the stub did not start"
 }
 
+# A flush over MCP is THREE requests (initialize, initialized, tools/call), over REST one: a case
+# that waits for the first of three and then counts tools/calls loses on a busy machine.
 wait_stub() { # min-records [timeout-s] -- wait for the DETACHED hook child to land
   local want="$1" t="${2:-25}" i=0 n
   while [ "$i" -lt "$((t * 4))" ]; do

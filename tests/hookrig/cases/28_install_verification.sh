@@ -36,7 +36,7 @@ cat >"$HOME/bin/install" <<'EOF'
 rc=$?
 last=""
 for a in "$@"; do last="$a"; done
-case "$last" in */kb-session-brief.sh) printf '\r\n' >>"$last" ;; esac
+case "$last" in *kb-session-brief.sh*) printf '\r\n' >>"$last" ;; esac # it gets a temporary name first
 exit $rc
 EOF
 chmod +x "$HOME/bin/install"

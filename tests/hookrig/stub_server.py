@@ -20,6 +20,11 @@ stub_contract.py. Routes:
                              names the project and label it was asked for, then the
                              line every mail answer ends with. POST /__note replaces
                              the whole answer, byte for byte, until the next reset.
+  GET  /api/setup/signer, /api/setup/release?days=N and /api/setup/release/N/NAME
+                             signed releases of the scripts (stub_releases.py). There are
+                             none until POST /__release {"age_days": N, "stable": B,
+                             "add": {NAME: LINE}, "stranger": B, "alter": NAME} makes one,
+                             nor after a reset; the key stays the same.
   GET  /__requests           the JSONL record (harness only, never recorded)
   POST /__reset              truncate the record, forget sessions + dedupe, clear
                              the __fail queue, restore the RIG_DELAY_MS default
@@ -60,6 +65,7 @@ from stub_contract import (
     validate_flush,
     validate_submission,
 )
+from stub_releases import Releases
 
 TOKEN = os.environ.get("RIG_TOKEN", "kbrig_0000000000000000000000000000")
 # Delay every ingest answer (REST and MCP) by this many ms -- the way wincases/08
@@ -89,6 +95,7 @@ SETUP_SCRIPTS = frozenset(
         "kb-flush-backfill.sh",
         "update.sh",
         "kb-mail.sh",
+        "kb-selftest.sh",
     }
 )
 
@@ -144,6 +151,8 @@ class State:
     note: bytes | None = None
     # POST /__recall: what POST /api/recall does instead of its own answer.
     recall: dict[str, Any] = {}
+    # POST /__release: the signed releases that are offered.
+    releases = Releases(SKILL_DIR, SETUP_SCRIPTS)
 
     @classmethod
     def reset(cls) -> None:
@@ -158,6 +167,7 @@ class State:
             cls.delay_ms = DELAY_MS_DEFAULT
             cls.note = None
             cls.recall = {}
+            cls.releases.made = []
             with open(RECORD_PATH, "w", encoding="utf-8"):
                 pass
         Queue.reset()
@@ -206,7 +216,7 @@ def _record_meta(rec: dict[str, Any], args: dict[str, Any]) -> None:
     # The flush_* telemetry stamps (src/kbrest/schemas.py:80-87), VERBATIM and
     # only when present: a number the hook sent as a string shows up as a string
     # here, which is exactly the drift a case must be able to see.
-    for k in FLUSH_FIELDS:
+    for k in (*FLUSH_FIELDS, "hook_version", "hook_update"):
         if k in args:
             rec[k] = args[k]
 
@@ -300,6 +310,8 @@ class Handler(BaseHTTPRequestHandler):
             self._done({"path": path}, 200 if own else 400, {"own": own})
         elif path == "/api/setup/manifest.json":
             self._serve_manifest()
+        elif path == "/api/setup/signer" or path.startswith("/api/setup/release"):
+            self._serve_release(path)
         elif path.startswith("/api/setup/"):
             self._serve_script(path.rsplit("/", 1)[-1])
         else:
@@ -417,6 +429,9 @@ class Handler(BaseHTTPRequestHandler):
             State.recall = json.loads(raw)
             self._send(200, b"ok\n", "text/plain")
             return
+        if path == "/__release":
+            self._send(200, json.dumps(State.releases.make(json.loads(raw))).encode("utf-8"))
+            return
         if path in ("/__fail", "/__delay"):
             # Harness-only fault/latency injection (never recorded). /__fail takes
             # {"times": N, "code": C} ("count" is accepted for "times"); /__delay
@@ -481,6 +496,27 @@ class Handler(BaseHTTPRequestHandler):
             json.dumps({"version": version, "files": files, "count": len(files)}).encode(),
             "application/json",
         )
+
+    def _serve_release(self, path: str) -> None:
+        """src/kbrest/hook_release.py."""
+        from urllib.parse import parse_qs, urlparse
+
+        days = (parse_qs(urlparse(self.path).query).get("days") or ["7"])[0]
+        rec = {"transport": "http", "method": "GET", "path": path, "days": days}
+        if self._no_credential():
+            self._done(rec, 401, {"error": "unauthorized"})
+            return
+        if path == "/api/setup/signer":
+            body = State.releases.signer()
+        elif path == "/api/setup/release":
+            body = State.releases.offered(int(days))
+        else:
+            body = State.releases.file(*path.split("/")[-2:])
+        if body is None:
+            self._done(rec, 404, {"error": "not found"})
+            return
+        State.record({**rec, "status": 200})
+        self._send(200, body, "text/plain; charset=utf-8")
 
     def _serve_script(self, name: str) -> None:
         rec = {"transport": "http", "method": "GET", "path": self.path, "script": name}

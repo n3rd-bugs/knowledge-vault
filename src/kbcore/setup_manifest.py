@@ -34,6 +34,7 @@ SETUP_SCRIPTS = frozenset(
         "kb-flush-backfill.sh",
         "update.sh",
         "kb-mail.sh",
+        "kb-selftest.sh",
     }
 )
 

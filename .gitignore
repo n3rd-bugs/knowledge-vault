@@ -37,6 +37,9 @@ build/
 google.txt
 oauth.env
 
+# The key that signs the session hooks for every machine (kbcore.hook_release)
+hook-release.key*
+
 # TLS / DNS provider credentials (Namecheap API user+key for ACME DNS-01)
 namecheap.txt
 

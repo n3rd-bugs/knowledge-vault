@@ -8,7 +8,7 @@ import tarfile
 from pathlib import Path, PurePosixPath
 
 DEFAULT = (
-    ".env oauth.env cloudflared.env ntfy.env "
+    ".env oauth.env cloudflared.env ntfy.env hook-release.key "
     "eval/golden.yaml eval/golden.proposed.yaml eval/EPOCHS.md"
 )
 

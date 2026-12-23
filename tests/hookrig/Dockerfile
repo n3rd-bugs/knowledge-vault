@@ -5,7 +5,7 @@
 # so the image must ship NONE of them: every precondition is supplied per-case
 # by a fake, which is the only way to toggle the priority chain deterministically.
 #
-# Present:  bash curl jq python3 git gzip/coreutils util-linux(setsid) procps
+# Present:  bash curl jq python3 git gzip/coreutils util-linux(setsid) procps ssh-keygen
 # Absent (asserted at build time): claude, uv, kb, anything from a host ~/.claude
 FROM debian:bookworm-slim
 
@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         gzip \
         jq \
+        openssh-client \
         procps \
         python3 \
         util-linux \

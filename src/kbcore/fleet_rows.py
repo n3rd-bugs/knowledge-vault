@@ -25,7 +25,8 @@ ROWS_SQL = """
                coalesce(nullif(btrim(meta->>'submitted_by'), ''), '(unknown)') AS box,
                nullif(btrim(meta->>'source_uri'), '') AS uri,
                meta->'flush' AS flush,
-               nullif(btrim(meta->>'hook_version'), '') AS hook_version
+               nullif(btrim(meta->>'hook_version'), '') AS hook_version,
+               meta->>'hook_update' AS hook_update
           FROM ingest_queue
          WHERE created_at > %(floor)s
     )

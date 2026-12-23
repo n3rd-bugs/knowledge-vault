@@ -448,11 +448,28 @@ machine needs a token for the project that the file names, like for any other.
 
 ## Keeping the hooks current
 
-The pre-brief compares `~/.claude/hooks/.setup-version` with the server's
-`/api/setup/manifest.json` once per session and prints an `OUT OF DATE` banner
-when they differ. `bash ~/.claude/hooks/update.sh` then fetches every asset the
-manifest lists into `~/.claude/kb-setup`, verifies each file's sha256 and re-runs
-`install.sh` (`--dry-run` fetches and verifies only). The file list comes from the
-server, never from a hand-kept paste, so it can be neither short nor long. Any live
-token will do. It tries four at most, `KB_TOKEN`, the newest lines of `kb-tokens.env` and
-the oldest one, and names the one that the KB accepted.
+They keep themselves current. Each starting session runs `update.sh --auto` in the background; it
+looks once in 20 hours for a release that the KB server has signed and that is a week old (or marked
+as stable), and installs it:
+
+1. The signature is checked with the public key that `install.sh` learned once
+   (`~/.claude/kb-trust/allowed_signers`), then the sha256 of each script. Nothing older than the
+   installed release (`~/.claude/hooks/.setup-release`) is taken.
+2. The new scripts run in an empty home folder, against an address where nobody answers
+   (`kb-selftest.sh`; by hand: `bash ~/.claude/kb-setup/kb-selftest.sh`).
+3. The installed ones are kept in `~/.claude/kb-setup/previous` until `install.sh` has put the new
+   ones in place and compared them. If that fails or is cut off, they are put back.
+
+What happened stands in `~/.claude/hooks/state/.update` (`result=ok|failed|refused|no-signer`) and in
+`~/.claude/kb-setup/update.log`. The next session tells a failure once, and each flush reports the word
+to the KB, so the owner sees the machine in the morning push.
+
+`bash ~/.claude/hooks/update.sh` takes the newest release at once (`--dry-run` gets and tries it, and
+installs nothing). `KB_HOOK_AUTO_UPDATE=0` turns the automatic part off; then the pre-brief compares
+`.setup-version` with the KB's `/api/setup/manifest.json` and prints an `OUT OF DATE` banner when they
+differ. `KB_HOOK_UPDATE_DAYS` changes the week. A machine without the key (a KB that signs nothing, or an
+`ssh-keygen` older than OpenSSH 8.1) is updated by hand in the same way, checked against the KB's
+manifest only.
+
+Any live token will do. It tries four at most, `KB_TOKEN`, the newest lines of `kb-tokens.env` and the
+oldest one, and names the one that the KB accepted.

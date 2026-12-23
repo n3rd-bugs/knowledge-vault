@@ -249,8 +249,9 @@ full, and the web page gives a constant text. The CLI prints it, because only th
 
 ### 6a. REST (`kbrest`, port 8322)
 
-The same functions as JSON for scripts, plus what the session hooks need: enrolment, their scripts
-(`/api/setup/…`), the text for a session (`/api/recall`, §7.2) and session mail. Same bearer, same rules.
+The same functions as JSON for scripts, plus what the session hooks need: enrolment, their scripts and the signed
+releases of them (`/api/setup/…`, §7.2), the text for a session (`/api/recall`, §7.2) and session mail. Same bearer,
+same rules.
 
 ### 6b. Web page (`kbweb`, port 8323)
 
@@ -316,6 +317,24 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
 
 With a KB from before that route the hooks search over `GET /api/search`, which leaves topic summaries out for a caller
 that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.
+
+**How the hooks stay current.** After a rollout `make deploy` signs the hook scripts, if they changed
+(`hook_release.py`, `kb hooks release|list|withdraw`). A release is a folder under `KB_HOOK_RELEASES` with the scripts
+and a list of their digests, signed with a key that only this server has (`KB_HOOK_SIGNING_KEY`); no container can read
+it, and nobody types a passphrase. A machine learns the public half once, from the KB that it is set up with. After
+that a starting session looks for a release, once a day and beside the session, and `update.sh`:
+
+- takes nothing that this key has not signed, nothing older than what is installed, and nothing that was released less
+  than a week ago, unless it is marked as stable. In that week a bad release can be withdrawn;
+- tries the scripts in an empty home folder (`kb-selftest.sh`) before it installs them, and puts the old ones back when
+  the installation does not end well or was cut off;
+- leaves the reason behind when something went wrong. The next session tells it once, the morning push names the
+  machine (§9), and that release is not tried there again.
+
+So whoever controls the tunnel, a container or the network can keep a machine on its old scripts, and no more. Whoever
+has the owner's account on this server has the key too. `KB_HOOK_AUTO_UPDATE=0` in a machine's `kb-flush.env` leaves
+updates to its owner, `KB_HOOK_UPDATE_DAYS` changes the week. A machine without the key, or with an `ssh-keygen` older
+than 8.1, is updated by hand; then the KB's own digests are the only check.
 
 ### 7.3 The nightly pass (`consolidate.py`)
 
@@ -441,10 +460,11 @@ replace an existing recovery key.
 
 The nightly backup also keeps the settings, encrypted (`kb-secrets-<date>.tar.age`), everywhere the dumps go:
 the backups folder, the archive disk and the offsite copy. It holds the files that `KB_SETTINGS_BACKUP_PATHS` lists
-(by default `.env`, the other `*.env` files and the private eval files), the ntfy user database and the MCP sign-in
-store; a `.members` file beside it lists names and sizes only. The key is `KB_SECRETS_RECIPIENT` in `.env`
-itself, never the one the web UI may write; without it the copy is skipped with a warning. No plain
-copy is written, and the private key is not on the server. Step 9 of `docs/INSTALL.md` says how to restore.
+(by default `.env`, the other `*.env` files, the key that signs the session hooks and the private eval files), the ntfy
+user database and the MCP sign-in store; a `.members` file beside it lists names and sizes only. The key is
+`KB_SECRETS_RECIPIENT` in `.env` itself, never the one the web UI may write; without it the copy is skipped with a
+warning. No plain copy is written, and the private key is not on the server. Step 9 of `docs/INSTALL.md` says how to
+restore.
 
 Nothing deletes items, chunks, relations or stored originals, so a backup that holds fewer of them than the newest
 earlier one is a loss. It is kept as `*.suspect`, the run fails, and nothing is pruned, archived or pushed; the status
@@ -478,12 +498,13 @@ optional lines, so its 20-line limit cannot cut either. It is tried three times.
 nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker`
 sends one push of its own per missing report, because a pass that hangs or never starts sends none.
 
-The push also names machines whose hooks are out of date. A project that has sent nothing since its machine first
-sent with the current hooks is left out: a finished project never sends again.
+The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
+install, or with an update that failed or was refused. A project that has sent nothing since its machine first sent with
+current hooks is left out: a finished project never sends again.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
-the nightly pass runs. It updates the app services that `COMPOSE_PROFILES` switches on, and any other that runs. Logs
-are in the journal.
+the nightly pass runs. It updates the app services that `COMPOSE_PROFILES` switches on, and any other that runs, and
+signs the session hooks last (§7.2). Logs are in the journal.
 
 ## 10. Access model
 

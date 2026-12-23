@@ -1,0 +1,254 @@
+"""Signed releases of the session hooks: kbcore.hook_release, its routes and its commands.
+
+Every signature here is made and checked by the real ssh-keygen. What a machine does with a
+release is in tests/test_hook_update.py.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from kbcli.main import app
+from kbcore import hook_release, principals, scope, setup_manifest
+from kbcore.config import settings
+from kbcore.errors import InvalidOperation, KBError
+from kbrest.server import create_app
+
+DAY = 86_400
+
+
+@pytest.fixture()
+def shelf(monkeypatch, tmp_path):
+    """An empty folder of releases, no key yet, and hook files that a test may change."""
+    assets = tmp_path / "assets"
+    shutil.copytree(setup_manifest.SETUP_ASSETS, assets)
+    monkeypatch.setattr(setup_manifest, "SETUP_ASSETS", assets)
+    monkeypatch.setattr(settings, "kb_hook_releases", tmp_path / "releases")
+    monkeypatch.setattr(settings, "kb_hook_signing_key", tmp_path / "secret" / "hook-release.key")
+    (tmp_path / "secret").mkdir()
+    return tmp_path
+
+
+def _change(name: str = "update.sh") -> None:
+    with (setup_manifest.SETUP_ASSETS / name).open("a") as script:
+        script.write("# changed\n")
+
+
+def _accepts(signed: bytes, signer: str, tmp_path) -> bool:
+    """What update.sh asks ssh-keygen."""
+    text, mark, signature = signed.partition(b"-----BEGIN SSH SIGNATURE-----\n")
+    (tmp_path / "sig").write_bytes(mark + signature)
+    (tmp_path / "pin").write_text(signer)
+    check = "ssh-keygen -Y verify -f pin -I kb-hooks -n kb-hook-release-v1 -s sig".split()
+    return subprocess.run(check, input=text, cwd=tmp_path, capture_output=True).returncode == 0
+
+
+def test_a_release_is_a_signed_list_beside_its_files(shelf):
+    release = hook_release.publish()
+    signed = hook_release.signed_list(release)
+    text = signed.partition(b"-----BEGIN")[0].decode()
+    lines = text.splitlines()
+    assert lines[:4] == [
+        "kb-hook-release 1",
+        f"released {release.released}",
+        f"version {setup_manifest.version()}",
+        "stable no",
+    ]
+    assert len(lines) == 4 + len(setup_manifest.SETUP_SCRIPTS)
+    for line in lines[4:]:
+        word, digest, name = line.split(" ")
+        body = hook_release.signed_file(release.released, name)
+        assert word == "file" and hashlib.sha256(body).hexdigest() == digest
+    signer = hook_release.signer()
+    assert _accepts(signed, signer, shelf)
+    assert not _accepts(signed.replace(b"stable no", b"stable yes"), signer, shelf)
+
+
+def test_the_key_stays_out_of_the_folder_that_is_handed_out(shelf):
+    hook_release.publish()
+    key = settings.kb_hook_signing_key
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    secret = key.read_bytes()
+    for path in settings.kb_hook_releases.rglob("*"):
+        assert path.is_dir() or (b"PRIVATE" not in path.read_bytes() and secret != path)
+    assert not hook_release.signer().startswith("-----")
+
+
+def test_only_changed_files_make_a_new_release(shelf):
+    first = hook_release.publish()
+    assert hook_release.publish() is None
+    _change()
+    second = hook_release.publish()
+    assert second.version != first.version
+    assert second.released > first.released, "also within the same second: the name is the order"
+    assert [r.released for r in hook_release.releases()] == [second.released, first.released]
+
+
+def test_stable_sends_the_same_files_out_at_once(shelf):
+    first = hook_release.publish()
+    now = first.released + 60
+    assert hook_release.offered(now=now) is None, "a week has not passed"
+    stable = hook_release.publish(stable=True)
+    assert stable.version == first.version
+    assert hook_release.offered(now=now) == stable
+    assert hook_release.publish(stable=True) is None, "they are stable already"
+
+
+def test_what_a_machine_is_offered(shelf):
+    old = hook_release.publish()
+    _change()
+    new = hook_release.publish()
+    assert hook_release.offered(days=0, now=new.released) == new
+    assert hook_release.offered(now=old.released + 7 * DAY - 1) is None
+    assert hook_release.offered(now=old.released + 7 * DAY) == old
+    assert hook_release.offered(now=new.released + 7 * DAY) == new
+
+    hook_release.withdraw(new.released)
+    assert hook_release.offered(now=new.released + 30 * DAY) == old
+    assert hook_release.offered(days=0, now=new.released) == old
+    assert hook_release.signed_file(new.released, "update.sh") is None
+    assert hook_release.publish() is None, "the next deploy does not bring them back"
+    again = hook_release.publish(stable=True)
+    assert again.version == new.version and hook_release.offered(now=again.released) == again
+    with pytest.raises(InvalidOperation, match="no hook release 1234567890"):
+        hook_release.withdraw(1_234_567_890)
+
+
+def test_another_key_is_never_taken_in_passing(shelf):
+    """Every machine knows the first one, and would refuse all that another key signs."""
+    hook_release.publish()
+    _change()
+    key = settings.kb_hook_signing_key
+    kept = key.read_bytes()
+    key.unlink()
+    with pytest.raises(InvalidOperation, match="bring it back from the copy of the settings"):
+        hook_release.publish()
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    with pytest.raises(InvalidOperation, match="is not the key that the machines know"):
+        hook_release.publish()
+    assert len(hook_release.releases()) == 1
+
+    key.with_name("hook-release.key.pub").unlink()
+    key.write_bytes(kept)
+    key.chmod(0o600)
+    assert hook_release.publish() is not None
+
+
+def test_a_missing_file_makes_no_release(shelf):
+    (setup_manifest.SETUP_ASSETS / "kb-selftest.sh").unlink()
+    with pytest.raises(InvalidOperation, match=r"missing: kb-selftest\.sh"):
+        hook_release.publish()
+    assert hook_release.releases() == []
+
+
+def test_a_release_that_fails_half_way_leaves_nothing(shelf, monkeypatch):
+    def broken(*_args) -> bytes:
+        raise InvalidOperation("ssh-keygen failed")
+
+    monkeypatch.setattr(hook_release, "_sign", broken)
+    with pytest.raises(InvalidOperation):
+        hook_release.publish()
+    assert [p.name for p in settings.kb_hook_releases.iterdir()] == [hook_release.SIGNER]
+
+
+def test_only_a_folder_that_is_what_its_list_says_counts(shelf):
+    release = hook_release.publish()
+    shelf_dir = settings.kb_hook_releases
+    shutil.copytree(release.folder, shelf_dir / str(release.released + 5))
+    (shelf_dir / "1700000000").mkdir()
+    odd = shutil.copytree(release.folder, shelf_dir / "1700000001")
+    text = (odd / "release").read_text().replace(str(release.released), "1700000001")
+    (odd / "release").write_text(text.replace(" update.sh\n", " ../update.sh\n"))
+    assert hook_release.releases() == [release]
+
+
+def test_the_hook_rig_hands_out_the_same_kind_of_release(shelf, monkeypatch):
+    """update.sh is tested on other machines against a stub (tests/hookrig), which must not drift
+    from what is really signed."""
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "hookrig"))
+    import stub_releases
+
+    stub = stub_releases.Releases(setup_manifest.SETUP_ASSETS, setup_manifest.SETUP_SCRIPTS)
+    assert stub.signer() is None and stub.offered(0) is None
+    made = stub.make({"age_days": 8})
+    ours = hook_release.Release(
+        made["released"], setup_manifest.version(), False, setup_manifest.manifest()["files"]
+    )
+    text = stub.offered(7).partition(b"-----BEGIN")[0].decode()
+    assert text == hook_release._list(ours) and hook_release._LIST.match(stub.offered(7).decode())
+    assert _accepts(stub.offered(7), stub.signer().decode(), shelf)
+    assert stub.offered(9) is None
+    body = (setup_manifest.SETUP_ASSETS / "update.sh").read_bytes()
+    assert stub.file(str(made["released"]), "update.sh") == body
+
+    made = stub.make({"age_days": 7.5, "stranger": True, "alter": "update.sh"})
+    assert not _accepts(stub.offered(7), stub.signer().decode(), shelf)
+    assert stub.file(str(made["released"]), "update.sh") != body
+    hook_release.publish()
+    real, own = hook_release.signer().split(), stub.signer().decode().split()
+    assert own[:-1] == real[:-1] and len(own[-1]) == len(real[-1])
+
+
+def test_only_the_owner_signs(kb, shelf):
+    principals.create_principal("a-machine", kind="token", role="contributor")
+    release = hook_release.publish()
+    _change()
+    with scope.use_principal(principals.resolve_name("a-machine")):
+        for act in (hook_release.publish, lambda: hook_release.withdraw(release.released)):
+            with pytest.raises(KBError):
+                act()
+    assert hook_release.releases() == [release]
+
+
+@pytest.fixture()
+def client(kb):
+    return TestClient(create_app(), headers={"Authorization": f"Bearer {settings.kb_token}"})
+
+
+def test_the_routes_hand_out_what_was_signed(client, shelf):
+    for path in ("signer", "release", "release/1700000000/update.sh"):
+        assert client.get(f"/api/setup/{path}").status_code == 404, "nothing is signed yet"
+
+    release = hook_release.publish()
+    assert client.get("/api/setup/signer").text == hook_release.signer()
+    assert client.get("/api/setup/release").status_code == 404, "a week has not passed"
+    newest = client.get("/api/setup/release?days=0")
+    assert newest.content == hook_release.signed_list(release)
+    assert _accepts(newest.content, client.get("/api/setup/signer").text, shelf)
+
+    folder = f"/api/setup/release/{release.released}"
+    script = client.get(f"{folder}/update.sh")
+    assert script.content == (setup_manifest.SETUP_ASSETS / "update.sh").read_bytes()
+    for name in ("release", "withdrawn", "..%2fsigner", "nothing.sh"):
+        assert client.get(f"{folder}/{name}").status_code == 404
+    hook_release.withdraw(release.released)
+    assert client.get("/api/setup/release?days=0").status_code == 404
+    assert client.get(f"{folder}/update.sh").status_code == 404
+
+
+def test_the_commands(kb, shelf):
+    def kb_hooks(*args: str) -> str:
+        done = CliRunner().invoke(app, ["hooks", *args])
+        assert done.exit_code == 0, done.output
+        return done.output
+
+    said = kb_hooks("release")
+    release = hook_release.releases()[0]
+    assert f"released {release.released} (version {release.version}); machines install from" in said
+    assert "unchanged since the last release" in kb_hooks("release")
+    assert "waits until" in kb_hooks("list")
+    assert "machines install at once" in kb_hooks("release", "--stable")
+    rows = kb_hooks("list").splitlines()
+    assert rows[0].endswith("stable, machines get this one") and len(rows) == 2
+    kb_hooks("withdraw", rows[0].split()[0])
+    assert kb_hooks("list").splitlines()[0].endswith("withdrawn")
+    refused = CliRunner().invoke(app, ["hooks", "withdraw", "1700000000"])
+    assert refused.exit_code == 1 and "no hook release" in refused.output

@@ -150,8 +150,9 @@ export KB_ENROL_CODE={enrol.code}   # single use, expires in ~{mins} min
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
          kb-mcp-call.sh notify-complete.sh turn-start.sh \
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do
-  curl -4 -fsS -H "Authorization: Bearer $KB_ENROL_CODE" "$KB_REST_URL/api/setup/$f" -o "$f"
+         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+  printf 'ipv4\\nheader = "Authorization: Bearer %s"\\n' "$KB_ENROL_CODE" |
+    curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
 done
 bash install.sh && {{
   ~/.claude/hooks/kb-flush-backfill.sh          # what this box never captured

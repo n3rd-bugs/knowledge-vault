@@ -71,7 +71,7 @@ stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/t.jsonl" "$WORK" sess-nojq PreCompact)"
 assert_eq "0" "$RC" "hook exits 0"
 assert_empty_file "$OUT_FILE" "stdout stays empty"
-if wait_stub 1 25; then pass "a request reached the stub"; else fail "nothing was submitted"; fi
+if wait_stub 3 25; then pass "a request reached the stub"; else fail "nothing was submitted"; fi
 assert_eq "1" "$(stub_count '.tool=="kb_ingest_session"')" "one kb_ingest_session tools/call"
 assert_eq "nojqproj" "$(stub_field '.tool=="kb_ingest_session"' '.project')" "project slug from cwd"
 assert_eq "20" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_lines')" "all 20 lines arrived"
@@ -95,7 +95,7 @@ git -C "$WORK" commit -qm "rig commit" 2>/dev/null
 mk_transcript "$WORK/t.jsonl" 5 git
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/t.jsonl" "$WORK" sess-git PreCompact)"
-if wait_stub 1 25; then pass "the submission landed"; else fail "nothing submitted"; fi
+if wait_stub 3 25; then pass "the submission landed"; else fail "nothing submitted"; fi
 KEYS=$(stub_field '.tool=="kb_ingest_session"' '.arg_keys | join(",")')
 assert_contains "$KEYS" "repo" "repo travelled with the body"
 assert_contains "$KEYS" "branch" "branch travelled with the body"
@@ -111,7 +111,7 @@ mkdir -p "$WORK"
 mk_transcript "$WORK/t.jsonl" 5 nogit
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/t.jsonl" "$WORK" sess-nogit PreCompact)"
-if wait_stub 1 25; then pass "the submission landed"; else fail "nothing submitted"; fi
+if wait_stub 3 25; then pass "the submission landed"; else fail "nothing submitted"; fi
 KEYS=$(stub_field '.tool=="kb_ingest_session"' '.arg_keys | join(",")')
 # session_uri is always present now: it is the identity that lets the drain
 # coalesce a session's chunks into ONE extraction instead of one per 900 KB

@@ -49,7 +49,7 @@ from kbcore.models import ItemDetail, ProjectInfo, SearchHit, SimilarHit
 from kbmcp import principal_ctx
 from kbmcp.bearer import BearerAuthMiddleware
 from kbmcp.server import _validate_runtime_config
-from kbrest import auth_alert, mail, mail_channels, mail_note, recall, review
+from kbrest import auth_alert, hook_release, mail, mail_channels, mail_note, recall, review
 from kbrest.schemas import (
     EnrolRequest,
     IngestSessionRequest,
@@ -104,6 +104,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(Exception, lambda r, e: _err(500, "internal server error"))
 
     _register_read(app)
+    app.include_router(hook_release.router)  # before /api/setup/{name}, which would take its paths
     _register_write(app)
     for part in (mail, mail_channels, mail_note, recall, review):
         app.include_router(part.router)
@@ -195,6 +196,7 @@ def _register_write(app: FastAPI) -> None:
             branch=payload.branch,
             commit=payload.commit,
             hook_version=payload.hook_version,  # review #8 H15: fleet version column
+            hook_update=payload.hook_update,
             flush=payload.flush_stamp(),  # wave S: telemetry only, never a refusal
         )
         return {

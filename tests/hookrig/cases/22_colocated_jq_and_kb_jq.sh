@@ -44,7 +44,7 @@ mk_transcript "$WORK/t.jsonl" 11 colo
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/t.jsonl" "$WORK" sess-colo PreCompact)"
 assert_eq "0" "$RC" "hook exits 0"
-if wait_stub 1 25; then pass "the submission landed"; else fail "nothing reached the stub"; fi
+if wait_stub 3 25; then pass "the submission landed"; else fail "nothing reached the stub"; fi
 assert_eq "colocated-proj" "$(stub_field '.tool=="kb_ingest_session"' '.project')" "correct project"
 assert_eq "11" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_lines')" "all lines arrived"
 if wait_log ' ok bytes=' 15; then pass "success logged"; else fail "no ok line"; fi
@@ -77,7 +77,7 @@ mkdir -p "$WORK"
 mk_transcript "$WORK/t.jsonl" 7 kbjq
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/t.jsonl" "$WORK" sess-kbjq PreCompact)"
-if wait_stub 1 25; then pass "flush submitted with KB_JQ set"; else fail "nothing reached the stub"; fi
+if wait_stub 3 25; then pass "flush submitted with KB_JQ set"; else fail "nothing reached the stub"; fi
 assert_eq "kbjq-proj" "$(stub_field '.tool=="kb_ingest_session"' '.project')" "correct project"
 
 step "and again with KB_JQ UNSET -- the co-located copy carries it"
@@ -86,6 +86,6 @@ rm -rf "$HOME/tools" # the operator's copy is gone; only the installer's remains
 rm -f "$HOME/.claude/hooks/state/"*.offset
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WORK/t.jsonl" "$WORK" sess-kbjq2 PreCompact)"
-if wait_stub 1 25; then pass "flush still submits from the co-located copy"; else fail "the install did not survive losing KB_JQ"; fi
+if wait_stub 3 25; then pass "flush still submits from the co-located copy"; else fail "the install did not survive losing KB_JQ"; fi
 
 finish

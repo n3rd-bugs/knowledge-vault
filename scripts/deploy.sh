@@ -52,6 +52,8 @@
 #            retried (kb-rest pages the owner on a burst of 401s). Every check runs; any
 #            failure exits 1 listing them all, with the way back to the image the
 #            containers ran before (read from them, not from the tag) when they are at fault.
+#   release  only after all that: `kb hooks release` signs the session hooks that went live,
+#            when they changed (kbcore.hook_release). Machines install them a week later.
 #
 # Every compose call names the running stack's project and this compose file, so a run
 # from the ~/kb/repo symlink cannot address an empty project called 'repo'. Nothing here
@@ -82,7 +84,7 @@ DRY_RUN=0
 for arg in "$@"; do
   case "${arg}" in
     --dry-run) DRY_RUN=1 ;;
-    -h | --help) sed -n '2,63p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h | --help) sed -n '2,65p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "deploy: unknown flag '${arg}' (only --dry-run)" >&2; exit 2 ;;
   esac
 done
@@ -264,6 +266,7 @@ BUILT=0 # live from here: the new image stays tagged, the way back is printed in
 say "+ systemctl --user ${RESTART[*]}"
 if [[ "${RESTART[0]}" == "restart" ]]; then systemctl --user reset-failed "${WORKER}" 2>/dev/null || true; fi
 systemctl --user "${RESTART[@]}" || issue "kb-worker did not restart (systemctl --user ${RESTART[*]})"
+mkdir -p "${HOME}/kb/hook-releases" # kb-rest mounts it; docker would make it root's
 say "+ docker compose up -d --no-deps ${SERVICES[*]}"
 compose up -d --no-deps "${SERVICES[@]}" || issue "docker compose up failed" 1
 
@@ -409,3 +412,7 @@ if ((${#ISSUES[@]})); then
   exit 1
 fi
 say "deployed $(git rev-parse --short HEAD): kb-worker restarted; ${SERVICES[*]} on kb-app ${NEW_IMAGE:7:12}"
+"${PYTHON_BIN}" -m kbcli.main hooks release || {
+  echo "deploy: the session hooks were NOT signed; everything else is live. Try again: uv run kb hooks release" >&2
+  exit 1
+}

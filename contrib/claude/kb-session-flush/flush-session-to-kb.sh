@@ -1338,6 +1338,7 @@ export KB_FLUSH_CURL_MAX="${KB_FLUSH_CURL_MAX:-60}"
 export KB_FLUSH_CURL_RETRY="${KB_FLUSH_CURL_RETRY:-2}"
 export KB_FLUSH_CURL_RETRY_MAX="${KB_FLUSH_CURL_RETRY_MAX:-30}"
 export KB_SWEEP_INTERVAL="${KB_SWEEP_INTERVAL:-1800}"
+export KB_HOOK_AUTO_UPDATE="${KB_HOOK_AUTO_UPDATE:-1}"
 # CLAUDE_CONFIG_DIR is the second config root the state sweep probes (C8); export
 # it (possibly empty) so the detached child sees the same value the parent did.
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}"
@@ -1491,8 +1492,8 @@ kb_pin_project
 # The names are still EXPORTED from here (empty) so the funnel's export-class
 # guard keeps them in its set: a child that forgot to call kb_drain_context
 # would send no git context rather than a stale one.
-REPO=""; BRANCH=""; COMMIT=""; HOOKVER=""; MTIME=0; BOX=""
-kb_drain_context() { # sets REPO BRANCH COMMIT HOOKVER MTIME BOX from the exported T/CWD
+REPO=""; BRANCH=""; COMMIT=""; HOOKVER=""; HOOKUPD=""; MTIME=0; BOX=""
+kb_drain_context() { # sets REPO BRANCH COMMIT HOOKVER HOOKUPD MTIME BOX from the exported T/CWD
   MTIME=$(stat -c %Y "$T" 2>/dev/null || stat -f %m "$T" 2>/dev/null || echo 0)
   case "$MTIME" in '' | *[!0-9]*) MTIME=0 ;; esac
   BOX="${KB_BOX:-$(hostname 2>/dev/null || uname -n 2>/dev/null || echo box)}"
@@ -1523,6 +1524,12 @@ kb_drain_context() { # sets REPO BRANCH COMMIT HOOKVER MTIME BOX from the export
     [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) : ;;
     *) HOOKVER="" ;;
   esac
+  # And how these scripts keep themselves up to date (update.sh --auto), in one word, so that
+  # the KB can name a machine where that does not work.
+  HOOKUPD=$(sed -n "s/^result=//p" "$HOME/.claude/hooks/state/.update" 2>/dev/null | head -n1 | tr -cd "a-z-")
+  [ -s "$HOME/.claude/kb-trust/allowed_signers" ] || HOOKUPD=by-hand
+  [ "$KB_HOOK_AUTO_UPDATE" != 0 ] || HOOKUPD=off
+  HOOKUPD="${HOOKUPD:-new}"
 }
 export -f kb_drain_context
 # EVERY variable the detached children read must be EXPORTED. The children are
@@ -1537,7 +1544,7 @@ export -f kb_drain_context
 # printing a bare "in " with no path. tests/test_capture_funnel.py now derives
 # the reference set mechanically from the script, so the whole CLASS is guarded,
 # not the one instance.
-export T CWD SID PROJECT LOG REPO BRANCH COMMIT CFG HOOKVER
+export T CWD SID PROJECT LOG REPO BRANCH COMMIT CFG HOOKVER HOOKUPD
 # Wave-C additions the detached child reads: the session identity/paths (OKEY,
 # OFFF, STATE), the pin result (PROJECT_BY) and the per-firing flush stamps
 # (MTIME, BOX, SIDS). Every one is read inside a child, so every one is exported
@@ -1961,7 +1968,9 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
     # against a current server. The transport is fixed for the whole loop
     # (KB_MCP_URL wins when set), so appending once here cannot leak into the
     # MCP arm.
+    # So does hook_update.
     [ -z "$KB_MCP_URL" ] && [ -n "${HOOKVER:-}" ] && set -- "$@" hook_version s "$HOOKVER"
+    [ -z "$KB_MCP_URL" ] && [ -n "${HOOKUPD:-}" ] && set -- "$@" hook_update s "${HOOKUPD:0:16}"
     while [ "$OFFSET" -lt "$SIZE" ] && [ "$SENT" -lt "$MAX_PER_FIRING" ]; do
       TMPC=$(mktemp) || { echo "$(date -Is) flush $PROJECT BUG: mktemp failed"; break; }
       # ABSOLUTE LATTICE (C2, Appendix A). The chunk end is the smallest lattice

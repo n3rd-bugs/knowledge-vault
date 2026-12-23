@@ -1,41 +1,52 @@
 #!/usr/bin/env bash
-# update.sh -- refresh this machine's KB hook scripts from the KB host, then hand
-# over to install.sh. The ONE command a stale box needs; the pre-brief's
-# "[KB setup] ... OUT OF DATE" banner points here.
+# update.sh -- bring the KB hook scripts of this machine up to date.
 #
-#   ~/.claude/hooks/update.sh              # fetch + verify + install
-#   ~/.claude/hooks/update.sh --dry-run    # fetch + verify into ~/.claude/kb-setup, install nothing
+#   ~/.claude/hooks/update.sh             # get the newest scripts, check, try and install them
+#   ~/.claude/hooks/update.sh --dry-run   # get, check and try them; install nothing
+#   ~/.claude/hooks/update.sh --auto      # what every starting session runs; it looks once a day
+#   ~/.claude/hooks/update.sh --trust     # what install.sh runs: learn the KB's public key
 #
-# WHY THIS EXISTS (review #8 H15). Catching up used to mean pasting a curl loop
-# with a hand-maintained file list, and every copy of that list went stale in the
-# quiet direction: SHARING.md named 4 of the 8 served assets while install.sh
-# installs kb-hook-dispatch.sh UNCONDITIONALLY (it is the only script registered
-# with Claude Code), so the documented paste died at the installer. This script
-# has no list. It asks the SERVER what it serves -- /api/setup/manifest.json,
-# whose version is derived from the file contents -- fetches exactly that set,
-# and verifies every download against the manifest's sha256 BEFORE anything
-# touches the installed hooks. A list the server owns cannot be short or long.
+# WHAT IS TAKEN. The KB server signs every release of these scripts (kbcore.hook_release) with a
+# key that never leaves it. install.sh learns the public half once, into
+# ~/.claude/kb-trust/allowed_signers. From then on this script takes only what that key has
+# signed, and nothing that is older than what is installed, so nothing on the way (a container,
+# the tunnel, the network) can slip something in. Without that file, on a first update or with a
+# KB that signs nothing, it takes what the KB serves now, checked against the KB's own digests.
 #
-# WHAT IT DELIBERATELY DOES NOT DO. It never writes into ~/.claude/hooks itself:
-# install.sh owns that (idempotent copy, per-file verification, the
-# .setup-version stamp, settings.json). This fetches into ~/.claude/kb-setup --
-# the same staging dir the bootstrap uses -- and runs the freshly fetched
-# install.sh. A failed or mismatching download leaves EVERYTHING as it was.
+# --auto installs a release a week after it was made (KB_HOOK_UPDATE_DAYS), or at once when it is
+# marked as stable. KB_HOOK_AUTO_UPDATE=0 turns it off. Both go into ~/.claude/kb-flush.env. What
+# went wrong stands in ~/.claude/hooks/state/.update, for the next session to say, and
+# ~/.claude/kb-setup/update.log has the rest.
 #
-# CREDENTIALS. KB_REST_URL and a bearer come from ~/.claude/kb-flush.env (the
-# environment overrides it). Any live credential may fetch the setup assets, so
-# the shared KB_TOKEN is tried first and then the machine's project tokens in
-# ~/.claude/kb-tokens.env, until the KB accepts one, four at most: a single dead token
-# (revoked, re-issued, a master token away from the server) must not keep a box on old
-# hooks for good. The bearer reaches curl on STDIN (`-K -`), never in argv, like every
-# other KB curl on this box, and `ipv4` pins the address family for the same
-# reason the hooks do. A variable is named here, its value never.
+# WHY IT DOES NOT BREAK A MACHINE. Everything is fetched and checked before anything is touched.
+# Then the new scripts have to work in an empty home folder (kb-selftest.sh). The installed ones
+# are kept until the new ones are in place and are what was released. If they are not, or if
+# this run was cut off in between, the old ones are put back. A release that did not work here is
+# not tried again, except by hand.
+#
+# CREDENTIALS. KB_REST_URL and a bearer come from ~/.claude/kb-flush.env (the environment
+# overrides it). Any live credential may fetch the scripts, so the shared KB_TOKEN is tried first
+# and then the machine's project tokens in ~/.claude/kb-tokens.env, until the KB accepts one, four
+# at most: a single dead token (revoked, re-issued, a master token away from the server) must not
+# keep a machine on old hooks for good. The bearer reaches curl on STDIN (`-K -`), never in argv,
+# and `ipv4` pins the address family, both as in the hooks. A variable is named here, its value
+# never.
 set -uo pipefail
 
-DRY_RUN=0
+# Git Bash that is started without a login has the PATH of Windows, whose sort, find and tr are
+# other programs (as in kb-hook-dispatch.sh).
+case "${OSTYPE:-}" in msys* | cygwin*)
+  for _dir in /usr/bin /mingw64/bin; do [ -d "$_dir" ] && PATH="$_dir:$PATH"; done
+  export PATH
+  ;;
+esac
+
+MODE=hand
 for a in "$@"; do
   case "$a" in
-    --dry-run) DRY_RUN=1 ;;
+    --dry-run) MODE=dry-run ;;
+    --auto) MODE=auto ;;
+    --trust) MODE=trust ;;
     -h | --help)
       sed -n '2,7p' "$0"
       exit 0
@@ -66,18 +77,48 @@ if [ -f "$CFG" ]; then
 fi
 [ -n "$_ENV_URL" ] && KB_REST_URL="$_ENV_URL"
 [ -n "$_ENV_TOKEN" ] && KB_TOKEN="$_ENV_TOKEN"
+# A file that was written on Windows leaves a CR at the end of each value.
+CR=$'\r'
+plain() { printf '%s' "${1%"$CR"}"; }
+KB_REST_URL=$(plain "${KB_REST_URL:-}")
+KB_TOKEN=$(plain "${KB_TOKEN:-}")
+KB_HOOK_AUTO_UPDATE=$(plain "${KB_HOOK_AUTO_UPDATE:-1}")
+KB_HOOK_UPDATE_DAYS=$(plain "${KB_HOOK_UPDATE_DAYS:-7}")
 unset KB_SWEEP_INTERVAL KB_SWEEP_TIMER
 [ -z "$_ENV_SWI" ] || export KB_SWEEP_INTERVAL="$_ENV_SWI"
 [ -z "$_ENV_SWT" ] || export KB_SWEEP_TIMER="$_ENV_SWT"
-KB_REST_URL="${KB_REST_URL:-}"
-KB_TOKEN="${KB_TOKEN:-}"
+BASE="${KB_REST_URL%/}"
 
-if [ -z "$KB_REST_URL" ]; then
+HOOKS="$HOME/.claude/hooks"
+SETUP="$HOME/.claude/kb-setup" # where the scripts arrive, before they are installed
+OLD="$SETUP/previous"          # there = an installation has begun and has not ended
+STATE="$HOOKS/state/.update"
+PIN="$HOME/.claude/kb-trust/allowed_signers"
+SIGNER='kb-hooks namespaces="kb-hook-release-v1" ssh-ed25519 '
+NOW=$(date +%s)
+LF=$'\n'
+
+number() { case "${1:-}" in '' | *[!0-9]*) echo 0 ;; *) echo "$((10#$1))" ;; esac }
+known() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null | head -n 1; }
+day() { date -u -d "@$1" +%Y-%m-%d 2>/dev/null || date -u -r "$1" +%Y-%m-%d 2>/dev/null || echo "$1"; }
+remember() { # <checked> <ok|failed|refused|no-signer> <the release that does not work here> <why>
+  TOLD=1
+  mkdir -p "$HOOKS/state" &&
+    printf 'checked=%s\nresult=%s\nbad=%s\nwhy=%s\n' "$1" "$2" "$3" "$4" >"$STATE.new" &&
+    mv -f "$STATE.new" "$STATE"
+}
+
+if [ "$MODE" = auto ]; then
+  if [ "$KB_HOOK_AUTO_UPDATE" = 0 ] || [ ! -s "$PIN" ] || [ -z "$BASE" ]; then exit 0; fi
+  _ago=$((NOW - $(number "$(known checked)")))
+  if [ ! -d "$OLD" ] && [ "$_ago" -ge 0 ] && [ "$_ago" -lt 72000 ]; then exit 0; fi # 20 hours
+fi
+
+if [ -z "$BASE" ]; then
   echo "update.sh: KB_REST_URL is not set (in $CFG or the environment)." >&2
   echo "           Updates fetch from the REST base, e.g. KB_REST_URL=https://api.<host>" >&2
   exit 2
 fi
-BASE="${KB_REST_URL%/}"
 
 # "NAME VALUE" lines, in the order to try them. Of a name the LAST line counts, as for
 # the hooks, which run the file; and the newest line comes first, because a new token is
@@ -103,10 +144,86 @@ if [ -z "$CANDIDATES" ]; then
   exit 2
 fi
 
-kb_curl_auth_config() { # -> curl config on stdout; the bearer never touches argv
-  printf 'ipv4\n'
-  [ -n "${KB_TOKEN:-}" ] || return 0
-  printf 'header = "Authorization: Bearer %s"\n' "$KB_TOKEN"
+# ------------------------------------------------------------------ one run at a time
+# The shell itself makes the lock (noclobber): the mkdir of the newest Ubuntu versions lets two
+# racers in. A lock whose maker is gone, or an hour old, was left by a run that died.
+# --trust runs inside the installer, and changes nothing that the others touch.
+LOCK="$SETUP/.update.lock"
+STAGE=""
+mkdir -p "$SETUP" || exit 1
+take_lock() { (set -C && echo "$$" >"$LOCK") 2>/dev/null; }
+if [ "$MODE" = trust ]; then
+  LOCK=""
+elif ! take_lock; then
+  if kill -0 "$(cat "$LOCK" 2>/dev/null || echo none)" 2>/dev/null &&
+    [ -z "$(find "$LOCK" -mmin +60 2>/dev/null)" ]; then
+    [ "$MODE" = auto ] && exit 0
+    echo "update.sh: another update is running here. Nothing changed." >&2
+    exit 1
+  fi
+  rm -f "$SETUP/.update.lock"
+  take_lock || exit 1
+fi
+# How a run ends that did not install anything. --auto leaves the words to the next session, also
+# when it stopped somewhere without any (a full disk).
+TOLD=""
+give_up() { # <failed|refused|no-signer> <the release that does not work here> <what happened>
+  echo "update.sh: $3" >&2
+  remember "$NOW" "$1" "$2" "$(printf '%s' "$3" | LC_ALL=C tr -cd '\040-\176' | cut -c1-500)"
+  [ "$MODE" != auto ] || cp "$STAGE/.log" "$SETUP/update.log"
+  exit 1
+}
+clean_up() {
+  [ "$MODE$TOLD" != auto ] || [ -z "$STAGE" ] ||
+    (give_up failed "$(known bad)" "an update of the KB hook scripts stopped half-way: $(tail -n 1 "$STAGE/.log")")
+  rm -rf ${STAGE:+"$STAGE"} ${LOCK:+"$LOCK"}
+}
+trap clean_up EXIT
+STAGE=$(mktemp -d "$SETUP/.update.XXXXXX") || exit 1
+[ "$MODE" != auto ] || exec >"$STAGE/.log" 2>&1
+
+later() { # <what happened>: the KB is not there, or takes none of the tokens. Again in an hour
+  echo "update.sh: $1" >&2
+  [ "$MODE" != auto ] || remember "$((NOW - 68400))" "$(known result)" "$(known bad)" "$(known why)"
+  exit 1
+}
+
+put_back() { # the scripts as they were before an installation that did not end well
+  while read -r NAME; do
+    if [ -f "$OLD/$NAME" ]; then
+      cp -p "$OLD/$NAME" "$HOOKS/.old.$$" && mv -f "$HOOKS/.old.$$" "$HOOKS/$NAME" || return 1
+    elif [ -f "$HOOKS/$NAME" ]; then # it came with that installation
+      mv -f "$HOOKS/$NAME" "$OLD/" || return 1
+    fi
+  done <"$OLD/names"
+  rm -rf "$SETUP/previous"
+}
+if [ "$MODE" != trust ] && [ -d "$OLD" ]; then
+  put_back || give_up failed "$(known bad)" "an update was cut off on this machine, and the KB hook scripts from before it could not be put back into $HOOKS. They are in $OLD."
+  echo "update.sh: an update was cut off here. The scripts are again as they were before it."
+fi
+
+# ---------------------------------------------------------------- asking the KB
+fetch() { # <path> <file> -> CODE
+  CODE=$(printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_TOKEN" |
+    curl -sS -K - --max-time 60 --max-filesize 5000000 -o "$2" -w '%{http_code}' "$BASE$1" 2>/dev/null) || CODE=000
+}
+ask() { # <path> <file> -> CODE 200 or 404; the credential that the KB accepts stays in KB_TOKEN
+  CODE=000
+  REFUSED=""
+  while read -r NAME KB_TOKEN; do
+    fetch "$1" "$2"
+    [ "$CODE" = 401 ] || break # not reached, or a KB in trouble: another token changes nothing
+    REFUSED="$REFUSED${REFUSED:+, }$NAME"
+  done < <(printf '%s\n' "$CANDIDATES")
+  case "$CODE" in
+    200 | 404) echo "update.sh: the KB accepted $NAME${REFUSED:+ (it refused $REFUSED)}" ;;
+    401)
+      later "the KB refused every credential tried here: $REFUSED. Nothing changed.
+           It needs a new token: kb_setup(project=\"...\") in a session that is connected to the KB prints one block to run here."
+      ;;
+    *) later "could not fetch $BASE$1 (HTTP $CODE; 000 = not reached). Nothing changed." ;;
+  esac
 }
 
 kb_sha256() { # <file> -> lowercase hex digest; empty when this box has no backend
@@ -125,102 +242,207 @@ print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/nu
   fi
 }
 
-# 1. The manifest: {"version":"<12 hex>","files":{"<name>":"<sha256>",...},"count":N}
-#    It also tells which credential works.
-MANIFEST=""
-REFUSED=""
-CODE=000
-while read -r NAME KB_TOKEN; do
-  OUT=$(kb_curl_auth_config | curl -sS -K - --max-time 20 -w '\n%{http_code}' \
-    "$BASE/api/setup/manifest.json" 2>/dev/null) || OUT=$'\n000'
-  CODE=${OUT##*$'\n'}
-  if [ "$CODE" = 200 ]; then
-    MANIFEST=${OUT%$'\n'*}
-    echo "update.sh: the KB accepted $NAME${REFUSED:+ (it refused $REFUSED)}"
-    break
+# ------------------------------------------------------------------- signatures
+signed_by() { # <allowed signers> <signature> <text>
+  ssh-keygen -Y verify -f "$1" -I kb-hooks -n kb-hook-release-v1 -s "$2" <"$3" >/dev/null 2>&1
+}
+NEEDS="ssh-keygen of OpenSSH 8.1 or newer, and sha256sum"
+can_check() { # does a good signature count as good here? -Y came with OpenSSH 8.1
+  [ -n "$(kb_sha256 "$0")" ] && mkdir "$STAGE/.try" || return 1
+  (
+    cd "$STAGE/.try" || exit 1
+    ssh-keygen -q -t ed25519 -N '' -C try -f key </dev/null &&
+      printf '%s%s\n' "$SIGNER" "$(cut -d' ' -f2 key.pub)" >pin &&
+      ssh-keygen -Y sign -q -f key -n kb-hook-release-v1 <pin >sig &&
+      signed_by pin sig pin
+  ) >/dev/null 2>&1
+}
+
+if [ "$MODE" = trust ]; then
+  AUTO="by themselves, a week after a release (KB_HOOK_AUTO_UPDATE=0 in $CFG turns that off)"
+  [ "$KB_HOOK_AUTO_UPDATE" != 0 ] || AUTO="by hand ($HOOKS/update.sh): KB_HOOK_AUTO_UPDATE=0"
+  BYHAND="by hand ($HOOKS/update.sh)"
+  if [ ! -s "$PIN" ] && ! can_check; then
+    echo "updates:  $BYHAND: signatures cannot be checked here (that takes $NEEDS)"
+    exit 0
   fi
-  [ "$CODE" = 401 ] || break # not reached, or a KB in trouble: another token changes nothing
-  REFUSED="$REFUSED${REFUSED:+, }$NAME"
-done < <(printf '%s\n' "$CANDIDATES")
-if [ -z "$MANIFEST" ]; then
-  if [ "$CODE" = 401 ]; then
-    echo "update.sh: the KB refused every credential tried here: $REFUSED. Nothing changed." >&2
-    echo "           It needs a new token: kb_setup(project=\"...\") in a session that is connected to the KB prints one block to run here." >&2
+  CODE=$(ask /api/setup/signer "$STAGE/signer" >/dev/null 2>&1 && echo "$CODE")
+  if [ -s "$PIN" ]; then
+    [ "$CODE" != 200 ] || cmp -s "$STAGE/signer" "$PIN" ||
+      AUTO="REFUSED: this KB signs with another key than the one that this machine knows. If that is right, delete ${PIN%/*} and install again"
+  elif [ "$CODE" = 404 ]; then
+    AUTO="$BYHAND: this KB signs no releases"
+  elif [ "$CODE" != 200 ] || [ "$(grep -c '' "$STAGE/signer")" != 1 ] ||
+    ! LC_ALL=C grep -q "^${SIGNER}[A-Za-z0-9+/=]\{40,100\}\$" "$STAGE/signer"; then
+    AUTO="$BYHAND: the KB did not say which key it signs with"
   else
-    echo "update.sh: could not fetch $BASE/api/setup/manifest.json (HTTP $CODE; 000 = not reached). Nothing changed." >&2
+    (umask 077 && mkdir -p "${PIN%/*}" && cat "$STAGE/signer" >"$PIN.new" && mv -f "$PIN.new" "$PIN") ||
+      AUTO="$BYHAND: ${PIN%/*} could not be written"
   fi
-  exit 1
-fi
-VERSION=$(printf '%s' "$MANIFEST" | tr -d ' \n\r\t' | sed -n 's/.*"version":"\([a-f0-9]*\)".*/\1/p')
-# One "<name> <digest>" per line. The name pattern IS the allowlist: a plain file
-# name (no slash, no leading dot) with a 64-hex digest. A hostile or malformed
-# manifest entry is simply not a file to fetch, so nothing can steer a write
-# outside the staging dir.
-FILES=$(printf '%s' "$MANIFEST" | tr -d ' \n\r\t' | sed -n 's/.*"files":{\([^}]*\)}.*/\1/p' |
-  tr ',' '\n' | sed -n 's/^"\([A-Za-z0-9_-][A-Za-z0-9_.-]*\)":"\([a-f0-9]\{64\}\)"$/\1 \2/p')
-if [ -z "$FILES" ]; then
-  echo "update.sh: the manifest listed no fetchable files. Nothing changed." >&2
-  exit 1
-fi
-
-# 2. Fetch into a private staging dir beside the setup dir; verify; then move.
-SETUP="$HOME/.claude/kb-setup"
-mkdir -p "$SETUP" || exit 1
-STAGE=$(mktemp -d "$SETUP/.update.XXXXXX") || exit 1
-trap 'rm -rf "$STAGE"' EXIT
-HAVE_SHA=1
-[ -n "$(kb_sha256 "$0" 2>/dev/null || true)" ] || HAVE_SHA=0
-[ "$HAVE_SHA" = 1 ] || echo "update.sh: no sha256 backend on this box -- downloads are NOT verified here (install.sh will report the same)" >&2
-
-N=0
-while read -r NAME WANT; do
-  [ -n "$NAME" ] || continue
-  if ! kb_curl_auth_config | curl -fsS -K - --max-time 60 \
-    -o "$STAGE/$NAME" "$BASE/api/setup/$NAME" 2>/dev/null; then
-    echo "update.sh: fetch FAILED for $NAME -- aborting, nothing changed." >&2
-    exit 1
-  fi
-  if [ "$HAVE_SHA" = 1 ]; then
-    GOT=$(kb_sha256 "$STAGE/$NAME" || true)
-    if [ "$GOT" != "$WANT" ]; then
-      echo "update.sh: sha256 MISMATCH for $NAME (expected $(printf '%.12s' "$WANT"), got $(printf '%.12s' "$GOT")) -- aborting, nothing changed." >&2
-      exit 1
-    fi
-  fi
-  case "$NAME" in *.sh) chmod 0755 "$STAGE/$NAME" ;; esac
-  N=$((N + 1))
-done <<FILES_EOF
-$FILES
-FILES_EOF
-
-# Every file arrived and verified: replace the staged set, one rename per file.
-while read -r NAME _; do
-  [ -n "$NAME" ] || continue
-  mv -f "$STAGE/$NAME" "$SETUP/$NAME" || {
-    echo "update.sh: could not place $NAME into $SETUP" >&2
-    exit 1
-  }
-done <<FILES_EOF
-$FILES
-FILES_EOF
-rm -rf "$STAGE"
-trap - EXIT
-echo "update.sh: fetched and verified $N file(s) (server version ${VERSION:-unknown}) into $SETUP"
-
-if [ "$DRY_RUN" = 1 ]; then
-  echo "update.sh: --dry-run -- install.sh NOT run; ~/.claude/hooks is unchanged."
+  echo "updates:  $AUTO"
   exit 0
 fi
-if [ ! -f "$SETUP/install.sh" ]; then
-  echo "update.sh: the server did not serve install.sh -- cannot install. Files are staged in $SETUP." >&2
+
+# ------------------------------------------------------------ what there is to install
+# FILES: one "<name> <sha256>" per line; FROM: where they are; RELEASED: when they were signed
+RELEASED=""
+INSTALLED=$(number "$(cat "$HOOKS/.setup-release" 2>/dev/null)")
+[ "$INSTALLED" -le "$NOW" ] || INSTALLED=0 # written while the clock was wrong
+if [ -s "$PIN" ]; then
+  DAYS=0
+  if [ "$MODE" = auto ]; then
+    case "$KB_HOOK_UPDATE_DAYS" in '' | *[!0-9]*) DAYS=7 ;; *) DAYS=$(number "$KB_HOOK_UPDATE_DAYS") ;; esac
+    [ "$DAYS" -le 365 ] || DAYS=365
+  fi
+  ask "/api/setup/release?days=$DAYS" "$STAGE/.release"
+  if [ "$CODE" = 404 ]; then
+    [ "$MODE" = auto ] && remember "$NOW" ok "" "" && exit 0
+    echo "update.sh: the KB offers no signed release, and this machine takes nothing else. Nothing changed." >&2
+    echo "           To take what the KB serves, and learn its key anew: delete ${PIN%/*} and run this again." >&2
+    exit 1
+  fi
+  sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' "$STAGE/.release" >"$STAGE/.list"
+  sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' "$STAGE/.release" >"$STAGE/.sig"
+  # The signature covers the digests, so without a program for those it covers nothing.
+  if [ -z "$(kb_sha256 "$0")" ] || ! signed_by "$PIN" "$STAGE/.sig" "$STAGE/.list"; then
+    can_check || give_up no-signer "$(known bad)" "this machine can no longer check signatures (that takes $NEEDS), so its KB hook scripts stay as they are."
+    give_up refused "$(known bad)" "REFUSED an update of the KB hook scripts: it is not signed with the key that this machine knows ($PIN). The installed scripts stay. If this machine was moved to another KB, delete ${PIN%/*} and run ~/.claude/hooks/update.sh. If not, somebody may be tampering with the KB."
+  fi
+  # Exactly what kbcore.hook_release writes, or nothing at all: "released version stable", then
+  # the FILES
+  PARSED=$(LC_ALL=C awk '
+    function hex(s, n) { return length(s) == n && s !~ /[^0-9a-f]/ }
+    $0 != ($1 " " $2 (NF == 3 ? " " $3 : "")) { odd = 1 }
+    NR == 1 { if ($0 != "kb-hook-release 1") odd = 1; next }
+    NR == 2 { if ($1 != "released" || NF != 2 || length($2) != 10 || $2 !~ /^[1-9][0-9]*$/) odd = 1 }
+    NR == 3 { if ($1 != "version" || NF != 2 || !hex($2, 12)) odd = 1 }
+    NR == 4 { if ($1 != "stable" || NF != 2 || ($2 != "yes" && $2 != "no")) odd = 1 }
+    NR < 5 { head = head $2 " "; next }
+    { if ($1 != "file" || NF != 3 || !hex($2, 64) || $3 !~ /^[a-z][a-z0-9-]*\.sh$/ || seen[$3]++) odd = 1
+      files = files "\n" $3 " " $2 }
+    END { if (!odd && seen["install.sh"] && seen["kb-selftest.sh"]) print head files }
+  ' "$STAGE/.list")
+  [ -n "$PARSED" ] || give_up refused "$(known bad)" "REFUSED an update of the KB hook scripts: it is signed, but it does not read like one. The installed scripts stay."
+  read -r RELEASED VERSION STABLE <<<"${PARSED%%"$LF"*}"
+  FILES=${PARSED#*"$LF"}
+  FROM="/api/setup/release/$RELEASED"
+  HERE=$(cat "$HOOKS/.setup-version" 2>/dev/null)
+  if [ "$MODE" = auto ]; then
+    if [ "$RELEASED" = "$(known bad)" ]; then # it stands there why
+      remember "$NOW" "$(known result)" "$RELEASED" "$(known why)"
+      exit 0
+    fi
+    if [ "$VERSION" = "$HERE" ] || [ "$RELEASED" -le "$INSTALLED" ] ||
+      { [ "$STABLE" = no ] && [ "$((RELEASED + DAYS * 86400))" -gt "$NOW" ]; }; then
+      remember "$NOW" ok "" ""
+      exit 0
+    fi
+  elif [ "$VERSION" != "$HERE" ] && [ "$RELEASED" -lt "$INSTALLED" ]; then
+    echo "update.sh: the newest release is of $(day "$RELEASED"), and what is installed here is newer. Nothing changed."
+    exit 0
+  fi
+  echo "update.sh: signed release of $(day "$RELEASED"), version $VERSION"
+else
+  # {"version":"<12 hex>","files":{"<name>":"<sha256>",...},"count":N}. The name pattern is the
+  # allowlist: a plain file name with a 64-hex digest. Nothing else is a file to fetch, so
+  # nothing can steer a write out of the staging folder.
+  ask /api/setup/manifest.json "$STAGE/.served"
+  MANIFEST=$(tr -d ' \n\r\t' <"$STAGE/.served")
+  VERSION=$(printf '%s' "$MANIFEST" | sed -n 's/.*"version":"\([a-f0-9]*\)".*/\1/p')
+  FILES=$(printf '%s' "$MANIFEST" | sed -n 's/.*"files":{\([^}]*\)}.*/\1/p' |
+    tr ',' '\n' | sed -n 's/^"\([A-Za-z0-9_-][A-Za-z0-9_.-]*\)":"\([a-f0-9]\{64\}\)"$/\1 \2/p')
+  FROM=/api/setup
+  if [ -z "$VERSION" ] || [ -z "$FILES" ]; then
+    echo "update.sh: the manifest listed no fetchable files. Nothing changed." >&2
+    exit 1
+  fi
+fi
+
+# ------------------------------------------------------------- fetch, check, try
+HAVE_SHA=1
+[ -n "$(kb_sha256 "$0")" ] || HAVE_SHA=0
+[ "$HAVE_SHA" = 1 ] || echo "update.sh: no sha256 backend on this box -- downloads are NOT verified here (install.sh will report the same)" >&2
+N=0
+while read -r NAME WANT; do
+  fetch "$FROM/$NAME" "$STAGE/$NAME"
+  [ "$CODE" = 200 ] || later "fetch FAILED for $NAME (HTTP $CODE) -- aborting, nothing changed."
+  GOT=$(kb_sha256 "$STAGE/$NAME")
+  if [ "$HAVE_SHA" = 1 ] && [ "$GOT" != "$WANT" ]; then
+    [ -z "$RELEASED" ] || give_up refused "$(known bad)" "REFUSED an update of the KB hook scripts: its $NAME is not the file that was signed. The installed scripts stay. Somebody may be tampering with the KB."
+    echo "update.sh: sha256 MISMATCH for $NAME (expected $(printf '%.12s' "$WANT"), got $(printf '%.12s' "$GOT")) -- aborting, nothing changed." >&2
+    exit 1
+  fi
+  chmod 0755 "$STAGE/$NAME"
+  N=$((N + 1))
+done <<<"$FILES"
+echo "update.sh: fetched and verified $N file(s) (version $VERSION)"
+if [ ! -f "$STAGE/install.sh" ]; then
+  echo "update.sh: the server did not serve install.sh -- cannot install. Nothing changed." >&2
   exit 1
 fi
-# Hand the installer the same base URL and bearer, so its manifest verification
-# and .setup-version stamp work on a default-enrolled box too (no shared KB_TOKEN
-# anywhere). KB_SETUP_BEARER is the installer's FETCH credential; it never writes
-# it into a config file.
-export KB_REST_URL="$BASE"
-KB_SETUP_BEARER="$KB_TOKEN"
-export KB_SETUP_BEARER
-unset KB_ENROL_CODE # left in this shell by the setup block; an update has no use for it
-exec bash "$SETUP/install.sh"
+
+bounded() { # <seconds> command... -> its exit code, or 124 when it did not end in time
+  _left=$1
+  shift
+  "$@" </dev/null &
+  _pid=$!
+  while kill -0 "$_pid" 2>/dev/null; do
+    if [ "$_left" -le 0 ]; then
+      kill "$_pid" 2>/dev/null
+      wait "$_pid" 2>/dev/null
+      return 124
+    fi
+    sleep 1
+    _left=$((_left - 1))
+  done
+  wait "$_pid"
+}
+WHAT="The KB hook scripts${RELEASED:+ of $(day "$RELEASED")} (version $VERSION)"
+if [ -f "$STAGE/kb-selftest.sh" ]; then # a KB from before it serves none
+  echo "update.sh: trying them in an empty home folder, which takes some seconds"
+  bounded 600 "${BASH:-bash}" "$STAGE/kb-selftest.sh" >"$STAGE/.said" 2>&1
+  RC=$?
+  cat "$STAGE/.said"
+  [ "$RC" = 0 ] || give_up failed "$RELEASED" "$WHAT do not work on this machine, so the installed ones stay. $(tail -n 1 "$STAGE/.said")"
+fi
+
+keep_set() { # what is installed now also lies in ~/.claude/kb-setup
+  while read -r NAME _; do mv -f "$STAGE/$NAME" "$SETUP/$NAME" || return 1; done <<<"$FILES"
+}
+if [ "$MODE" = dry-run ]; then
+  keep_set || exit 1
+  echo "update.sh: --dry-run -- they are in $SETUP. install.sh NOT run; ~/.claude/hooks is unchanged."
+  exit 0
+fi
+
+# ------------------------------------------------------------------------- install
+# install.sh owns ~/.claude/hooks: it puts each file there with a rename, compares it with the
+# digests given here, and writes .setup-version only when all of them are right.
+{
+  printf '{"version":"%s","files":{' "$VERSION"
+  printf '%s\n' "$FILES" | awk '{ printf "%s\"%s\":\"%s\"", (NR > 1 ? "," : ""), $1, $2 }'
+  printf '}}\n'
+} >"$STAGE/.manifest"
+KEEP="$STAGE/.previous"
+mkdir "$KEEP" && printf '%s\n' "$FILES" .setup-version .setup-release | cut -d' ' -f1 >"$KEEP/names" || exit 1
+while read -r NAME; do
+  [ ! -f "$HOOKS/$NAME" ] || cp -p "$HOOKS/$NAME" "$KEEP/$NAME" || exit 1
+done <"$KEEP/names"
+mv "$KEEP" "$OLD" || exit 1
+
+# The bearer is the installer's FETCH credential; it never writes it into a config file. A code
+# that the setup block left in this shell is of no use to an update.
+unset KB_ENROL_CODE
+export KB_REST_URL="$BASE" KB_SETUP_BEARER="$KB_TOKEN" KB_SETUP_MANIFEST_FILE="$STAGE/.manifest" KB_SETUP_RELEASED="$RELEASED"
+bounded 300 "${BASH:-bash}" "$STAGE/install.sh"
+RC=$?
+if [ "$RC" != 0 ] || [ "$(cat "$HOOKS/.setup-version" 2>/dev/null)" != "$VERSION" ]; then
+  put_back || give_up failed "$RELEASED" "$WHAT could not be installed (install.sh ended with $RC), and the ones from before could not be put back into $HOOKS. They are in $OLD."
+  give_up failed "$RELEASED" "$WHAT could not be installed on this machine (install.sh ended with $RC), so the ones from before are back."
+fi
+rm -rf "$SETUP/previous"
+keep_set
+remember "$NOW" ok "" ""
+echo "update.sh: done. The KB hook scripts of this machine are version $VERSION."
+[ "$MODE" != auto ] || cp "$STAGE/.log" "$SETUP/update.log"
+exit 0

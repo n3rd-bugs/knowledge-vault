@@ -612,7 +612,7 @@ def test_the_bootstrap_block_is_a_runnable_one_command_setup():
     assert "kbe_" + "a" * 32 in guide, "the code is not in the block the user copies"
     assert "export KB_ENROL_CODE=" in guide
     assert "bash install.sh" in guide, "the block never actually runs the installer"
-    assert "curl" in guide and "Authorization: Bearer $KB_ENROL_CODE" in guide
+    assert "curl -fsS -K - " in guide and "Bearer $KB_ENROL_CODE" not in guide, "not on argv"
 
 
 def test_the_bootstrap_fetches_exactly_the_allowlisted_scripts():
@@ -712,7 +712,10 @@ def test_a_code_that_was_not_used_is_the_last_thing_the_block_says(tmp_path):
     (tmp_path / "bin").mkdir()
     curl = tmp_path / "bin" / "curl"  # hands out an installer that has no use for the code
     said = "echo config: as it was\\necho enrol: NOT used, because ...\\nexit 3\\n"
-    curl.write_text(f"#!/bin/bash\nprintf '{said}' >\"${{@: -1}}\"\n")
+    curl.write_text(
+        f"#!/bin/bash\ncat >'{tmp_path}/config'; echo \"$*\" >>'{tmp_path}/argv'\n"
+        f"printf '{said}' >\"${{@: -1}}\"\n"
+    )
     curl.chmod(0o755)
     hooks = tmp_path / ".claude" / "hooks"
     hooks.mkdir(parents=True)
@@ -722,3 +725,7 @@ def test_a_code_that_was_not_used_is_the_last_thing_the_block_says(tmp_path):
     res = subprocess.run(["bash", "-c", block], env=env, capture_output=True, text=True)
     assert res.returncode == 3, res.stderr
     assert res.stdout.splitlines()[-1] == "enrol: NOT used, because ..."
+    # the code reaches curl on stdin: every user of a machine can read a command line
+    config = 'ipv4\nheader = "Authorization: Bearer kbe_' + "a" * 32 + '"\n'
+    assert (tmp_path / "config").read_text() == config
+    assert "kbe_" not in (tmp_path / "argv").read_text()

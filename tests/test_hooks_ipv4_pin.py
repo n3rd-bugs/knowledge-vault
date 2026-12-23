@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+from kbrest.schemas import IngestSessionRequest
 from tests.test_capture_funnel import (
     BRIEF,
     FAKE_ENROL_CODE,
@@ -304,6 +305,49 @@ def test_hook_version_rides_only_the_rest_body():
     assert re.search(r"^\s*export .*\bHOOKVER\b", text, re.M), (
         "HOOKVER is read inside the detached child but never exported into it"
     )
+    # so does how the machine keeps its hooks up to date
+    assert all("hook_update" not in ln for ln in mcp_builds)
+    assert '[ -z "$KB_MCP_URL" ] && [ -n "${HOOKUPD:-}" ] && set -- "$@" hook_update s' in text
+
+
+@requires_curl
+@pytest.mark.parametrize(
+    ("pin", "state", "config", "told"),
+    [
+        (False, None, "", "by-hand"),  # it knows no key: its owner runs update.sh
+        (True, None, "", "new"),  # it has not looked yet
+        (True, "checked=1\nresult=ok\nbad=\nwhy=\n", "", "ok"),
+        (True, "checked=1\nresult=refused\nbad=\nwhy=REFUSED an update\n", "", "refused"),
+        (True, "checked=1\nresult=ok\n", "KB_HOOK_AUTO_UPDATE=0\n", "off"),
+        (True, 'result="; rm -rf /\n', "", "rm-rf"),  # whatever the file says, one plain word
+    ],
+)
+def test_a_rest_flush_says_how_the_machine_keeps_its_hooks_up_to_date(
+    tmp_path, pin, state, config, told
+):
+    home = _hook_home(tmp_path)
+    if pin:
+        (home / ".claude/kb-trust").mkdir()
+        (home / ".claude/kb-trust/allowed_signers").write_text("kb-hooks ssh-ed25519 AAAA\n")
+    if state:
+        (home / ".claude/hooks/state").mkdir(exist_ok=True)
+        (home / ".claude/hooks/state/.update").write_text(state)
+    work = tmp_path / "updproj"
+    with _Recorder() as rec:
+        (home / ".claude" / "kb-flush.env").write_text(
+            f"KB_REST_URL={rec.url}\nKB_TOKEN={FAKE_PROJECT_TOKEN}\n{config}"
+        )
+        event = {
+            "transcript_path": str(_transcript(work / "t.jsonl")),
+            "cwd": str(work),
+            "session_id": "upd-session",
+            "hook_event_name": "SessionEnd",
+        }
+        assert _run_hook(FLUSH, event, home).returncode == 0
+        assert rec.wait(1), "no submission reached the stub"
+        payload = rec.requests[0]["payload"]
+    assert payload["hook_update"] == told
+    IngestSessionRequest(**payload)  # the KB takes it: one refused field would lose the flush
 
 
 @requires_curl

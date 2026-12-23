@@ -28,7 +28,7 @@ FAKE_TOKEN = "kbt_" + "0" * 32  # shaped like a real secret: it must never be pr
 REAL_TOOLS = (
     "bash", "env", "sed", "grep", "awk", "date", "sleep", "readlink", "dirname", "mktemp",
     "tee", "rm", "flock", "git", "cat",
-    "cmp", "tail", "head", "tr", "touch", "wc",
+    "cmp", "tail", "head", "tr", "touch", "wc", "mkdir",
 )  # fmt: skip
 
 _SYSTEMCTL = r"""
@@ -178,6 +178,11 @@ case "$1 $2" in
     rc_var="STUB_DB_RC_$c"
     echo "${STUB_DB_OUT-no job in flight, schema current}"
     exit "${!rc_var-${STUB_DB_RC-0}}" ;;
+  "-m kbcli.main")
+    [ "$*" = "-m kbcli.main hooks release" ] || exit 99
+    [ -d "$HOME/kb/hook-releases" ] || exit 98  # kb-rest mounts it
+    echo "hooks: unchanged since the last release"
+    exit "${STUB_SIGN_RC-0}" ;;
   *) echo "python stub: unexpected argv: $*" >&2; exit 99 ;;
 esac
 """
@@ -370,7 +375,7 @@ def test_a_server_without_the_public_profile_is_deployed(rig):
     proc, calls = _run(rig, STUB_TUNNEL="", **knobs)
     assert proc.returncode == 0, proc.stderr
     assert _ups(calls) == [LOCAL]
-    assert f"{LOCAL} on kb-app" in proc.stdout.splitlines()[-1]
+    assert f"restarted; {LOCAL} on kb-app" in proc.stdout
     assert not any(
         "kb-mcp-public" in c for c in calls if " inspect -f {{.State.Running}} " not in c
     )
@@ -480,6 +485,22 @@ def test_one_deploy_at_a_time(rig):
         holder.kill()
     assert proc.returncode == 2 and "another deploy" in proc.stderr
     assert _changes(calls) == []
+
+
+def test_the_hooks_are_signed_last_and_only_when_everything_is_live(rig):
+    """Machines install by themselves what is signed here, so nothing is signed that the KB does
+    not serve."""
+    proc, calls = _run(rig)
+    assert proc.returncode == 0 and "hooks: unchanged" in proc.stdout, proc.stderr
+    assert calls[-1] == "python-stub -m kbcli.main hooks release"
+
+    failed, _ = _run(rig, STUB_SIGN_RC="1")
+    assert failed.returncode == 1
+    assert "NOT signed; everything else is live" in failed.stderr and "kb hooks" in failed.stderr
+
+    (Path(rig["env"]["STUB_LOG"])).unlink()
+    broken, calls = _run(rig, STUB_BAD_URL="kb.example.test/mcp", STUB_BAD_CODE="502")
+    assert broken.returncode == 1 and not [c for c in calls if "kbcli.main" in c]
 
 
 def test_dry_run_reads_only_and_says_what_it_would_do(rig):

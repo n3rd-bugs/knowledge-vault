@@ -2851,7 +2851,7 @@ def _corrupting_install(binp: Path, victim: str) -> None:
         "rc=$?\n"
         'last=""\n'
         'for a in "$@"; do last="$a"; done\n'
-        f'case "$last" in */{victim}) printf \'\\r\\n\' >>"$last" ;; esac\n'
+        f'case "$last" in */.{victim}.*) printf \'\\r\\n\' >>"$last" ;; esac\n'
         "exit $rc\n"
     )
     (binp / "install").chmod(0o755)
@@ -2924,14 +2924,14 @@ def test_no_manifest_skips_verification_with_a_note_and_no_stamp(tmp_path):
 
 
 def test_the_verification_loop_names_every_hook_asset():
-    """SET EQUALITY with the shipped assets, minus install.sh (served in the
-    manifest but never copied into ~/.claude/hooks — the fetch verifies it). A
+    """SET EQUALITY with the shipped assets, minus install.sh and kb-selftest.sh (served in
+    the manifest but never copied into ~/.claude/hooks — the fetch verifies them). A
     new hook asset that lands in setup_assets/ but not in this loop would
     install unverified under a stamp that vouches for it."""
     m = re.search(r"for _hf in (.*?);\s*do", INSTALL.read_text(), re.S)
     assert m, "install.sh no longer verifies its installed hooks in a loop"
     named = set(re.findall(r"[A-Za-z0-9_.-]+\.sh", m.group(1)))
-    shipped = {p.name for p in SHIPPED.glob("*.sh")} - {"install.sh"}
+    shipped = {p.name for p in SHIPPED.glob("*.sh")} - {"install.sh", "kb-selftest.sh"}
     assert named == shipped, (
         f"the verify loop drifted from the shipped asset set: "
         f"extra={sorted(named - shipped)} missing={sorted(shipped - named)}"

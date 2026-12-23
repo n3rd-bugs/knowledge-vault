@@ -10,6 +10,8 @@ own: config flows through ``kbcore.config.settings`` only (CLAUDE.md hard rule).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings
 
 
@@ -41,6 +43,11 @@ class FleetSettings(BaseSettings):
     # When true, rows without flush stamps count as a stale-hook signal. Stays false
     # until every box runs a stamping hook (rollout, proposal §5 step 5).
     kb_fleet_require_stamps: bool = False
+    # Signed releases of the session hooks (kbcore.hook_release): where they are kept, and the
+    # key that `make deploy` signs them with. No container may see the key. It is made on the
+    # first release; every machine knows its public half, so it belongs into the settings backup.
+    kb_hook_releases: Path = Path("~/kb/hook-releases")
+    kb_hook_signing_key: Path = Path(__file__).resolve().parents[2] / "hook-release.key"
     # Digest alert threshold: refused resend rows per night above which the digest shouts
     # (a box on the old hook resending from byte 0 costs wire, never rows — but say so).
     kb_resend_alert_per_night: int = 50

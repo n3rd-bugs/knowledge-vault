@@ -74,7 +74,7 @@ mk_transcript "$POSIX_DIR/t.jsonl" 9 winsim
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WIN_T" "$WIN_DIR" sess-win PreCompact)"
 assert_eq "0" "$RC" "hook exits 0"
-if wait_stub 1 25; then pass "the C:\\ path resolved and the flush submitted"; else fail "nothing submitted -- the native path did not resolve"; fi
+if wait_stub 3 25; then pass "the C:\\ path resolved and the flush submitted"; else fail "nothing submitted -- the native path did not resolve"; fi
 assert_eq "proj" "$(stub_field '.tool=="kb_ingest_session"' '.project')" "project = basename of the CONVERTED cwd"
 assert_eq "9" "$(stub_field '.tool=="kb_ingest_session"' '.transcript_lines')" "the whole transcript arrived"
 if [ -s "$HOME/cygpath.calls" ]; then pass "cygpath was used: $(head -1 "$HOME/cygpath.calls")"; else fail "cygpath was never called"; fi
@@ -90,7 +90,7 @@ expose_setsid
 rm -f "$HOME/detach.calls" "$HOME/.claude/hooks/state/"*.offset
 stub_reset
 fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$WIN_T" "$WIN_DIR" sess-win2 PreCompact)"
-if wait_stub 1 25; then pass "flush still submits under setsid"; else fail "nothing submitted"; fi
+if wait_stub 3 25; then pass "flush still submits under setsid"; else fail "nothing submitted"; fi
 assert_contains "$(cat "$HOME/detach.calls")" "setsid bash -c" "setsid used when available"
 assert_not_contains "$(cat "$HOME/detach.calls")" "nohup" "nohup is the FALLBACK, not the default"
 

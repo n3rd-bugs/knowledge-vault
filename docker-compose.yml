@@ -170,9 +170,12 @@ services:
       # validation failed for all 687 archived sources until this mount
       # existed. Read-WRITE because kb_put_doc archives through this path.
       - ${HOME}/kb/raw:${HOME}/kb/raw:rw
+      # The signed hook releases (kbcore.hook_release). The key that signs them stays on the host.
+      - ${HOME}/kb/hook-releases:${HOME}/kb/hook-releases:ro
     environment:
       KB_DB_URL: postgresql://kb@db:5432/kb
       KB_RAW: ${HOME}/kb/raw
+      KB_HOOK_RELEASES: ${HOME}/kb/hook-releases
       OLLAMA_URL: http://host.docker.internal:11434
       KB_BIND: 0.0.0.0
       KB_REST_PORT: "8322"

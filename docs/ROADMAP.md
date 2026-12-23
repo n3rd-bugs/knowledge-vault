@@ -12,11 +12,4 @@ built or dropped; finished work is in the git history.
 | **GitHub Copilot sessions** | Copilot sessions become knowledge on their own, as Claude Code sessions do ([COPILOT.md](COPILOT.md)) | GitHub documents its hooks and the format of its transcripts |
 | **Sign-in with a password** | Access to the web page for a person without a Google account | Someone needs it |
 | **Splitting source snippets with Tree-sitter** | Better pieces of longer source files (verdict V8) | The golden set shows misses on code |
-| **Signed hook releases, automatic updates** | Each rollout signs the hook release with a key kept on the server (never in a container). Every machine checks the signature before it installs, updates itself seven days after a release (at once if it is marked stable), and rolls back when the new version fails its check (owner decisions 2026-12-22) | Planned for the week of 01-04 |
-
-
-An RTX 5080 extractor saves roughly the shorter of its remote lane and the local lanes only
-if those lanes overlap; without overlap it saves only the card-speed difference and one local
-load. Subtract embedder reloads in either case. Before choosing a model, measure whether it
-and qwen3-embedding co-reside at num_ctx 16384 and the configured OLLAMA_MAX_LOADED_MODELS;
-query embeds must remain available during the nightly pass.
+| **A second graphics card for the nightly pass** | More sessions read in one night. It only helps where both cards work at the same time | Measured at the end of December: reading takes longer than the night |

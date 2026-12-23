@@ -74,6 +74,9 @@ class IngestSessionRequest(BaseModel):
     # boxes send nothing, and that absence is itself the signal (fleet_health).
     # Closed shape (a digest is 12 hex); never trusted as anything but a label.
     hook_version: str | None = Field(default=None, max_length=64)
+    # How the machine keeps its hooks up to date, in one word (update.sh --auto): ok | failed |
+    # refused | no-signer | new | by-hand | off. For the owner's list of machines, like the version.
+    hook_update: str | None = Field(default=None, max_length=16, pattern=r"^[a-z-]+$")
     # Flush TELEMETRY (wave S item S3, hybrid_v1 §1.3): eight optional, closed-shape,
     # FLAT fields — flat because the hook's JSON builder is flat and each value is a
     # number or a slug the rig can assert. Stored under ingest_queue.meta['flush']

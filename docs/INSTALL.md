@@ -6,7 +6,7 @@ day you need a backup.
 
 ## What you need
 
-- Linux with systemd, Docker with Compose 2.24 or newer, `git`, `make`, `zstd`, and
+- Linux with systemd, Docker with Compose 2.24 or newer, `git`, `make`, `zstd`, `ssh-keygen`, and
   [uv](https://docs.astral.sh/uv/). Python comes with uv.
 - [Ollama](https://ollama.com). With the settings below the models take about 11 GB of disk.
 - A graphics card for the nightly pass, which reads whole sessions with a language model. The numbers in this
@@ -19,7 +19,7 @@ The services expect the repository at `~/kb/repo`, so link it there:
 
 ```bash
 git clone <this repository> ~/knowledge-vault
-mkdir -p ~/kb/{raw,inbox,backups,state,webconf,cache}
+mkdir -p ~/kb/{raw,inbox,backups,state,webconf,cache,hook-releases}
 ln -s ~/knowledge-vault ~/kb/repo
 cd ~/kb/repo
 uv sync
@@ -188,6 +188,14 @@ install systemd units: when the installed ones differ from the new version, it n
 `bash scripts/install_systemd.sh` installs them. That also switches the nightly pass on again; without a graphics
 card, disable it again as in step 5.
 
+Last, `make deploy` signs the session hooks if they changed, and each machine installs them by itself a week later
+([SHARING.md](../SHARING.md#25-enrolment-codes)). `uv run kb hooks list` shows the releases,
+`uv run kb hooks withdraw <number>` takes a bad one back before that week is over, and
+`uv run kb hooks release --stable` sends the current scripts out at once. The key for this, `hook-release.key`, is made
+on the first release. Every machine knows its public half, so keep it: it is part of the encrypted settings copy
+(step 5). If it is lost, delete everything in `~/kb/hook-releases`, run `uv run kb hooks release --stable`, and on each
+machine delete `~/.claude/kb-trust` and run `~/.claude/hooks/update.sh`.
+
 The owner can connect an allowlisted Google Drive account on `/backups`. The web container stores
 the Drive token and account email under `~/kb/webconf/rclone`; the host reads the OAuth client ID
 and secret from the repository's `oauth.env` and renders its own configuration in the host-only
@@ -216,7 +224,7 @@ setting the machines back. Read a step before you run it.
 |---|---|---|
 | `kb-DATE.sql.zst` | the database | from Drive (`.age`): the recovery key of `/backups` |
 | `kb-raw-DATE.tar.zst` | the originals | from Drive (`.age`): the same key |
-| `kb-secrets-DATE.tar.age` | settings files, ntfy users, connector sign-ins | the key to `KB_SECRETS_RECIPIENT` |
+| `kb-secrets-DATE.tar.age` | settings files, the key that signs the hooks, ntfy users, connector sign-ins | the key to `KB_SECRETS_RECIPIENT` |
 
 They are in `~/kb/backups`, in `KB_ARCHIVE_DIR` on the backup disk, and in the folder `kb-backups` in Drive. Copy them
 into a folder of their own. Later backups delete old ones, and in Drive only the newest nights stay. Leave a file that
@@ -241,6 +249,7 @@ because the database holds full paths to the originals. Instead of step 2, put t
 
 ```bash
 cp -p ~/restore/.env ~/restore/*.env .
+cp -p ~/restore/hook-release.key .                         # if the copy holds it
 cp -p ~/restore/eval/* eval/                               # if the copy holds them
 chmod 600 .env *.env
 grep ^COMPOSE_PROFILES= .env                               # write this down for 9.9

@@ -24,7 +24,7 @@ from kbcore.chunk import count_tokens
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
-from kbworker import allocator, cohort, consolidate, drainstats, sessions
+from kbworker import allocator, cohort, consolidate, drainloop, drainstats, sessions
 
 
 def _group(uri: str, text: str, n_rows: int = 1) -> dict:
@@ -277,6 +277,90 @@ def test_the_models_never_read_the_later_cohorts_of_a_failed_group(kb, monkeypat
     assert prepared == [["session:big"] * 2, ["session:small"]]
     assert (drained, _status(small.id)[0]) == (1, "extracted")
     assert _status(big.id)[0] == "failed"
+
+
+@pytest.fixture()
+def three_sessions(kb, monkeypatch) -> tuple[dict[str, int], list[str]]:
+    """Two long sessions and a small one behind them, with turns of two windows. The second value
+    fills up with the name of the session of every window that is read."""
+    monkeypatch.setattr(drainloop, "TURN_WINDOWS", 2)
+    monkeypatch.setattr(consolidate, "should_stop", lambda: None)
+    monkeypatch.setattr(settings, "kb_tail_reserve_minutes", 0)
+    ids, read = {}, []
+    lines = [f"User: what is step {i}\nAssistant: it reads window {i}\n" for i in range(3500)]
+    texts = {"long": "".join(lines), "second": "".join(lines[500:]), "small": lines[0]}
+    for age, (name, text) in zip((3, 2, 1), texts.items(), strict=True):
+        ids[name] = ingest_queue.enqueue(
+            "qturn", text, kind="session", source_uri=f"session:{name}"
+        ).id
+        with transaction() as conn:
+            conn.execute(
+                "UPDATE ingest_queue SET created_at = now() - make_interval(hours => %s) "
+                "WHERE id = %s",
+                (age, ids[name]),
+            )
+
+    def extract(text, project, uri, **kw):
+        read.append(uri.removeprefix("session:"))
+        return 1, 0
+
+    monkeypatch.setattr(sessions, "extract_and_ingest", extract)
+    return ids, read
+
+
+def _windows_of(name: str) -> int:
+    jobs = consolidate._assemble_jobs(ingest_queue.pending_groups())
+    return sum(job["uri"] == f"session:{name}" for job in jobs)
+
+
+def test_long_sessions_take_turns(three_sessions):
+    """A session of 100 MB filled the whole night, and the small ones behind it waited for days."""
+    ids, read = three_sessions
+    windows = [_windows_of(name) for name in ids]
+    assert min(windows[:2]) > 4, "setup: both must need more than two turns"
+
+    drained, saved = consolidate._drain_ingest_queue()
+
+    assert read[:9] == ["long"] * 2 + ["second"] * 2 + ["small"] + ["long"] * 2 + ["second"] * 2
+    assert [read.count(name) for name in ids] == windows, "every window once"
+    assert (drained, saved) == (3, len(read))
+    assert {_status(qid)[0] for qid in ids.values()} == {"extracted"}
+
+
+def test_a_night_that_ends_keeps_what_was_read_in_a_turn(three_sessions, monkeypatch):
+    ids, read = three_sessions
+    windows = [_windows_of(name) for name in ids]
+    _live_cohorts_of_two(monkeypatch)
+    asked: list[int] = []
+
+    def stop_when_all_had_a_turn():
+        asked.append(1)
+        return "deadline" if "small" in read else None
+
+    monkeypatch.setattr(consolidate, "should_stop", stop_when_all_had_a_turn)
+    consolidate._drain_ingest_queue()
+    assert read == ["long"] * 2 + ["second"] * 2 + ["small"]
+    assert consolidate._COHORT_STATS["deadline_deferred_jobs"] == sum(windows) - 5
+    assert [_status(qid)[0] for qid in ids.values()] == ["pending", "pending", "extracted"]
+
+    monkeypatch.setattr(consolidate, "should_stop", lambda: None)
+    consolidate._drain_ingest_queue()
+    assert [read.count(name) for name in ids] == windows, "nothing twice, nothing left out"
+
+
+def test_a_session_that_fails_in_its_turn_gets_no_other(three_sessions, monkeypatch):
+    ids, read = three_sessions
+
+    def extract(text, project, uri, **kw):
+        read.append(uri.removeprefix("session:"))
+        if read[-1] == "long":
+            raise ExtractionFailed("unparseable model output")
+        return 1, 0
+
+    monkeypatch.setattr(sessions, "extract_and_ingest", extract)
+    consolidate._drain_ingest_queue()
+    assert read.count("long") == 1 and _status(ids["long"])[0] == "failed"
+    assert _status(ids["second"])[0] == _status(ids["small"])[0] == "extracted"
 
 
 def test_one_window_alone_is_judged_by_what_the_run_saw_before(monkeypatch):

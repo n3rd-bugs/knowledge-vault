@@ -354,9 +354,10 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
 `steps_failed`, and the push leaves its count out and raises an ALERT (§9). In this order:
 
 1. Read the queue, the session that has waited longest first. A session is read in windows filled to the token
-   limit. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads
-   only the others, also when the session grew. After a failed window the session's later windows wait too. After
-   three such nights with no window read in between the session is given up, and the push names it.
+   limit, at most 30 before every other one had its turn. One that is cut off part way keeps its finished windows, by
+   a hash of their text: the next night reads only the others, also when the session grew. After a failed window the
+   session's later windows wait too. After three such nights with no window read in between the session is given up,
+   and the push names it.
    When the model server takes requests and answers none, not even one for a single word, reading ends for the night
    (`llm_silence.py`).
 2. Newer revisions of repository documents replace the older ones; near-duplicates are marked. Of two confirmed

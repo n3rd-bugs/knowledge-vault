@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from types import ModuleType
 from typing import Any
@@ -64,6 +65,11 @@ QUEUE_BATCH = 200
 # past what a night's GPU window can extract, so hitting it is a loud anomaly.
 MAX_REFILLS = 200
 
+# Windows of one session that are read before every other session had its turn: one cohort. A
+# session of 100 MB fills more than a weekday night. The small ones behind it, minutes of work
+# each, waited for days.
+TURN_WINDOWS = 30
+
 
 def _seam() -> ModuleType:
     """``kbworker.consolidate`` — the patched test surface (lazy: import cycle)."""
@@ -81,6 +87,20 @@ def _open_batches(batches: list[list[dict[str, Any]]]) -> list[list[dict[str, An
     """
     kept = ([job for job in batch if not job["group"]["done"]] for batch in batches)
     return [batch for batch in kept if batch]
+
+
+def _take_turns(jobs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(now, later)``: of each session at most :data:`TURN_WINDOWS` windows now. Of one that
+    failed or was deferred in its last turn nothing is read any more."""
+    taken: Counter[int] = Counter()
+    now, later = [], []
+    for job in jobs:
+        if job["group"]["done"]:
+            continue
+        group = id(job["group"])  # one state object per session, shared by its windows
+        (now if taken[group] < TURN_WINDOWS else later).append(job)
+        taken[group] += 1
+    return now, later
 
 
 def _drain_ingest_queue() -> tuple[int, int]:
@@ -105,6 +125,10 @@ def _drain_ingest_queue() -> tuple[int, int]:
     until the deferral/attempts cap retired it, collapsing a policy of "one
     attempt per NIGHT" into "N attempts per run". The keys are tracked here, for
     this run only, and passed to ``pending_groups`` as ``exclude``.
+
+    LONG SESSIONS TAKE TURNS. What a session has beyond :data:`TURN_WINDOWS` waits in ``later``
+    until the queue has nobody left who had no turn, and then goes on in turns. Its rows flip
+    when its last window landed, as always; a run that ends before has banked the finished ones.
 
     THREE PASSES PER COHORT (2026-07-29), then ingest job by job. Batching is per
     cohort and never per run: the crash window stays one cohort wide (the same
@@ -141,6 +165,7 @@ def _drain_ingest_queue() -> tuple[int, int]:
     started_at = datetime.now(UTC)
     batches_done = 0  # across ALL refills: only the run's FIRST cohort is exempt
     processed: set[tuple[str, str]] = set()
+    later: list[dict[str, Any]] = []  # windows of long sessions that had their turn
     stopped = False
     for _refill in range(_seam().MAX_REFILLS):
         groups = ingest_queue.pending_groups(
@@ -150,15 +175,18 @@ def _drain_ingest_queue() -> tuple[int, int]:
         # this run has already touched is never processed twice, so the loop
         # always makes progress and therefore always terminates.
         groups = [g for g in groups if (g["project"], g["group_uri"]) not in processed]
-        if not groups:
+        if not groups and not later:
             break
-        processed.update((g["project"], g["group_uri"]) for g in groups)
-        _COHORT_STATS["cohort_refills"] += 1
-        _COHORT_STATS["cohort_groups_considered"] += len(groups)
-        _COHORT_STATS["cohort_groups_overdue"] += sum(1 for g in groups if g.get("overdue"))
-        _COHORT_STATS["cohort_eligible"] += len(groups)
-
-        jobs = _assemble_jobs(groups)
+        if groups:
+            processed.update((g["project"], g["group_uri"]) for g in groups)
+            _COHORT_STATS["cohort_refills"] += 1
+            _COHORT_STATS["cohort_groups_considered"] += len(groups)
+            _COHORT_STATS["cohort_groups_overdue"] += sum(1 for g in groups if g.get("overdue"))
+            _COHORT_STATS["cohort_eligible"] += len(groups)
+            jobs, rest = _take_turns(_assemble_jobs(groups))
+            later += rest
+        else:
+            jobs, later = _take_turns(later)
         cohorting = cohort > 1 and live and bool(jobs)
         batches = _batch_jobs(jobs, cohort) if cohorting else ([jobs] if jobs else [])
 
@@ -174,7 +202,7 @@ def _drain_ingest_queue() -> tuple[int, int]:
                 else None
             )
             if reason:
-                left = sum(len(b) for b in batches)
+                left = sum(len(b) for b in [*batches, *_open_batches([later])])
                 logger.warning(
                     "drain pausing (%s) after %d refill(s): %d cohort(s) / %d job(s) "
                     "deferred — rows stay 'pending' and the next eligible run resumes here",

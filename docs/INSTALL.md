@@ -55,6 +55,10 @@ else may have a copy of it, replace it: put a new value into `.env`, run `docker
 session on the web page ends with it. The database password is fixed at the first start; changing it in `.env` later
 does not change it in the database.
 
+A new secret goes into `.env` the way the block above does it, without being printed, and the containers are
+started again at once. What a Claude session prints is stored in the vault, and a bare value is hidden there only
+when the running services know it.
+
 ## 3. Ollama
 
 Ollama stays on `127.0.0.1`: it has no password. The containers reach it through `kb-ollama-bridge`, which

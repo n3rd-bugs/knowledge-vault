@@ -67,7 +67,7 @@ def kb_save(
     bug fixed. type is one of note|decision|spec|snippet|bug|gotcha|pattern|
     runbook|qa|config. Always tag with namespaced tags — lang: (python, c,
     js…), hw: (tps55288, atmega328p…), protocol: (spi, i2c, uart, http…),
-    framework:, tool: (docker, systemd…), os:, domain: — lowercase,
+    framework:, tool: (docker, systemd…), os:, domain: — lowercase, words joined by hyphens.
     Anchor a claim to a REGION of stored raw material with
     raw_ref={"source_id", "start", "end"?, "line_start"?, "line_end"?, "note"?} —
     the byte range of the transcript or document it came from, so the citation

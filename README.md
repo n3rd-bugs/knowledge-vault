@@ -63,28 +63,32 @@ tokens are long-lived and refresh silently.
 
 | Tool | Purpose |
 |---|---|
-| `kb_search(query, project?, domain?, tags?, type?, boost_project?, include_superseded?, as_of?, expand?, k?)` | Hybrid search across all projects (cross-domain recall); `as_of` = point-in-time, `expand` = pull in linked neighbors |
-| `kb_deep_search(question, project?, save?)` | **Multi-query retrieval + grounded, cited synthesis** for architecture digs (see §5) |
+| `kb_search(query, project?, domain?, tags?, type?, boost_project?, include_superseded?, include_archived?, include_duplicate?, as_of?, expand?, k?)` | Hybrid search across all projects (cross-domain recall); `as_of` = point-in-time, `expand` = pull in linked neighbors, `include_…` = also what a normal search leaves out |
+| `kb_deep_search(question, project?, save?, wait?)` | **Multi-query retrieval + grounded, cited synthesis** for architecture digs (see §5). It takes minutes; with `wait=false` it returns a job id at once, for a client that ends long calls (claude.ai) |
+| `kb_deep_search_status(job_id)` | How such a job is doing, and its report when it is done |
 | `kb_get(id, with_relations?)` | Full item: body, tags, code anchor, relations, supersession chain |
-| `kb_save(project, type, title, body, tags?, code_ref?, links?, valid_from?, valid_to?)` | Save a **verified** item (decision/gotcha/snippet/bug/…); `valid_from`/`valid_to` set its validity interval |
+| `kb_save(project, type, title, body, tags?, code_ref?, raw_ref?, links?, valid_from?, valid_to?)` | Save a **verified** item (decision/gotcha/snippet/bug/…); `valid_from`/`valid_to` set its validity interval, `raw_ref` cites the bytes of a stored original |
 | `kb_supersede(old_id, reason, new_body?/new_item_id?, title?, valid_from?, valid_to?)` | Correct without losing history. `title` replaces a title that states the wrong claim; the duplicate of a living item is refused, with the id of the item to correct instead |
-| `kb_link(src, rel, dst, evidence_item_id?)` | Relate items (`fixes`, `alternative_to`, `depends_on`, …). Like `kb_supersede`, it replies with title and project of the items it touched |
+| `kb_link(src_item_id, rel, dst_item_id, evidence_item_id?)` | Relate items (`fixes`, `alternative_to`, `depends_on`, …). Like `kb_supersede`, it replies with title and project of the items it touched |
 | `kb_timeline(project, from_date?, to_date?, limit?, types?, trust?)` | Chronological history incl. superseded; `types=["decision","gotcha"]` or `trust="verified"` narrow it |
 | `kb_projects()` | Registry: names, domains, item counts, last activity |
 | `kb_trace(node_id, node_kind?, depth?)` | BFS the relation + supersession graph as a tree |
 | `kb_similar(item_id, k?)` | Nearest items by meaning — "have we hit this before?" |
 | `kb_stats()` | Corpus snapshot (counts by type/project/trust, entities, queue depth) |
 | `kb_review_list(show?, project?, before?, limit?)` | Open rows of the review queue with the text of their notes; first those that only the owner can settle, `show=` for the rest |
-| `kb_review_resolve(queue_id, action)` | Settle one of them: promote, reject, supersede or dismiss |
-| `kb_ingest_session(project, transcript, kind?, repo?, branch?, commit?)` | **Submit a conversation or memory dump** (see §6) |
+| `kb_review_resolve(queue_id, action, new_item_id?)` | Settle one of them: promote, reject, dismiss, or supersede by `new_item_id` |
+| `kb_review_bulk(action, queue_ids?, project?, actions?)` | The same for many rows, or `action="apply_triage"`: apply the nightly suggestions of the rows you name |
+| `kb_ingest_session(project, transcript?, transcript_gz?, kind?, session_uri?, repo?, branch?, commit?)` | **Submit a conversation or memory dump** (see §6), as text or compressed |
 | `kb_consolidate()` | Request an on-demand nightly refine pass (dedupe, summaries, contradictions, archive, re-embed) |
-| `kb_setup(rest_url?, include_scripts?)` | Returns a short setup guide **plus a one-time enrolment code** so a machine credentials itself (see §6). The hook scripts are fetched, not embedded — pass `include_scripts=true` only for a machine with no HTTP access to the KB |
+| `kb_setup(project?, rest_url?, include_scripts?)` | Returns a short setup guide **plus a one-time enrolment code** so a machine credentials itself (see §6). Name the project; without it there is no code. The hook scripts are fetched, not embedded — pass `include_scripts=true` only for a machine with no HTTP access to the KB |
 | `kb_project_token(project, machine?, expires_days?)` | **A revocable credential for ONE project** — narrow, per-machine, and re-issuing revokes the old one. Works for a project that does not exist yet ([SHARING.md §2.4](SHARING.md#24-per-project-capture-tokens)) |
 | `kb_project_tokens(project?)` | List live per-project tokens (never secrets), including expired ones |
 | `kb_put_doc(project, name, content?/content_b64?, upload_id?, note?, tags?, extract?)` | **Store a RAW document for reference** — a spec, config, log or dataset from the workspace. Archived verbatim and replayable forever; `extract=true` also mines it into knowledge. Returns the `source_id` other items cite |
 | `kb_put_doc_chunk(upload_id, offset, content?/content_b64?)` | Stage one chunk of a document larger than ~900 KB, then finalise with `kb_put_doc(upload_id=…)` |
 | `kb_read_raw(source_id, start?, end?)` | Read the original bytes behind a source — how a `raw_ref` citation gets **checked** rather than trusted (owner-only: `CAP_EXPORT`) |
 | `kb_describe_raw(source_id)` | Size, line count and digest of a source's raw content, without transferring it |
+
+On claude.ai there are four more for session mail, `kb_mail_*` ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)).
 
 Item types: `note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pattern`, `runbook`, `qa`,
 `config` (plus machine-generated `summary` / `report`; a search leaves the KB's own nightly and
@@ -304,20 +308,21 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 
 ## 8.5 Raw data: what is kept, and re-running the pipeline over it
 
-**Everything a session or document submits is kept in raw form, indefinitely.** Nothing in the
-automatic paths deletes it:
+**Everything a session or document submits is kept, indefinitely.** Nothing in the automatic
+paths deletes it:
 
 | Layer | What it holds |
 | --- | --- |
-| `ingest_queue.content` | the submission as received, with secrets removed. Draining only flips `status`; the row and its content stay |
-| `$KB_RAW/<project>/<sha256>.zst` | the original, zstd-compressed: text with secrets removed, binary files byte for byte. Named by the hash of the **original** (not the scrubbed body), so two documents that scrub alike cannot overwrite each other |
+| `ingest_queue.content` | the submission as received, with secrets removed. Draining only flips `status`; the row and its content stay. **For a session this is the only full copy**, so this table is never trimmed |
+| `$KB_RAW/<project>/<sha256>.zst` | zstd-compressed, with secrets removed: of a document the original (a binary file byte for byte), of a session the piece of conversation that an item was taken from, without tool output and the like. A piece that gave no item has no file. Named by the hash of the **original** (not the scrubbed body), so two documents that scrub alike cannot overwrite each other |
 | `sources.raw_path` → `items.source_id` | every item traces back to the source, and the source to its blob |
 
 Which kinds carry a blob: `session`, `git` (repo docs), and `file` — which includes every document
 submitted with `kb_put_doc`. `chat` and `manual` items do **not** archive raw, so they cannot be
 replayed.
 
-**Re-running a better pipeline over it** — the reason retention matters:
+**Re-running a better pipeline over it** — the reason retention matters. For a session it reads
+those pieces again, so it finds more in what was kept, and nothing that was left out of them:
 
 ```bash
 kb reprocess --project myproj          # shadow: reports what WOULD change, writes nothing

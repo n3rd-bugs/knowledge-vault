@@ -264,7 +264,10 @@ def ingest_in(
     # BEFORE the hash/INSERT; scrub is deterministic so idempotency/dedupe hold.
     uri = scrub_tree(uri, redactions)  # type: ignore[assignment]
     if tags:
-        tags = scrub_tree(list(tags), redactions)  # type: ignore[assignment]
+        # One line each, like the title: results are read line by line, so a line break in a
+        # tag could start one that looks like another result. CodeRef does the same itself.
+        clean = scrub_tree(list(tags), redactions)
+        tags = [t for t in map(normalize_title, clean) if t]  # type: ignore[arg-type]
     if code_ref is not None:
         ref = code_ref if isinstance(code_ref, CodeRef) else CodeRef(**code_ref)
         code_ref = CodeRef(**scrub_tree(ref.model_dump(), redactions))  # type: ignore[arg-type]

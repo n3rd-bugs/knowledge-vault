@@ -1,4 +1,5 @@
-"""kbcore.report_meta — what a NON-OWNER reads of a nightly run report's meta.
+"""kbcore.report_meta — the machine's own reports: what a NON-OWNER reads of their meta, and
+which items they are (search leaves them out, kbcore.item_filters).
 
 THE GAP (E2 fix-round review H1): the nightly consolidation report (project
 kb-system, type 'report', ``meta.consolidation``; ``kbworker.run_report``)
@@ -11,6 +12,9 @@ the walls :func:`kbcore.items.get_item` builds (relations, the supersede
 pointer), and the payload master's 305d496 made owner-only on ``GET
 /api/consolidate``.
 
+The weekly report (``meta.weekly_report``; ``kbworker.weekly``) keeps the words of the
+most missed searches of all projects in its meta, so the same rule covers it.
+
 THE RULE: the OWNER reads everything. Anyone else reads such a report's meta
 reduced to :func:`body_scalars` — the ``- key: value`` lines its BODY carries
 (kbworker.run_report writes the body from the same function) plus the
@@ -18,8 +22,9 @@ reduced to :func:`body_scalars` — the ``- key: value`` lines its BODY carries
 Robust to new keys: a nested value is withheld whatever it is named. No other
 item changes.
 
-THE BODY IS SEARCH VOCABULARY (E2 final reviews FB-1, F1): every body line is
-chunked and indexed, and one report lands every night, so a key-name word or a
+THE BODY IS SEARCH VOCABULARY (E2 final reviews FB-1, F1; since 2026-12-23 only for
+a search that asks for type 'report', the others leave these reports out): every body line
+is chunked and indexed, and one report lands every night, so a key-name word or a
 value a report carries becomes a keyword candidate for any query that shares
 it — one RARE lexeme is enough for the OR fallback to admit an item
 (kbcore.search_legs). E2's embed identity (model, configured and serving
@@ -38,7 +43,15 @@ from typing import Any
 
 from kbcore import scope
 
-REPORT_PROJECT = "kb-system"  # where kbworker.run_report files the nightly report
+REPORT_PROJECT = "kb-system"  # where kbworker files both reports
+# Which items they are: by the mark in their meta AND the type. Deep search and people save
+# reports too, without a mark; a topic summary carries ``consolidation`` as well.
+OWN_REPORT_MARKS = ("consolidation", "weekly_report")
+#: The same as a condition on ``items i``.
+OWN_REPORT_SQL = (
+    "(i.type = 'report' AND "
+    """(i.meta @> '{"consolidation": true}' OR i.meta @> '{"weekly_report": true}'))"""
+)
 # Scalar keys kept out of the indexed body (module docstring) — every scalar E2
 # added: the embed identity (eval_embed_*), the floors (eval_floor_hit_at_5 /
 # eval_floor_mrr / eval_floors_at_defaults), the echo-skip count, the epoch-close
@@ -76,7 +89,7 @@ def visible_meta(meta: Any, project: str, item_type: str) -> dict[str, Any]:
         scope.current().is_owner
         or project != REPORT_PROJECT
         or item_type != "report"
-        or meta.get("consolidation") is not True
+        or not any(meta.get(mark) is True for mark in OWN_REPORT_MARKS)
     ):
         return meta
     return body_scalars(meta)

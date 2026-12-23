@@ -20,10 +20,19 @@ import logging
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from kbcore import graph, items, render, save_nudge, scope, search_expand, search_text_only
+from kbcore import (
+    graph,
+    item_filters,
+    items,
+    render,
+    save_nudge,
+    scope,
+    search_expand,
+    search_text_only,
+)
 from kbcore import ingest as ingest_mod
 from kbcore import search as search_mod
-from kbcore.errors import KBError
+from kbcore.errors import KBError, client_text
 from kbcore.models import RELATIONS, SearchHit
 from kbmcp import ANNOTATIONS_READ, ANNOTATIONS_WRITE_IDEMPOTENT
 
@@ -37,7 +46,7 @@ _DUP_NOTHING = "duplicate content — nothing ingested"
 
 def _wrap(err: Exception) -> ToolError:
     log.exception("tool error")
-    return ToolError(str(err))
+    return ToolError(client_text(err))
 
 
 def kb_save(
@@ -169,12 +178,18 @@ def kb_search(
     k: int = 8,
 ) -> str:
     """Hybrid search over ALL projects by default — run it before debugging or
-    designing anything ("have we solved this anywhere?").
+    designing anything ("have we solved this anywhere?"). Ask in plain words: "or"
+    and a dash mean nothing special unless the query has "quotes" or an upper-case
+    OR in it.
 
     Cross-domain recall is the point: leave project unset and pass your
     current project as boost_project so local work floats without hiding other
     projects' answers. Filter with namespaced tags (e.g. tags=["protocol:spi"])
-    or domain (embedded|web|devops|ml|teaching). as_of (optional, ISO-8601 date
+    or type (note|decision|spec|snippet|bug|gotcha|pattern|runbook|qa|config|
+    summary|report; the KB's own nightly and weekly reports only come with
+    type="report"). domain leaves out every project that was never given one.
+    An empty answer names its filters: search again without them before you
+    conclude that the KB knows nothing. as_of (optional, ISO-8601 date
     or timestamp) is a valid-time filter — return only facts that were true at
     that instant. expand controls graph expansion: leave it unset to use the
     server default (KB_GRAPH_EXPAND_HOPS), expand=true to force pulling in the
@@ -203,7 +218,12 @@ def kb_search(
         )
         log.info("kb_search q=%r project=%s hits=%d", query, project, len(hits))
         note = search_text_only.note(hits)
-        text = _render_hits_with_folds(hits)
+        if hits:
+            text = _render_hits_with_folds(hits)
+        else:
+            text = item_filters.no_match(
+                type=type, project=project, domain=domain, tags=tags, as_of=as_of
+            )
         return f"{note}\n\n{text}" if note else text
     except KBError as e:
         raise _wrap(e) from e

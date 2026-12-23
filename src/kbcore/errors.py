@@ -68,3 +68,17 @@ class ExtractionFailed(KBError):
     text will fail identically. The queue drain marks these 'failed' (incrementing
     attempts) so the attempts cap bounds a poison row instead of retrying forever.
     """
+
+
+#: The errors that mean "a model did not do its part". Their text names hosts and models of this
+#: server, and may quote what a model said.
+MODEL_ERRORS = (EmbedderUnavailable, ExtractorUnavailable, ExtractionFailed)
+MODEL_ERROR_TEXT = (
+    "the KB could not do this: a model it needs gave no usable answer; "
+    "try again in a few minutes (the server's log has the details)"
+)
+
+
+def client_text(err: Exception) -> str:
+    """What a client may read of ``err``. Whoever answers with it logs the error itself."""
+    return MODEL_ERROR_TEXT if isinstance(err, MODEL_ERRORS) else str(err)

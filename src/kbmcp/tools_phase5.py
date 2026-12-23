@@ -24,7 +24,7 @@ from kbcore import (
     stats,
 )
 from kbcore import review as review_mod
-from kbcore.errors import KBError
+from kbcore.errors import KBError, client_text
 from kbmcp import (
     ANNOTATIONS_READ,
     ANNOTATIONS_WRITE,
@@ -40,7 +40,7 @@ _REVIEW_LIST_DEFAULT = 25
 
 def _wrap(err: Exception) -> ToolError:
     log.exception("tool error")
-    return ToolError(str(err))
+    return ToolError(client_text(err))
 
 
 _BULK_LIST_CAP = 50

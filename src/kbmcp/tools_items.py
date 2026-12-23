@@ -17,7 +17,7 @@ from fastmcp.exceptions import ToolError
 
 from kbcore import graph, items, render
 from kbcore import supersede as supersede_mod
-from kbcore.errors import KBError
+from kbcore.errors import KBError, client_text
 from kbmcp import ANNOTATIONS_READ, ANNOTATIONS_WRITE, ANNOTATIONS_WRITE_IDEMPOTENT
 
 log = logging.getLogger("kbmcp")
@@ -25,7 +25,7 @@ log = logging.getLogger("kbmcp")
 
 def _wrap(err: Exception) -> ToolError:
     log.exception("tool error")
-    return ToolError(str(err))
+    return ToolError(client_text(err))
 
 
 def kb_get(id: int, with_relations: bool = True) -> str:
@@ -94,16 +94,28 @@ def kb_timeline(
     from_date: str | None = None,
     to_date: str | None = None,
     limit: int = 50,
+    types: list[str] | None = None,
+    trust: str | None = None,
 ) -> str:
     """Chronological item history for a project (superseded included) —
     how did this project's knowledge evolve? Dates as YYYY-MM-DD, both ends
-    inclusive. Returns the most recent `limit` items in ascending order."""
+    inclusive. Returns the most recent `limit` items (500 at most) in ascending
+    order. Unfiltered, most of them are what a model extracted in the last
+    nights. For the project's history pass types, e.g. ["decision", "gotcha"],
+    or trust: "verified" (a person saved or confirmed it) or "unverified"
+    (nobody has reviewed it yet)."""
     try:
-        entries = items.timeline(project, from_date=from_date, to_date=to_date, limit=limit)
+        entries = items.timeline(
+            project, from_date=from_date, to_date=to_date, limit=limit, types=types, trust=trust
+        )
         log.info("kb_timeline project=%s n=%d", project, len(entries))
         text = render.render_timeline(entries)
-        if len(entries) == limit:
-            text += f"\n(showing the most recent {limit} — older items exist; narrow with dates)"
+        most = max(1, min(limit, items.MAX_TIMELINE_LIMIT))
+        if len(entries) == most:
+            text += (
+                f"\n(showing the most recent {most} — older items may exist; "
+                "narrow with dates, types or trust)"
+            )
         return text
     except (KBError, ValueError) as e:
         raise _wrap(e) from e

@@ -8,6 +8,7 @@
   {% for h in hits %}
   <li>
     <a href="/item/{{ h.item_id }}">{{ h.type }} · {{ h.title }}</a>
+    <span class="badge {{ h.trust }}">{{ h.trust }}</span>
     <span class="prov">({{ h.project }}, cosine {{ '%.3f'|format(h.score) }})</span>
   </li>
   {% endfor %}

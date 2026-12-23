@@ -36,7 +36,7 @@ from starlette.staticfiles import StaticFiles
 
 from kbcore import logsafe, offsite_config, principals, scope
 from kbcore.config import settings
-from kbcore.errors import DatabaseUnavailable, InvalidOperation, KBError, NotFound
+from kbcore.errors import DatabaseUnavailable, InvalidOperation, KBError, NotFound, client_text
 from kbmcp.bearer import describe, is_tunneled
 from kbmcp.server import _validate_runtime_config
 from kbweb import (
@@ -339,7 +339,9 @@ def _not_found(request, exc) -> Response:
 
 
 def _bad_request(request, exc) -> Response:
-    return HTMLResponse(f"<h1>400 — {exc}</h1><p><a href='/'>search</a></p>", status_code=400)
+    log.info("400 on %s: %s: %s", request.url.path, type(exc).__name__, exc)
+    text = client_text(exc)  # a search ends here when the embedder refuses its text
+    return HTMLResponse(f"<h1>400 — {text}</h1><p><a href='/'>search</a></p>", status_code=400)
 
 
 def code_css_view(request) -> Response:  # GET /static/code.css

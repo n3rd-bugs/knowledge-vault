@@ -19,21 +19,19 @@
   <aside>{% include "partials/_item_meta.html" %}</aside>
 </div>
 
-{% if item.relations %}
+{% if links or summaries %}
 <h4>relations</h4>
-{% for r in item.relations %}
+{% for r in links %}
   {% set other = r.dst_id if r.direction == 'out' else r.src_id %}
   <div class="rel-card">
     <span class="rel">{% if r.direction == 'out' %}{{ r.rel }} →{% else %}← {{ r.rel }}{% endif %}</span>
-    {% if refs.get(other) %}
-      <a href="/item/{{ other }}">{{ refs[other].type }} · {{ refs[other].title }}</a>
-      {% if refs[other].status != 'active' %}<span class="badge {{ refs[other].status }}">{{ refs[other].status }}</span>{% endif %}
-      <span class="prov">id {{ other }}</span>
-    {% else %}
-      <span class="prov">id {{ other }}</span>
-    {% endif %}
+    <a href="/item/{{ other }}">{{ r.other_type }} · {{ r.other_title }}</a>
+    <span class="badge {{ r.other_trust }}">{{ r.other_trust }}</span>
+    {% if r.other_status != 'active' %}<span class="badge {{ r.other_status }}">{{ r.other_status }}</span>{% endif %}
+    <span class="prov">id {{ other }}</span>
   </div>
 {% endfor %}
+{% if summaries %}<p class="prov">in {{ summaries }} active topic summar{{ 'y' if summaries == 1 else 'ies' }}</p>{% endif %}
 {% endif %}
 
 {# A11-3 confined web-write forms — shown ONLY to a contributor with WRITE on this

@@ -13,6 +13,7 @@ from starlette.routing import Route
 from kbcore.browse import items_with_tag, list_tags
 from kbcore.items import list_projects
 from kbcore.models import ITEM_TYPES
+from kbcore.render import flat_hit
 from kbcore.search import search
 from kbcore.search_text_only import note
 from kbweb.ui import int_param, str_param, templates
@@ -53,7 +54,7 @@ def index(request: Request) -> Response:  # GET /
         "search.html",
         {
             "q": q,
-            "hits": hits,
+            "hits": [flat_hit(h) for h in hits],
             "search_note": note(hits),
             "submitted_empty": submitted_empty,
             # Landing state: offer top tags as starting points instead of a blank page.

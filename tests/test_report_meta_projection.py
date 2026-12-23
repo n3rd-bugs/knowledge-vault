@@ -1,13 +1,14 @@
-"""A nightly run report's NESTED meta is the owner's (E2 fix-round review H1).
+"""The NESTED meta of the machine's own reports is the owner's (E2 fix-round review H1).
 
-The report stores the run's whole counts dict as meta: per-case eval telemetry
+The nightly report stores the run's whole counts dict as meta: per-case eval telemetry
 keyed by golden query text, the ids / types / trust of items in projects the
 reader may not see, fleet maps keyed by project names. A non-owner — a minted
 ``kbg_`` token with a kb-system read grant — reads that meta reduced to its BODY
 scalars (kbcore.report_meta.body_scalars: what the indexed body says, plus the
 ``consolidation`` flag) on ``GET /api/items/{id}`` and ``GET /api/timeline``; the
-owner still reads all of it, and no other item's meta changes. Synthetic query
-text only; real kb_test DB.
+owner still reads all of it, and no other item's meta changes. The weekly report holds
+the words of the most missed searches in the same way. Synthetic query text only; real
+kb_test DB.
 """
 
 from __future__ import annotations
@@ -17,10 +18,10 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import principals
+from kbcore import principals, search_misses
 from kbcore.config import settings
 from kbcore.ingest import ingest
-from kbworker import run_report
+from kbworker import run_report, weekly
 
 TEST_TOKEN = "kbtest-" + "0" * 32
 AUTH = {"Authorization": f"Bearer {TEST_TOKEN}"}
@@ -74,7 +75,24 @@ def test_a_grantee_reads_a_run_reports_meta_as_its_body_scalars_only(rest):
     assert Q in json.dumps([e["meta"] for e in owned if e["item_id"] == report])
 
 
-def test_only_the_nightly_run_report_is_projected(rest):
+def test_a_grantee_never_reads_the_words_of_the_most_missed_searches(rest, monkeypatch):
+    monkeypatch.setattr(weekly.notify, "push_digest", lambda lines, **kw: True)
+    search_misses.record(Q, "hw-lab", "rest.search")
+    counts: dict = {}
+    assert weekly._run(counts) is True
+    report = counts["weekly_report_item_id"]
+    grantee = _grantee()
+    for path in (f"/api/items/{report}", "/api/timeline?project=kb-system"):
+        answer = rest.get(path, headers=grantee)
+        assert answer.status_code == 200 and "KB weekly report" in answer.text
+        assert Q not in answer.text
+    seen = rest.get(f"/api/items/{report}", headers=grantee).json()["meta"]
+    assert seen["weekly_report"] is True and seen["search_misses_7d"] == 1, "the counts stay"
+    owner = rest.get(f"/api/items/{report}", headers=AUTH).json()["meta"]
+    assert owner["top_misses"] == [{"query": Q, "times": 1}]
+
+
+def test_only_the_machines_own_reports_are_projected(rest):
     summary = ingest(
         "kb-system",
         "summary",
@@ -82,9 +100,7 @@ def test_only_the_nightly_run_report_is_projected(rest):
         "the bracket notes, summarised",
         meta={"consolidation": True, "topic": "brackets", "source_ids": [7, 8]},
     )
-    weekly = ingest(
-        "kb-system", "report", "KB weekly report", "weekly", meta={"weekly_report": True, "x": [1]}
-    )
+    deep = ingest("kb-system", "report", "Deep search", "brackets", meta={"sources": [1]})
     grantee = _grantee()
     assert rest.get(f"/api/items/{summary}", headers=grantee).json()["meta"]["source_ids"] == [7, 8]
-    assert rest.get(f"/api/items/{weekly}", headers=grantee).json()["meta"]["x"] == [1]
+    assert rest.get(f"/api/items/{deep}", headers=grantee).json()["meta"]["sources"] == [1]

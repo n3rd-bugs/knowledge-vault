@@ -22,7 +22,7 @@
 <div class="tl">
   <time>{{ e.created_at.date().isoformat() }}</time>
   <a href="/item/{{ e.item_id }}">id {{ e.item_id }}</a> ·
-  {{ e.type }}{% if e.status != 'active' %} <span class="badge {{ e.status }}">{{ e.status }}</span>{% endif %} · {{ e.title }}
+  {{ e.type }} <span class="badge {{ e.trust }}">{{ e.trust }}</span>{% if e.status != 'active' %} <span class="badge {{ e.status }}">{{ e.status }}</span>{% endif %} · {{ e.title }}
 </div>
 {% endfor %}
 {% endblock %}

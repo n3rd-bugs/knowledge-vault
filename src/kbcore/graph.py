@@ -79,10 +79,13 @@ def link(src_item_id: int, rel: str, dst_item_id: int, evidence_item: int | None
 
 
 def _node_info(conn: psycopg.Connection, kind: str, node_id: int) -> dict[str, Any]:
-    """Label fields for a trace node (id/kind/title/type/status/date/project)."""
+    """Label fields for a trace node (id/kind/title/type/status/trust/date/project)."""
     if kind == "item":
         row = conn.execute(
-            "SELECT type, title, status, created_at, project FROM items WHERE id = %s", (node_id,)
+            "SELECT i.type, i.title, i.status, i.created_at, i.project, "
+            "COALESCE(s.trust, 'verified') "
+            "FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id = %s",
+            (node_id,),
         ).fetchone()
         if row is None:
             return {"id": node_id, "kind": "item", "title": "(missing)", "missing": True}
@@ -94,6 +97,7 @@ def _node_info(conn: psycopg.Connection, kind: str, node_id: int) -> dict[str, A
             "status": row[2],
             "date": row[3].date().isoformat(),
             "project": row[4],
+            "trust": row[5],
         }
     row = conn.execute(
         "SELECT name, kind, updated_at, project FROM entities WHERE id = %s", (node_id,)
@@ -265,7 +269,7 @@ def expand_items_scored(
 def trace(node_kind: str, node_id: int, direction: str = "both", depth: int = 2) -> dict[str, Any]:
     """BFS the relation graph (item↔item and item↔entity) out to ``depth`` hops.
 
-    Returns a nested tree ``{id, kind, type, title, status?, date?, edges:[{rel,
+    Returns a nested tree ``{id, kind, type, title, status?, trust?, date?, edges:[{rel,
     direction, node}]}``. Cycles are cut with a visited set; a node reached again
     is shown without re-expanding its edges.
     """
@@ -337,8 +341,10 @@ def similar(item_id: int, k: int = 5) -> list[SimilarHit]:
         vis_where = f"AND {vis_frag}" if vis_frag else ""
         rows = conn.execute(
             f"""
-            SELECT i.id, i.title, i.type, i.project, 1 - (c.embedding <=> %(v)s::vector) AS score
+            SELECT i.id, i.title, i.type, i.project, 1 - (c.embedding <=> %(v)s::vector) AS score,
+                   COALESCE(s.trust, 'verified')
             FROM chunks c JOIN items i ON i.id = c.item_id
+            LEFT JOIN sources s ON s.id = i.source_id
             WHERE c.ord = 0 AND c.embed_model = %(model)s AND c.embedding IS NOT NULL
               AND i.status = 'active' AND i.id <> %(self)s {vis_where}
             ORDER BY c.embedding <=> %(v)s::vector
@@ -347,6 +353,6 @@ def similar(item_id: int, k: int = 5) -> list[SimilarHit]:
             {"v": base[0], "model": settings.kb_embed_model, "self": item_id, "k": k, **vis_named},
         ).fetchall()
     return [
-        SimilarHit(item_id=r[0], title=r[1], type=r[2], project=r[3], score=float(r[4]))
+        SimilarHit(item_id=r[0], title=r[1], type=r[2], project=r[3], score=float(r[4]), trust=r[5])
         for r in rows
     ]

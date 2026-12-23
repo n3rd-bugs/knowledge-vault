@@ -54,7 +54,6 @@ from kbworker.weekly_reads import _calibration_stats, _typed_edge_totals  # noqa
 # file's 300-line ratchet. Every caller and test keeps reaching the names here
 # (``weekly.PUSH_MAX_LINES``, …) — same pattern as kbworker.tail_steps/digest.
 from kbworker.weekly_render import (  # noqa: F401
-    MISSES_FENCE,
     PROMOTE_TABLE_ROWS,
     PUSH_MAX_LINES,
     PUSH_QUERY_CHARS,
@@ -72,6 +71,7 @@ from kbworker.weekly_render import (  # noqa: F401
     _trend_int,
     _verified_series,
     _verified_top5,
+    top_misses_meta,
 )
 
 logger = logging.getLogger("kbworker.weekly")
@@ -154,6 +154,7 @@ def _run(counts: dict[str, Any]) -> bool | None:
         "local_nights": len(nights(reports)),  # H9f: rows the table actually shows
         "search_misses_7d": miss_stats["total"],
         "search_misses_distinct_7d": miss_stats["distinct"],
+        "top_misses": top_misses_meta(top),
         "promote_candidates": candidates,
         "promoted_total": promoted_total,  # next week's checkpoint
         "search_misses_swept": swept,

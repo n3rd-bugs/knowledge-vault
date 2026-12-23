@@ -25,7 +25,7 @@ from kbcli import (
     review_cmds,
     seeds,
 )
-from kbcore import graph, items, search, search_text_only
+from kbcore import graph, item_filters, items, search, search_text_only
 from kbcore import ingest as ingest_mod
 from kbcore import migrate as migrate_mod
 from kbcore import reembed as reembed_mod
@@ -187,7 +187,11 @@ def search_cmd(
     if note := search_text_only.note(hits):
         typer.echo(note)
     if not hits:
-        typer.echo("no results")
+        typer.echo(
+            item_filters.no_match(
+                type=type, project=project, domain=domain, tags=list(tags), as_of=as_of
+            )
+        )
         return
     for i, hit in enumerate(hits, 1):
         typer.echo(render.render_hit(hit, i))

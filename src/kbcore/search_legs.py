@@ -193,7 +193,7 @@ def _vector_leg(
 def _keyword_leg(conn, query: str, where: str, params: list[Any]) -> list[tuple[int, str]]:
     """AND tsquery, with an OR fallback when AND yields < KW_OR_FALLBACK_MIN rows.
 
-    The AND pass is the pre-existing leg, unchanged. The fallback ORs the
+    The AND pass reads prose as prose (search_words.strict_query). The fallback ORs the
     query's parsed lexemes (still parameterized — never interpolated), same
     WHERE wall, same CANDIDATES cap, ordered by IDF-weighted item coverage then
     ts_rank_cd; a single-lexeme item is admitted only for a rare lexeme. Single-word
@@ -211,7 +211,7 @@ def _keyword_leg(conn, query: str, where: str, params: list[Any]) -> list[tuple[
         ORDER BY ts_rank_cd(c.tsv, q) DESC
         LIMIT {CANDIDATES}
         """,
-        [search_words.without_signs(query), *params],
+        [search_words.strict_query(query), *params],
     ).fetchall()
     rows = [(r[0], r[1]) for r in rows]
     if len(rows) >= KW_OR_FALLBACK_MIN or len(query.split()) < 2:

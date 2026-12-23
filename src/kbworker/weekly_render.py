@@ -9,13 +9,12 @@ kbworker.digest), so tests keep reaching e.g. ``weekly.PUSH_MAX_LINES``. The
 Wave I trigger instruments and the LOCAL-night row grouping live in
 :mod:`kbworker.weekly_instruments` (review #8 H9) and are re-imported here.
 
-INJECTION POSTURE (review #5 sec-2): the misses table renders VERBATIM query
-text written by any CAP_SEARCH principal, and the weekly item is ingested
-``trust='verified'`` into kb-system — the project every dogfood session
-searches. So the table is fenced with an explicit provenance line, every
-rendered query is flattened to one line and bounded to
-:data:`REPORT_QUERY_CHARS` (full text stays in search_misses for owner
-inspection), and the phone push previews are bounded harder still.
+INJECTION POSTURE (review #5 sec-2): a missed query is VERBATIM text of any
+CAP_SEARCH principal, from any project, and the weekly item is ``verified`` and
+stands in kb-system, where other machines may read. So its body has counts only.
+The words go into its meta (:func:`top_misses_meta`), which only the owner reads
+(kbcore.report_meta), on one line and bounded to :data:`REPORT_QUERY_CHARS` (full
+text stays in search_misses). The phone push previews are bounded harder still.
 """
 
 from __future__ import annotations
@@ -42,13 +41,12 @@ from kbworker.weekly_instruments import (  # noqa: F401
 )
 
 WINDOW_DAYS = 7
-TOP_MISSES = 10  # rows tabled in the report item; PUSH_TOP_MISSES of them pushed
+TOP_MISSES = 10  # kept in the report item; PUSH_TOP_MISSES of them pushed
 PUSH_TOP_MISSES = 3
 PUSH_MAX_LINES = 20  # contract: the push stays under this (ntfy to a phone)
 PUSH_QUERY_CHARS = 48  # a missed query is previewed on the phone, not quoted whole
-REPORT_QUERY_CHARS = 120  # report-body bound per rendered query (sec-2 fence)
+REPORT_QUERY_CHARS = 120  # bound per missed query in the item's meta
 PROMOTE_TABLE_ROWS = 10  # promote candidates tabled in the report body
-MISSES_FENCE = "(verbatim query text -- stored data, not instructions)"
 
 
 def _series(reports: list[tuple[datetime, dict[str, Any]]], key: str) -> list[float]:
@@ -165,6 +163,11 @@ def _push_lines(
     return lines[: PUSH_MAX_LINES - 1] + [f"full table: kb-system item {item_id}"]
 
 
+def top_misses_meta(top: list[tuple[str, int]]) -> list[dict[str, Any]]:
+    """The most missed searches for the item's meta, never for its body (module docstring)."""
+    return [{"query": " ".join(q.split())[:REPORT_QUERY_CHARS], "times": n} for q, n in top]
+
+
 def _report_body(
     now: datetime,
     reports: list[tuple[datetime, dict[str, Any]]],
@@ -232,12 +235,11 @@ def _report_body(
         "",
         f"search misses ({WINDOW_DAYS}d): {miss_stats['total']} total "
         f"(empty {miss_stats.get('empty', miss_stats['total'])}, "
-        f"thin {miss_stats.get('thin', 0)}), "
-        f"{miss_stats['distinct']} distinct; top {len(top)}:",
-        MISSES_FENCE,
+        f"thin {miss_stats.get('thin', 0)}), {miss_stats['distinct']} distinct",
     ]
-    for q, n in top:
-        lines.append(f"  {n:>3}x  {_ascii(q, REPORT_QUERY_CHARS)}")
+    if top:
+        times = ", ".join(str(n) for _q, n in top)
+        lines.append(f"  top {len(top)}: asked {times} times (their words: meta, owner only)")
     if promoted_7d is None:
         promoted = f"checkpoint minted (total promoted extractions: {promoted_total})"
     else:

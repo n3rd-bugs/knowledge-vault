@@ -25,6 +25,7 @@ from kbcore import (
     items,
     jobs,
     logsafe,
+    render,
     review,
     scope,
     search,
@@ -36,14 +37,13 @@ from kbcore import (
 )
 from kbcore.config import settings
 from kbcore.errors import (
+    MODEL_ERRORS,
     DatabaseUnavailable,
     DuplicateContent,
-    EmbedderUnavailable,
-    ExtractionFailed,
-    ExtractorUnavailable,
     InvalidOperation,
     KBError,
     NotFound,
+    client_text,
 )
 from kbcore.models import ItemDetail, ProjectInfo, ReviewEntry, SearchHit, SimilarHit
 from kbmcp import principal_ctx
@@ -72,6 +72,12 @@ def _err(status: int, msg: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": msg})
 
 
+def _model_error(request: Request, err: Exception) -> JSONResponse:
+    """The client gets one constant sentence, the log says what happened (kbcore.errors)."""
+    log.warning("%s %s: %s: %s", request.method, request.url.path, type(err).__name__, err)
+    return _err(503, client_text(err))
+
+
 def create_app() -> FastAPI:
     """The bare FastAPI app (no auth wrapper) — build_app() adds the bearer."""
     app = FastAPI(
@@ -88,17 +94,13 @@ def create_app() -> FastAPI:
     app.add_exception_handler(ingest_queue.QueueFull, lambda r, e: _err(429, str(e)))
     app.add_exception_handler(InvalidOperation, lambda r, e: _err(400, str(e)))
     app.add_exception_handler(ValueError, lambda r, e: _err(400, str(e)))
-    app.add_exception_handler(EmbedderUnavailable, lambda r, e: _err(503, str(e)))
     # Constant text: the psycopg detail names the database host, which is not the client's.
     app.add_exception_handler(DatabaseUnavailable, lambda r, e: _err(503, "service unavailable"))
-    app.add_exception_handler(ExtractorUnavailable, lambda r, e: _err(503, str(e)))
-    # ExtractionFailed → 503, NOT 422: on the REST facade this only ever comes from
-    # a synchronous embed under load (a busy-GPU read timeout on /api/search or
-    # /api/items) — a retryable server condition. 422 wrongly tells clients the
-    # request payload is invalid and not to retry. The attempts-cap "content
-    # failure" meaning of ExtractionFailed is a queue-DRAIN concept and never
-    # surfaces here — REST defers extraction to the nightly drain (finding).
-    app.add_exception_handler(ExtractionFailed, lambda r, e: _err(503, str(e)))
+    # ExtractionFailed is a 503 as well, NOT a 422, which would call the request itself
+    # invalid: here it only comes from the embedder (/api/search, /api/items). Its other
+    # meaning, content that no model can read, belongs to the nightly queue drain.
+    for model_error in MODEL_ERRORS:
+        app.add_exception_handler(model_error, _model_error)
     app.add_exception_handler(KBError, lambda r, e: _err(500, str(e)))
     app.add_exception_handler(Exception, lambda r, e: _err(500, "internal server error"))
 
@@ -143,7 +145,7 @@ def _register_read(app: FastAPI) -> None:
         )
         if note := search_text_only.note(hits):  # an empty answer has no hit to carry it
             response.headers["X-KB-Search-Note"] = note
-        return hits
+        return [render.flat_hit(h) for h in hits]  # the hooks print them line by line
 
     @app.get("/api/items/{item_id}")
     def api_get_item(item_id: int, with_relations: bool = True) -> ItemDetail:
@@ -159,8 +161,12 @@ def _register_read(app: FastAPI) -> None:
         from_: str | None = Query(None, alias="from"),
         to: str | None = None,
         limit: int = 50,
+        types: list[str] | None = Query(None),
+        trust: str | None = None,
     ) -> list[ItemDetail]:
-        return items.timeline(project, from_date=from_, to_date=to, limit=limit)
+        return items.timeline(
+            project, from_date=from_, to_date=to, limit=limit, types=types, trust=trust
+        )
 
     @app.get("/api/similar/{item_id}")
     def api_similar(item_id: int, k: int = 5) -> list[SimilarHit]:
@@ -292,14 +298,7 @@ def _register_write(app: FastAPI) -> None:
         """Content digests for every shipped setup asset, so a machine can tell
         whether its installed hooks are current WITHOUT downloading them all.
 
-        Version is derived from the CONTENT, not hand-maintained: a digest over
-        the per-file digests. A version constant someone must remember to bump is
-        a version constant that silently goes stale, and the failure is invisible
-        — a box reports itself up to date against whatever it last fetched. That
-        is exactly what happened on 2026-07-31: a remote machine compared its four
-        files against a server whose image had never been rebuilt, matched, and
-        concluded it was current while the fix it needed sat unshipped.
-
+        The version is a digest over the content (kbcore.setup_manifest says why).
         Cheap enough to call on every session start (one small JSON), and it needs
         the same credential as the scripts themselves.
         """

@@ -18,7 +18,7 @@ import logging
 from fastmcp.exceptions import ToolError
 
 from kbcore import documents, project_tokens
-from kbcore.errors import KBError
+from kbcore.errors import KBError, client_text
 from kbmcp import ANNOTATIONS_READ, ANNOTATIONS_WRITE
 
 log = logging.getLogger("kbmcp.docs")
@@ -86,8 +86,9 @@ def register(mcp) -> None:
                 tags=tags,
                 extract=extract,
             )
-        except KBError as e:
-            raise ToolError(str(e)) from e
+        except KBError as e:  # storing a document embeds the item that describes it
+            log.exception("tool error")
+            raise ToolError(client_text(e)) from e
         extra = " queued for extraction;" if doc.extracted else ""
         return (
             f"stored {doc.uri} — source_id={doc.source_id}, {doc.bytes} bytes, "

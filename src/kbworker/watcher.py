@@ -22,6 +22,7 @@ from watchdog.observers import Observer
 from kbcore import jobs, logsafe
 from kbcore.config import settings
 from kbcore.deepsearch import deep_search
+from kbcore.errors import client_text
 from kbcore.ingest import archive_raw, ingest
 from kbworker import consolidate, eval_cases, reposcan, silence_watch
 from kbworker.watcher_parsers import is_supported, parse
@@ -192,6 +193,11 @@ def main() -> None:
         observer.join()
 
 
+def _failure(e: Exception) -> dict[str, str]:
+    """What is stored of a job that failed: MCP and REST show it, the log has the whole error."""
+    return {"error": f"{type(e).__name__}: {client_text(e)}"}
+
+
 def _drain_consolidation_requests() -> None:
     """Run any on-demand consolidation request enqueued via web/MCP/CLI.
 
@@ -211,7 +217,7 @@ def _drain_consolidation_requests() -> None:
         logger.info("on-demand consolidation row %s done: %s", req_id, result)
     except Exception as e:  # noqa: BLE001 — one bad run must not kill the watcher
         logger.exception("on-demand consolidation row %s failed", req_id)
-        jobs.finish_consolidation(req_id, {"error": f"{type(e).__name__}: {e}"}, ok=False)
+        jobs.finish_consolidation(req_id, _failure(e), ok=False)
 
 
 def _drain_deep_search_jobs() -> None:
@@ -246,7 +252,7 @@ def _drain_deep_search_jobs() -> None:
         logger.info("async deep-search job %s done: report item %s", job["id"], res.item_id)
     except Exception as e:  # noqa: BLE001 — one bad run must not kill the watcher
         logger.exception("async deep-search job %s failed", job["id"])
-        jobs.finish_deep_search(job["id"], {"error": f"{type(e).__name__}: {e}"}, ok=False)
+        jobs.finish_deep_search(job["id"], _failure(e), ok=False)
 
 
 def _reposcan_due(last: float | None, now: float) -> bool:

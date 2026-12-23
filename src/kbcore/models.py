@@ -23,13 +23,11 @@ ITEM_TYPES = (
     "summary",
     "report",
 )
-# Item statuses (mirror of the items.status CHECK — 001 + migration 013). 'pending'
-# is the quarantine state for a non-owner WEB-authored item: excluded from the
-# default search set until the owner promotes it (A11-3 finding 6).
+# Item statuses (mirror of the items.status CHECK, migrations 001 + 013). 'pending' keeps a
+# non-owner's WEB save out of search until the owner promotes it (A11-3 finding 6).
 ITEM_STATUSES = ("active", "superseded", "archived", "duplicate", "pending")
-# Types a WEB contributor may author (A11-3 finding 7): ITEM_TYPES minus the
-# consolidation outputs, so a web save can never masquerade as pipeline-produced
-# 'summary'/'report'. Used by WebSaveRequest and kbcore.web_write.save_for_review.
+# Types a WEB contributor may author (A11-3 finding 7): not the two that consolidation
+# writes, so a web save can never pass for a 'summary' or 'report' of the pipeline.
 WEB_ITEM_TYPES = tuple(t for t in ITEM_TYPES if t not in ("summary", "report"))
 RELATIONS = (
     "depends_on",
@@ -60,6 +58,11 @@ class CodeRef(BaseModel):
     lines: str | None = None
     commit: str | None = None
     symbol: str | None = None
+
+    @field_validator("*")
+    @classmethod
+    def _one_line(cls, v: str | None) -> str | None:
+        return v and " ".join(v.split())  # shown on one line, also what is stored already
 
     def render(self) -> str:
         """`↳ motor-ctl@a1b2c3d:src/drv8706.c:88-131` per §2.1."""
@@ -120,10 +123,7 @@ class SearchHit(BaseModel):
     valid_from: datetime | None = None  # valid-time interval (WP1); NULL = unbounded
     valid_to: datetime | None = None  # NULL = still true (half-open, valid_to exclusive)
     score: float
-    # Rank-time twin collapse (kb_collapse_alternatives, KB 19663): item ids FOLDED
-    # into this hit. ADDITIVE with a default, so REST/MCP payloads inherit it and
-    # pre-collapse payloads still validate; [] whenever the dial is off or no
-    # cross-project 'alternative_to' twin landed in the same result set.
+    # The cross-project twins folded into this hit (kbcore.search_rank, KB 19663).
     collapsed: list[int] = Field(default_factory=list)
     # Set when the search ran without its vector leg (kbcore.search_text_only).
     search_note: str | None = None
@@ -164,6 +164,12 @@ class Relation(BaseModel):
     rel: str
     dst_id: int
     direction: str = "out"  # 'out': this item is src; 'in': this item is dst
+    # The other end. Entities are numbered apart from items, so the id alone says nothing.
+    other_kind: str = "item"  # or 'entity', which has none of the fields below
+    other_type: str | None = None
+    other_title: str | None = None  # None too where kbcore.item_links withheld it
+    other_status: str | None = None
+    other_trust: str | None = None
 
 
 class ProjectInfo(BaseModel):
@@ -184,11 +190,12 @@ class SimilarHit(BaseModel):
     title: str
     type: str
     project: str
+    trust: str = "unverified"  # graph.similar fills it in; never call an unknown one verified
     score: float
 
 
 class ItemRef(BaseModel):
-    """Light item reference for browse lists / relation labels (kbcore.browse)."""
+    """Light item reference for browse lists (kbcore.browse)."""
 
     item_id: int
     title: str

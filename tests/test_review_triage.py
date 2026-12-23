@@ -484,4 +484,4 @@ def test_mcp_dismiss_itemless_row_and_bulk_apply_triage(kb):
 def test_toolset_version_bumped_for_new_tool():
     from kbmcp import KB_TOOLSET_VERSION
 
-    assert KB_TOOLSET_VERSION == "2026-12-19"  # the kb_mail tools (public server)
+    assert KB_TOOLSET_VERSION == "2026-12-23"  # kb_timeline's types and trust

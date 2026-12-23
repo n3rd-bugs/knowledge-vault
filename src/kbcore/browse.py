@@ -7,7 +7,6 @@ so these functions leak no existence signal. No writes live here.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
 from kbcore import scope
@@ -19,27 +18,6 @@ def _gate(column: str) -> tuple[str, list[Any]]:
     """AND-prefixed visibility gate for a WHERE clause + its params, or ('', [])."""
     frag, params = scope.project_predicate(column)
     return (f"AND {frag}" if frag else "", params)
-
-
-def item_refs(ids: Sequence[int]) -> dict[int, ItemRef]:
-    """Light refs (title/type/status) for a set of item ids, in one query.
-
-    Withheld (non-public) or missing ids are absent from the dict — callers
-    render a neutral fallback ("id N") without learning which case it was.
-    """
-    unique = sorted({int(i) for i in ids})
-    if not unique:
-        return {}
-    gate, gparams = _gate("project")
-    with connect() as conn:
-        rows = conn.execute(
-            f"""
-            SELECT id, title, type, status FROM items
-            WHERE id = ANY(%s) {gate}
-            """,  # noqa: S608 — gate is a constant fragment; values ride params
-            (unique, *gparams),
-        ).fetchall()
-    return {r[0]: ItemRef(item_id=r[0], title=r[1], type=r[2], status=r[3]) for r in rows}
 
 
 def list_tags(project: str | None = None, limit: int = 100) -> list[tuple[str, int]]:

@@ -145,8 +145,9 @@ so any extraction can be re-run by a better pipeline later.
 
 `kb_search`: vector leg (HNSW, `iterative_scan`) + full-text leg, fused with
 RRF, reranked by the sidecar (fed best-chunk evidence). Trust breaks ties.
-A long prompt is searched as text by its 12 rarest words. Without the embedder
-the text matches still answer, and the result says so.
+A long prompt is searched as text by its 12 rarest words, and `or` or a dash in it
+is no search operator unless it also has a double quote or an upper-case `OR`.
+Without the embedder the text matches still answer, and the result says so.
 Graph expansion and `as_of` (valid-time) are opt-in. `kb_deep_search` plans
 sub-queries and synthesizes a cited report on the local model.
 

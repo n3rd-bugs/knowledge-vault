@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from kbcore import report_meta, scope
+from kbcore import item_filters, item_links, report_meta, scope
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.models import CodeRef, ItemDetail, ProjectInfo, Relation
+from kbcore.models import CodeRef, ItemDetail, ProjectInfo
 
 
 def get_item(item_id: int, with_relations: bool = True) -> ItemDetail:
@@ -45,39 +45,7 @@ def get_item(item_id: int, with_relations: bool = True) -> ItemDetail:
             valid_from,
             valid_to,
         ) = row
-        relations: list[Relation] = []
-        if with_relations:
-            # Drop relations whose OTHER endpoint is an item in a project this
-            # request cannot read (public-only and/or grantee) — otherwise a visible
-            # item's relation list would expose a withheld item's id (id oracle).
-            # Entity endpoints are kept. The value rides the `vis` named param.
-            hidden_frag, hide_params = scope.hidden_predicate_named("o.project")
-            hide = (
-                f"""
-                AND NOT EXISTS (
-                    SELECT 1 FROM items o WHERE o.id = CASE WHEN src_id = %(id)s THEN dst_id
-                                                           ELSE src_id END
-                      AND (CASE WHEN src_id = %(id)s THEN dst_kind ELSE src_kind END) = 'item'
-                      AND ({hidden_frag})
-                )
-                """
-                if hidden_frag
-                else ""
-            )
-            rel_rows = conn.execute(
-                f"""
-                SELECT src_id, rel, dst_id,
-                       CASE WHEN src_id = %(id)s AND src_kind = 'item' THEN 'out' ELSE 'in' END
-                FROM relations
-                WHERE ((src_kind = 'item' AND src_id = %(id)s)
-                    OR (dst_kind = 'item' AND dst_id = %(id)s)) {hide}
-                ORDER BY id
-                """,  # noqa: S608 — `hide` is built from constant fragments; values ride params
-                {"id": item_id, **hide_params},
-            ).fetchall()
-            relations = [
-                Relation(src_id=s, rel=r, dst_id=d, direction=direc) for s, r, d, direc in rel_rows
-            ]
+        relations = item_links.read(conn, item_id) if with_relations else []
         # Denormalized supersession pointer: if the successor lives in a project this
         # request cannot read, NULL both the id AND the free-text reason — else the
         # scalar leaks a withheld item's existence + owner text past the relations wall
@@ -149,6 +117,8 @@ def timeline(
     from_date: str | None = None,
     to_date: str | None = None,
     limit: int = 50,
+    types: list[str] | None = None,
+    trust: str | None = None,
 ) -> list[ItemDetail]:
     """Chronological items for a project, superseded/archived included (kb_timeline).
 
@@ -156,6 +126,8 @@ def timeline(
     review finding: `<= 'YYYY-MM-DD'` casts to midnight and dropped the day).
     When more than `limit` items match, the MOST RECENT `limit` are returned,
     still in ascending order — recent evolution must not be invisible.
+    ``types`` and ``trust`` narrow it. Without them it holds everything: what a
+    model extracted is marked as unverified, not hidden (verdict V4).
     """
     # Public-only instance: a non-public (or absent) project must look absent.
     scope.assert_readable(project, f"project {project!r} does not exist")
@@ -168,6 +140,14 @@ def timeline(
     if to_date:
         where.append("i.created_at < %s")
         params.append(_parse_day(to_date, "to_date") + timedelta(days=1))
+    if types:
+        item_filters.check_types(types)
+        where.append("i.type = ANY(%s)")
+        params.append(types)
+    if trust:
+        item_filters.check_trust(trust)
+        where.append("COALESCE(s.trust, 'verified') = %s")
+        params.append(trust)
     params.append(limit)
     with connect() as conn:
         rows = conn.execute(

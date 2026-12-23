@@ -19,7 +19,7 @@ from fastmcp.exceptions import ToolError
 
 from kbcore import jobs, render, scope
 from kbcore.deepsearch import deep_search
-from kbcore.errors import KBError
+from kbcore.errors import KBError, client_text
 from kbmcp import ANNOTATIONS_READ, ANNOTATIONS_WRITE
 
 log = logging.getLogger("kbmcp.deepsearch")
@@ -27,7 +27,7 @@ log = logging.getLogger("kbmcp.deepsearch")
 
 def _wrap(err: Exception) -> ToolError:
     log.exception("tool error")
-    return ToolError(str(err))
+    return ToolError(client_text(err))
 
 
 def register(mcp) -> None:

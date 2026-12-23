@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import browse
 from kbcore.config import settings
 from kbcore.graph import link
 from kbcore.ingest import ingest
@@ -92,6 +91,19 @@ def test_item_relations_show_titles(client):
     assert "I2C bus lockup" in r.text  # relation now shows the TITLE
 
 
+def test_item_page_never_names_a_withheld_neighbour(client, monkeypatch):
+    set_project("pubweb", public=True)
+    set_project("privweb", public=False)
+    pub = ingest("pubweb", "note", "public ref", "p")
+    priv = ingest("privweb", "note", "private ref", "s")
+    link(pub, "mentions", priv)
+    assert "private ref" in client.get(f"/item/{pub}").text  # full instance shows the link
+    monkeypatch.setattr(settings, "kb_public_only", True)
+    page = client.get(f"/item/{pub}").text
+    assert "public ref" in page
+    assert "private ref" not in page and f"/item/{priv}" not in page, "no existence leak"
+
+
 def test_item_meta_sidebar(client):
     item = ingest(
         "webmeta",
@@ -125,22 +137,6 @@ def test_trace_tree_html_and_clamps(client):
     assert 'value="3" selected' in r.text.replace("' ", '" ') or "selected" in r.text
     # out-of-range params clamp instead of erroring
     assert client.get(f"/trace/{a}?depth=99&direction=bogus").status_code == 200
-
-
-# --- browse reads (kbcore) -----------------------------------------------------------
-
-
-def test_item_refs_public_scope(kb, monkeypatch):
-    set_project("pubweb", public=True)
-    set_project("privweb", public=False)
-    pub = ingest("pubweb", "note", "public ref", "p")
-    priv = ingest("privweb", "note", "private ref", "s")
-    refs = browse.item_refs([pub, priv])
-    assert pub in refs and priv in refs  # full instance sees both
-    monkeypatch.setattr(settings, "kb_public_only", True)
-    refs = browse.item_refs([pub, priv])
-    assert pub in refs
-    assert priv not in refs, "withheld id must be absent (no existence leak)"
 
 
 # --- web-3: search filters, tags, projects ----------------------------------------

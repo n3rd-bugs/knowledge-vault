@@ -1,5 +1,5 @@
 {# Recursive trace-tree macros. Node dicts come from kbcore.graph.trace():
-   {id, kind, type, title, status?, date, project, edges: [{rel, direction, node}]} #}
+   {id, kind, type, title, status?, trust?, date, project, edges: [{rel, direction, node}]} #}
 
 {% macro tlabel(n) %}
   {% if n.kind == 'item' %}
@@ -7,6 +7,7 @@
   {% else %}
     <a href="/trace/{{ n.id }}?kind=entity">entity:{{ n.type }} · {{ n.title }}</a>
   {% endif %}
+  {% if n.trust %}<span class="badge {{ n.trust }}">{{ n.trust }}</span>{% endif %}
   {% if n.status and n.status != 'active' %}<span class="badge {{ n.status }}">{{ n.status }}</span>{% endif %}
   <span class="prov">{{ n.project }} · {{ n.date }} · id {{ n.id }}</span>
 {% endmacro %}

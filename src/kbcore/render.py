@@ -9,9 +9,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from kbcore import triage_rest
+from kbcore import item_links, triage_rest
 from kbcore.config import settings
-from kbcore.models import ItemDetail, ProjectInfo, ReviewEntry, SearchHit, SimilarHit
+from kbcore.models import (
+    ItemDetail,
+    ProjectInfo,
+    Relation,
+    ReviewEntry,
+    SearchHit,
+    SimilarHit,
+)
 from kbcore.triage_sql import TRIAGE_FAILED_KEY
 
 
@@ -28,27 +35,45 @@ def _valid_span(valid_from: datetime | None, valid_to: datetime | None) -> str |
     return f"{frm} .. {to}"
 
 
+def one_line(text: str) -> str:
+    """``text`` with every run of whitespace as one space.
+
+    A chunk holds line breaks, and so may an old tag. A result is read line by line, so a
+    stored line could pass for another result, with a trust of its own.
+    """
+    return " ".join(text.split())
+
+
+def flat_hit(hit: SearchHit) -> SearchHit:
+    """``hit`` for a caller that prints it itself (REST: the session hooks; the web page): title,
+    tags and excerpt on one line each. The code anchor is one by its model."""
+    return hit.model_copy(
+        update={
+            "title": one_line(hit.title),
+            "tags": [one_line(t) for t in hit.tags],
+            "snippet": one_line(hit.snippet),
+        }
+    )
+
+
 def render_hit(hit: SearchHit, index: int) -> str:
     """Provenance header + title/snippet + code anchor, per PLAN.md §5.4."""
-    lines = [
-        f"{index}. {hit.provenance_header()}",
-        f"   {hit.type} · {hit.title}",
-    ]
+    lines = [f"{index}. {hit.provenance_header()}", f"{hit.type} · {hit.title}"]
     if hit.status != "active":
-        marker = f"   ⚠ status={hit.status}"
+        marker = f"⚠ status={hit.status}"
         if hit.superseded_by:
             marker += f" → superseded by id {hit.superseded_by}"
         lines.append(marker)
     if hit.tags:
-        lines.append(f"   tags: {', '.join(hit.tags)}")
+        lines.append(f"tags: {', '.join(hit.tags)}")
     span = _valid_span(hit.valid_from, hit.valid_to)
     if span:
-        lines.append(f"   valid: {span}")
+        lines.append(f"valid: {span}")
     if hit.code_ref:
-        lines.append(f"   {hit.code_ref.render()}")
-    snippet = " ".join(hit.snippet.split())
-    lines.append(f"   {snippet[:240]}{'…' if len(snippet) > 240 else ''}")
-    return "\n".join(lines)
+        lines.append(hit.code_ref.render())
+    snippet = one_line(hit.snippet)
+    lines.append(f"{snippet[:240]}{'…' if len(snippet) > 240 else ''}")
+    return "\n   ".join(map(one_line, lines))
 
 
 def render_hits(hits: list[SearchHit]) -> str:
@@ -89,14 +114,26 @@ def render_item(item: ItemDetail) -> str:
         lines.append(f"valid: {span}")
     if item.meta.get("redactions"):
         lines.append(f"redactions: {item.meta['redactions']}")
+    lines = [one_line(ln) for ln in lines]  # above the body no stored text starts a line
     lines.append("")
     lines.append(item.body)
-    if item.relations:
+    links, summaries = item_links.shown(item.relations)
+    if links or summaries:
         lines.append("")
         lines.append("relations:")
-        for r in item.relations:
-            lines.append(f"  {r.src_id} -{r.rel}-> {r.dst_id} ({r.direction})")
+        lines += [_link_line(r) for r in links]
+        if summaries:
+            lines.append(f"  in {summaries} active topic summar{'y' if summaries == 1 else 'ies'}")
     return "\n".join(lines)
+
+
+def _link_line(r: Relation) -> str:
+    """`-fixes-> [bug 45 · verified (superseded)] title`: the other end, arrows as in a trace."""
+    arrow = f"-{r.rel}->" if r.direction == "out" else f"<-{r.rel}-"
+    other = r.dst_id if r.direction == "out" else r.src_id
+    status = "" if r.other_status == "active" else f" ({r.other_status})"
+    title = one_line(r.other_title or "")
+    return f"  {arrow} [{r.other_type} {other} · {r.other_trust}{status}] {title}"
 
 
 def render_projects(projects: list[ProjectInfo]) -> str:
@@ -115,7 +152,8 @@ def render_timeline(items: list[ItemDetail]) -> str:
     for it in items:
         status = "" if it.status == "active" else f" [{it.status}]"
         line = (
-            f"{it.created_at.date().isoformat()} · id {it.item_id} · {it.type}{status} · {it.title}"
+            f"{it.created_at.date().isoformat()} · id {it.item_id} · {it.type} · {it.trust}{status}"
+            f" · {one_line(it.title)}"
         )
         span = _valid_span(it.valid_from, it.valid_to)
         if span:
@@ -125,16 +163,16 @@ def render_timeline(items: list[ItemDetail]) -> str:
 
 
 def _trace_label(node: dict[str, Any]) -> str:
-    """`[decision 12 · 2026-07-02 (superseded)] title` or `[entity 3 · protocol] spi`."""
+    """`[decision 12 · 2026-07-02 · verified (superseded)] title`, `[entity 3 · protocol] spi`."""
     id_ = node.get("id")
     kind = node.get("kind")
-    title = node.get("title", "")
+    title = one_line(node.get("title", ""))  # an entity's is a tag
     if kind == "entity":
         return f"[entity {id_} · {node.get('type', '')}] {title}"
     status = node.get("status")
     st = f" ({status})" if status and status != "active" else ""
-    date = node.get("date", "")
-    return f"[{node.get('type', 'item')} {id_} · {date}{st}] {title}"
+    facts = f"{node.get('date', '')} · {node.get('trust', '')}"
+    return f"[{node.get('type', 'item')} {id_} · {facts}{st}] {title}"
 
 
 def render_trace(tree: dict[str, Any]) -> str:
@@ -159,7 +197,8 @@ def render_similar(hits: list[SimilarHit]) -> str:
     if not hits:
         return "no similar items"
     return "\n".join(
-        f"{i}. [{h.type} {h.item_id} · {h.project}] {h.title}  (cosine {h.score:.3f})"
+        f"{i}. [{h.type} {h.item_id} · {h.trust} · {h.project}] {one_line(h.title)}"
+        f"  (cosine {h.score:.3f})"
         for i, h in enumerate(hits, 1)
     )
 
@@ -169,7 +208,7 @@ def render_review(entries: list[ReviewEntry]) -> str:
         return "review queue is empty"
     lines = []
     for e in entries:
-        title = e.title or "(no item)"
+        title = one_line(e.title or "(no item)")
         item = e.item_id if e.item_id is not None else "—"
         lines.append(f"[{e.queue_id}] {e.reason} · item {item} · {e.trust or '-'} · {title}")
         d = e.detail

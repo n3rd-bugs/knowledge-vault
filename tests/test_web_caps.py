@@ -129,7 +129,6 @@ def test_ghost_harness_holds_for_unauthenticated_client(app):
 # read-only web (fine); any WRITE name here means Branch B was consciously
 # opened — never add one as a side effect (Invariant 11).
 READ_ALLOWLIST = {
-    "browse.item_refs",
     "browse.items_with_tag",
     "browse.list_tags",
     "config.settings",
@@ -143,11 +142,15 @@ READ_ALLOWLIST = {
     # A11-3: DuplicateContent is caught by the confined write surface to render a
     # constant (no-oracle) response — a domain-error class, not a write function.
     "errors.DuplicateContent",
+    # What a client may read of an error: a model error becomes one constant sentence.
+    "errors.client_text",
     "errors.InvalidOperation",
     "errors.KBError",
     "errors.NotFound",
     "graph.similar",
     "graph.trace",
+    # Which of an item's relations its page lists: a pure choice from what get_item read.
+    "item_links.shown",
     "items.get_item",
     "items.list_projects",
     "items.timeline",
@@ -186,6 +189,8 @@ READ_ALLOWLIST = {
     # CAP_EXPORT gates the GET-only /export.{csv,json} zone (in NO role bundle) —
     # a constant, not a write surface.
     "scope.CAP_EXPORT",
+    # The search page's hits with their stored texts on one line each: a pure copy.
+    "render.flat_hit",
     # A11-3: capability constants naming the confined write / review zones in the
     # ROUTE_CAPS wall + the in-view layer-2 backstops — constants, not surfaces.
     "scope.CAP_REVIEW_READ",

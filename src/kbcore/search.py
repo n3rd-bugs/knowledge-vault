@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Any
 
 from kbcore import rerank as rerank_mod
 from kbcore import scope, search_expand, search_rank, search_text_only, search_trace
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.ingest import _as_utc
+from kbcore.item_filters import _filters, check_types
 from kbcore.models import CodeRef, SearchHit
 from kbcore.scrub import scrub
 from kbcore.search_legs import (
@@ -50,43 +50,6 @@ EXACT_ID_BONUS_CAP = 1.0 / (RRF_K + 1)  # ~0.0164 total — one rank-1 increment
 SNIPPET_CHARS = 300
 
 
-def _filters(
-    project: str | None,
-    domain: str | None,
-    type: str | None,
-    tags: list[str] | None,
-    statuses: list[str],
-    as_of: datetime | None = None,
-) -> tuple[str, list[Any]]:
-    # SAFETY: the returned `where` string is interpolated into SQL, so it must
-    # only ever be assembled from the constant fragments below — every user
-    # value travels in `params` (CLAUDE.md: parameterized SQL only).
-    where = ["i.status = ANY(%s)"]
-    params: list[Any] = [statuses]
-    if project:
-        where.append("i.project = %s")
-        params.append(project)
-    if domain:
-        where.append("p.domain = %s")
-        params.append(domain)
-    if type:
-        where.append("i.type = %s")
-        params.append(type)
-    if tags:
-        where.append("i.tags @> %s")
-        params.append(tags)
-    if as_of is not None:
-        # Valid-time as_of (WP1): keep only facts whose interval covers T.
-        # Half-open (valid_to exclusive); NULL bounds are unbounded. All legs
-        # JOIN items i and inherit this, so they stay consistent.
-        where.append(
-            "(i.valid_from IS NULL OR i.valid_from <= %s)"
-            " AND (i.valid_to IS NULL OR i.valid_to > %s)"
-        )
-        params.extend([as_of, as_of])
-    return " AND ".join(where), params
-
-
 def search(
     query: str,
     project: str | None = None,
@@ -105,6 +68,8 @@ def search(
 ) -> list[SearchHit]:
     """Hybrid search over all projects by default (cross-domain reuse is the point).
 
+    The machine's own nightly and weekly reports only come with type='report'.
+
     as_of (WP1 valid-time): when set, restrict to facts whose validity interval
     covers that instant; unset (default) applies no valid-time filter. A naive
     as_of is normalized to UTC at this read point (Invariant 7 symmetry with
@@ -122,6 +87,8 @@ def search(
     a grantee passing it is a no-op, because the same quarantine bytes never reach
     a non-owner even by request (owner-gated at this single chokepoint).
     """
+    if type:
+        check_types([type])
     if hops is None:
         hops = settings.kb_graph_expand_hops
     hops = min(max(hops, 0), search_expand.GRAPH_MAX_HOPS)

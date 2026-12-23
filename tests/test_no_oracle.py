@@ -182,8 +182,6 @@ def test_projects_and_stats_only_granted(world, role):
 def test_browse_hides_withheld(world, role):
     g = _grantee(role, {"a": False}, role=role)
     with scope.use_principal(g):
-        refs = browse.item_refs([world["a"], world["b"], world["c"]])
-        assert set(refs) == {world["a"]}, "withheld ids absent from item_refs"
         tag_items = {r.item_id for r in browse.items_with_tag("protocol:spi")}
         assert tag_items == {world["a"]}
         tags = dict(browse.list_tags())

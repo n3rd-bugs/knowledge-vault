@@ -10,6 +10,7 @@ statistics would outlive the fixture's TRUNCATE and reach other tests.
 
 from __future__ import annotations
 
+import random
 from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import count
@@ -240,3 +241,121 @@ def test_a_short_query_keeps_a_word_that_occurs_nowhere():
 
         assert _leg(conn, "qthe qof misspelled") == []
         assert _leg(conn, "qthe qof"), "the premise: without that word the rule applies"
+
+
+# --- the first pass reads prose as prose --------------------------------------------------
+
+
+def _relay_corpus(conn: psycopg.Connection) -> int:
+    """One answer among many texts that share a word with the question."""
+    answer = _item(conn, "restart the tunnel when the relay hangs")
+    for n in range(12):
+        _item(conn, f"not here, and not there {n}")
+        _item(conn, f"the tunnel is long {n}")
+    for n in range(40):
+        _item(conn, f"filler{n}")
+    return answer
+
+
+def test_or_in_a_sentence_does_not_fill_the_leg_with_one_half_of_it():
+    """Read as OR it meant (restart & the & tunnel) | not: every text with "not" in it. Those
+    were enough hits to skip the second search, which would have ranked the answer first."""
+    with _corpus() as conn:
+        answer = _relay_corpus(conn)
+        found = _leg(conn, "restart the tunnel or not")
+    assert found[0] == answer
+    assert len(found) == 13, "the answer and the texts about the tunnel, none about 'not'"
+
+
+@pytest.mark.parametrize(
+    "query", ["curl -K", "curl (-K)", "curl - K", "- curl\n- K", "curl <-K", "curl<->K"]
+)
+def test_a_dash_does_not_exclude_the_word_behind_it(query):
+    """A flag, a pause, a list, an arrow: read as NOT, each left out just the answer."""
+    with _corpus() as conn:
+        answer = _item(conn, "curl -K reads its settings from a file")
+        for n in range(6):
+            _item(conn, f"curl fetches page {n}")
+            _item(conn, f"filler{n}")
+        assert _leg(conn, query)[0] == answer
+
+
+def test_an_upper_case_or_and_quotes_still_make_a_search_expression():
+    with _corpus() as conn:
+        tunnel = _item(conn, "restart the tunnel")
+        bridge = _item(conn, "restart the bridge")
+        cold = _item(conn, "a cold start of the bridge")
+        for n in range(20):
+            _item(conn, f"filler{n}")
+        either = search_words.strict_query("tunnel OR bridge")
+        without = search_words.strict_query('"the bridge" -cold')
+        found = [
+            {
+                r[0]
+                for r in conn.execute(
+                    "SELECT item_id FROM chunks WHERE tsv @@ websearch_to_tsquery('simple', %s)",
+                    (query,),
+                ).fetchall()
+            }
+            for query in (either, without)
+        ]
+    assert found == [{tunnel, bridge, cold}, {bridge}]
+
+
+@pytest.mark.parametrize(
+    ("query", "read_as"),
+    [
+        ("restart it or not", 'restart it "or" not'),
+        ("Relay Or tunnel, or, both", 'Relay "Or" tunnel, "or", both'),
+        ("-or", '"or"'),
+        ("either/or, or-else and or_x of the floor", None),
+        ("kb-session-flush on 2026-12-17 at drv_spi_write", None),
+        ("-71 dBm - or less", '71 dBm  "or" less'),
+        ("-71 dBm OR -cold", "71 dBm OR -cold"),
+        ('"or not" -cold or warm', None),
+        ("floor ORDER or ORACLE", 'floor ORDER "or" ORACLE'),
+        ("wait <-ctx.Done, relay<->tunnel", "wait <ctx.Done, relay<>tunnel"),
+        ("less <or equal -> more", 'less <"or" equal > more'),
+    ],
+)
+def test_only_the_two_operators_are_taken_out_of_a_query(query, read_as):
+    """None: the text stays exactly as it is. So a name or a date of several parts is still one
+    phrase, and a query without "or" and without a dash is searched as before."""
+    assert search_words.strict_query(query) == (read_as or query)
+
+
+def test_no_mix_of_or_and_dashes_reaches_postgres_as_an_operator():
+    """The rules above are read off the parser of Postgres; this asks the parser itself."""
+    pieces = [
+        *("or", "Or", "or,", "or-", "or_", "(or", "or)", "'or'", "-or", "x-", "a|b", "!x", "&"),
+        *("<", "<-", "<->", "<--", "->", "<or", "a<-b"),
+        *(
+            "-",
+            "--",
+            "---",
+            "-x",
+            "--x",
+            "(-x)",
+            "-(x)",
+            "-71",
+            "-4.5",
+            "2026-12-17",
+            "a-b",
+            "relay",
+        ),
+    ]
+    rng = random.Random(4)
+    gaps = [" ", " ", " ", "\n", "\t", "", "  ", "\u00a0", "\u2003"]
+    queries = [
+        "".join(rng.choice(pieces) + rng.choice(gaps) for _ in range(rng.randint(2, 9)))
+        for _ in range(3000)
+    ]
+    with _corpus() as conn:
+        rows = conn.execute(
+            "SELECT q, websearch_to_tsquery('simple', strict)::text, "
+            "websearch_to_tsquery('simple', q)::text "
+            "FROM unnest(%s::text[], %s::text[]) AS t(q, strict)",
+            (queries, [search_words.strict_query(q) for q in queries]),
+        ).fetchall()
+    assert sum("|" in raw or "!" in raw for _q, _strict, raw in rows) > 1000, "the premise"
+    assert [(q, strict) for q, strict, _raw in rows if "|" in strict or "!" in strict] == []

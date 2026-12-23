@@ -49,6 +49,12 @@
   <dd class="mono">{{ item.meta['extractor'] }}</dd>
   {% endif %}
 
+  {# The weekly report's, and only the owner's page has them (kbcore.report_meta). #}
+  {% if item.meta.get('top_misses') %}
+  <dt>most missed searches</dt>
+  <dd>{% for m in item.meta['top_misses'] %}<div>{{ m.times }}× {{ m.query }}</div>{% endfor %}</dd>
+  {% endif %}
+
   {% if item.meta.get('redactions') %}
   <dt>redactions</dt>
   <dd class="prov">{% for k, v in item.meta['redactions'].items() %}{{ k }}×{{ v }} {% endfor %}</dd>

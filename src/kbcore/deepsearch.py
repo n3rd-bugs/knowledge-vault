@@ -22,7 +22,7 @@ from typing import Any
 from kbcore import llm
 from kbcore.config import settings
 from kbcore.db import connect
-from kbcore.errors import EmbedderUnavailable, ExtractionFailed, ExtractorUnavailable
+from kbcore.errors import EmbedderUnavailable, ExtractionFailed, InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.models import DeepSearchResult, SearchHit
 from kbcore.search import search
@@ -195,7 +195,7 @@ def deep_search(
 ) -> DeepSearchResult:
     """Plan → retrieve → read → synthesize → save. SLOW (minutes on the 14B)."""
     if not question.strip():
-        raise ExtractorUnavailable("deep search needs a non-empty question")
+        raise InvalidOperation("deep search needs a non-empty question")
     limit = max_items or settings.kb_deep_max_items
 
     queries = plan_queries(question)

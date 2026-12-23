@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import typer
 
+from kbcli.repair_shared import _locked_apply
 from kbcore import review_auto, review_bulk_rejects, review_triage
 from kbcore.errors import KBError
 
@@ -113,10 +114,16 @@ def _suggested_rejects(project: str | None, limit: int, *, write: bool) -> None:
         )
         return
     typer.confirm(f"archive {noise} item(s) and fold {folds} duplicate(s)?", abort=True)
-    batch = review_bulk_rejects.new_batch()
-    # Before the first change, so that it is on the screen if the run is cut off.
-    typer.echo(f"take this run back with: kb review undo-auto --batch {batch}")
-    done = review_bulk_rejects.apply(todo, batch)
+
+    def _write() -> review_bulk_rejects.BulkResult:
+        batch = review_bulk_rejects.new_batch()
+        # Before the first change, so that it is on the screen if the run is cut off.
+        typer.echo(f"take this run back with: kb review undo-auto --batch {batch}")
+        return review_bulk_rejects.apply(todo, batch)
+
+    # Never beside the nightly: both would claim the same rows, and the undo of one run could
+    # not tell whose they were.
+    done = _locked_apply(_write)
     typer.echo(
         f"bulk reject: {done.archived} archived, {done.failed} error(s), {done.folded} folded, "
         f"{done.kept} closed as the copy that stays"

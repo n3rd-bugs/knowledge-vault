@@ -143,15 +143,13 @@ def _push_lines(
         f"queue open: {_trend_int(_series(reports, 'review_queue_open'))}",
     ]
     # Review #5 val-3/strat-8: the reject backlog only shrinks through the owner
-    # bulk path, so the weekly names the command. Latest nightly's gauge.
-    pending = next(
-        (
-            m.get("reject_suggestions_pending")
-            for _at, m in reversed(reports)
-            if isinstance(m.get("reject_suggestions_pending"), int)
-        ),
-        0,
+    # bulk path, so the weekly names the command, and counts only what it settles:
+    # some rows stay open on purpose. Older reports know the whole number only.
+    gauges = (
+        m.get("reject_suggestions_applicable", m.get("reject_suggestions_pending"))
+        for _at, m in reversed(reports)
     )
+    pending = next((n for n in gauges if isinstance(n, int)), 0)
     if pending:
         lines.append(f"reject backlog: {pending} - kb review bulk --suggested-rejects --dry-run")
     for q, n in top[:PUSH_TOP_MISSES]:

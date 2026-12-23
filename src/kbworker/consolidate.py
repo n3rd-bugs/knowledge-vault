@@ -27,6 +27,7 @@ from kbcore import (
     llm,  # noqa: F401 — patch surface: tests patch `consolidate.llm.*`
     logsafe,
     review_auto,
+    review_bulk_rejects,
     review_moot,
     review_rejects,
     review_triage,  # noqa: F401 — patch surface: tests patch `consolidate.review_triage.*`
@@ -408,6 +409,7 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
         # to (kbcore.review_auto.curation_counts).
         def _curation() -> int:
             counts.update(review_auto.curation_counts(settings.kb_review_expire_days))
+            counts["reject_suggestions_applicable"] = review_bulk_rejects.applicable()
             return counts["triage_awaiting_apply"]
 
         _run_step(counts, "triage_awaiting_apply", _curation)

@@ -46,7 +46,11 @@ def plan(project: str | None = None, limit: int | None = None) -> BulkPlan:
         Row(r["queue_id"], r["item_id"], r["action"], r["dup_of"], None, r["accessed"])
         for r in listed
     ]
-    noise = {r.item_id for r in rows if r.action != "reject_duplicate"}
+    # All open noise verdicts, not only the listed ones: with a limit the next run would archive
+    # the item that this one folds a copy into.
+    whole = project is None and limit is None
+    everything = listed if whole else review_rejects.list_suggested_rejects()
+    noise = {r["item_id"] for r in everything if r["action"] != "reject_duplicate"}
     split = review_apply_dups.split_dups(
         [(r.qid, r.item_id, r.dup_of) for r in rows if r.action == "reject_duplicate"]
     )
@@ -73,6 +77,12 @@ def plan(project: str | None = None, limit: int | None = None) -> BulkPlan:
     retire.sort(key=lambda r: not r.accessed)  # stable: else oldest first
     titles = {r["queue_id"]: (r["project"], r["title"]) for r in listed}
     return BulkPlan(retire, winners, dict(left), titles)
+
+
+def applicable() -> int:
+    """How many open reject verdicts a run would settle; the rest needs a look at the row."""
+    todo = plan()
+    return len(todo.retire) + len(todo.winners)
 
 
 def new_batch() -> str:

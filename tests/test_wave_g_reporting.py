@@ -267,6 +267,7 @@ WEEK = [
         review_queue_open=17330,
         never_triaged_open=160,
         reject_suggestions_pending=1264,
+        reject_suggestions_applicable=1201,
         eval_top5_unverified_share=0.65,
         eval_top5_verified=9,  # Wave-G meta persists the numerator explicitly
         eval_top5_results=260,
@@ -300,6 +301,16 @@ def test_weekly_body_gains_the_stocks_block_and_the_expired_column():
     assert "expired (window):" in stocks and "502 total" in stocks
     assert "expired/night" not in stocks
     assert "reject suggestions open:" in stocks and "395 -> 1,264" in stocks
+
+
+def test_the_weekly_push_counts_only_what_its_command_settles():
+    """Some verdicts stay open on purpose, and the push named the command for them every week.
+    An older report knows only the whole number."""
+    line = "reject backlog: {} - kb review bulk --suggested-rejects --dry-run"
+    push = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 0, None, 7, tz=PKT)
+    assert line.format(1201) in push
+    push = weekly_render._push_lines(NOW, WEEK[:1], MISS_STATS, [], 0, None, 7, tz=PKT)
+    assert line.format(395) in push
 
 
 def test_weekly_push_gains_one_stocks_line_and_lift_components_stay_inline():

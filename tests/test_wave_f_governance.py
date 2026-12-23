@@ -351,6 +351,48 @@ def test_a_run_that_was_cut_off_can_be_taken_back(kb, monkeypatch):
     assert (_status(a), _status(b)) == ("active", "active")
 
 
+def test_a_cut_right_after_the_claim_keeps_the_owners_veto(kb, monkeypatch):
+    (_a, _qa), (b, qb) = _dup_pair("early")
+    assert review_apply.auto_apply_rejects()["applied_duplicate"] == 1
+    assert review_apply.undo_auto_applied(datetime.now(UTC) - timedelta(hours=1))
+
+    def cut(*_a, **_k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(review_apply.consolidation, "mark_duplicate", cut)
+    with pytest.raises(KeyboardInterrupt):
+        review_bulk_rejects.apply(review_bulk_rejects.plan(), "run-1")
+    monkeypatch.undo()
+    assert _status(b) == "active" and _row(qb)[0] is False
+    assert qb not in {r.qid for r in review_apply_rails.candidates()}
+
+
+def test_a_limit_does_not_fold_into_what_the_next_run_rejects(kb):
+    copy, q_copy = _unverified("limit-copy", project="p")
+    original, q_original = _unverified("limit-original", project="p")
+    with db.transaction() as conn:  # the original is the older item, its row the later one
+        conn.execute("UPDATE items SET created_at = '2026-01-01+00' WHERE id = %s", (original,))
+    _triage(q_copy, "reject_duplicate", dup_of=original)
+    _triage(q_original, "reject_noise")
+    for run in ("run-1", "run-2"):
+        review_bulk_rejects.apply(review_bulk_rejects.plan(limit=1), run)
+    review_bulk_rejects.apply(review_bulk_rejects.plan(project="p"), "run-3")
+    assert (_status(copy), _status(original)) == ("active", "archived")
+
+
+def test_the_bulk_run_never_works_beside_the_nightly(kb):
+    from kbcli.main import app
+    from kbworker.consolidate import ADVISORY_KEY
+
+    item, qid = _unverified("locked", project="p")
+    _triage(qid, "reject_noise")
+    with db.advisory_lock(ADVISORY_KEY) as held:
+        assert held
+        res = runner.invoke(app, ["review", "bulk", "--suggested-rejects", "--apply"], input="y\n")
+    assert res.exit_code == 1 and "nothing written" in res.output
+    assert _status(item) == "active" and "undo-auto" not in res.output
+
+
 def test_the_undo_wants_a_time_or_a_run(kb):
     from kbcli.main import app
 

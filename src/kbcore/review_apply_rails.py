@@ -147,6 +147,7 @@ def candidates() -> list[Row]:
               AND COALESCE(s.trust, 'verified') = 'unverified'
               AND {sql_triage_field("action")} = ANY(%(actions)s)
               AND rq.detail->'auto_resolution'->>'undone_at' IS NULL
+              AND rq.detail->'auto_resolution'->>'prior_undone_at' IS NULL
             ORDER BY rq.id
             """,  # noqa: S608 — constant triage-SQL fragments; values ride parameters
             {"win": ACCESS_WINDOW_DAYS, "actions": list(AUTO_APPLY_ACTIONS)},

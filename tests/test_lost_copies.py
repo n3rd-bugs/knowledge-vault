@@ -142,14 +142,80 @@ def test_copies_that_a_repair_archived_are_not_lost(kb):
     assert lost_copies.find() == []
 
 
+def _age_verdicts() -> None:
+    """Past the nightly's waiting time."""
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE review_queue SET detail = jsonb_set(detail, '{triage,at}', to_jsonb(%s::text)) "
+            "WHERE detail ? 'triage'",
+            ((datetime.now(UTC) - timedelta(days=10)).isoformat(),),
+        )
+
+
+def test_a_living_copy_whose_verdict_was_sent_back_still_counts(kb):
+    """C said "duplicate of A". With A archived its target is dead, so the nightly sends the
+    verdict back, and a new one no longer names A. Without the old one A came back beside C."""
+    (a, qa), (b, qb) = _pair("living")
+    c, qc = _note("living-c")
+    _verdict(qc, "reject_duplicate", a)
+    review.reject(qa)
+    review.reject(qb)
+    assert lost_copies.find() == []
+    _age_verdicts()
+    assert review_apply.auto_apply_rejects()["triage_invalidated"] == 1
+    assert lost_copies.find() == []
+    _verdict(qc, "keep")
+    assert lost_copies.find() == []
+    assert _state(a, b, c) == ["archived", "archived", "active"]
+
+
+def test_rejecting_a_replaced_or_folded_item_does_not_make_it_lost(kb):
+    """`review.reject` sets "archived" whatever the item was. A replaced one would come back
+    beside its corrected version, a folded one beside its original."""
+    (a, qa), (_b, qb) = _pair("replaced")
+    supersede(a, new_body="the corrected version", reason="it was wrong")
+    review.reject(qa)
+    review.reject(qb)
+    assert {c.skip for c in lost_copies.find()} == {lost_copies.NEWER}
+
+    (d, qd), (_e, qe) = _pair("folded")
+    original, _q = _note("folded-original")
+    assert consolidation.mark_duplicate(d, original)
+    review.reject(qd)
+    review.reject(qe)
+    assert [c for c in lost_copies.find() if c.item_id in (d, _e)] == []
+
+
+def test_a_note_that_was_confirmed_before_it_was_archived_stays_away(kb):
+    """The bulk path never took confirmed items, so this one went for another reason."""
+    (a, qa), (b, qb) = _pair("confirmed")
+    review.promote(qa)
+    review.reject(qb)
+    with db.transaction() as conn:  # the archive of old items leaves no mark in meta
+        conn.execute("UPDATE items SET status = 'archived' WHERE id = %s", (a,))
+    assert {c.skip for c in lost_copies.find()} == {lost_copies.OTHER_REASON}
+
+
+def test_the_list_can_be_narrowed_to_one_day_and_single_items_left_out(kb):
+    pairs = [_pair(f"narrow{n}") for n in range(3)]
+    for (_a, qa), (_b, qb) in pairs:
+        review.reject(qa)
+        review.reject(qb)
+    (first, second, third) = (a for (a, _), _ in pairs)
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET updated_at = '2026-08-22 12:00+00' WHERE id = %s", (first,))
+        conn.execute("UPDATE items SET updated_at = '2026-08-22 12:00+00' WHERE id = %s", (second,))
+    argv = ["repair", "lost-copies", "--left-on", "2026-08-22", "--exclude", f"{second}"]
+    out = runner.invoke(app, [*argv, "--apply"], input="y\n")
+    assert out.exit_code == 0 and "archived 2026-08-22" in out.output, out.output
+    assert _state(first, second, third) == ["active", "archived", "archived"]
+    assert runner.invoke(app, ["repair", "lost-copies", "--left-on", "August"]).exit_code == 1
+
+
 def test_a_stamp_from_before_the_damage_does_not_hide_it(kb):
     """Both rows carry the mark of an earlier undo, which `review.reject` leaves in place."""
     (a, qa), (b, qb) = _pair("stamped")
-    with db.transaction() as conn:  # past the nightly's waiting time
-        conn.execute(
-            "UPDATE review_queue SET detail = jsonb_set(detail, '{triage,at}', to_jsonb(%s::text))",
-            ((datetime.now(UTC) - timedelta(days=10)).isoformat(),),
-        )
+    _age_verdicts()
     assert review_apply.auto_apply_rejects()["applied_duplicate"] == 1
     assert review_apply.undo_auto_applied(datetime.now(UTC) - timedelta(hours=1))
     review.reject(qa)

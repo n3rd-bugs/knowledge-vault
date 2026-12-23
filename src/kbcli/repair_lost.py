@@ -5,9 +5,11 @@ Thin shell over :mod:`kbcore.lost_copies`; no SQL (Invariant 2).
 
 from __future__ import annotations
 
+from datetime import date
+
 import typer
 
-from kbcli.repair_shared import _clip, _flow, repair_app
+from kbcli.repair_shared import _clip, _fail, _flow, repair_app
 from kbcore import lost_copies
 
 _HEADER = (
@@ -35,7 +37,7 @@ def _table(rows: list[lost_copies.LostCopy], applied: bool) -> str:
             decision = "changed meanwhile, left alone" if applied else "would come back"
         lines.append(
             f"{'#' + str(c.item_id):>8}  {_clip(c.project, 20):20}  {c.type:9}  {c.copies:>6}  "
-            f"{c.retired:21}  {_clip(decision, 38):38}  {_clip(c.title)}"
+            f"{c.state + ' ' + str(c.left_on):21}  {_clip(decision, 38):38}  {_clip(c.title)}"
         )
     return "\n".join(lines)
 
@@ -58,16 +60,30 @@ def _tally(rows: list[lost_copies.LostCopy]) -> str:
 @repair_app.command("lost-copies")
 def repair_lost_copies(
     project: str | None = typer.Option(None, "--project", help="only this project"),
+    left_on: str = typer.Option("", "--left-on", help="only items archived that day (YYYY-MM-DD)"),
+    exclude: str = typer.Option("", "--exclude", help='leave these items out, e.g. "12,34"'),
     apply: bool = typer.Option(
         False, "--apply", help="bring them back (default: dry run, writes nothing)"
     ),
 ) -> None:
     """Bring back one copy of each fact whose copies were all archived as duplicates of each
     other. `kb review bulk --suggested-rejects --apply` did that until 2026-12-23. A copy that
-    was archived for any other reason never comes back."""
+    was archived for any other reason never comes back. Two copies that you rejected one by one
+    look the same as that damage: --left-on narrows the list to its day, --exclude leaves
+    single items out."""
+    try:
+        day = date.fromisoformat(left_on) if left_on else None
+        without = {int(x) for x in exclude.split(",") if x.strip()}
+    except ValueError as e:
+        _fail(e)
+
+    def _find() -> list[lost_copies.LostCopy]:
+        found = lost_copies.find(project)
+        return [c for c in found if c.item_id not in without and day in (None, c.left_on)]
+
     _flow(
         apply=apply,
-        dry_fn=lambda: lost_copies.find(project),
+        dry_fn=_find,
         apply_fn=lost_copies.restore,
         render=_table,
         tally=_tally,

@@ -62,7 +62,8 @@ def _claim(qid: int, stamp: dict[str, Any]) -> dict[str, Any] | None:
     row, and any of those makes the machine's verdict stale. Matching nothing
     (returns None) means "raced": the caller skips SILENTLY, as the design
     requires — a human's action is never reported as an automation skip. Else the
-    stamp the row carried before comes back ({} for none), for :func:`_unclaim`.
+    stamp the row carried before comes back ({} for none), for :func:`_unclaim`. A
+    veto in it stands in the new stamp too, for a run that is cut off right here.
 
     Stamping BEFORE the flip is deliberate. A crash between the two leaves a
     stamped-but-open row whose item is still active, which the NEXT run simply
@@ -84,11 +85,14 @@ def _claim(qid: int, stamp: dict[str, Any]) -> dict[str, Any] | None:
               FOR UPDATE OF rq
             )
             UPDATE review_queue rq
-            SET detail = COALESCE(rq.detail, '{}'::jsonb) || %(stamp)s
+            SET detail = COALESCE(rq.detail, '{}'::jsonb) || jsonb_build_object(
+              'auto_resolution', %(stamp)s::jsonb || CASE WHEN before.stamp ? 'undone_at'
+                THEN jsonb_build_object('prior_undone_at', before.stamp->'undone_at')
+                ELSE '{}'::jsonb END)
             FROM before WHERE rq.id = before.id
             RETURNING before.stamp
             """,
-            {"stamp": Jsonb({"auto_resolution": stamp}), "qid": qid},
+            {"stamp": Jsonb(stamp), "qid": qid},
         ).fetchone()
     return None if row is None else (row[0] or {})
 

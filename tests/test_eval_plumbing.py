@@ -106,40 +106,40 @@ def _seed_edge_reachable_corpus() -> dict[str, int]:
     bug = ingest(
         "motor-ctl",
         "gotcha",
-        "UART RX drops bytes at 115200 baud during PWM bursts",
-        "The UART receiver loses bytes at 115200 baud whenever the PWM burst fires.",
+        "QEI counter jumps by 256 on fast reversals",
+        "The QEI counter is off by 256 whenever the shaft turns back between the two reads.",
         kind="chat",
         uri="ab:bug",
     )
     fix = ingest(
         "motor-ctl",
         "decision",
-        "Interrupt-driven staging buffer for the serial port",
-        "We added a staging buffer drained by the ISR so no octet is lost mid-burst.",
+        "Interrupt-safe snapshot of the position register",
+        "We copy both halves with interrupts off, so the loop never sees a torn value.",
         kind="chat",
         uri="ab:fix",
     )
     doc = ingest(
         "acme",
         "note",
-        "DNP3 outstation poll interval register map",
-        "The DNP3 outstation exposes its register map and a configurable poll interval.",
+        "IP67 coating oven temperature cure profile",
+        "The IP67 coating has its own cure profile and a fixed oven temperature.",
         kind="chat",
         uri="ab:doc",
     )
     layer = ingest(
         "acme",
         "note",
-        "Link-layer confirmation timing on the field bus",
-        "Confirmation timing on the field bus is what the poller waits for between frames.",
+        "Primer layer drying time in the paint chart",
+        "Drying time in the paint chart is what the painter waits for between coats.",
         kind="chat",
         uri="ab:layer",
     )
     ctl = ingest(
-        "docx-tools",
+        "report-tools",
         "gotcha",
-        "PageNumber CURRENT field in a Word footer",
-        "Insert a PageNumber CURRENT field node into the Footer to number pages.",
+        "TickLabel OUTSIDE option in a chart axis",
+        "Set the TickLabel OUTSIDE option on the Axis to keep long labels readable.",
         kind="chat",
         uri="ab:ctl",
     )
@@ -153,17 +153,17 @@ def _seed_edge_reachable_corpus() -> dict[str, int]:
 def _edge_golden(ids: dict[str, int]) -> list[dict]:
     return [
         {
-            "q": "UART dropping bytes at high baud rate",
+            "q": "QEI counter jumping by 256 after reversal",
             "expect_item_id": ids["fix"],
             "expect_rank_le": 5,
         },
         {
-            "q": "DNP3 outstation poll interval register map",
+            "q": "IP67 coating oven temperature cure profile",
             "expect_item_id": ids["layer"],
             "expect_rank_le": 5,
         },
         {
-            "q": "PageNumber CURRENT field Word footer",
+            "q": "TickLabel OUTSIDE option chart axis",
             "expect_item_id": ids["ctl"],
             "expect_rank_le": 5,
         },
@@ -204,14 +204,14 @@ def test_ab_delta_is_zero_when_expansion_adds_nothing(kb, monkeypatch):
     "expansion does not help HERE" rather than manufacture a difference."""
     monkeypatch.setattr(eval_sentinel, "GRAPH_AB_ENABLED", True)  # arm the parked A/B
     ingest(
-        "docx-tools",
+        "report-tools",
         "gotcha",
-        "PageNumber CURRENT field in a Word footer",
-        "Insert a PageNumber CURRENT field node into the Footer to number pages.",
+        "TickLabel OUTSIDE option in a chart axis",
+        "Set the TickLabel OUTSIDE option on the Axis to keep long labels readable.",
         kind="chat",
         uri="ab0:ctl",
     )
-    golden = [{"q": "PageNumber CURRENT field Word footer", "expect_substr": ["Footer"]}]
+    golden = [{"q": "TickLabel OUTSIDE option chart axis", "expect_substr": ["Axis"]}]
 
     counts = _run_sentinel(monkeypatch, golden)
 
@@ -227,7 +227,7 @@ def test_ab_forces_expand_uniformly_over_a_cases_own_kwargs(kb, monkeypatch):
     ids = _seed_edge_reachable_corpus()
     golden = [
         {
-            "q": "UART dropping bytes at high baud rate",
+            "q": "QEI counter jumping by 256 after reversal",
             "expect_item_id": ids["fix"],
             "kwargs": {"expand": True},  # pinned ON by the case itself
         }

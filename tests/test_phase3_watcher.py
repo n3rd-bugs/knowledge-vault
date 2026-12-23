@@ -89,8 +89,8 @@ def test_drop_note_becomes_searchable_and_archived(inbox_env):
     inbox, raw = inbox_env
     project_dir = inbox / "acme"
     project_dir.mkdir()
-    dropped = project_dir / "drv-note.md"
-    dropped.write_text("# DRV8706 gotcha\n\nThe DRV8706 needs SPI mode 1 on the register map.")
+    dropped = project_dir / "bms-note.md"
+    dropped.write_text("# BMS3310 gotcha\n\nThe BMS3310 needs a dummy read after a channel switch.")
 
     item_id = watcher.process_file(dropped)
 
@@ -99,12 +99,12 @@ def test_drop_note_becomes_searchable_and_archived(inbox_env):
     archives = list((raw / "acme").glob("*.zst"))
     assert archives, "original bytes must be archived zstd under KB_RAW/<project>/"
 
-    hits = search("DRV8706 register map")
+    hits = search("BMS3310 channel switch")
     assert hits and hits[0].item_id == item_id
     top = hits[0]
     assert top.project == "acme"
     assert top.trust == "verified"
-    assert top.source_uri == "acme/drv-note.md"
+    assert top.source_uri == "acme/bms-note.md"
 
 
 def test_redrop_identical_content_is_a_no_op(inbox_env):
@@ -131,14 +131,14 @@ def test_pdf_parse_path(inbox_env):
     project_dir = inbox / "acme"
     project_dir.mkdir()
     dropped = project_dir / "spec.pdf"
-    dropped.write_bytes(_make_pdf("acme DNP3 holding register map spec"))
+    dropped.write_bytes(_make_pdf("acme IP67 cable gland torque chart spec"))
 
     item_id = watcher.process_file(dropped)
 
     assert item_id is not None
     assert not dropped.exists()
     assert list((raw / "acme").glob("*.zst"))
-    hits = search("DNP3 holding register")
+    hits = search("IP67 cable gland")
     assert hits and hits[0].item_id == item_id
 
 
@@ -147,13 +147,13 @@ def test_docx_parse_path(inbox_env):
     project_dir = inbox / "wonka"
     project_dir.mkdir()
     dropped = project_dir / "notion.docx"
-    dropped.write_bytes(_make_docx("Repeater OTA rollback runbook for the wonka mesh"))
+    dropped.write_bytes(_make_docx("Kiln PID retune runbook for the wonka line"))
 
     item_id = watcher.process_file(dropped)
 
     assert item_id is not None
     assert not dropped.exists()
-    hits = search("OTA rollback runbook")
+    hits = search("PID retune runbook")
     assert hits and hits[0].item_id == item_id
 
 
@@ -161,8 +161,8 @@ def test_source_file_routes_to_snippet(inbox_env):
     inbox, _ = inbox_env
     project_dir = inbox / "motor-ctl"
     project_dir.mkdir()
-    dropped = project_dir / "spi.c"
-    dropped.write_text("void drv_spi_write(uint8_t reg) {\n    // set CPHA=1\n}\n")
+    dropped = project_dir / "adc.c"
+    dropped.write_text("void bms_adc_sweep(uint8_t cell) {\n    // drop sample 1\n}\n")
 
     item_id = watcher.process_file(dropped)
 
@@ -175,7 +175,7 @@ def test_source_file_routes_to_snippet(inbox_env):
 def test_top_level_drop_lands_in_unsorted(inbox_env):
     inbox, _ = inbox_env
     dropped = inbox / "loose.txt"
-    dropped.write_text("a loose thought about ring buffers and UART overruns")
+    dropped.write_text("a loose thought about cable glands and salt spray")
 
     item_id = watcher.process_file(dropped)
 

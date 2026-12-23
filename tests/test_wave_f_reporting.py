@@ -223,15 +223,15 @@ def test_expect_item_id_follows_the_supersede_chain(kb):
     old = ingest(
         "p1",
         "gotcha",
-        "SPI polarity fix",
-        "The DRV8706 SPI polarity gotcha.",
+        "Stale sample fix",
+        "The BMS3310 ADC channel gotcha.",
         uri="ch:1",
         trust="verified",
     )
     new = supersede.supersede(
-        old, new_body="The DRV8706 SPI polarity gotcha, corrected.", reason="doc refresh"
+        old, new_body="The BMS3310 ADC channel gotcha, corrected.", reason="doc refresh"
     )
-    result = eval_harness._evaluate_case({"q": "DRV8706 SPI polarity", "expect_item_id": old})
+    result = eval_harness._evaluate_case({"q": "BMS3310 ADC channel", "expect_item_id": old})
     assert result.passed, "the pin resolves to the live head instead of failing"
     assert result.chain_resolved is True
     detail = next(c.detail for c in result.criteria if c.name == "expect_item_id")
@@ -242,15 +242,15 @@ def test_forbid_item_id_stays_unresolved(kb):
     old = ingest(
         "p1",
         "gotcha",
-        "SPI polarity fix",
-        "The DRV8706 SPI polarity gotcha.",
+        "Stale sample fix",
+        "The BMS3310 ADC channel gotcha.",
         uri="ch:2",
         trust="verified",
     )
     supersede.supersede(
-        old, new_body="The DRV8706 SPI polarity gotcha, corrected.", reason="doc refresh"
+        old, new_body="The BMS3310 ADC channel gotcha, corrected.", reason="doc refresh"
     )
-    case = {"q": "DRV8706 SPI polarity", "expect_substr": ["DRV8706"], "forbid_item_id": old}
+    case = {"q": "BMS3310 ADC channel", "expect_substr": ["BMS3310"], "forbid_item_id": old}
     result = eval_harness._evaluate_case(case)
     # The superseded OLD id is genuinely absent — and the criterion checked the
     # RAW pin (resolving it to the head would make every such guard self-fail).

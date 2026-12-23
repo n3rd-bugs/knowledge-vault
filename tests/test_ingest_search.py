@@ -20,9 +20,9 @@ pytestmark = pytest.mark.usefixtures("kb")
 GOTCHA = dict(
     project="motor-ctl",
     type="gotcha",
-    title="DRV8706 SPI polarity gotcha",
-    body="The DRV8706 needs SPI mode 1; mode 0 reads all zeros.",
-    tags=["protocol:spi", "hw:drv8706"],
+    title="BMS3310 ADC channel gotcha",
+    body="The BMS3310 needs ADC settling time; the first sample is stale.",
+    tags=["protocol:spi", "hw:bms3310"],
 )
 
 
@@ -80,16 +80,16 @@ def test_a_google_access_token_is_scrubbed_and_reingest_stays_a_noop():
 def test_search_finds_by_keyword_and_filters_by_tags():
     ingest(**GOTCHA)
     ingest(
-        project="docx-tools",
+        project="report-tools",
         type="snippet",
-        title="docx footer snippet",
-        body="Add a Footer with PageNumber.CURRENT in the docx npm package.",
+        title="chart axis snippet",
+        body="Set TickLabel.OUTSIDE on the Axis in the chart package.",
         tags=["lang:js"],
     )
-    hits = search("SPI polarity", tags=["protocol:spi"])
+    hits = search("ADC channel", tags=["protocol:spi"])
     assert hits and hits[0].title == GOTCHA["title"]
     assert all("protocol:spi" in h.tags for h in hits)
-    assert search("SPI polarity", tags=["protocol:i2c"]) == []
+    assert search("ADC channel", tags=["protocol:i2c"]) == []
 
 
 def test_search_project_filter_and_boost():
@@ -97,13 +97,13 @@ def test_search_project_filter_and_boost():
     other = dict(
         GOTCHA,
         project="other-proj",
-        title="DRV8706 SPI polarity gotcha (copy)",
+        title="BMS3310 ADC channel gotcha (copy)",
         body=GOTCHA["body"] + " Seen again on the second board.",
     )
     ingest(**other)
-    scoped = search("SPI polarity", project="other-proj")
+    scoped = search("ADC channel", project="other-proj")
     assert {h.project for h in scoped} == {"other-proj"}
-    boosted = search("SPI polarity", boost_project="other-proj")
+    boosted = search("ADC channel", boost_project="other-proj")
     assert boosted[0].project == "other-proj", "the project boost must float the near-tied copy"
 
 
@@ -111,19 +111,19 @@ def test_supersede_hides_old_from_default_search_and_flag_recovers_it():
     old_id = ingest(**GOTCHA)
     new_id = supersede(
         old_id,
-        new_body="Correction: DRV8706 wants SPI mode 1 (CPOL=0, CPHA=1); verified on scope.",
-        reason="scoped the bus, original note wording was ambiguous",
+        new_body="Correction: BMS3310 wants ADC settling time of 40 us; verified on scope.",
+        reason="scoped the input, original note wording was ambiguous",
     )
-    default_ids = {h.item_id for h in search("DRV8706 SPI")}
+    default_ids = {h.item_id for h in search("BMS3310 ADC")}
     assert old_id not in default_ids
     assert new_id in default_ids
-    with_old = {h.item_id for h in search("DRV8706 SPI", include_superseded=True)}
+    with_old = {h.item_id for h in search("BMS3310 ADC", include_superseded=True)}
     assert old_id in with_old
     old = get_item(old_id)
     assert old.status == "superseded" and old.superseded_by == new_id
     assert any(r.rel == "supersedes" for r in old.relations)
     # raw body untouched (Invariant 1)
-    assert old.body == "The DRV8706 needs SPI mode 1; mode 0 reads all zeros."
+    assert old.body == "The BMS3310 needs ADC settling time; the first sample is stale."
 
 
 def test_supersede_guards():
@@ -138,8 +138,8 @@ def test_supersede_guards():
 
 
 def test_link_fixes_relation():
-    bug = ingest(project="p", type="bug", title="UART drops bytes", body="RX overrun at 115200.")
-    fix = ingest(project="p", type="note", title="UART fix", body="Ring buffer in the RX ISR.")
+    bug = ingest(project="p", type="bug", title="QEI counter jumps", body="256 off on a reversal.")
+    fix = ingest(project="p", type="note", title="QEI fix", body="Copy it with interrupts off.")
     graph.link(fix, "fixes", bug)
     assert any(r.rel == "fixes" and r.dst_id == bug for r in get_item(fix).relations)
     with pytest.raises(InvalidOperation):

@@ -190,10 +190,10 @@ def _summary_ids(project: str, tag: str, status: str = "active") -> list[int]:
 
 
 def test_summaries_link_all_sources_and_supersede_on_refresh(kb):
-    tag = "hw:tps55288"
+    tag = "hw:enc4417"
     first_batch = [
         ingest(
-            "p", "decision", f"d{i}", f"decision body number {i} about the buck-boost", tags=[tag]
+            "p", "decision", f"d{i}", f"decision body number {i} about the M12 encoder", tags=[tag]
         )
         for i in range(3)
     ]
@@ -207,7 +207,7 @@ def test_summaries_link_all_sources_and_supersede_on_refresh(kb):
 
     # Three MORE items for the same tag → the second run refreshes (supersedes).
     second_batch = [
-        ingest("p", "decision", f"e{i}", f"extra decision body {i} on tps55288 rails", tags=[tag])
+        ingest("p", "decision", f"e{i}", f"extra decision body {i} on enc4417 cables", tags=[tag])
         for i in range(3)
     ]
     consolidate.main()

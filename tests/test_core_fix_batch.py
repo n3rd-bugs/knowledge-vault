@@ -165,16 +165,16 @@ def test_bonused_neighbor_cannot_outrank_its_unbonused_seed(kb):
 def test_search_tool_none_writes_no_access_log(kb):
     from kbcore import db
 
-    ingest("p", "gotcha", "SPI polarity", "The DRV8706 SPI clock polarity gotcha.", uri="g1")
+    ingest("p", "gotcha", "Stale sample", "The BMS3310 ADC dummy sample gotcha.", uri="g1")
 
     def _count() -> int:
         with db.connect() as conn:
             return conn.execute("SELECT count(*) FROM access_log").fetchone()[0]
 
     before = _count()
-    assert search_mod.search("DRV8706", tool=None), "still returns hits"
+    assert search_mod.search("BMS3310", tool=None), "still returns hits"
     assert _count() == before, "tool=None logs nothing — eval reads are not usage"
-    search_mod.search("DRV8706", tool="search")
+    search_mod.search("BMS3310", tool="search")
     assert _count() > before, "a real tool still logs access"
 
 

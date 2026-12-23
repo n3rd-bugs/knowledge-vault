@@ -259,7 +259,7 @@ def collapse_alternatives(
             winner, loser = loser, winner  # near-tie: the verified twin survives
         # MAX, not SUM (validation-day-one finding, 2026-08-14): summing let two
         # tangential twins at ranks ~6-7 COMBINE their way into the top-5 and
-        # push out the query's actual answer (the WireGuard golden case caught
+        # push out the query's actual answer (a case of the golden set caught
         # it within the hour). A twin pair is one piece of knowledge captured
         # twice, not two independent votes: deduplication removes the redundant
         # slot, it must never manufacture rank the pair never earned alone.

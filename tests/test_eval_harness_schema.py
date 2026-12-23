@@ -357,17 +357,17 @@ def test_composition_matching_credits_the_raw_id_as_satisfier(monkeypatch):
 
 
 def test_mine_emits_confirmed_candidate_and_ignores_unfollowed():
-    followed = ingest(project="p", type="note", title="UART fix note", body="ring buffer fix")
+    followed = ingest(project="p", type="note", title="QEI fix note", body="atomic block fix")
     lonely = ingest(project="p", type="note", title="lonely note", body="never opened")
-    _log(followed, "mcp.kb_search", "uart byte loss fix", T0)
+    _log(followed, "mcp.kb_search", "qei counter jump fix", T0)
     _log(lonely, "mcp.kb_search", "unfollowed query", T0)
     _log(followed, "mcp.kb_get", None, T0 + timedelta(minutes=3))
 
     cands = eval_harness.mine_candidates()
 
-    assert [(c["q"], c["expect_item_id"]) for c in cands] == [("uart byte loss fix", followed)]
+    assert [(c["q"], c["expect_item_id"]) for c in cands] == [("qei counter jump fix", followed)]
     assert cands[0]["confirmations"] == 1
-    assert cands[0]["title"] == "UART fix note"
+    assert cands[0]["title"] == "QEI fix note"
 
 
 def test_mine_respects_window_and_direction():
@@ -395,8 +395,8 @@ def test_kb_eval_mine_cli_prints_yaml_stubs_and_never_writes_golden():
 
     from kbcli.main import app
 
-    item = ingest(project="p", type="note", title="UART fix note", body="ring buffer fix")
-    _log(item, "mcp.kb_search", "uart byte loss fix", T0)
+    item = ingest(project="p", type="note", title="QEI fix note", body="atomic block fix")
+    _log(item, "mcp.kb_search", "qei counter jump fix", T0)
     _log(item, "mcp.kb_get", None, T0 + timedelta(minutes=3))
     golden = eval_harness.GOLDEN_PATH  # tests/conftest.py names a file that does not exist
     golden_before = golden.read_bytes() if golden.exists() else None
@@ -406,7 +406,7 @@ def test_kb_eval_mine_cli_prints_yaml_stubs_and_never_writes_golden():
     assert result.exit_code == 0, result.output
     # The stub output must parse as YAML into ready-to-review golden cases.
     cases = yaml.safe_load(result.output)
-    assert cases == [{"q": "uart byte loss fix", "expect_item_id": item}]
+    assert cases == [{"q": "qei counter jump fix", "expect_item_id": item}]
     golden_after = golden.read_bytes() if golden.exists() else None
     assert golden_after == golden_before, "mine must never write golden"
 

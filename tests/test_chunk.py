@@ -32,7 +32,7 @@ def test_table_is_atomic():
 
 
 def test_breadcrumb_carries_heading_path():
-    body = "# Hardware\n\n## Power\n\nThe buck-boost stage uses the TPS55288."
+    body = "# Hardware\n\n## Power\n\nThe 24 V input has a 10 A fuse."
     chunks = chunk_markdown("Board notes", body)
     assert chunks and chunks[0].startswith("Board notes › Hardware › Power\n\n")
 
@@ -40,16 +40,16 @@ def test_breadcrumb_carries_heading_path():
 def test_c_function_splitter_keeps_function_whole():
     body_lines = "\n".join(f"    x = {i}; /* body line for realistic size */" for i in range(80))
     fn_a = (
-        "static int drv_spi_write(uint8_t reg, uint16_t val) {\n"
+        "static int bms_adc_sweep(uint8_t cell, uint16_t gain) {\n"
         + body_lines
         + "\n    return 0;\n}"
     )
-    fn_b = "void uart_rx_isr(void) {\n    ring_push(UDR0);\n}"
-    chunks = chunk_source("drv8706.c", f"{fn_a}\n\n{fn_b}\n")
-    containing_a = [c for c in chunks if "drv_spi_write" in c]
+    fn_b = "void tick_isr(void) {\n    uptime_ms++;\n}"
+    chunks = chunk_source("bms3310.c", f"{fn_a}\n\n{fn_b}\n")
+    containing_a = [c for c in chunks if "bms_adc_sweep" in c]
     assert len(containing_a) == 1
     assert "return 0;\n}" in containing_a[0], "function start and end in the same chunk"
-    assert any("uart_rx_isr" in c for c in chunks)
+    assert any("tick_isr" in c for c in chunks)
 
 
 def test_python_def_splitter():

@@ -162,11 +162,11 @@ def test_or_fallback_fires_only_when_and_yields_few_rows():
 
 def test_or_fallback_admits_a_rare_single_lexeme_anchor():
     """(e) The one term that matters: an item matching ONLY a rare lexeme
-    ('wireguard' when the corpus says 'tunnels' not 'tunnel') is still admitted."""
+    ('antenna' when the corpus says 'mounts' not 'mount') is still admitted."""
     where, params = _open_where()
-    anchor = ingest("p", "note", "vpn plan", "qwireguard mesh with several tunnels planned")
-    ingest("p", "note", "other doc", "deployment chatter qtopology deployment notes")
-    q = "qwireguard tunnel deployment qtopology"
+    anchor = ingest("p", "note", "roof plan", "qantenna mast with several mounts planned")
+    ingest("p", "note", "other doc", "inspection chatter qchecklist inspection notes")
+    q = "qantenna mount inspection qchecklist"
     with db.connect() as conn:
         rows = search_legs._keyword_leg(conn, q, where, params)
     assert anchor in [i for i, _ in rows], "rare-lexeme single match is admitted to the OR leg"
@@ -207,12 +207,12 @@ def test_bare_symbol_beyond_vector_reach_surfaces_via_identifier_leg():
     """(g) A symbol living only inside a file-path tsv token (tsquery-invisible)
     on a vector-blinded item is reachable ONLY through the identifier leg."""
     target = ingest(
-        "p", "note", "driver fix location", "Fix lives in /src/drv/spi_write.c line 88."
+        "p", "note", "driver fix location", "Fix lives in /src/bms/adc_sweep.c line 88."
     )
     for i in range(3):
         ingest("p", "note", f"vector filler {i}", f"filler body number {i} about nothing")
     _blind(target)  # vector leg cannot return it; kw leg misses the path token
-    hits = search("spi_write")
+    hits = search("adc_sweep")
     ids = [h.item_id for h in hits]
     assert target in ids, "identifier leg makes the bare symbol reachable"
     assert hits[0].item_id == target, "and it outranks vector-only stragglers"
@@ -221,12 +221,12 @@ def test_bare_symbol_beyond_vector_reach_surfaces_via_identifier_leg():
 def test_id_dominant_classification():
     """The identifier leg fires for symbol lookups, not for prose with an acronym."""
     assert search_legs._id_dominant(
-        "drv_spi_write", search_legs._identifier_tokens("drv_spi_write")
+        "bms_adc_sweep", search_legs._identifier_tokens("bms_adc_sweep")
     )
     assert search_legs._id_dominant(
-        "TPS55288 I2C output voltage", search_legs._identifier_tokens("TPS55288 I2C output voltage")
+        "ENC4417 M12 cable pinout", search_legs._identifier_tokens("ENC4417 M12 cable pinout")
     )
-    q = "SPI mode polarity problem motor driver"
+    q = "GPS time drift after cold start"
     assert not search_legs._id_dominant(q, search_legs._identifier_tokens(q))
     assert not search_legs._id_dominant("plain prose query", [])
 
@@ -242,59 +242,59 @@ def test_prose_query_does_not_pull_identifier_only_matches(monkeypatch):
     2026-08-14) the rare-token path may legitimately admit the lurker — the
     environment-leak test-flake class the repo has recorded before. The
     dial-ON behaviour has its own pins in tests/test_search_wave3.py."""
-    lurker = ingest("p", "note", "acronym lurker", "Wiring notes live at /src/SPI/ctrl.c only.")
-    ingest("p", "gotcha", "real answer", "motor driver polarity problem notes with SPI details")
+    lurker = ingest("p", "note", "acronym lurker", "Wiring notes live at /src/GPS/ctrl.c only.")
+    ingest("p", "gotcha", "real answer", "cold start time drift notes with GPS details")
     _blind(lurker)  # invisible to the vector leg; the path lexeme hides it from tsquery
-    ids = [h.item_id for h in search("SPI mode polarity problem motor driver")]
+    ids = [h.item_id for h in search("GPS time drift after cold start")]
     assert lurker not in ids, "identifier leg must stay quiet on prose queries"
 
 
 def test_identifier_part_prefix_fallback_reaches_related_symbols():
-    """A full-symbol miss retries with word-prefix parts: drv_spi_write reaches
-    an item that only mentions DRV8706 and its SPI write path."""
+    """A full-symbol miss retries with word-prefix parts: bms_adc_sweep reaches
+    an item that only mentions BMS3310 and its ADC sweep path."""
     target = ingest(
-        "p", "gotcha", "motor driver register notes", "The DRV8706 SPI register write path notes."
+        "p", "gotcha", "cell monitor channel notes", "The BMS3310 ADC channel sweep path notes."
     )
-    weak = ingest("p", "note", "lesser match", "you write things down here")
+    weak = ingest("p", "note", "lesser match", "you sweep things up here")
     _blind(target)
     _blind(weak)
     where, params = _open_where()
     with db.connect() as conn:
-        rows = search_legs._identifier_leg(conn, ["drv_spi_write"], where, params)
+        rows = search_legs._identifier_leg(conn, ["bms_adc_sweep"], where, params)
     ids = [i for i, _ in rows]
-    assert target in ids, "part-prefix fallback surfaces the DRV8706 item"
+    assert target in ids, "part-prefix fallback surfaces the BMS3310 item"
     assert ids[0] == target, "3-part coverage outranks the 1-part match"
-    hits = search("drv_spi_write")
+    hits = search("bms_adc_sweep")
     assert hits and hits[0].item_id == target, "end-to-end: the symbol query finds it"
 
 
 def test_identifier_leg_never_leaks_withheld_projects():
     """(h) Grant wall: the new leg runs under the same WHERE — a withheld
     project's item never surfaces for a grantee (test_no_oracle pattern)."""
-    ia = ingest("a", "note", "driver fix location a", "Fix lives in /src/drv/spi_write.c line 88.")
-    ib = ingest("b", "note", "driver fix location b", "Also fixed in /src/drv/spi_write.c line 99.")
+    ia = ingest("a", "note", "driver fix location a", "Fix lives in /src/bms/adc_sweep.c line 88.")
+    ib = ingest("b", "note", "driver fix location b", "Also fixed in /src/bms/adc_sweep.c line 99.")
     _blind(ia)
     _blind(ib)
-    owner_ids = {h.item_id for h in search("spi_write", k=10)}
+    owner_ids = {h.item_id for h in search("adc_sweep", k=10)}
     assert {ia, ib} <= owner_ids, "owner sees both via the identifier leg"
     principals.create_principal("reader", kind="token")
     principals.grant("reader", "a", rw=False)
     g = principals.resolve_name("reader")
     assert g is not None
     with scope.use_principal(g):
-        ids = {h.item_id for h in search("spi_write", k=10)}
+        ids = {h.item_id for h in search("adc_sweep", k=10)}
     assert ia in ids, "granted project stays visible"
     assert ib not in ids, "identifier leg must not leak a withheld project"
 
 
 def test_identifier_leg_respects_public_only_wall(monkeypatch):
     """(h) Public-only wall: same guarantee on a public-facing instance."""
-    ia = ingest("pub", "note", "driver fix location", "Fix lives in /src/drv/spi_write.c line 88.")
-    ib = ingest("priv", "note", "private fix location", "Also in /src/drv/spi_write.c line 99.")
+    ia = ingest("pub", "note", "driver fix location", "Fix lives in /src/bms/adc_sweep.c line 88.")
+    ib = ingest("priv", "note", "private fix location", "Also in /src/bms/adc_sweep.c line 99.")
     _blind(ia)
     _blind(ib)
     _make_public("pub")
     monkeypatch.setattr(settings, "kb_public_only", True)
-    ids = {h.item_id for h in search("spi_write", k=10)}
+    ids = {h.item_id for h in search("adc_sweep", k=10)}
     assert ia in ids, "public item found via the identifier leg"
     assert ib not in ids, "private item withheld under public-only"

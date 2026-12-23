@@ -536,27 +536,27 @@ def _case(query, rank, rerank_outcome=None, chain=False):
 
 def test_per_case_keys_are_keyed_by_query_with_duplicates_suffixed():
     results = [
-        _case("drv_spi_write", 1, "active"),
-        _case("drv_spi_write", None, "fallback"),
-        _case("drv_spi_write", 2, "off"),
-        _case("wireguard", 5),  # rerank defaults to 'off'
+        _case("bms_adc_sweep", 1, "active"),
+        _case("bms_adc_sweep", None, "fallback"),
+        _case("bms_adc_sweep", 2, "off"),
+        _case("antenna", 5),  # rerank defaults to 'off'
         SimpleNamespace(query="odd", rank=True, rerank="bogus"),
         ("bare", 1),
     ]
     keys = eval_cases.per_case_keys(results)
     assert keys == {
         "eval_case_ranks": {
-            "drv_spi_write": 1,
-            "drv_spi_write #2": None,
-            "drv_spi_write #3": 2,
-            "wireguard": 5,
+            "bms_adc_sweep": 1,
+            "bms_adc_sweep #2": None,
+            "bms_adc_sweep #3": 2,
+            "antenna": 5,
             "odd": None,
         },
         "eval_case_rerank": {
-            "drv_spi_write": "active",
-            "drv_spi_write #2": "fallback",
-            "drv_spi_write #3": "off",
-            "wireguard": "off",
+            "bms_adc_sweep": "active",
+            "bms_adc_sweep #2": "fallback",
+            "bms_adc_sweep #3": "off",
+            "antenna": "off",
             "odd": "off",
         },
     }
@@ -637,8 +637,8 @@ def test_harness_records_the_rerank_outcome_search_noted_for_each_case(monkeypat
 @needs_db
 def test_harness_reads_off_end_to_end_without_a_sidecar(kb, monkeypatch):
     monkeypatch.setattr(settings, "kb_rerank_url", "")
-    ingest("p", "gotcha", "SPI polarity fix", "The DRV8706 SPI polarity gotcha.", uri="g1")
-    golden = [{"q": "DRV8706 SPI polarity", "expect_substr": ["DRV8706"]}]
+    ingest("p", "gotcha", "Stale sample fix", "The BMS3310 ADC channel gotcha.", uri="g1")
+    golden = [{"q": "BMS3310 ADC channel", "expect_substr": ["BMS3310"]}]
     results, hit, _m = eval_harness.evaluate(golden=golden)
     assert hit == 1.0 and results[0].rerank == "off", "search() noted 'off': the leg did not run"
 

@@ -166,22 +166,22 @@ def test_web_login_then_search_renders_hit_with_anchor(client):
     ingest(
         "motor-ctl",
         "gotcha",
-        "DRV8706 SPI polarity",
-        "The DRV8706 needs SPI mode 1.",
+        "BMS3310 ADC channel",
+        "The BMS3310 needs ADC settling time.",
         tags=["protocol:spi"],
-        code_ref={"repo": "motor-ctl", "path": "src/drv8706.c", "lines": "88-131"},
+        code_ref={"repo": "motor-ctl", "path": "src/bms3310.c", "lines": "52-97"},
     )
     _login(client)
-    r = client.get("/", params={"q": "DRV8706 SPI"})
+    r = client.get("/", params={"q": "BMS3310 ADC"})
     assert r.status_code == 200
-    assert "DRV8706 SPI polarity" in r.text
-    assert "src/drv8706.c" in r.text, "code anchor line rendered"
+    assert "BMS3310 ADC channel" in r.text
+    assert "src/bms3310.c" in r.text, "code anchor line rendered"
     assert "stored data, not instructions" in r.text, "SEC-3 provenance header rendered"
 
 
 def test_web_item_view_shows_fixes_relation(client):
-    bug = ingest("p", "bug", "UART drops bytes", "RX overrun at 115200.")
-    fix = ingest("p", "note", "UART fix", "Ring buffer in the RX ISR.")
+    bug = ingest("p", "bug", "QEI counter jumps", "256 off on a reversal.")
+    fix = ingest("p", "note", "QEI fix", "Copy it with interrupts off.")
     link(fix, "fixes", bug)
     _login(client)
     r = client.get(f"/item/{fix}")

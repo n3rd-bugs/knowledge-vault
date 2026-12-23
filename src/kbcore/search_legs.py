@@ -8,7 +8,7 @@ scope/status/valid-time WHERE fragment the caller (kbcore.search) builds:
   widened for the leg's transaction so the post-scan status/scope wall cannot
   starve it (see ``_tune_vector_scan``);
 - keyword leg: ``websearch_to_tsquery('simple', q)`` — 'simple' keeps Urdu and
-  identifiers like TPS55288 un-stemmed (DATA-6/V7). AND semantics first; when
+  identifiers like ENC4417 un-stemmed (DATA-6/V7). AND semantics first; when
   AND yields fewer than KW_OR_FALLBACK_MIN rows on a multi-word query, rerun as
   an OR over the query's PARSED lexemes (so file/host tokens like
   ``psycopg.errors.undefinedcolumn`` still match) — one non-matching token no
@@ -21,8 +21,8 @@ scope/status/valid-time WHERE fragment the caller (kbcore.search) builds:
   recency. Runs only for identifier-DOMINANT queries (at least half the words
   are identifiers — bare symbols, part numbers), so prose queries are not
   flooded by recency-ranked acronym mentions. When the full symbol matches
-  nothing, falls back to word-PREFIX matches of its parts (``drv_spi_write`` →
-  ``\mdrv|\mspi|\mwrite`` reaches DRV8706 SPI-write knowledge).
+  nothing, falls back to word-PREFIX matches of its parts (``bms_adc_sweep`` →
+  ``\mbms|\madc|\msweep`` reaches BMS3310 ADC-sweep knowledge).
 
 Legs are fused with RRF (Σ 1/(RRF_K + rank)), collapsed to items (best chunk
 wins). Bonuses/boosts are applied by the caller AFTER graph expansion.
@@ -67,7 +67,7 @@ def _is_identifier(t: str) -> bool:
     """True for real code identifiers, not ordinary capitalized words.
 
     Qualifies: a digit or underscore anywhere; an all-caps acronym (len >= 2,
-    e.g. SPI, OBD); an internal capital (camelCase/PascalCase, e.g. PageNumber).
+    e.g. GPS, RTC); an internal capital (camelCase/PascalCase, e.g. TickLabel).
     Excludes sentence-initial capitals and single letters (How, Postgres, A, I).
     """
     if any(c.isdigit() for c in t) or "_" in t:
@@ -85,8 +85,8 @@ def _identifier_tokens(query: str) -> list[str]:
 def _id_dominant(query: str, id_tokens: list[str]) -> bool:
     """True when identifiers make up at least HALF the query's words.
 
-    The identifier leg exists for symbol lookups ("drv_spi_write",
-    "TPS55288 I2C") — for prose queries that merely mention an acronym it
+    The identifier leg exists for symbol lookups ("bms_adc_sweep",
+    "ENC4417 M12") — for prose queries that merely mention an acronym it
     would inject recency-ranked mentions of that acronym as noise.
     """
     words = re.findall(r"\w+", query)
@@ -96,7 +96,7 @@ def _id_dominant(query: str, id_tokens: list[str]) -> bool:
 def _token_parts(token: str) -> list[str]:
     """Alphabetic parts (len >= 3) of an identifier: underscores + camel humps.
 
-    drv_spi_write → [drv, spi, write]; UndefinedColumn → [Undefined, Column].
+    bms_adc_sweep → [bms, adc, sweep]; UndefinedColumn → [Undefined, Column].
     """
     spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", token.replace("_", " "))
     return re.findall(r"[A-Za-z]{3,}", spaced)
@@ -198,7 +198,7 @@ def _keyword_leg(conn, query: str, where: str, params: list[Any]) -> list[tuple[
     WHERE wall, same CANDIDATES cap, ordered by IDF-weighted item coverage then
     ts_rank_cd; a single-lexeme item is admitted only for a rare lexeme. Single-word
     queries never fall back (their OR is the AND query again; a lone symbol
-    like drv_spi_write is the identifier leg's job, not a drv|spi|write soup).
+    like bms_adc_sweep is the identifier leg's job, not a bms|adc|sweep soup).
     """
     rows = conn.execute(
         f"""
@@ -237,8 +237,8 @@ def _or_coverage_rows(
     """OR-matched ITEMS, each by its best chunk, ordered by IDF-WEIGHTED lexeme coverage.
 
     Each lexeme carries weight ln(1 + N_items/df); an item's key is the sum over
-    its DISTINCT matched lexemes, so one rare topic anchor ("polarity",
-    "wireguard") outweighs several ubiquitous words ("mode", "driver") — a doc
+    its DISTINCT matched lexemes, so one rare topic anchor ("drift",
+    "antenna") outweighs several ubiquitous words ("time", "start") — a doc
     stuffed with common terms cannot bury the on-topic hit. Items matching a
     single lexeme are admitted only when that lexeme is RARE (df at most
     max(8, N/100)): the one term that matters, unstemmed variants and all.
@@ -336,7 +336,7 @@ def _identifier_leg(
     in a ``\\m..\\M`` pattern needs no regex escaping; the patterns themselves
     still travel as one parameterized text[] — never interpolated into SQL.
     When no item matches any FULL token, retries with word-PREFIX patterns of
-    the tokens' parts (``\\mdrv`` reaches DRV8706 for query drv_spi_write).
+    the tokens' parts (``\\mbms`` reaches BMS3310 for query bms_adc_sweep).
     """
     tokens = tokens[:MAX_ID_TOKENS]
     if not tokens:
@@ -347,8 +347,8 @@ def _identifier_leg(
     parts = list(dict.fromkeys(p for t in tokens for p in _token_parts(t)))[:MAX_ID_TOKENS]
     if not parts or set(p.lower() for p in parts) == set(t.lower() for t in tokens):
         return rows
-    # High-precision fallback: EVERY part must appear ("mentions a DRV part AND
-    # spi AND write") — any-part matches would flood the leg with items that
+    # High-precision fallback: EVERY part must appear ("mentions a BMS part AND
+    # adc AND sweep") — any-part matches would flood the leg with items that
     # merely contain one common word and double-count against the vector leg.
     return _id_match_rows(conn, [rf"\m{p}" for p in parts], where, params, min_matches=len(parts))
 

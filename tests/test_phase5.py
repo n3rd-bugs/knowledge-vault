@@ -57,8 +57,8 @@ def test_entities_derived_from_tags_and_code_ref_on_ingest():
     item = ingest(
         "motor-ctl",
         "gotcha",
-        "SPI polarity",
-        "The DRV8706 needs SPI mode 1.",
+        "Stale first sample",
+        "The BMS3310 needs a dummy conversion.",
         tags=["hw:tps55288", "protocol:spi", "lang:c", "tool:docker", "domain:power", "bogus"],
         code_ref={"repo": "motor-ctl", "path": "src/x.c"},
     )
@@ -184,8 +184,8 @@ def test_trace_missing_node_raises():
 
 
 def test_similar_surfaces_the_fix_for_a_bug():
-    bug = ingest("p", "bug", "UART drops bytes", "RX overrun at 115200 baud.", uri="bug")
-    fix = ingest("p", "note", "UART fix", "Add a ring buffer in the RX ISR.", uri="fix")
+    bug = ingest("p", "bug", "QEI counter jumps", "256 counts off after a reversal.", uri="bug")
+    fix = ingest("p", "note", "QEI fix", "Copy the counter with interrupts off.", uri="fix")
     d1 = ingest("p", "note", "d1", "totally unrelated note about docker", uri="d1")
     d2 = ingest("p", "note", "d2", "another unrelated note about css", uri="d2")
     graph.link(fix, "fixes", bug)
@@ -246,25 +246,25 @@ def test_stats_counts():
 
 
 def test_identifier_tokens_classification():
-    assert _identifier_tokens("drv_spi_write gotcha") == ["drv_spi_write"]
-    assert _identifier_tokens("TPS55288 I2C output") == ["TPS55288", "I2C"]
-    assert _identifier_tokens("PageNumber current field") == ["PageNumber"]
-    assert _identifier_tokens("why did we pick the regulator") == []
+    assert _identifier_tokens("bms_adc_sweep example") == ["bms_adc_sweep"]
+    assert _identifier_tokens("ENC4417 M12 connector") == ["ENC4417", "M12"]
+    assert _identifier_tokens("TickLabel outside option") == ["TickLabel"]
+    assert _identifier_tokens("where did we mount the encoder") == []
     # Tightened (review): a sentence-initial capital / proper noun / single
     # letter is NOT an identifier — the bonus must stay a no-op for plain prose.
     assert _identifier_tokens("How does Postgres handle A or I") == []
-    assert _identifier_tokens("SPI OBD mode") == ["SPI", "OBD"]  # all-caps acronyms kept
+    assert _identifier_tokens("GPS RTC offset") == ["GPS", "RTC"]  # all-caps acronyms kept
 
 
 def test_exact_symbol_survives_a_diluting_word():
-    # Query "drv_spi_write gotcha": the FTS AND-leg matches neither item and the
-    # vector leg is diluted by "gotcha"; the exact-identifier bonus lifts the
+    # Query "bms_adc_sweep example": the FTS AND-leg matches neither item and the
+    # vector leg is diluted by "example"; the exact-identifier bonus lifts the
     # item that actually contains the whole symbol.
     a = ingest(
-        "p", "snippet", "SPI write helper", "Call drv_spi_write to set the register.", uri="a"
+        "p", "snippet", "ADC sweep helper", "Call bms_adc_sweep to sample every cell.", uri="a"
     )
-    ingest("p", "note", "General notes", "A common gotcha when debugging. gotcha gotcha.", uri="b")
+    ingest("p", "note", "General notes", "A common example in teaching. example example.", uri="b")
 
-    hits = search("drv_spi_write gotcha")
+    hits = search("bms_adc_sweep example")
 
     assert hits and hits[0].item_id == a, "exact-symbol item ranks first despite the extra word"

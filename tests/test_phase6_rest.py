@@ -36,18 +36,18 @@ def test_rest_search_returns_hits_with_code_ref_and_trust(client):
     ingest(
         "motor-ctl",
         "gotcha",
-        "DRV8706 SPI polarity",
-        "The DRV8706 needs SPI mode 1; mode 0 reads zeros.",
+        "BMS3310 ADC channel",
+        "The BMS3310 needs ADC settling time; the first sample is stale.",
         tags=["protocol:spi"],
-        code_ref={"repo": "motor-ctl", "path": "src/drv8706.c", "lines": "88-131"},
+        code_ref={"repo": "motor-ctl", "path": "src/bms3310.c", "lines": "52-97"},
     )
-    r = client.get("/api/search", params={"q": "DRV8706 SPI"}, headers=AUTH)
+    r = client.get("/api/search", params={"q": "BMS3310 ADC"}, headers=AUTH)
     assert r.status_code == 200
     hits = r.json()
-    assert hits and any(h["title"] == "DRV8706 SPI polarity" for h in hits)
-    top = next(h for h in hits if h["title"] == "DRV8706 SPI polarity")
+    assert hits and any(h["title"] == "BMS3310 ADC channel" for h in hits)
+    top = next(h for h in hits if h["title"] == "BMS3310 ADC channel")
     assert top["trust"] == "verified"
-    assert top["code_ref"]["path"] == "src/drv8706.c"
+    assert top["code_ref"]["path"] == "src/bms3310.c"
 
 
 def test_rest_get_item_matches_kbcore(client):
@@ -306,10 +306,10 @@ def test_a_submission_without_a_session_uri_still_works(client):
 def test_rest_search_floats_the_boosted_project_without_hiding_the_others(client):
     """The session hooks recall over REST on every remote box; without boost_project
     there, a grantee's recall had no local float while MCP had one (KB 41208)."""
-    body = "The DRV8706 needs SPI mode 1; mode 0 reads zeros."
-    ingest("motor-ctl", "gotcha", "DRV8706 SPI polarity gotcha", body)
-    ingest("other-proj", "gotcha", "DRV8706 SPI polarity gotcha (copy)", body + " Seen again.")
-    q = {"q": "SPI polarity"}
+    body = "The BMS3310 needs ADC settling time; the first sample is stale."
+    ingest("motor-ctl", "gotcha", "BMS3310 ADC channel gotcha", body)
+    ingest("other-proj", "gotcha", "BMS3310 ADC channel gotcha (copy)", body + " Seen again.")
+    q = {"q": "ADC channel"}
     for boost in ("other-proj", "motor-ctl"):
         r = client.get("/api/search", params=q | {"boost_project": boost}, headers=AUTH)
         assert r.status_code == 200

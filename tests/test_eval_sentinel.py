@@ -310,12 +310,12 @@ def test_real_eval_is_search_only_no_extractor(kb, monkeypatch):
     ingest(
         "p",
         "gotcha",
-        "SPI polarity fix",
-        "The DRV8706 SPI clock polarity gotcha and its fix.",
+        "Stale sample fix",
+        "The BMS3310 ADC dummy sample gotcha and its fix.",
         uri="g1",
         trust="verified",
     )
-    golden = [{"q": "DRV8706 SPI polarity", "expect_substr": ["DRV8706"]}]
+    golden = [{"q": "BMS3310 ADC sample", "expect_substr": ["BMS3310"]}]
 
     results, hit_at_5, mrr = eval_harness.evaluate(golden=golden)
 

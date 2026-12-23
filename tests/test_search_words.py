@@ -330,7 +330,7 @@ def test_an_upper_case_or_and_quotes_still_make_a_search_expression():
         ("Relay Or tunnel, or, both", 'Relay "Or" tunnel, "or", both'),
         ("-or", '"or"'),
         ("either/or, or-else and or_x of the floor", None),
-        ("kb-session-flush on 2026-12-17 at drv_spi_write", None),
+        ("kb-session-flush on 2026-12-17 at bms_adc_sweep", None),
         ("-71 dBm at 2026-12-17, (-4.5) V or x-3", '"-71" dBm at 2026-12-17, ("-4.5") V "or" x-3'),
         ("-71 dBm - or less", '"-71" dBm  "or" less'),
         ("-71 dBm OR -cold", '"-71" dBm OR -cold'),

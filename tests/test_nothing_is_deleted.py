@@ -37,6 +37,8 @@ FILES = {
     ("kbcore/documents.py", "discard_upload"),  # parts of an upload, never the document
     ("kbcore/documents.py", "put_document"),
     ("kbcore/documents.py", "sweep_staging"),  # nightly
+    ("kbcore/hook_release.py", "_signer_line"),  # a second copy of the public key
+    ("kbcore/hook_release.py", "publish"),  # a release that was not finished
     ("kbcore/llm_json.py", "record_unparseable"),  # old answers of a model, for debugging
     ("kbcore/offsite_config.py", "_atomic_write"),  # a temporary file
     ("kbcore/offsite_config.py", "clear_rclone_cred"),  # the owner disconnects Drive

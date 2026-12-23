@@ -147,6 +147,7 @@ def _run(counts: dict[str, Any]) -> bool | None:
     calibration = _calibration_stats()
     swept = search_misses.sweep_old()
     counts["search_misses_swept"] = swept
+    counts["searched_words_forgotten"] = search_misses.forget_words()
 
     meta: dict[str, Any] = {
         "weekly_report": True,

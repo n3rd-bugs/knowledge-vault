@@ -47,7 +47,8 @@ This file says how the system is built and which rules it must keep. All phases 
    must rest on a passage that stands word for word in the source, or it is rejected. Every result shows its
    trust.
 5. **Automation never deletes knowledge.** It changes `status`. Migrations after 001 only add. The exceptions
-   hold no knowledge: spent enrolment codes, abandoned upload parts, and search telemetry after 90 days.
+   hold no knowledge: spent enrolment codes, abandoned upload parts, and search telemetry after 90 days. Of the
+   access log, which counts how often a note was shown, only the searched words go then, and not Claude's own.
 6. **No network surface without authentication.** Services bind to loopback or to the private container
    network. The only way in from outside is the outbound tunnel (§6c).
 7. **UTC everywhere** (`TIMESTAMPTZ`). Local time only for display and for the nightly schedule.

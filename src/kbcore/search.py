@@ -189,8 +189,8 @@ def search(
     if tool is not None:
         # Telemetry chokepoint (review #5 sec-1): scrub ONCE, feed the SAME clean
         # text to BOTH durable sinks — search_misses (empty/thin demand, KB 21332)
-        # and access_log (indefinite retention). Eval replays pass tool=None and
-        # skip both sinks. Lazy import: search's only coupling to the miss module.
+        # and access_log. Eval replays pass tool=None and skip both sinks.
+        # Lazy import: search's only coupling to the miss module.
         from kbcore import search_misses
 
         q_clean, _ = scrub(query)
@@ -344,7 +344,8 @@ def _to_hits(top: list[tuple[int, float, str]], k: int | None = None) -> list[Se
 
 
 def _log_access(hits: list[SearchHit], tool: str, query: str) -> None:
-    """``query`` MUST be the scrubbed text — this column retains indefinitely (sec-1)."""
+    """``query`` MUST be the scrubbed text: this column keeps it for 90 days, and that of
+    Claude's own searches for good (sec-1; search_misses.forget_words)."""
     if not hits:
         return
     p = scope.current()

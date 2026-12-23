@@ -48,7 +48,8 @@ Rules of the road:
 * RETENTION (the carve-out documented in migration 018, in the spirit of the
   enrolment-code sweep): these rows are telemetry, not knowledge, so
   :func:`sweep_old` MAY delete rows older than :data:`RETENTION_DAYS`. The
-  weekly pass calls it; never extend the carve-out to knowledge tables.
+  weekly pass calls it; never extend the carve-out to knowledge tables. The words of the
+  searches in access_log go at the same age (:func:`forget_words`); its rows stay.
 """
 
 from __future__ import annotations
@@ -235,6 +236,21 @@ def top_misses(
             (float(days) * 86400.0, subtypes, int(limit)),
         ).fetchall()
     return [(r[0], int(r[1])) for r in rows]
+
+
+def forget_words(days: int = RETENTION_DAYS) -> int:
+    """Empty the searched words of old access_log rows -> how many. The recall hook searches with
+    the beginning of every prompt, so they are what a person typed. The rows stay: expiry and
+    promotion count how often a note was shown. So do the words of Claude's own searches: the
+    search test is mined from them (kbcore.eval_mine)."""
+    if days <= 0:
+        return 0
+    with transaction() as conn:
+        return conn.execute(
+            "UPDATE access_log SET query = NULL WHERE query IS NOT NULL "
+            "AND ts < now() - make_interval(days => %s) AND tool NOT LIKE 'mcp.kb_search%%'",
+            (int(days),),
+        ).rowcount
 
 
 def sweep_old(days: int = RETENTION_DAYS) -> int:

@@ -131,13 +131,36 @@ def test_sweep_old_prunes_only_aged_rows(kb):
     assert [r[0] for r in _rows()] == ["fresh miss"]
 
 
+def test_what_people_typed_leaves_the_access_log_after_90_days(kb):
+    """The recall hook searches with the beginning of each prompt."""
+    note = ingest("p1", "note", "spi timing gotcha", "the spi bus needs a pulldown", uri="t:9")
+    rows = [
+        (tool, days) for tool in ("rest.recall", "rest.search", "mcp.kb_search") for days in (1, 91)
+    ]
+    with transaction() as conn:
+        for tool, days in rows:
+            conn.execute(
+                "INSERT INTO access_log (item_id, tool, query, ts) "
+                "VALUES (%s, %s, 'typed words', now() - make_interval(days => %s))",
+                (note, tool, days),
+            )
+    assert search_misses.forget_words(0) == 0, "a zero horizon must never mean 'everything'"
+    assert search_misses.forget_words() == 2
+    with connect() as conn:
+        left = conn.execute(
+            "SELECT tool, now() - ts > interval '90 days' FROM access_log WHERE query IS NULL"
+        ).fetchall()
+        assert sorted(left) == [("rest.recall", True), ("rest.search", True)]
+        assert conn.execute("SELECT count(*) FROM access_log").fetchone() == (len(rows),)
+
+
 # --- review #5 sec-1/sec-2: scrub + flatten at the durable sinks --------------
 
 
 def test_secret_query_scrubbed_at_both_sinks(kb):
     """Neither durable sink may hold a raw credential: search scrubs ONCE and
     feeds the same clean text to search_misses AND access_log (sec-1 — the
-    access_log column retains indefinitely and was the primary live exposure)."""
+    access_log column keeps it for months and was the primary live exposure)."""
     assert search(f"rotate {GHP} zorbltx-neverfound", tool="mcp.kb_search") == []
     assert _rows() == [("rotate [REDACTED:github_token] zorbltx-neverfound", None, "mcp.kb_search")]
     ingest("p1", "note", "spi timing gotcha", "the spi bus needs a pulldown", uri="t:1")

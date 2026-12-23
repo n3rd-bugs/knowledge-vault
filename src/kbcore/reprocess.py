@@ -1,11 +1,12 @@
 """kbcore.reprocess — re-run the CURRENT extraction pipeline over retained raw.
 
 Owner decision 2026-07-19: every session item in the corpus was extracted by
-the OLD single-model pipeline, and the original transcripts are retained on
-disk (``sources.raw_path`` — zstd under KB_RAW, OPS-4). Pipeline v2 (ensemble +
-quote repair + secondary judge) yields ~4x quote-anchored knowledge, so this
-module replays retained raw through TODAY's pipeline to apply that improvement
-retroactively. Design rules (the WHY):
+the OLD single-model pipeline, and the text it was read from is retained on
+disk (``sources.raw_path`` — zstd under KB_RAW, OPS-4): the assembled window, not
+the transcript. What the assembler left out is in ``ingest_queue.content`` only.
+Pipeline v2 (ensemble + quote repair + secondary judge) yields ~4x quote-anchored
+knowledge, so this module replays retained raw through TODAY's pipeline to apply
+that improvement retroactively. Design rules (the WHY):
 
 - SESSION-ONLY. Only ``kind='session'`` sources ever went through the 14B
   extractor (remote chat drains into kind='session' via the ingest queue too);

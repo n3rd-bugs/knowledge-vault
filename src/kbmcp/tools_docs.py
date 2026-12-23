@@ -189,8 +189,9 @@ def register(mcp) -> None:
 
     @mcp.tool(annotations=ANNOTATIONS_READ)
     def kb_read_raw(source_id: int, start: int = 0, end: int | None = None) -> str:
-        """Read the RAW bytes behind a source — the original transcript, repo doc
-        or submitted document, exactly as it arrived.
+        """Read the RAW bytes behind a source: a repo doc or a submitted document
+        exactly as it arrived, or the piece of conversation that a session's items
+        were taken from (without tool output).
 
         This is how a `raw_ref` citation gets checked: an item that claims it came
         from bytes X..Y can be verified against the original instead of trusted.

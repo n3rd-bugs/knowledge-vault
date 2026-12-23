@@ -5,7 +5,9 @@
 #                    tell every session, also a resumed or compacted one, about its
 #                    session mail (KB_MAIL_NOTE, default on).
 #   UserPromptSubmit -> per-prompt recall (query = the prompt itself), so every
-#                       question is grounded in prior KB knowledge. Gated by
+#                       question is grounded in prior KB knowledge. Over REST the KB
+#                       writes the whole text (kb_recall_ask below), so its wording
+#                       and the choice of notes change without an update here. Gated by
 #                       KB_PROMPT_RECALL (default on); trivial prompts skipped;
 #                       CONNECTOR mode skipped unless KB_PROMPT_RECALL_CONNECTOR=1
 #                       (a headless claude -p per prompt costs tokens + latency).
@@ -506,6 +508,35 @@ kb_curl_auth_config() { # -> curl config on stdout
   printf 'header = "Authorization: Bearer %s"\n' "$KB_TOKEN"
 }
 
+# Nobody types in an unattended run (`claude -p`), and it must not take the mail of the
+# session that is meant. Claude Code tells its hooks which one this is.
+_attended="${CLAUDE_CODE_SESSION_ATTENDED:-}"
+[ -n "$_attended" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" != sdk-cli ] || _attended=0
+SIDK=$(printf '%s' "${SID:-nosid}" | tr -c 'A-Za-z0-9._-' '_' | tail -c 80)
+
+# POST /api/recall (src/kbrest/recall.py): the KB chooses the notes, leaves out what this
+# session was shown before, and writes the text that is printed here as it is. It also says
+# that there is unread mail for the name this session uses (`-`: none; kb-mail.sh keeps it).
+# Everything goes to curl on STDIN, like the bearer, because any user of the machine can read a
+# command line; the text as base64, because a web firewall refuses a prompt that holds a shell
+# command (KB 498). `reset` says that this session lost its context, and brings no text.
+kb_recall_ask() { # <prompt|start|reset> <seconds> [text] -> the answer, its status on the last line
+  _kra_box=""
+  if [ "$1" = prompt ] && [ "${KB_MAIL_NOTE:-1}" = 1 ] && [ "$_attended" != 0 ] && [ -n "$PROJ_TOKEN" ]; then
+    _kra_box=$(printf '%s %s' "$SID" "$PROJECT" | tr -c 'A-Za-z0-9._ -' '_')
+    _kra_box=$(awk -v k="$_kra_box " 'index($0, k) == 1 { n = substr($0, length(k) + 1) } END { print n }' \
+      "$HOME/.claude/.kb-mail-names" 2>/dev/null | tr -cd 'A-Za-z0-9._-')
+    _kra_box="${_kra_box:--}"
+  fi
+  _kra_text="${3:-}"
+  _kra_text=$(printf '%s' "${_kra_text:0:4000}" | base64 | tr -d '\r\n')
+  {
+    kb_curl_auth_config
+    printf 'data-urlencode = "%s"\n' "event=$1" "project=$PROJECT" "session=${SID:+$SIDK}" \
+      "mailbox=$_kra_box" "text_b64=$_kra_text"
+  } | curl -sS -K - -w '\n%{http_code}' --max-time "$2" "$KB_REST_URL/api/recall" 2>/dev/null
+}
+
 # Per-event query + gating. K=result count; ST/HELPER_TO/CONN_TO are inner search
 # timeouts kept STRICTLY under this child's 34 s dispatcher budget (registered
 # UserPromptSubmit 40 s / SessionStart 35 s, kb-hook-dispatch.sh) so recall never
@@ -553,7 +584,6 @@ if [ "$EV" = "UserPromptSubmit" ]; then
   RSTATE="$HOME/.claude/hooks/state"
   mkdir -p "$RSTATE" 2>/dev/null || true
   find "$RSTATE" -name 'recall-*.last' -mtime +7 -delete 2>/dev/null || true
-  SIDK=$(printf '%s' "${SID:-nosid}" | tr -c 'A-Za-z0-9._-' '_' | tail -c 80)
   RFILE="$RSTATE/recall-${SIDK:-nosid}.last"
   QH=$(printf '%s|%s' "$PROJECT" "$QUERY" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cksum | cut -d" " -f1)
   NOW=$(date +%s)
@@ -577,24 +607,25 @@ if [ "$EV" = "UserPromptSubmit" ]; then
   ALLOW_CONN="${KB_PROMPT_RECALL_CONNECTOR:-0}"
   MODE=recall
   EVNAME=UserPromptSubmit
+  ASK=prompt
+  ABOUT="$PROMPT"
 else
   # SESSION MAIL (docs/SESSION_MAIL.md). A session cannot use what it has never heard of,
   # so it is told at its start, and again when a resume or a compaction may have dropped
   # that: its address, its new mail, who it can write to, the channels. The KB writes the
   # text (kbrest/mail_note.py), and puts no words of other sessions into it.
   #   * Only with the project's OWN token: mail refuses every other one.
-  #   * Not in an unattended run (`claude -p`): it would take the mail of the session that
-  #     is meant. Claude Code tells its hooks which one this is.
+  #   * Not in an unattended run (see _attended above).
   #   * It runs beside the checks below and is bounded, so it adds next to no time.
   #   * A KB that did not answer is not asked again for a few minutes: on a resume or a
   #     compaction nothing else here would wait for it.
   _mail_fd=0
-  _attended="${CLAUDE_CODE_SESSION_ATTENDED:-}"
-  [ -n "$_attended" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" != sdk-cli ] || _attended=0
   _mail_down="$BRK_DIR/.mail-note-down.stamp"
   _mail_at=$(cat "$_mail_down" 2>/dev/null || echo 0)
   case "$_mail_at" in '' | *[!0-9]*) _mail_at=0 ;; esac
   _mail_at=$(($(_kb_now) - _mail_at))
+  _worth_asking=0
+  if [ "$BRK_HOT" = 0 ] && { [ "$_mail_at" -lt 0 ] || [ "$_mail_at" -ge 300 ]; }; then _worth_asking=1; fi
   kb_mail_ask() { # the note, and whether the KB answered. Not inside <(...): bash 3.2 has no case there
     CLAUDE_CODE_SESSION_ID="${SID:-${CLAUDE_CODE_SESSION_ID:-}}" \
       kb_timeout 8 bash "$HOOKDIR/kb-mail.sh" --project "$PROJECT" note </dev/null 2>/dev/null
@@ -603,8 +634,7 @@ else
       *) rm -f "$_mail_down" ;;
     esac 2>/dev/null
   }
-  if [ "${KB_MAIL_NOTE:-1}" = 1 ] && [ "$_attended" != 0 ] && [ "$BRK_HOT" = 0 ] &&
-    { [ "$_mail_at" -lt 0 ] || [ "$_mail_at" -ge 300 ]; } &&
+  if [ "${KB_MAIL_NOTE:-1}" = 1 ] && [ "$_attended" != 0 ] && [ "$_worth_asking" = 1 ] &&
     [ -n "$PROJ_TOKEN" ] && [ -f "$HOOKDIR/kb-mail.sh" ]; then
     exec 3< <(kb_mail_ask)
     _mail_fd=1
@@ -615,9 +645,24 @@ else
     [ -z "$_mail_text" ] || printf '%s\n\n' "$_mail_text"
   }
 
+  # A compaction takes away what recall has shown, so the KB may show it again (kb_recall_ask).
+  # It runs beside the note, bounded, and a failure costs nothing but a note that stays away.
+  _reset=""
+  if [ "$SRC" = compact ] && [ "$_worth_asking" = 1 ] && [ "${KB_PROMPT_RECALL:-1}" != 0 ] &&
+    [ -z "${KB_DIR:-}" ] && [ -z "${KB_MCP_URL:-}" ] && [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
+    kb_recall_ask reset 6 >/dev/null 2>&1 &
+    _reset=$!
+  fi
+
   # Brief only genuinely NEW activity (startup / clear): the others have their context.
   case "$SRC" in
-    resume | compact | fork) [ "${KB_BRIEF_ON_RESUME:-0}" = "1" ] || { kb_mail_note; exit 0; } ;;
+    resume | compact | fork)
+      if [ "${KB_BRIEF_ON_RESUME:-0}" != "1" ]; then
+        kb_mail_note
+        [ -z "$_reset" ] || wait "$_reset" 2>/dev/null
+        exit 0
+      fi
+      ;;
   esac
   RECENT=$(git -C "$CWD" log -5 --format=%s 2>/dev/null | tr '\n' ' ' | cut -c1-200)
   QUERY="${RECENT:-$PROJECT}"
@@ -627,6 +672,8 @@ else
   CONN_TO=25
   ALLOW_CONN=1
   MODE=brief
+  ASK=start
+  ABOUT="$QUERY"
   # Whatever arrived in hook_event_name, this branch IS the SessionStart path —
   # so the logged event name is what the hook actually did, and is ASCII by
   # construction rather than by trusting the event JSON.
@@ -815,7 +862,8 @@ else
   kb_mail_note # before the search, so a search that hangs cannot take it along
 fi
 
-HITS=""
+HITS="" # one line per hit, for the heading at the end of this script
+SAID="" # the whole text, written by the KB
 BRK_NOTE=""
 CALL_OK="" # 1 = a search answered, 0 = it failed, "" = none was attempted
 # EVERY branch below now ends in exactly one of three states: it answered (rc 0,
@@ -912,22 +960,32 @@ elif [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
   # (_kb_reached).
   if [ "$_kb_reached" = 1 ] ||
     kb_curl_auth_config | curl -sS -4 -K - -o /dev/null --max-time 3 "$KB_REST_URL" >/dev/null 2>&1; then
-    ENC=$(printf '%s' "$QUERY" | kb_urlencode)
-    # Float this project's own knowledge without hiding the rest, exactly as the
-    # MCP branch's boost_project does (KB 41208: REST recall had no local float).
-    BOOST=""
-    [ -n "$PROJECT" ] && BOOST="&boost_project=$(printf '%s' "$PROJECT" | kb_urlencode)"
-    # Bearer on STDIN (curl -K -), never on argv — see kb_curl_auth_config.
     # -w puts the status on its own LAST line, because `curl -sS` (no -f, which
     # would throw the body away) exits 0 on a 500 as happily as on a 200: without
     # the status, a server that answers "503 Service Unavailable" is a body the
     # formatter finds no rows in, i.e. indistinguishable from an empty KB. That
     # is the fail-silent bug itself. Status FIRST, then parse.
-    RAW=$(kb_curl_auth_config \
-      | curl -sS -K - -w '\n%{http_code}' --max-time "$ST" \
-        "$KB_REST_URL/api/search?q=$ENC&k=$K$BOOST" 2>/dev/null)
+    WHERE=/api/recall
+    RAW=$(kb_recall_ask "$ASK" "$ST" "$ABOUT")
     CRC=$?
     STATUS=$(printf '%s\n' "$RAW" | tail -n 1)
+    case "$STATUS" in 400 | 404 | 405 | 422)
+      # A KB from before that endpoint, or one that takes it differently: search, and
+      # write the lines here.
+      WHERE=/api/search
+      ENC=$(printf '%s' "$QUERY" | kb_urlencode)
+      # Float this project's own knowledge without hiding the rest, exactly as the
+      # MCP branch's boost_project does (KB 41208: REST recall had no local float).
+      BOOST=""
+      [ -n "$PROJECT" ] && BOOST="&boost_project=$(printf '%s' "$PROJECT" | kb_urlencode)"
+      # Bearer on STDIN (curl -K -), never on argv — see kb_curl_auth_config.
+      RAW=$(kb_curl_auth_config \
+        | curl -sS -K - -w '\n%{http_code}' --max-time "$ST" \
+          "$KB_REST_URL/api/search?q=$ENC&k=$K$BOOST" 2>/dev/null)
+      CRC=$?
+      STATUS=$(printf '%s\n' "$RAW" | tail -n 1)
+      ;;
+    esac
     # The trailer is OURS only when it looks like one. If curl died before
     # writing -w (signal, crash, a shim), the last line is the last line of a
     # SERVER-CONTROLLED body — interpolating that into the log can carry the
@@ -948,15 +1006,22 @@ elif [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
         # "kb_search still works" would be untrue precisely when the credential
         # is bad. Rig case 18 pins this: recall must still REACH the KB on the
         # next prompt even after a rejected one.
-        kb_recall_note rest "$KB_REST_URL/api/search" "credential refused rc=$CRC status=$STATUS"
+        kb_recall_note rest "$KB_REST_URL$WHERE" "credential refused rc=$CRC status=$STATUS"
         ;;
       *)
-        kb_recall_fail rest "$KB_REST_URL/api/search" "rc=$CRC status=${STATUS:-none} len=${#BODY}"
+        kb_recall_fail rest "$KB_REST_URL$WHERE" "rc=$CRC status=${STATUS:-none} len=${#BODY}"
         ;;
       esac
     else
-      HITS=$(printf '%s' "$BODY" | _kb_fmt_hits)
-      FRC=$?
+      if [ "$WHERE" = /api/search ]; then
+        HITS=$(printf '%s' "$BODY" | _kb_fmt_hits)
+        FRC=$?
+      else # the last line proves that the KB wrote it and that nothing is missing
+        case "$BODY" in
+          *$'\n'@kb-recall) FRC=0 SAID=${BODY%$'\n'*} ;;
+          *) FRC=1 ;;
+        esac
+      fi
       if [ "$FRC" = 0 ]; then
         # rc 0 with no rows is the LEGITIMATE zero-hit answer: no log line, no
         # breaker, nothing. This is the false positive that must never happen.
@@ -964,7 +1029,7 @@ elif [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
       else
         CALL_OK=0
         HITS=""
-        kb_recall_fail rest "$KB_REST_URL/api/search" "unparseable rc=$FRC status=200"
+        kb_recall_fail rest "$KB_REST_URL$WHERE" "unparseable rc=$FRC status=200"
       fi
     fi
   else
@@ -1100,10 +1165,15 @@ fi
 if [ -n "$BRK_NOTE" ]; then
   printf '%s\n' "$BRK_NOTE"
 fi
-{ [ -n "$HITS" ] || [ -n "$FLUSH_WARN" ]; } || exit 0
-if [ "$MODE" = "recall" ] && [ -n "$HITS" ]; then
+{ [ -n "$HITS$SAID" ] || [ -n "$FLUSH_WARN" ]; } || exit 0
+if [ "$MODE" = "recall" ] && [ -n "$HITS$SAID" ]; then
   # Atomic write (tmp+mv) so concurrent sessions can't produce a torn read.
   printf '%s %s\n' "$QH" "$NOW" >"$RFILE.t" 2>/dev/null && mv "$RFILE.t" "$RFILE" 2>/dev/null || true
+fi
+if [ -n "$SAID" ]; then # it has its own heading
+  [ -z "$FLUSH_WARN" ] || printf '%s\n' "$FLUSH_WARN"
+  printf '%s\n' "$SAID"
+  exit 0
 fi
 if [ "$MODE" = "recall" ]; then
   HEAD="[KB recall · project ${PROJECT}] Knowledge-base matches for THIS prompt —"

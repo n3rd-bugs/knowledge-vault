@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# CASE: REST recall floats the session's own project, as the MCP branch does.
-# PINS: kb-session-brief.sh's REST branch sends &boost_project=<project slug> on
-#       the per-prompt recall AND on the SessionStart brief. The MCP branch always
-#       passed boost_project; the REST branch sent only q and k, and every grantee
-#       box recalls over REST, so a session there was briefed from the whole KB
-#       with no float for its own project (KB 41208, client groups phase 1: the
-#       precondition before any sibling read grant is minted). The slug is the one
-#       the hooks file sessions under (lower case), URL-encoded.
-#       Source: kb-session-brief.sh, the REST branch's search URL ($BOOST).
-# EXPECTED RED on the pre-fix hooks: A and B (no boost_project on the wire).
+# CASE: recall over REST floats the session's own project, also with a KB from before
+#       POST /api/recall.
+# PINS: kb-session-brief.sh names the project (its slug, lower case) on the per-prompt recall
+#       and on the SessionStart brief. A KB that does not know the route answers 404 (one that
+#       takes it differently 400, 405 or 422); then the hook searches by itself, as it did
+#       before: GET /api/search with &boost_project, 3 hits for a prompt and 5 for a start, one
+#       line for each under its own heading. That fallback sent only q and k once, so a session
+#       was briefed from the whole KB with no float for its own project (KB 41208).
 . /rig/lib.sh
 
 new_home boost
@@ -19,21 +17,33 @@ WORK="$HOME/work/BoostRepo"
 mkdir -p "$WORK"
 # Substantive (>= 12 chars, >= 2 content words) and rig-specific.
 Q="rig boost fixture: recall floats boostrepo knowledge first"
-boosts() { stub_field '.path=="/api/search"' '.boost_project' | tr '\n' ' ' | sed 's/ $//'; }
+search() { stub_field '.path=="/api/search"' '"\(.boost_project) \(.k) \(.query)"'; }
 
-step "A. a substantive prompt: the REST search carries this project's boost"
+step "A. the KB knows the route: it is told the project"
 stub_reset
 fire "$BRIEF" "$(prompt_event "$Q" "$WORK")"
-assert_eq "0" "$RC" "prompt: exits 0"
-assert_contains "$OUT" "[KB recall" "prompt: prints the recall block"
-assert_eq "1" "$(stub_count '.path=="/api/search"')" "prompt: one REST search"
-assert_eq "boostrepo" "$(boosts)" "prompt: boost_project is the lower-case project slug"
-
-step "B. a session start: the brief's REST search carries the same boost"
-stub_reset
 fire "$BRIEF" "$(start_event startup "$WORK")"
-assert_eq "0" "$RC" "start: exits 0"
-assert_eq "1" "$(stub_count '.path=="/api/search"')" "start: one REST search"
-assert_eq "boostrepo" "$(boosts)" "start: boost_project is the lower-case project slug"
+assert_eq "prompt boostrepo,start boostrepo" "$(stub_field '.path=="/api/recall"' '"\(.event) \(.project)"' | paste -sd,)" "for a prompt and for a start"
+assert_eq "0" "$(stub_count '.path=="/api/search"')" "and the hook does not search"
+
+step "B. a KB that does not know the route: the hook searches by itself"
+i=0
+for status in 404 405 400 422; do
+  i=$((i + 1))
+  stub_reset
+  stub_recall "{\"status\": $status}"
+  fire "$BRIEF" "$(prompt_event "$Q, take $i" "$WORK")"
+  assert_eq "0" "$RC" "$status: exits 0"
+  assert_eq "boostrepo 3 $Q, take $i" "$(search)" "$status: one search, with the project"
+done
+assert_contains "$OUT" "[KB recall · project boostrepo] Knowledge-base matches for THIS prompt" "under its own heading"
+assert_eq "3" "$(printf '%s\n' "$OUT" | grep -c '^- \[')" "one line for each hit"
+assert_contains "$OUT" "- [decision · kb-system · verified] REST hit 0 — snippet 0" "as it always looked"
+stub_reset
+stub_recall '{"status": 404}'
+fire "$BRIEF" "$(start_event startup "$WORK")"
+assert_eq "boostrepo 5 boostrepo" "$(search)" "a start: 5 hits, asked with the project's name"
+assert_contains "$OUT" "[KB pre-brief · project boostrepo]" "a start: under its own heading"
+assert_eq "0" "$(log_count 'RECALL UNAVAILABLE')" "an older KB is no failure"
 
 finish

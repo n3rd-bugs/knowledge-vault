@@ -149,7 +149,7 @@ assert_eq "0" "$RC" "the dispatcher exits 0"
 assert_eq "1" "$(printf '%s\n' "$OUT" | grep -c '^\[KB sweep\]')" "the [KB sweep] line is there (it was on usama-home too)"
 assert_contains "$OUT" "[KB pre-brief · project winproj]" "the pre-brief header names the CONVERTED project"
 assert_contains "$OUT" "REST hit 0" "...and carries the stub's hits"
-assert_ge "$(stub_count '.path=="/api/search" and .auth=="ok"')" "1" "the search ran with the winproj token"
+assert_ge "$(stub_count '.path=="/api/recall" and .auth=="ok"')" "1" "the KB was asked with the winproj token"
 
 # -------------------------------------------- 3. which tools the hooks reached
 step "the prepend put the real tools back ahead of the raw-PATH stand-ins"

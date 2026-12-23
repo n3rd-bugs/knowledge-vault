@@ -7,14 +7,14 @@
 #       20 per 10 min); on 2026-10-29 it was every such line kb-rest logged (42,
 #       from three boxes). Now:
 #         * UserPromptSubmit: the probe carries the bearer (stdin config, never
-#           argv): ONE GET / with the credential, THEN the k=3 search; nothing
+#           argv): ONE GET / with the credential, THEN POST /api/recall; nothing
 #           bearer-less reaches the server;
 #         * a GATED prompt (slash command, <12 chars, stopword-only, the same
 #           query inside the 600 s window) makes NO request at all: every gate
 #           sits before the probe;
 #         * SessionStart: the bearer-authenticated manifest fetch already proved
-#           this base reachable, so there is NO probe (manifest, then the k=5
-#           search); with KB_VERSION_CHECK=0 (no manifest) the authenticated
+#           this base reachable, so there is NO probe (manifest, then the
+#           recall); with KB_VERSION_CHECK=0 (no manifest) the authenticated
 #           probe is back -- the positive control;
 #         * never silent: an unreachable REST base still logs ONE `RECALL
 #           UNAVAILABLE ... unreachable rc=7` line and trips the breaker, on a
@@ -46,9 +46,10 @@ Q="rig probe fixture: stub bearer gate answers proberepo recall"
 
 probes() { stub_count '.method=="GET" and .path=="/"'; }
 bare() { stub_count '.path=="/" and ((.bearer // "") == "")'; }
-paths() { stub_field '.path=="/" or .path=="/api/search"' '.path' | tr '\n' ' ' | sed 's/ $//'; }
+paths() { stub_field '.path=="/" or .path=="/api/recall"' '.path' | tr '\n' ' ' | sed 's/ $//'; }
+events() { stub_field '.path=="/api/recall"' '.event' | tr '\n' ' ' | sed 's/ $//'; }
 
-step "A. a substantive prompt: the probe carries the bearer, then the k=3 search"
+step "A. a substantive prompt: the probe carries the bearer, then the KB is asked"
 stub_reset
 fire "$BRIEF" "$(prompt_event "$Q" "$WORK")"
 assert_eq "0" "$RC" "prompt: exits 0"
@@ -58,9 +59,9 @@ assert_eq "$RIG_TOKEN" "$(stub_field '.method=="GET" and .path=="/"' '.bearer')"
   "prompt: the probe presented the bearer"
 assert_eq "0" "$(bare)" "prompt: no bearer-less GET /"
 assert_eq "0" "$(stub_count '.path=="/api/setup/manifest.json"')" "prompt: no manifest (SessionStart only)"
-assert_eq "3" "$(stub_field '.path=="/api/search"' '.k')" "prompt: the k=3 search ran"
-assert_eq "ok" "$(stub_field '.path=="/api/search"' '.auth')" "prompt: the search authenticated"
-assert_eq "/ /api/search" "$(paths)" "prompt: probe first, search second"
+assert_eq "prompt" "$(events)" "prompt: it asked for a prompt"
+assert_eq "ok" "$(stub_field '.path=="/api/recall"' '.auth')" "prompt: with the token"
+assert_eq "/ /api/recall" "$(paths)" "prompt: probe first, question second"
 
 step "B. a gated prompt makes NO request at all (every gate sits before the probe)"
 gated() { # prompt label
@@ -84,7 +85,7 @@ assert_eq "1" "$(stub_count '.path=="/api/setup/manifest.json" and .status==200'
   "start: one authenticated manifest fetch answered"
 assert_eq "0" "$(probes)" "start: NO probe after a 200 manifest"
 assert_eq "0" "$(bare)" "start: no bearer-less GET /"
-assert_eq "5" "$(stub_field '.path=="/api/search"' '.k')" "start: the k=5 brief search ran"
+assert_eq "start" "$(events)" "start: it asked for a start"
 
 step "D. control: SessionStart with the version check off -> the probe runs, authenticated"
 stub_reset
@@ -96,7 +97,7 @@ assert_eq "0" "$(stub_count '.path=="/api/setup/manifest.json"')" "no version ch
 assert_eq "1" "$(probes)" "no version check: the probe is back"
 assert_eq "$RIG_TOKEN" "$(stub_field '.method=="GET" and .path=="/"' '.bearer')" \
   "no version check: and it carries the bearer"
-assert_eq "5" "$(stub_field '.path=="/api/search"' '.k')" "no version check: then the k=5 search"
+assert_eq "start" "$(events)" "no version check: then the question"
 
 step "E. never silent: an unreachable REST base is logged and trips the breaker"
 new_home probedead
@@ -121,14 +122,14 @@ if [ -f "$BRK" ]; then pass "dead KB, start: the breaker tripped"; else fail "de
 
 step "F. source pins: every curl at the REST base reads -K -; the MCP probe stays bare"
 # One STATEMENT per line: backslash continuations are joined first, so the
-# manifest fetch and the search (whose URL sits on a continuation line) are
-# checked too, not only the one-line probe.
+# manifest fetch and the fallback search (whose URL sits on a continuation line)
+# are checked too, not only the one-line probe and question.
 REST_CURLS=$(awk '!buf && /^[[:space:]]*#/ { next }
   { if (sub(/\\$/, "")) { buf = buf $0 " "; next } print buf $0; buf = "" }' "$BRIEF" |
   grep -v '^[[:space:]]*\(printf\|echo\) ' | grep 'curl -' | grep 'KB_REST_URL' || true)
 N_REST=$(printf '%s\n' "$REST_CURLS" | grep -c . || true)
 note "curl statements naming the REST base: $N_REST"
-assert_ge "$N_REST" 3 "the manifest fetch, the probe and the search are all seen (not vacuous)"
+assert_ge "$N_REST" 4 "the manifest fetch, the probe, the question and the search are all seen (not vacuous)"
 assert_eq "" "$(printf '%s\n' "$REST_CURLS" | grep -v -- '-K -' || true)" \
   "no curl at the REST base runs without the stdin config"
 assert_eq "1" "$(grep -cF 'curl -sS -4 -o /dev/null --max-time 3 "$KB_MCP_URL"' "$BRIEF")" \

@@ -134,14 +134,21 @@ assert_eq "8" "$(stub_field '.path=="/api/ingest-session"' '.transcript_lines')"
 
 step "REMOTE-mode recall: url-encoding + hit formatting, both backends, same output"
 # The likeliest transport on a locked-down box is REMOTE, so the pre-brief's REST
-# path must survive the fallback too: kb_urlencode (jq @uri vs urllib.quote) and
-# the bullet formatter (jq string interpolation vs a python twin).
+# path must survive the fallback too. The KB's own text needs no JSON tool at all; with
+# a KB from before POST /api/recall the hook needs kb_urlencode (jq @uri vs urllib.quote)
+# and the bullet formatter (jq string interpolation vs a python twin).
 new_home nojq_restrecall
 cfg_rest
 install_hooks >/dev/null
 WORK="$HOME/work/recallproj"
 mkdir -p "$WORK"
 stub_reset
+fire "$HOOKS/kb-session-brief.sh" "$(prompt_event "chunk offset & resume behaviour after a 500" "$WORK")"
+assert_contains "$OUT" "KB recall · project recallproj" "the KB's text is printed"
+assert_eq "chunk offset & resume behaviour after a 500" "$(stub_field '.path=="/api/recall"' '.text')" "the prompt arrived verbatim"
+rm -f "$HOME/.claude/hooks/state/recall-"*.last # the 600s duplicate gate
+stub_reset
+stub_recall '{"status": 404}'
 fire "$HOOKS/kb-session-brief.sh" "$(prompt_event "chunk offset & resume behaviour after a 500" "$WORK")"
 PY_OUT="$OUT"
 assert_contains "$PY_OUT" "KB recall · project recallproj" "recall header printed"
@@ -153,6 +160,7 @@ assert_eq "3" "$(stub_field '.path=="/api/search"' '.k')" "k=3 for per-prompt re
 rm -f "$HOME/.claude/hooks/state/recall-"*.last # the 600s duplicate gate
 export KB_JQ="$RIG_JQ"
 stub_reset
+stub_recall '{"status": 404}'
 fire "$HOOKS/kb-session-brief.sh" "$(prompt_event "chunk offset & resume behaviour after a 500" "$WORK")"
 unset KB_JQ
 assert_eq "$PY_OUT" "$OUT" "the jq backend produced byte-identical recall output"

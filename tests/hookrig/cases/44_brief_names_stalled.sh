@@ -89,6 +89,6 @@ assert_not_contains "$OUT" "$RIG_TOKEN" "not the brief's own bearer either"
 
 step "CONTROL: the brief read that kb-tokens.env (it searched with KB_TOKEN_PROJ)"
 assert_contains "$OUT" "[KB pre-brief · project proj]" "the pre-brief body printed"
-assert_ge "$(stub_count '.path=="/api/search" and .auth=="ok"')" "1" "the search used the token from the same file as the bait"
+assert_ge "$(stub_count '.path=="/api/recall" and .auth=="ok"')" "1" "it asked with the token from the same file as the bait"
 
 finish

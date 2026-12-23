@@ -37,6 +37,11 @@ on `Stop` (inert until `~/.claude/notify.env` names a channel):
    per session (`session_id`) + project + query, in per-session state files, so a
    different session, a different project, or `/clear` (a fresh session id) never
    falsely suppresses recall. Disable with `KB_PROMPT_RECALL=0`.
+   Over REST the KB writes the whole text (`POST /api/recall`) and the hook prints
+   it as it is: one line a note, each note once in a session, and a line about
+   unread session mail. After a compaction the hook tells the KB that the session
+   has lost its notes (`reset`). With a KB that does not know the route it searches
+   by itself, as it does in the other modes.
    CONNECTOR mode is skipped here by default (a headless `claude -p` per prompt
    costs tokens + latency) — opt in with `KB_PROMPT_RECALL_CONNECTOR=1`. Both
    pre-brief and recall are the same script (`kb-session-brief.sh`), branching on

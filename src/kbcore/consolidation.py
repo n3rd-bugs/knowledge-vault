@@ -19,6 +19,10 @@ from kbcore.db import connect, transaction
 from kbcore.errors import NotFound
 from kbcore.ingest import ingest_in
 from kbcore.review import queue_review_in
+from kbcore.summary_need import (  # noqa: F401 — which topics: the step reaches it from here
+    SUMMARY_EXCLUDING_META,
+    tags_needing_summary,
+)
 from kbcore.supersede import supersede
 
 
@@ -209,54 +213,8 @@ def item_ranks(item_ids: list[int]) -> dict[int, tuple[int, datetime, int]]:
     return {r[0]: (0 if r[1] == "verified" else 1, r[2], r[0]) for r in rows}
 
 
-def tags_needing_summary(since: datetime | None, min_new: int = 3) -> list[tuple[str, str, int]]:
-    """(project, tag, new_count) for tags with >= ``min_new`` active items NEWER
-    than the tag's own newest summary — need derived from DATA, not a run mark.
-
-    REVIEW #6 (the lossy-deferral bug): the old predicate counted items created
-    after ``since`` (the previous consolidation report), but ``_write_report``
-    runs unconditionally, so a stood-down summaries step still advanced the mark
-    and its unreached tags were silently dropped. The per-tag high-water is now
-    the newest ``type='summary'`` item for that (project, topic) — ANY status; a
-    superseded summary still proves the pass ran — which no unrelated report can
-    advance. A tag with no summary yet counts every active item (the old epoch
-    floor, per tag); summary/report items stay excluded from the counted side so
-    a summary never feeds its own topic. H8a (review #8): the counted side applies the
-    SAME :data:`SUMMARY_EXCLUDING_META` exclusion as :func:`active_items_with_tag`, so an
-    all-flagged tag (the ~113 'deferred' residue) is never selected — todo == writable work.
-    """
-    del since  # review #6: the run mark is no longer the source of truth
-    with connect() as conn:
-        rows = conn.execute(
-            """
-            WITH hw AS (
-                SELECT project, meta->>'topic' AS tag, max(created_at) AS mark
-                  FROM items
-                 WHERE type = 'summary' AND meta->>'topic' IS NOT NULL
-                 GROUP BY project, meta->>'topic'
-            )
-            SELECT t.project, t.tag, count(*) AS new_count
-              FROM (
-                  SELECT i.project, unnest(i.tags) AS tag, i.created_at
-                    FROM items i
-                   WHERE i.status = 'active' AND i.type NOT IN ('summary', 'report')
-                     AND NOT jsonb_exists_any(COALESCE(i.meta, '{}'::jsonb), %(excl)s)
-              ) t
-              LEFT JOIN hw ON hw.project = t.project AND hw.tag = t.tag
-             WHERE hw.mark IS NULL OR t.created_at > hw.mark
-             GROUP BY t.project, t.tag
-            HAVING count(*) >= %(min)s
-             ORDER BY t.project, t.tag
-            """,
-            {"min": min_new, "excl": list(SUMMARY_EXCLUDING_META)},
-        ).fetchall()
-    return [(p, tag, int(n)) for p, tag, n in rows]
-
-
 # Trust ranking for the summary provenance stamp: the WEAKEST source governs.
 _TRUST_RANK = {"verified": 2, "unverified": 1}
-# meta keys that disqualify an item from FEEDING a summary (audit 2026-07-26).
-SUMMARY_EXCLUDING_META = ("unresolved_refs", "aspirational")
 
 
 def active_items_with_tag(project: str, tag: str) -> list[dict[str, Any]]:

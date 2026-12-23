@@ -325,7 +325,8 @@ failure never aborts the rest:
    automatically supersedes the stale one (same source path). Git history is the decision; the KB
    just mirrors it. This also happens at scan time, so old-and-new never linger.
 3. **Dedupe** near-identical items to one canonical (keeps history).
-4. **Summaries** — (re)write topic summaries for tags that accumulated enough new items. One that you
+4. **Summaries** — (re)write the topic summaries that somebody read, or whose notes changed a lot
+   (`KB_SUMMARY_NEW_NOTES`). One that you
    confirmed stays, and one that you corrected becomes a note that feeds the next summary.
 5. **Contradictions** — flag pairs of items that assert incompatible facts, into the review queue.
 6. **Evidence weightage** — for each open contradiction, judge nearby items as supporting side A, B,

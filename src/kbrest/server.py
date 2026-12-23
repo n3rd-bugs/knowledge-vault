@@ -130,7 +130,9 @@ def _register_read(app: FastAPI) -> None:
         # expand unset → server default; true → force the top hits' linked
         # neighbors in (WP2); false → force expansion OFF. boost_project floats
         # the caller's own project without hiding the others, as kb_search does
-        # over MCP: the session hooks' REST recall needs it too (KB 41208).
+        # over MCP: the session hooks' REST recall needs it too (KB 41208). Only they send
+        # it, and they have three lines per prompt: a topic summary took one of five of
+        # them and nobody opened it, so it stays out there (owner, 2026-12-23).
         as_of_dt = items.parse_instant(as_of, "as_of") if as_of else None
         hits = search.search(
             q,
@@ -143,6 +145,7 @@ def _register_read(app: FastAPI) -> None:
             hops=search_expand.hops_from_expand(expand),
             k=k,
             tool="rest.search",
+            summaries=boost_project is None,
         )
         if note := search_text_only.note(hits):  # an empty answer has no hit to carry it
             response.headers["X-KB-Search-Note"] = note

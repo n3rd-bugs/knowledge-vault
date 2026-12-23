@@ -258,7 +258,9 @@ An item about the KB's own tooling moves to `kb-system` only if the owner sent t
 shares a group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that several
 senders added to counts as nobody's. The same hooks bring knowledge back: a
 briefing at the start and a search for each prompt; both float the session's own project (`boost_project`) without
-hiding the others, over MCP and over REST alike. Only sessions of machines that were set up for it are read.
+hiding the others, over MCP and over REST alike. REST leaves topic summaries out for a caller that names a
+`boost_project`, as the hooks do; every other search finds them. Only sessions of machines that were set up for it are
+read.
 
 ### 7.3 The nightly pass (`consolidate.py`)
 
@@ -277,7 +279,9 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    unsupported (at most half of a batch), then to items that a session was shown, the latest first, then to the
    oldest. The model is told about the judge's doubt; nothing is hidden or rejected because of it.
 4. Remove spent enrolment codes and abandoned upload parts.
-5. Topic summaries (a verified one is never replaced), contradictions, and evidence for both sides. The two sides
+5. Topic summaries that matter (`summary_need.py`): one that somebody read since it was written, after three changes,
+   any other after ten and half as many as it has sources. A change is a new note, or a source that was turned down.
+   A verified summary is never replaced. Then contradictions, and evidence for both sides. The two sides
    name the items to ask in turn. One session has one vote per side, and its repeats are asked after all others.
    A contradiction is only resolved without the owner when the evidence is clearly one-sided on two nights in a row.
    A pair that would retire a verified item for an unverified one, or an item for a clearly older one, is held for the
@@ -304,7 +308,7 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
 On weekdays it starts nothing new after noon. At the weekend it reads until the queue is empty, at the latest until
 `KB_DRAIN_WEEKEND_TAIL_HOURS` (10) before Monday, then does everything else once, so that the report is written and
 Monday's pass can start. A pass that begins after that hour is Monday's pass, early. Topic summaries get at most
-`KB_SUMMARY_MINUTES` (120) of a pass, the topics with the most new notes first. It pauses on battery. What is left
+`KB_SUMMARY_MINUTES` (120) of a pass, those that somebody read first. It pauses on battery. What is left
 waits for the next night. The report says why a step stopped early and how much it left, triage included (time
 limit, battery, its share of the tail, a model that does not answer, no usable replies). Limits, models and
 measurements: [docs/DATA_FLOW.md](docs/DATA_FLOW.md).

@@ -124,9 +124,13 @@ class LLMSettings(BaseSettings):
     # after it (about 7 h, plus a last cohort of up to 2 h) and the report are done before
     # Monday's pass starts (kbcore.drainsched.weekend_read_end). 0 = no end.
     kb_drain_weekend_tail_hours: float = 10.0
-    # Minutes an unattended pass may spend on topic summaries; the topics with the most new
-    # notes come first, the rest waits. After a long read 1,016 of them took 4.9 h. 0 = no limit.
+    # Minutes an unattended pass may spend on topic summaries; those that somebody read come
+    # first, then the ones with the most changes. 0 = no limit.
     kb_summary_minutes: int = 120
+    # How many changed notes make a topic that nobody read worth a new summary, at least half as
+    # many as the last one was written from (kbcore.summary_need); one that was read needs three.
+    # On 2026-12-23 that would have been 80 summaries instead of 620. 0 = three are enough for all.
+    kb_summary_new_notes: int = 10
     # Pair-judge seat (review #8 H3, bench-gate rule): the model behind the TWO pairwise
     # judges — llm.items_contradict (nightly contradiction step) and
     # twin_judge.judge_same_fact (cross-project twin linker) — unless the contradiction

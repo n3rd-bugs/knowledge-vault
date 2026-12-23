@@ -218,11 +218,11 @@ def test_the_summary_loop_stands_down(monkeypatch):
     assert consolidate._STOP_LOG["summaries_written"]["deferred"] == 3
 
 
-def test_summaries_get_a_share_and_the_busiest_topics_come_first(monkeypatch):
+def test_summaries_get_a_share_of_the_pass(monkeypatch):
     """A weekend's reading touched 1,016 topics: 4.9 hours, and the steps after them waited."""
     from kbworker import tail_ops
 
-    topics = [("a", f"t{n:02}", 3) for n in range(9)] + [("z", "busy", 40)]
+    topics = [("z", "busy", 40)] + [("a", f"t{n:02}", 3) for n in range(9)]
     clock = {"now": 0.0}
     seen: list[str] = []
 
@@ -240,7 +240,7 @@ def test_summaries_get_a_share_and_the_busiest_topics_come_first(monkeypatch):
     consolidate._STOP_LOG.clear()
 
     consolidate._summaries(None, lambda: None)
-    assert seen == ["busy", "t00", "t01", "t02", "t03"], "most new notes first, then five minutes"
+    assert seen == ["busy", "t00", "t01", "t02", "t03"], "in the order they came, for five minutes"
     assert consolidate._STOP_LOG["summaries_written"] == {"reason": "summary-share", "deferred": 5}
 
     for minutes, stop in ((0, lambda: None), (5, None)):  # no limit, or a run asked for by hand

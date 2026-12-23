@@ -101,13 +101,13 @@ def _note_stop(step: str, reason: str, deferred: int) -> None:
 
 
 def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
-    """Step 2: (re)write topic summaries for tags with >=3 items past their own summary.
+    """Step 2: (re)write the topic summaries that matter (:mod:`kbcore.summary_need`).
 
     ``stop`` is the run's stand-down guard (``consolidate.should_stop``), asked
     every :data:`STOP_CHECK_EVERY` tags because each tag is a summarizer call.
     Tags not reached are simply re-selected next run — LOSSLESSLY, since review
-    #6: need is derived per tag from the DATA (items newer than the tag's own
-    newest summary, :func:`kbcore.consolidation.tags_needing_summary`), not from
+    #6: need is derived per tag from the DATA (what changed since the tag's own
+    newest summary, :func:`kbcore.summary_need.tags_needing_summary`), not from
     the run mark ``_write_report`` used to advance even over a stood-down step.
     ``since`` rides along for the call/patch surface only.
 
@@ -126,7 +126,8 @@ def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
 
     SHARE: an unattended pass stops after ``kb_summary_minutes``. The number of topics grows
     with what was read, and a weekend's worth would push the steps after it, and the report,
-    past the next pass. So the topics with the most new items come first. One that fails
+    past the next pass. So the topics that somebody read come first, then those with the most
+    changes. One that fails
     (the busiest may be too much for the model) does not hold up the others: the step goes
     on, and ends as failed only after :data:`SUMMARY_FAILURES_MAX` in a row, an outage.
     """
@@ -141,7 +142,6 @@ def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
             "no new item has arrived for them since",
             len(selected) - len(todo),
         )
-    todo.sort(key=lambda t: -t[2])  # stable: the alphabet decides among equals
     share, started = settings.kb_summary_minutes * 60, time.monotonic()
     failed: list[tuple[str, str, int]] = []  # in a row, up to here
     for n, (project, tag, new_count) in enumerate(todo):

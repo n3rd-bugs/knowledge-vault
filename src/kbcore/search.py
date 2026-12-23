@@ -65,10 +65,12 @@ def search(
     hops: int | None = None,
     k: int = 8,
     tool: str | None = "search",
+    summaries: bool = True,
 ) -> list[SearchHit]:
     """Hybrid search over all projects by default (cross-domain reuse is the point).
 
     The machine's own nightly and weekly reports only come with type='report'.
+    ``summaries=False`` leaves the topic summaries out as well (recall, PLAN.md §7.2).
 
     as_of (WP1 valid-time): when set, restrict to facts whose validity interval
     covers that instant; unset (default) applies no valid-time filter. A naive
@@ -105,7 +107,7 @@ def search(
     if include_pending and scope.current().is_owner:
         statuses.append("pending")
 
-    where, params = _filters(project, domain, type, tags, statuses, as_of)
+    where, params = _filters(project, domain, type, tags, statuses, as_of, summaries)
     # Visibility wall (public-only instance AND/OR grantee grants): restrict all
     # legs to the projects this request may read. Because expand_fused/_scoped_ids
     # re-run this EXACT where+params per BFS level, graph expansion inherits the

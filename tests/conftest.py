@@ -52,6 +52,7 @@ TEST_OVERRIDES = {
     "kb_db_connect_retry_secs": 0.0,
     "kb_embed_query_prefix": "",
     "kb_weekly_report": False,
+    "kb_summary_new_notes": 0,  # three notes are enough for a summary (tests/test_summary_need.py)
     "kb_drain_weekend_tail_hours": 0.0,  # else a drain test stops early on a Sunday afternoon
     "kb_disk_alert_pct": 0,  # how full the test machine is must not reach a push
     "kb_notify_url": "",

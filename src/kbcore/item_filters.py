@@ -53,6 +53,7 @@ def _filters(
     tags: list[str] | None,
     statuses: list[str],
     as_of: datetime | None = None,
+    summaries: bool = True,
 ) -> tuple[str, list[Any]]:
     # SAFETY: the returned `where` string is interpolated into SQL, so it must
     # only ever be assembled from the constant fragments below — every user
@@ -75,6 +76,8 @@ def _filters(
         # The nightly and weekly reports hold words from all over the KB, and one lands every
         # night: they came up for questions they do not answer.
         where.append(f"NOT {report_meta.OWN_REPORT_SQL}")
+    if not summaries and type != "summary":
+        where.append("i.type <> 'summary'")
     if as_of is not None:
         # Valid-time as_of (WP1): keep only facts whose interval covers T.
         # Half-open (valid_to exclusive); NULL bounds are unbounded. All legs

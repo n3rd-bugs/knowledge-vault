@@ -1339,6 +1339,7 @@ export KB_FLUSH_CURL_RETRY="${KB_FLUSH_CURL_RETRY:-2}"
 export KB_FLUSH_CURL_RETRY_MAX="${KB_FLUSH_CURL_RETRY_MAX:-30}"
 export KB_SWEEP_INTERVAL="${KB_SWEEP_INTERVAL:-1800}"
 export KB_HOOK_AUTO_UPDATE="${KB_HOOK_AUTO_UPDATE:-1}"
+KB_HOOK_AUTO_UPDATE="${KB_HOOK_AUTO_UPDATE%$'\r'}" # a line that was added on Windows
 # CLAUDE_CONFIG_DIR is the second config root the state sweep probes (C8); export
 # it (possibly empty) so the detached child sees the same value the parent did.
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}"

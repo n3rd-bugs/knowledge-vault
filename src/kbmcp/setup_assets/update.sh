@@ -146,27 +146,51 @@ fi
 
 # ------------------------------------------------------------------ one run at a time
 # The shell itself makes the lock (noclobber): the mkdir of the newest Ubuntu versions lets two
-# racers in. A lock whose maker is gone, or an hour old, was left by a run that died.
+# racers in. It names the run and its computer, because a container may share this home folder and
+# knows nothing of the processes outside. A run renews its lock while it works (bounded). A lock
+# whose maker is gone, or that nobody renewed for an hour, was left by a run that died.
 # --trust runs inside the installer, and changes nothing that the others touch.
 LOCK="$SETUP/.update.lock"
+ME="$$ ${HOSTNAME:-here}"
 STAGE=""
+TOLD=""
 mkdir -p "$SETUP" || exit 1
-take_lock() { (set -C && echo "$$" >"$LOCK") 2>/dev/null; }
+take_lock() { (set -C && echo "$ME" >"$LOCK") 2>/dev/null; }
+maker() { # -> MAKER, without a program: one that does not start must not look like a lost lock
+  MAKER=""
+  { read -r MAKER <"$LOCK"; } 2>/dev/null
+}
+mine() { maker && [ "$MAKER" = "$ME" ]; }
+stale() { [ -n "$(find "$1" -mmin +60 2>/dev/null)" ]; }
+busy() { # does another run go on? A lock that is empty or missing is just being made or removed
+  if maker && [ "${MAKER#* }" = "${ME#* }" ] && ! kill -0 "${MAKER%% *}" 2>/dev/null; then
+    return 1
+  fi
+  # After this computer slept, the lock of a run that goes on looks old until that run renews it.
+  ! stale "$LOCK" || { sleep 5 && ! stale "$LOCK"; }
+}
+take_over() { # one at a time, who looks once more, and with a rename: there is a lock at any time
+  ! stale "$LOCK.over" || rm -f "$LOCK.over"
+  (set -C && : >"$LOCK.over") 2>/dev/null || return 1
+  busy || { echo "$ME" >"$LOCK.$$" && mv -f "$LOCK.$$" "$LOCK"; }
+  rm -f "$LOCK.over"
+  mine
+}
+ours() { # nothing may be changed here any more once another run has taken over
+  mine && return
+  TOLD=1
+  echo "update.sh: this took so long that another update has taken over. It goes on instead." >&2
+  exit 1
+}
 if [ "$MODE" = trust ]; then
   LOCK=""
-elif ! take_lock; then
-  if kill -0 "$(cat "$LOCK" 2>/dev/null || echo none)" 2>/dev/null &&
-    [ -z "$(find "$LOCK" -mmin +60 2>/dev/null)" ]; then
-    [ "$MODE" = auto ] && exit 0
-    echo "update.sh: another update is running here. Nothing changed." >&2
-    exit 1
-  fi
-  rm -f "$SETUP/.update.lock"
-  take_lock || exit 1
+elif ! take_lock && { busy || ! take_over; }; then
+  [ "$MODE" = auto ] && exit 0
+  echo "update.sh: another update is running here. Nothing changed." >&2
+  exit 1
 fi
 # How a run ends that did not install anything. --auto leaves the words to the next session, also
 # when it stopped somewhere without any (a full disk).
-TOLD=""
 give_up() { # <failed|refused|no-signer> <the release that does not work here> <what happened>
   echo "update.sh: $3" >&2
   remember "$NOW" "$1" "$2" "$(printf '%s' "$3" | LC_ALL=C tr -cd '\040-\176' | cut -c1-500)"
@@ -176,7 +200,8 @@ give_up() { # <failed|refused|no-signer> <the release that does not work here> <
 clean_up() {
   [ "$MODE$TOLD" != auto ] || [ -z "$STAGE" ] ||
     (give_up failed "$(known bad)" "an update of the KB hook scripts stopped half-way: $(tail -n 1 "$STAGE/.log")")
-  rm -rf ${STAGE:+"$STAGE"} ${LOCK:+"$LOCK"}
+  rm -rf ${STAGE:+"$STAGE"}
+  [ -z "$LOCK" ] || ! mine || rm -f "$LOCK"
 }
 trap clean_up EXIT
 STAGE=$(mktemp -d "$SETUP/.update.XXXXXX") || exit 1
@@ -193,11 +218,13 @@ put_back() { # the scripts as they were before an installation that did not end 
     if [ -f "$OLD/$NAME" ]; then
       cp -p "$OLD/$NAME" "$HOOKS/.old.$$" && mv -f "$HOOKS/.old.$$" "$HOOKS/$NAME" || return 1
     elif [ -f "$HOOKS/$NAME" ]; then # it came with that installation
-      mv -f "$HOOKS/$NAME" "$OLD/" || return 1
+      mv -f "$HOOKS/$NAME" "$STAGE/" || return 1
     fi
   done <"$OLD/names"
-  rm -rf "$SETUP/previous"
+  drop_old
 }
+# With one rename: half a copy that is still there would count as "these scripts are new".
+drop_old() { mv "$OLD" "$STAGE/.dropped"; }
 if [ "$MODE" != trust ] && [ -d "$OLD" ]; then
   put_back || give_up failed "$(known bad)" "an update was cut off on this machine, and the KB hook scripts from before it could not be put back into $HOOKS. They are in $OLD."
   echo "update.sh: an update was cut off here. The scripts are again as they were before it."
@@ -288,6 +315,15 @@ fi
 RELEASED=""
 INSTALLED=$(number "$(cat "$HOOKS/.setup-release" 2>/dev/null)")
 [ "$INSTALLED" -le "$NOW" ] || INSTALLED=0 # written while the clock was wrong
+# The newest signed release that was ever here. Its number is the KB's, so no clock of this
+# machine, wrong or right, makes room for an older one.
+NEWEST="${PIN%/*}/newest"
+FLOOR=$(number "$(cat "$NEWEST" 2>/dev/null)")
+[ "$INSTALLED" -ge "$FLOOR" ] || INSTALLED=$FLOOR
+is_here() { # the installed scripts are those of RELEASED
+  [ -z "$RELEASED" ] || [ "$RELEASED" -le "$FLOOR" ] || echo "$RELEASED" >"$NEWEST"
+  remember "$NOW" ok "" ""
+}
 if [ -s "$PIN" ]; then
   DAYS=0
   if [ "$MODE" = auto ]; then
@@ -328,11 +364,15 @@ if [ -s "$PIN" ]; then
   FROM="/api/setup/release/$RELEASED"
   HERE=$(cat "$HOOKS/.setup-version" 2>/dev/null)
   if [ "$MODE" = auto ]; then
+    if [ "$VERSION" = "$HERE" ]; then # by whatever way, also after it had failed here once
+      is_here
+      exit 0
+    fi
     if [ "$RELEASED" = "$(known bad)" ]; then # it stands there why
       remember "$NOW" "$(known result)" "$RELEASED" "$(known why)"
       exit 0
     fi
-    if [ "$VERSION" = "$HERE" ] || [ "$RELEASED" -le "$INSTALLED" ] ||
+    if [ "$RELEASED" -le "$INSTALLED" ] ||
       { [ "$STABLE" = no ] && [ "$((RELEASED + DAYS * 86400))" -gt "$NOW" ]; }; then
       remember "$NOW" ok "" ""
       exit 0
@@ -387,11 +427,13 @@ bounded() { # <seconds> command... -> its exit code, or 124 when it did not end 
   "$@" </dev/null &
   _pid=$!
   while kill -0 "$_pid" 2>/dev/null; do
-    if [ "$_left" -le 0 ]; then
+    if [ "$_left" -le 0 ] || ! mine; then
       kill "$_pid" 2>/dev/null
       wait "$_pid" 2>/dev/null
+      ours
       return 124
     fi
+    touch "$LOCK"
     sleep 1
     _left=$((_left - 1))
   done
@@ -400,7 +442,10 @@ bounded() { # <seconds> command... -> its exit code, or 124 when it did not end 
 WHAT="The KB hook scripts${RELEASED:+ of $(day "$RELEASED")} (version $VERSION)"
 if [ -f "$STAGE/kb-selftest.sh" ]; then # a KB from before it serves none
   echo "update.sh: trying them in an empty home folder, which takes some seconds"
-  bounded 600 "${BASH:-bash}" "$STAGE/kb-selftest.sh" >"$STAGE/.said" 2>&1
+  # Not in /tmp: where that is mounted noexec, no program of the test would start. And with the
+  # jq of this machine, which may lie beside the hooks or be named in the config only.
+  bounded 600 env TMPDIR="$STAGE" PATH="$HOOKS:$PATH" ${KB_JQ:+KB_JQ="$KB_JQ"} \
+    "${BASH:-bash}" "$STAGE/kb-selftest.sh" >"$STAGE/.said" 2>&1
   RC=$?
   cat "$STAGE/.said"
   [ "$RC" = 0 ] || give_up failed "$RELEASED" "$WHAT do not work on this machine, so the installed ones stay. $(tail -n 1 "$STAGE/.said")"
@@ -428,6 +473,7 @@ mkdir "$KEEP" && printf '%s\n' "$FILES" .setup-version .setup-release | cut -d' 
 while read -r NAME; do
   [ ! -f "$HOOKS/$NAME" ] || cp -p "$HOOKS/$NAME" "$KEEP/$NAME" || exit 1
 done <"$KEEP/names"
+ours
 mv "$KEEP" "$OLD" || exit 1
 
 # The bearer is the installer's FETCH credential; it never writes it into a config file. A code
@@ -436,13 +482,14 @@ unset KB_ENROL_CODE
 export KB_REST_URL="$BASE" KB_SETUP_BEARER="$KB_TOKEN" KB_SETUP_MANIFEST_FILE="$STAGE/.manifest" KB_SETUP_RELEASED="$RELEASED"
 bounded 300 "${BASH:-bash}" "$STAGE/install.sh"
 RC=$?
+ours
 if [ "$RC" != 0 ] || [ "$(cat "$HOOKS/.setup-version" 2>/dev/null)" != "$VERSION" ]; then
   put_back || give_up failed "$RELEASED" "$WHAT could not be installed (install.sh ended with $RC), and the ones from before could not be put back into $HOOKS. They are in $OLD."
   give_up failed "$RELEASED" "$WHAT could not be installed on this machine (install.sh ended with $RC), so the ones from before are back."
 fi
-rm -rf "$SETUP/previous"
+drop_old || exit 1
 keep_set
-remember "$NOW" ok "" ""
+is_here
 echo "update.sh: done. The KB hook scripts of this machine are version $VERSION."
 [ "$MODE" != auto ] || cp "$STAGE/.log" "$SETUP/update.log"
 exit 0

@@ -1039,14 +1039,18 @@ print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/nu
 # older than what the KB serves now. .setup-release is the second in which that release was
 # signed (KB_SETUP_RELEASED). Without a release it is now, because what the KB serves now is newer
 # than every release up to now. update.sh installs nothing by itself that was signed before that.
+# In an update nothing else is taken from the KB: only that list and its files were signed.
 if [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_MANIFEST_FILE:-}${PRE_MANIFEST:-}${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
   # `|| true` is load-bearing: with `set -e`, a 404 from an older server (curl
   # exit 22) would abort the WHOLE install over an optional stamp. Versioning is
   # a convenience; it must never be able to break the thing it describes.
-  _manifest="${PRE_MANIFEST:-}"
-  [ -z "${KB_SETUP_MANIFEST_FILE:-}" ] || _manifest=$(cat "$KB_SETUP_MANIFEST_FILE" 2>/dev/null || true)
-  [ -n "$_manifest" ] || _manifest=$(setup_auth_config | curl -fsS -K - --max-time 8 \
-    "${KB_REST_URL%/}/api/setup/manifest.json" 2>/dev/null || true)
+  if [ -n "${KB_SETUP_MANIFEST_FILE:-}" ]; then
+    _manifest=$(cat "$KB_SETUP_MANIFEST_FILE" 2>/dev/null || true)
+  else
+    _manifest="${PRE_MANIFEST:-}"
+    [ -n "$_manifest" ] || _manifest=$(setup_auth_config | curl -fsS -K - --max-time 8 \
+      "${KB_REST_URL%/}/api/setup/manifest.json" 2>/dev/null || true)
+  fi
   _v=$(printf '%s' "$_manifest" | kb_json_get version || true)
   if [ -z "$_v" ]; then
     # An enrolment-less LOCAL install, or an older/unreachable server: there is
@@ -1378,8 +1382,9 @@ echo "sweep:    $SWEEP_NOTE"
 # hooks stay inert and this install is unaffected. `|| true` because an optional
 # convenience must never be able to fail an install (a 404 is curl exit 22 and
 # `set -e` would abort the whole thing). Not with a code that was not used: it is
-# for a further project, and does not turn notifications on.
-if [ -z "$ENROL_WHY" ] && [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
+# for a further project, and does not turn notifications on. And not in an update:
+# the Stop hook runs this file as a script, and nobody has signed it.
+if [ -z "$ENROL_WHY" ] && [ -z "${KB_SETUP_MANIFEST_FILE:-}" ] && [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_BEARER:-}${KB_TOKEN:-}${KB_ENROL_CODE:-}" ]; then
   _notify="${PRE_NOTIFY:-}"
   [ -n "$_notify" ] || _notify=$(setup_auth_config | curl -fsS -K - --max-time 8 \
     "${KB_REST_URL%/}/api/setup/notify.env" 2>/dev/null || true)

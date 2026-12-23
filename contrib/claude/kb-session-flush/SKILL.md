@@ -453,8 +453,9 @@ looks once in 20 hours for a release that the KB server has signed and that is a
 as stable), and installs it:
 
 1. The signature is checked with the public key that `install.sh` learned once
-   (`~/.claude/kb-trust/allowed_signers`), then the sha256 of each script. Nothing older than the
-   installed release (`~/.claude/hooks/.setup-release`) is taken.
+   (`~/.claude/kb-trust/allowed_signers`), then the sha256 of each script. Nothing else is taken from
+   the KB in an update, and nothing older than the installed release (`~/.claude/hooks/.setup-release`)
+   or than the newest one that was ever here (`~/.claude/kb-trust/newest`).
 2. The new scripts run in an empty home folder, against an address where nobody answers
    (`kb-selftest.sh`; by hand: `bash ~/.claude/kb-setup/kb-selftest.sh`).
 3. The installed ones are kept in `~/.claude/kb-setup/previous` until `install.sh` has put the new

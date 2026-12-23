@@ -182,8 +182,11 @@ for case_path in "${CASES[@]}"; do
   else
     printf '\n== %s ==  [image: %s]\n' "$name" "${case_image##*:}"
   fi
+  # A case that needs a /tmp where no program may start says so with `# TMP: noexec`.
+  tmp=()
+  ! grep -q '^# TMP: noexec' "$case_path" || tmp=(--tmpfs /tmp:rw,noexec,mode=1777)
   t0=$(date +%s)
-  docker run --rm --network "$NET" \
+  docker run --rm --network "$NET" "${tmp[@]}" \
     --add-host kb.example.com:127.0.0.1 \
     --add-host api.example.com:127.0.0.1 \
     --add-host web.example.com:127.0.0.1 \

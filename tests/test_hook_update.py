@@ -10,8 +10,11 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -86,6 +89,11 @@ class Machine:
         """The installed updater; on a new machine the one of the skill folder."""
         own = self.hooks / "update.sh"
         return self.run(own if own.exists() else SKILL / "update.sh", *args, **env)
+
+    def program(self, name: str, text: str) -> None:
+        """A program of this machine that stands in front of the real one."""
+        (self.home / "bin" / name).write_text(text)
+        (self.home / "bin" / name).chmod(0o755)
 
     def look_again(self) -> None:
         state = self.hooks / "state" / ".update"
@@ -267,6 +275,57 @@ def test_an_older_release_does_not_come_back(machine, shelf, monkeypatch):
     assert "newer. Nothing changed" in machine.update().stdout and machine.stamp() == new.version
 
 
+def test_a_clock_that_is_wrong_lets_no_older_release_in(machine, shelf, monkeypatch):
+    """The time of an installation counts for nothing once the clock says that it is still to
+    come. The number of a signed release does."""
+    old = release(shelf, 40, monkeypatch)
+    new = release(shelf, 9, monkeypatch, kb_mail="# the fix")
+    machine.auto()
+    assert machine.stamp() == new.version
+    assert (machine.pin / "newest").read_text() == f"{new.released}\n"
+
+    behind = int(time.time()) - 20 * DAY
+    real = shutil.which("date")
+    machine.program(
+        "date", f'#!/bin/sh\n[ "$*" = +%s ] && echo {behind} && exit\nexec {real} "$@"\n'
+    )
+    monkeypatch.setattr(hook_release, "offered", lambda *_a: old)
+    assert machine.auto()["result"] == "ok" and machine.stamp() == new.version
+    assert "newer. Nothing changed" in machine.update().stdout and machine.stamp() == new.version
+
+
+CURL = """#!/bin/sh
+# notes every address, and whether two of them are asked for at the same time
+for arg; do case "$arg" in http*) echo "$arg" >>"$HOME/asked" ;; esac; done
+mkdir "$HOME/asking" 2>/dev/null || echo two >>"$HOME/at-once"
+sleep 0.1
+{real} "$@"
+rc=$?
+rmdir "$HOME/asking" 2>/dev/null
+exit "$rc"
+"""
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_an_update_takes_nothing_from_the_kb_that_is_not_signed(
+    machine, shelf, monkeypatch, by_hand
+):
+    """What the Stop hook runs as its settings (notify.env) came with an update once, from
+    whoever answers in the KB's name."""
+    made = release(shelf, 8, monkeypatch)
+    machine.program("curl", CURL.replace("{real}", shutil.which("curl")))
+    if by_hand:
+        assert machine.update().returncode == 0
+    else:
+        machine.auto()
+    assert machine.stamp() == made.version
+    asked = {line.split("/api/setup/", 1)[1] for line in (machine.home / "asked").open()}
+    offer = f"release?days={0 if by_hand else 7}\n"
+    files = {f"release/{made.released}/{name}\n" for name in made.files}
+    # The key is only compared with the one that is known (test_the_installer_keeps_the_key...).
+    assert asked == {offer, "signer\n"} | files
+
+
 def test_a_server_that_offers_a_young_release_as_due(machine, shelf, monkeypatch):
     young = release(shelf, 2, monkeypatch)
     monkeypatch.setattr(hook_release, "offered", lambda *_a: young)
@@ -292,6 +351,66 @@ def test_scripts_that_do_not_work_here_stay_out(machine, shelf, monkeypatch):
 
     good = release(shelf, 7.5, monkeypatch)
     assert machine.auto()["result"] == "ok" and machine.stamp() == good.version
+
+
+def test_a_failed_release_that_got_in_another_way_counts_as_installed(machine, shelf, monkeypatch):
+    """Else the morning push would name this machine until the next release."""
+    only_now = 'case "$HOME" in *"a machine") echo "selftest: FAILED: x"; exit 1 ;; esac\n'
+    (shelf / "kb-selftest.sh").write_text(only_now)
+    made = release(shelf, 8, monkeypatch)
+    assert machine.auto()["result"] == "failed"
+    (machine.hooks / ".setup-version").write_text(f"{made.version}\n")
+    assert machine.auto()["result"] == "ok"
+
+
+HOSTILE = {
+    "http_proxy": "http://127.0.0.1:1",
+    "ALL_PROXY": "http://127.0.0.1:1",
+    "LC_ALL": "de_DE.UTF-8",
+    "LANGUAGE": "de",
+    "XDG_CONFIG_HOME": "/nonexistent",
+}
+
+
+def test_the_real_self_test_in_an_awkward_surrounding(machine, shelf, tmp_path):
+    """Each of these made good scripts fail the test, and such a machine stayed on its old ones."""
+    subprocess.run(["git", "init", "-q", str(machine.home)], check=True)
+    (machine.home / "tmp").mkdir()
+    (machine.home / "profile").write_text("nvm use 20\n")
+    (machine.home / ".curlrc").write_text('proxy = "http://127.0.0.1:1"\n')
+    own = HOSTILE | {
+        "TMPDIR": str(machine.home / "tmp"),
+        "BASH_ENV": str(machine.home / "profile"),
+        "CURL_HOME": str(machine.home),
+    }
+    done = machine.run(SKILL / "kb-selftest.sh", **own)
+    assert done.returncode == 0 and done.stdout == "selftest: ok\n", done.stdout
+    assert not list((machine.home / "tmp").iterdir())
+
+
+def test_the_self_test_never_calls_the_programs_of_the_machine(machine, tmp_path):
+    """In a folder that is mounted noexec its stand-ins do not start, and the installer that it
+    runs would switch the sweep timer of this machine."""
+    real = shutil.which("chmod")
+    machine.program("chmod", f'#!/bin/sh\n[ "$1" = +x ] && exit 0\nexec {real} "$@"\n')
+    machine.program("systemctl", '#!/bin/sh\necho "$*" >>"$HOME/called"\n')
+    done = machine.run(SKILL / "kb-selftest.sh")
+    assert done.returncode == 1 and "FAILED: no program starts from" in done.stdout
+    assert not (machine.home / "called").exists()
+
+
+def test_what_the_self_test_is_given(machine, shelf, monkeypatch):
+    """A folder where programs start (/tmp may be mounted noexec), and the jq of this machine."""
+    machine.settings("KB_JQ=/opt/tools/jq")
+    checks = """case "$TMPDIR:$KB_JQ" in
+  "$HOME/.claude/kb-setup/.update."*:/opt/tools/jq) ;;
+  *) echo "selftest: FAILED: $TMPDIR $KB_JQ" && exit 1 ;;
+esac
+case ":$PATH" in ":$HOME/.claude/hooks:"*) echo "selftest: ok" ;; *) exit 1 ;; esac
+"""
+    (shelf / "kb-selftest.sh").write_text(checks)
+    release(shelf, 8, monkeypatch)
+    assert machine.auto()["why"] == ""
 
 
 FAILS_FOR_REAL = 'case "$HOME" in *"a machine") exit 9 ;; esac'
@@ -330,6 +449,27 @@ def test_an_installation_that_was_cut_off_is_taken_back(machine, shelf):
     assert machine.files() == before and not kept.exists()
 
 
+def test_what_is_put_back_is_there_as_a_whole_or_not_at_all(machine, shelf, monkeypatch):
+    """A run that was killed while it deleted the old copies left some of them and the list of
+    all, and the next start took the missing ones for scripts that are to go."""
+    release(shelf, 8, monkeypatch)
+    real = shutil.which("rm")
+    # An rm that is killed as soon as it has deleted one file of the copies.
+    machine.program(
+        "rm",
+        f"""#!/bin/sh
+case "$*" in */previous*)
+  for one in "$HOME"/.claude/kb-setup/previous/kb-*.sh; do {real} "$one"; exit 137; done ;;
+esac
+exec {real} "$@"
+""",
+    )
+    assert machine.auto()["result"] == "ok"
+    after = machine.files()
+    machine.auto()
+    assert machine.files() == after and not (machine.setup / "previous").exists()
+
+
 def test_an_update_that_stops_somewhere_is_said_too(machine, shelf, monkeypatch):
     """A full disk, say. Nothing was written down then, so every session start tried it again."""
     bad = release(shelf, 8, monkeypatch)
@@ -338,8 +478,7 @@ def test_an_update_that_stops_somewhere_is_said_too(machine, shelf, monkeypatch)
         f'#!/bin/sh\ncase "$*" in *.previous/*) echo "No space left" >&2; exit 1 ;; esac\n'
         f'exec {shutil.which("cp")} "$@"\n'
     )
-    (machine.home / "bin" / "cp").write_text(only_the_old_ones)
-    (machine.home / "bin" / "cp").chmod(0o755)
+    machine.program("cp", only_the_old_ones)
     state = machine.auto()
     assert state["result"] == "failed" and state["bad"] == "", "it may well work the next day"
     assert state["why"].endswith("stopped half-way: No space left")
@@ -351,19 +490,97 @@ def test_an_update_that_stops_somewhere_is_said_too(machine, shelf, monkeypatch)
     assert machine.auto()["result"] == "ok" and machine.stamp() == bad.version
 
 
+HOST = socket.gethostname()
+
+
 def test_one_update_at_a_time(machine, shelf, monkeypatch):
     release(shelf, 8, monkeypatch)
     before = machine.stamp()
     lock = machine.setup / ".update.lock"
-    with subprocess.Popen(["sleep", "60"]) as busy:
-        lock.write_text(f"{busy.pid}\n")
+
+    def nothing_happens() -> None:
         by_hand = machine.update()
         assert by_hand.returncode == 1 and "another update is running" in by_hand.stderr
         machine.update("--auto")
         assert machine.stamp() == before and lock.exists()
+
+    with subprocess.Popen(["sleep", "60"]) as busy:
+        lock.write_text(f"{busy.pid} {HOST}\n")
+        nothing_happens()
         busy.kill()
+    dead = busy.pid
+    lock.write_text(f"{dead} another-computer\n")  # a container with the same home folder
+    nothing_happens()
+    lock.write_text("")  # it is just being made
+    nothing_happens()
+
+    lock.write_text(f"{dead} {HOST}\n")
     machine.auto()
     assert machine.stamp() != before and not lock.exists(), "its maker is gone"
+
+
+def test_the_lock_of_a_run_that_slept(machine, shelf, monkeypatch):
+    """After the lid was closed for two hours the lock looks old, and its run goes on at the same
+    moment as the next session starts."""
+    release(shelf, 8, monkeypatch)
+    before = machine.stamp()
+    lock = machine.setup / ".update.lock"
+    two_hours_ago = time.time() - 7200
+    with subprocess.Popen(["sleep", "60"]) as run:
+        lock.write_text(f"{run.pid} {HOST}\n")
+        os.utime(lock, (two_hours_ago, two_hours_ago))
+        renews_it = threading.Timer(2, os.utime, [lock])
+        renews_it.start()
+        assert machine.update().returncode == 1 and machine.stamp() == before
+        renews_it.join()
+
+        os.utime(lock, (two_hours_ago, two_hours_ago))
+        state = machine.auto()
+        assert machine.stamp() != before and not lock.exists(), f"nobody renews it: {state}"
+        run.kill()
+
+
+@pytest.mark.parametrize("when", ["self-test", "installer"])
+def test_a_run_that_lost_its_lock_changes_nothing_more(machine, shelf, monkeypatch, when):
+    """It put back the scripts that the other run had just installed, and marked the release as
+    one that does not work here."""
+    lost = """
+case "$HOME" in *"a machine")
+  echo "7 another-computer" >"$HOME/.claude/kb-setup/.update.lock"
+  sleep 5
+  ;;
+esac
+"""
+    script = shelf / ("kb-selftest.sh" if when == "self-test" else "install.sh")
+    first, rest = script.read_text().split("\n", 1)
+    script.write_text(f"{first}{lost}{rest}")
+    release(shelf, 8, monkeypatch)
+    before, state = machine.files(), machine.hooks / "state" / ".update"
+    machine.look_again()
+    was = state.read_text()
+    machine.update("--auto")
+    assert machine.files() == before and state.read_text() == was
+    assert (machine.setup / ".update.lock").read_text() == "7 another-computer\n"
+    assert (machine.setup / "previous").exists() is (when == "installer"), "the other one's now"
+
+
+def test_many_sessions_that_start_at_once(machine, shelf, monkeypatch):
+    """Beside a lock that a killed run left. Two updates at the same time ended in a failure
+    that was none."""
+    machine.program("curl", CURL.replace("{real}", shutil.which("curl")))
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    for turn in range(4):
+        made = release(shelf, 9 - turn / 10, monkeypatch)
+        (machine.setup / ".update.lock").write_text(f"{gone.pid} {HOST}\n")
+        machine.look_again()
+        with ThreadPoolExecutor(8) as pool:
+            assert not any(d.stdout + d.stderr for d in pool.map(machine.update, ["--auto"] * 8))
+        state = (machine.hooks / "state" / ".update").read_text()
+        assert "result=ok" in state and machine.stamp() == made.version
+        left = {p.name for p in machine.setup.iterdir()} - set(made.files)
+        assert left == {"update.log"}
+    assert not (machine.home / "at-once").exists()
 
 
 def test_a_kb_that_is_away_is_asked_again_in_an_hour(machine, shelf, monkeypatch):
@@ -388,8 +605,7 @@ def test_a_machine_that_cannot_check_signatures(
     before. A signed list says nothing about files that nobody can compare with it."""
     release(shelf, 8, monkeypatch)
     for box in (machine, Machine(tmp_path / "old", url)):
-        (box.home / "bin" / program).write_text("#!/bin/sh\necho 'unknown option' >&2\nexit 1\n")
-        (box.home / "bin" / program).chmod(0o755)
+        box.program(program, "#!/bin/sh\necho 'unknown option' >&2\nexit 1\n")
     before = machine.files()
     state = machine.auto()
     assert state["result"] == "no-signer" and "can no longer check signatures" in state["why"]
@@ -464,6 +680,11 @@ def test_a_session_start_updates_and_says_once_what_went_wrong(machine, shelf, m
     assert "[KB setup] Tell your user: It broke. Details: " in _start(machine, "resume")
     assert "It broke" not in _start(machine)
 
-    machine.settings("KB_HOOK_AUTO_UPDATE=0")
+    state.write_text(f"checked={int(time.time())}\nresult=ok\nbad=\nwhy=\n")
+    assert "It broke" not in _start(machine)
+    state.write_text(f"checked={int(time.time())}\nresult=failed\nbad=1\nwhy=It broke.\n")
+    assert "It broke" in _start(machine), "in between it was well: this is another time"
+
+    machine.settings("KB_HOOK_AUTO_UPDATE=0\r")  # added on Windows
     release(shelf, 7.5, monkeypatch)
     assert "Your hook scripts are OUT OF DATE" in _start(machine)

@@ -26,12 +26,18 @@ bad() { # <what did not work>, and why: the first such complaint, or what was sa
   exit 1
 }
 
-# Nothing of the caller's own setup may reach the scripts, and they may reach no program that
-# acts for the whole machine: install.sh would switch the real sweep timer.
+# Nothing of the caller's own setup may reach the scripts: a proxy would answer in place of the
+# address where nobody does, a repository around this folder would name the project. KB_JQ stays,
+# it may be the only JSON tool here. And the complaints have to come in English (broken).
 for name in $(compgen -e); do
-  case "$name" in KB_* | CLAUDE* | NTFY_* | GIT_* | XDG_* | DBUS_*) unset "$name" ;; esac
+  case "$name" in
+    KB_JQ) ;;
+    KB_* | CLAUDE* | NTFY_* | GIT_* | XDG_* | DBUS_* | *_proxy | *_PROXY | CURL_HOME | BASH_ENV) unset "$name" ;;
+  esac
 done
-export HOME="$T/a home" TMPDIR="$T"
+[ -z "${LC_ALL:-}" ] || export LANG="$LC_ALL"
+unset LC_ALL
+export LC_MESSAGES=C HOME="$T/a home" TMPDIR="$T" GIT_CEILING_DIRECTORIES="$T"
 WORK="$HOME/work/selftest"
 mkdir -p "$T/bin" "$HOME/.claude/projects/p" "$WORK" || bad "no room in $T"
 for name in systemctl loginctl claude uv kb; do
@@ -39,6 +45,8 @@ for name in systemctl loginctl claude uv kb; do
   chmod +x "$T/bin/$name"
 done
 export PATH="$T/bin:$PATH"
+# They may reach no program that acts for the whole machine: install.sh would switch its timer.
+[ "$(command -v systemctl)" = "$T/bin/systemctl" ] || bad "no program starts from $T"
 
 # Port 9 of this machine: nobody listens there. The token opens nothing anywhere.
 for line in KB_REST_URL=http://127.0.0.1:9 KB_SWEEP_INTERVAL=0 KB_HOOK_AUTO_UPDATE=0 KB_FLUSH_CURL_RETRY=0; do

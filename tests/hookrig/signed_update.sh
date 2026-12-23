@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The story that cases 90 to 93 play on four kinds of machine: how a machine keeps its hooks up
+# The story that cases 90 to 94 play on five kinds of machine: how a machine keeps its hooks up
 # to date. A case makes the machine (new_home and what is special about it) and calls the story.
 # The rules themselves are tested against the real server in tests/test_hook_update.py; here it
 # is about the shell, the JSON tool and the way to detach that a machine happens to have.
@@ -137,11 +137,20 @@ signed_update_story() {
   assert_eq "ok $VERSION" "$(state result) $(installed)" "it is installed"
 
   step "switched off, it asks nothing, and says when there is something to do"
-  echo KB_HOOK_AUTO_UPDATE=0 >>"$CFG"
+  printf 'KB_HOOK_AUTO_UPDATE=0\r\n' >>"$CFG" # as an editor on Windows writes it
   look_now
   asked=$(stub_count '.path=="/api/setup/release"')
   start_session
   settle
   assert_contains "$OUT" "Your hook scripts are OUT OF DATE" "the session tells"
   assert_eq "$asked" "$(stub_count '.path=="/api/setup/release"')" "no question"
+  local sent
+  sent=$(stub_count '.path=="/api/ingest-session"')
+  mk_transcript "$HOME/t2.jsonl" 3
+  fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$HOME/t2.jsonl" "$WORK" upd2)"
+  i=0
+  while [ "$(stub_count '.path=="/api/ingest-session"')" = "$sent" ] && [ "$i" -lt 120 ]; do
+    i=$((i + 1)) && sleep 0.25
+  done
+  assert_eq "off" "$(stub_field '.path=="/api/ingest-session"' '.hook_update' | tail -n 1)" "the KB hears it"
 }

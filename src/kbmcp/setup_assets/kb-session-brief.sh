@@ -616,20 +616,23 @@ else
   # hand, and the check further down says when.
   _upd_auto=0
   _upd_state="$BRK_DIR/.update"
-  if [ "${KB_HOOK_AUTO_UPDATE:-1}" != 0 ] && [ -n "${KB_REST_URL:-}" ] &&
+  _upd_on="${KB_HOOK_AUTO_UPDATE:-1}"
+  if [ "${_upd_on%$'\r'}" != 0 ] && [ -n "${KB_REST_URL:-}" ] &&
     [ -s "$HOME/.claude/kb-trust/allowed_signers" ] && [ -f "$HOOKDIR/update.sh" ]; then
     _upd_auto=1
     $(kb_detach_cmd) "${BASH:-bash}" "$HOOKDIR/update.sh" --auto </dev/null >/dev/null 2>&1 &
   fi
   _upd_how=$(sed -n 's/^result=//p' "$_upd_state" 2>/dev/null)
   [ "$_upd_how" != no-signer ] || _upd_auto=0
-  case "$_upd_how" in failed | refused | no-signer)
-    _upd_why=$(sed -n 's/^why=//p' "$_upd_state" 2>/dev/null)
-    if [ -n "$_upd_why" ] && [ "$_upd_why" != "$(cat "$_upd_state.told" 2>/dev/null)" ]; then
-      printf '%s\n' "$_upd_why" >"$_upd_state.told" 2>/dev/null
-      printf '[KB setup] Tell your user: %s Details: ~/.claude/kb-setup/update.log\n\n' "$_upd_why"
-    fi
-    ;;
+  case "$_upd_how" in
+    ok) [ ! -e "$_upd_state.told" ] || rm -f "$_upd_state.told" ;; # the next trouble is a new one
+    failed | refused | no-signer)
+      _upd_why=$(sed -n 's/^why=//p' "$_upd_state" 2>/dev/null)
+      if [ -n "$_upd_why" ] && [ "$_upd_why" != "$(cat "$_upd_state.told" 2>/dev/null)" ]; then
+        printf '%s\n' "$_upd_why" >"$_upd_state.told" 2>/dev/null
+        printf '[KB setup] Tell your user: %s Details: ~/.claude/kb-setup/update.log\n\n' "$_upd_why"
+      fi
+      ;;
   esac
 
   # SESSION MAIL (docs/SESSION_MAIL.md). A session cannot use what it has never heard of,

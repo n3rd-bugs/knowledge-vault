@@ -318,21 +318,23 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
 With a KB from before that route the hooks search over `GET /api/search`, which leaves topic summaries out for a caller
 that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.
 
-**How the hooks stay current.** After a rollout `make deploy` signs the hook scripts, if they changed
-(`hook_release.py`, `kb hooks release|list|withdraw`). A release is a folder under `KB_HOOK_RELEASES` with the scripts
+**How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
+(`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder under `KB_HOOK_RELEASES` with the scripts
 and a list of their digests, signed with a key that only this server has (`KB_HOOK_SIGNING_KEY`); no container can read
 it, and nobody types a passphrase. A machine learns the public half once, from the KB that it is set up with. After
 that a starting session looks for a release, once a day and beside the session, and `update.sh`:
 
-- takes nothing that this key has not signed, nothing older than what is installed, and nothing that was released less
-  than a week ago, unless it is marked as stable. In that week a bad release can be withdrawn;
+- takes nothing from the KB that this key has not signed, nothing older than the newest release that was ever here, and
+  nothing that was released less than a week ago, unless it is marked as stable. In that week a bad release can be
+  withdrawn;
 - tries the scripts in an empty home folder (`kb-selftest.sh`) before it installs them, and puts the old ones back when
   the installation does not end well or was cut off;
 - leaves the reason behind when something went wrong. The next session tells it once, the morning push names the
   machine (§9), and that release is not tried there again.
 
-So whoever controls the tunnel, a container or the network can keep a machine on its old scripts, and no more. Whoever
-has the owner's account on this server has the key too. `KB_HOOK_AUTO_UPDATE=0` in a machine's `kb-flush.env` leaves
+So whoever controls the tunnel, a container or the network can keep a machine on its old scripts, or bring it to any
+later release that was signed once, a withdrawn one too, and no more. Whoever has the owner's account on this server has
+the key too. `KB_HOOK_AUTO_UPDATE=0` in a machine's `kb-flush.env` leaves
 updates to its owner, `KB_HOOK_UPDATE_DAYS` changes the week. A machine without the key, or with an `ssh-keygen` older
 than 8.1, is updated by hand; then the KB's own digests are the only check.
 

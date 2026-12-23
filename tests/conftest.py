@@ -383,6 +383,7 @@ _KB_TEST_TABLES = (
     "mail_boxes",
     "mail_pool_projects",
     "mail_pools",
+    "tool_calls",
 )
 
 

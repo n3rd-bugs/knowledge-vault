@@ -152,6 +152,7 @@ from kbmcp import (  # noqa: E402
     principal_ctx,
     prompts,
     resources,
+    tool_count,
     tools_core,
     tools_deepsearch,
     tools_docs,
@@ -189,6 +190,7 @@ resources.register(mcp)
 # tool-execution context on every message (both the local bearer instance and the
 # public OAuth instance). This is the authoritative principal setter for MCP tools.
 mcp.add_middleware(principal_ctx.PrincipalMiddleware())
+mcp.add_middleware(tool_count.ToolCountMiddleware())
 
 
 # BearerAuthMiddleware lives in kbmcp.bearer (2026-10-28); still importable from here.

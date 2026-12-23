@@ -1,13 +1,15 @@
-"""kbcli.graph_cmds — Phase 5 CLI commands: trace, similar, stats, backfill-entities.
+"""kbcli.graph_cmds — Phase 5 CLI commands: trace, similar, stats, tools, backfill-entities.
 
 Registered as top-level `kb` commands from kbcli.main. Thin shells over kbcore.
 """
 
 from __future__ import annotations
 
+import asyncio
+
 import typer
 
-from kbcore import entities, graph, render, stats
+from kbcore import entities, graph, render, stats, tool_calls
 from kbcore.errors import KBError
 
 
@@ -19,6 +21,21 @@ def _fail(err: Exception) -> None:
 def stats_cmd() -> None:
     """Corpus stats: counts by type/project/trust/status, entities, relations."""
     typer.echo(render.render_stats(stats.stats()))
+
+
+def tools_cmd(
+    days: int = typer.Option(30, "--days", min=1, help="how far back, today included"),
+) -> None:
+    """How often each MCP tool was called, how often it failed, and which ones nobody used."""
+    from kbmcp.server import mcp  # the only place that knows all of them; slow to load
+
+    used = tool_calls.usage(days)
+    for tool in used:
+        failed = f", {tool.errors} failed" if tool.errors else ""
+        typer.echo(f"{tool.calls:>7}  {tool.tool}  (last {tool.last}{failed})")
+    known = {tool.name for tool in asyncio.run(mcp.list_tools())}
+    if unused := sorted(known - {tool.tool for tool in used}):
+        typer.echo(f"not once in {days} days: {', '.join(unused)}")
 
 
 def trace_cmd(

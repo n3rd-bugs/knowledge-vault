@@ -47,6 +47,7 @@ app.add_typer(queue_cmds.queue_app, name="queue")
 app.add_typer(hooks_cmds.hooks_app, name="hooks")
 # Phase 5 top-level commands (bodies in kbcli.graph_cmds to keep this file small).
 app.command("stats")(graph_cmds.stats_cmd)
+app.command("tools")(graph_cmds.tools_cmd)
 app.command("deep-search")(deepsearch_cmd.deep_search_cmd)
 app.command("trace")(graph_cmds.trace_cmd)
 app.command("similar")(graph_cmds.similar_cmd)

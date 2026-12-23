@@ -103,6 +103,7 @@ names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run w
 | `principals`, `principal_grants`, `enrolment_codes` | People and machines, their projects, one-time codes |
 | `consolidation_requests`, `deep_search_jobs` | Work asked for from outside |
 | `access_log`, `search_misses` | What was read, and searches that found nothing |
+| `tool_calls` | How often each MCP tool was called and failed, per day; numbers only (`kb tools`) |
 | `mail_*` | Session mail: boxes, messages, pools, channels |
 
 An item has a type (`note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pattern`, `runbook`, `qa`,

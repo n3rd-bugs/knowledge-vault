@@ -23,6 +23,7 @@ from kbcore import (
     judge_fit,
     llm_caps,
     llm_meter,
+    llm_silence,
     queue_flow,
     report_meta,
     triage_rest,
@@ -128,6 +129,7 @@ def reset_run_stats() -> None:
     ensemble_yield.reset()
     judge_fit.FIT_STATS.update(dict.fromkeys(judge_fit.FIT_STATS, 0))
     llm_caps.take_counts()
+    llm_silence.reset()
     triage_rest.take_counts()
     evidence.take_counts()
     llm_meter.take()  # the model time (PLAN.md §7.3): this run's only

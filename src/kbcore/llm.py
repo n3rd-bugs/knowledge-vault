@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from kbcore import llm_caps
+from kbcore import llm_caps, llm_silence
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 
@@ -76,6 +76,8 @@ def _classify_extractor_error(e: httpx.HTTPError) -> Exception:
             return ExtractionFailed(msg)  # bad request shaped by this row's content
         return ExtractorUnavailable(msg)  # model-not-loaded / 5xx → transient
     if isinstance(e, httpx.TimeoutException) and not isinstance(e, httpx.ConnectTimeout):
+        if llm_silence.is_silent():
+            return ExtractorUnavailable(msg)  # nobody gets an answer: not this row's fault
         return ExtractionFailed(msg)  # read timeout: THIS row is too heavy — bound it
     return ExtractorUnavailable(msg)  # connect errors and other transport failures
 
@@ -175,13 +177,25 @@ def extract_items(
     return recover_items(payload["model"], _extract_call(payload), ask_again)
 
 
+def _post(payload: dict[str, Any]) -> httpx.Response:
+    """Send one request. A server that answers nobody is given up (:mod:`kbcore.llm_silence`)."""
+    llm_silence.guard(payload)
+    try:
+        resp = httpx.post(f"{settings.ollama_url}/api/chat", json=payload, timeout=_TIMEOUT)
+    except httpx.ReadTimeout:
+        llm_silence.timed_out(payload)
+        raise
+    llm_silence.reset()
+    resp.raise_for_status()
+    return resp
+
+
 def _extract_call(payload: dict[str, Any]) -> str:
     """POST one extractor request; return the reply content (unparsed). Transport
     errors split via :func:`_classify_extractor_error`; a reply without a STRING
     ``message.content`` is content-deterministic (attempts-bounded, never deferred)."""
     try:
-        resp = httpx.post(f"{settings.ollama_url}/api/chat", json=payload, timeout=_TIMEOUT)
-        resp.raise_for_status()
+        resp = _post(payload)
     except httpx.HTTPError as e:
         if _repeat_aborted(e):
             logger.warning("extractor %s: token-repeat abort, read as empty", payload["model"])
@@ -241,8 +255,7 @@ def _chat(
     if seed is not None:
         payload["options"]["seed"] = seed
     try:
-        resp = httpx.post(f"{settings.ollama_url}/api/chat", json=payload, timeout=_TIMEOUT)
-        resp.raise_for_status()
+        resp = _post(payload)
         return clean_obj(llm_caps.reply(payload, resp.json(), "chat"))  # see _extract_call
     except httpx.HTTPError as e:
         if _repeat_aborted(e):

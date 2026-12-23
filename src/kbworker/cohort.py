@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from kbcore import ingest_queue, jobs
+from kbcore import ingest_queue, jobs, llm_silence
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed, ExtractorUnavailable
 from kbworker import capacity_stats, ensemble, sessions
 
@@ -71,6 +71,9 @@ def _cohort_prepare(
         _COHORT_STATS["cohort_failures"] += 1
         logger.warning("cohort prefetch failed; falling back per job", exc_info=True)
         return pre_by_key, plan_by_key
+
+    if llm_silence.is_silent():
+        return pre_by_key, plan_by_key  # nobody would plan or judge them: _drain_job defers
 
     # Review #3 P1 (KB 19663): did THIS prefetch prove the primary alive on any
     # text? plan_ensemble splits a missing-primary on it — content-deterministic
@@ -215,6 +218,8 @@ def _drain_job(
     # same outage on the GPU.
     state["done"] = True
     try:
+        if llm_silence.is_silent():  # else the embedder of the same server is waited for next
+            raise ExtractorUnavailable("the model server answers nobody")
         saved, rejected = sessions.extract_and_ingest(
             job["text"],
             job["project"],

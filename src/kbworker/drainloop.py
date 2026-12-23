@@ -30,8 +30,9 @@ from datetime import UTC, datetime
 from types import ModuleType
 from typing import Any
 
-from kbcore import drainsched, ingest_queue
+from kbcore import drainsched, ingest_queue, llm_silence
 from kbcore.config import settings
+from kbcore.triage_rest import MODEL_UNAVAILABLE
 from kbworker import allocator, ensemble
 from kbworker.cohort import (
     _COHORT_STATS,
@@ -168,6 +169,7 @@ def _drain_ingest_queue() -> tuple[int, int]:
                 _seam().should_stop()
                 or drainsched.drain_budget_reason(run_t0)
                 or reserve.deny_reason(batches)
+                or (MODEL_UNAVAILABLE if llm_silence.is_silent() else None)
                 if batches_done
                 else None
             )

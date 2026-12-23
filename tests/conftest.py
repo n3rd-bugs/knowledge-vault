@@ -107,7 +107,7 @@ SESSION_SETTINGS = settings.model_dump()
 SESSION_DEFAULTS = Settings(_env_file=None).model_dump()
 DB_SKIP_REASON = "test database not reachable" if DB_CREDENTIALS else "no DB credentials"
 
-from kbcore import db, embed, llm_caps, triage_rest  # noqa: E402
+from kbcore import db, embed, llm_caps, llm_silence, triage_rest  # noqa: E402
 from kbcore.migrate import migrate  # noqa: E402
 
 
@@ -256,6 +256,7 @@ def _no_private_golden_set(monkeypatch):
 def _neutral_feature_flags(monkeypatch):
     """Clear process-wide counters between tests."""
     llm_caps.CUT_COUNTERS.clear()
+    llm_silence.reset()
     triage_rest.take_counts()  # KB 68379: nor a rested-row count
 
 

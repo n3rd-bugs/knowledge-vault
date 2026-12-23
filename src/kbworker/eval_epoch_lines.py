@@ -53,6 +53,7 @@ from typing import Any
 from kbworker.digest_health_lines import eval_lost_reason, eval_lost_words
 from kbworker.digest_lines import night_of
 from kbworker.eval_persistence import PERSIST_NIGHTS
+from kbworker.eval_regression import _reaches
 from kbworker.weekly_instruments import clean_reports, nights, run_start
 
 Report = tuple[datetime, dict[str, Any]]
@@ -65,7 +66,9 @@ def escalates(counts: Mapping[str, Any]) -> bool:
     Any red eval night, except a persistence trip that already alerted: only that trip
     fired, its review row was open before tonight, and no case joined it tonight. E1 alerted
     on 34 of 36 days, and a per-case trip can stay red for weeks; those nights keep the EVAL
-    lines in an ordinary-priority digest. A floor or a drop escalates every night, as ever.
+    lines in an ordinary-priority digest. A floor escalates every night, as ever. A drop
+    escalates on the night it happens, for the next night compares with the lower value; its
+    open row (``eval_regression_open``) then keeps the EVAL RED line, at ordinary priority.
     """
     if not counts.get("eval_regression"):
         return False
@@ -81,15 +84,21 @@ def eval_epoch_line(counts: Mapping[str, Any]) -> str | None:
 
     Pure ASCII (ntfy to a phone, like every digest line). The line names the
     epoch and tonight's n so the number beside it in the same digest is read
-    against the floors, not against a week that measured a different set.
+    against the floors, not against a week that measured a different set. The floors are
+    shares set by hand, so a longer set lets more questions go: the line says how many.
     """
     reset = counts.get("eval_epoch_reset")
     if not isinstance(reset, Mapping):
         return None
-    return (
-        f"eval epoch {reset.get('golden_hash')} (n={reset.get('queries')}): "
-        "first night - WoW baseline reset, floors only"
+    n, floor = reset.get("queries"), counts.get("eval_floor_hit_at_5")
+    line = (
+        f"eval epoch {reset.get('golden_hash')} (n={n}): "
+        "first night - WoW baseline reset, floors only; set the floors again"
     )
+    if isinstance(n, int) and isinstance(floor, int | float):
+        lost = sum(1 for gone in range(1, n + 1) if _reaches((n - gone) / n, floor))
+        line += f" (hit@5 floor {floor:g} lets {lost} of {n} questions go)"
+    return line
 
 
 def _epoch(meta: Mapping[str, Any]) -> str | None:
@@ -144,6 +153,14 @@ def epoch_clean(reports: list[Report]) -> list[Report]:
     (review #9a EV-1 for the fallback half, E1 for the epoch half).
     """
     return clean_reports(epoch_reports(reports))
+
+
+def top3_suffix(reports: list[Report]) -> str:
+    """The first-three figures beside the weekly's ``eval hit@5``; ``""`` before they existed."""
+    from kbworker.weekly_render import _series, _trend  # lazily: that module imports this one
+
+    hit, mrr = (_series(epoch_clean(reports), key) for key in ("eval_hit_at_3", "eval_mrr_at_3"))
+    return f", hit@3: {_trend(hit)}, mrr@3: {_trend(mrr)}" if hit else ""
 
 
 def epoch_suffix(reports: list[Report], tz: tzinfo | None = None) -> str:
@@ -208,7 +225,8 @@ def eval_red_line(counts: Mapping[str, Any]) -> str:
 
     The MRR and cause parts render only when the run carries them
     (positive-only, like every digest line); a pre-E2 run reads exactly the
-    pre-E2 ``EVAL RED: hit@5 H (floor F)``.
+    pre-E2 ``EVAL RED: hit@5 H (floor F)``. On a night without a new trip the row that an
+    earlier night opened stands in for the cause: tonight's numbers alone may look fine.
     """
     line = (
         f"EVAL RED: hit@5 {_shown(counts.get('eval_hit_at_5'))} "
@@ -219,9 +237,14 @@ def eval_red_line(counts: Mapping[str, Any]) -> str:
             f", MRR {counts['eval_mrr']} "
             f"(floor {_floor(counts, 'eval_floor_mrr', 'kb_eval_min_mrr')})"
         )
-    cause = counts.get("eval_regression_cause")
+    cause, still = counts.get("eval_regression_cause"), counts.get("eval_regression_open")
     if isinstance(cause, list) and cause:
         line += f" - {'+'.join(str(c) for c in cause)}"
+    elif isinstance(still, Mapping):
+        line += (
+            f" - review row {_shown(still.get('review'))} still open, closes on a clean night "
+            f"at hit@5 {_shown(still.get('hit_at_5'))}, MRR {_shown(still.get('mrr'))}"
+        )
     return line
 
 

@@ -42,7 +42,9 @@ importable from anywhere without dragging the harness in.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from kbcore import embed
 from kbcore.config import settings
@@ -70,7 +72,7 @@ def key_inputs() -> dict[str, str]:
     return {"eval_embed_model": settings.kb_embed_model, "eval_embed_hosts_key": embed_hosts_key()}
 
 
-def golden_hash(path: Path | None = None) -> str:
+def golden_hash(path: Path | None = None, inputs: Mapping[str, Any] | None = None) -> str:
     """The epoch id: the first 12 hex chars of sha256(golden bytes ``\\x00``
     ``kb_embed_model`` ``\\x00`` :func:`embed_hosts_key`).
 
@@ -79,11 +81,16 @@ def golden_hash(path: Path | None = None) -> str:
     not). A missing file hashes as empty bytes, so the value is always a
     stable string; the sentinel only records it after ``load_golden`` found
     cases, so an absent file never opens an epoch of its own.
+
+    ``inputs`` replaces the configured embedder (:func:`key_inputs`). With an older report's
+    meta the result is that report's own hash if it asked the questions of this same file.
     """
     if path is None:
         from kbcore.eval_harness import GOLDEN_PATH
 
         path = GOLDEN_PATH
     data = path.read_bytes() if path.exists() else b""
-    parts = (data, settings.kb_embed_model.encode("utf-8"), embed_hosts_key().encode("utf-8"))
+    inputs = key_inputs() if inputs is None else inputs
+    model, hosts = (str(inputs.get(key)) for key in ("eval_embed_model", "eval_embed_hosts_key"))
+    parts = (data, model.encode("utf-8"), hosts.encode("utf-8"))
     return hashlib.sha256(b"\x00".join(parts)).hexdigest()[:HASH_HEX_CHARS]

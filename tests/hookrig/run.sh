@@ -107,8 +107,9 @@ printf '\n== kb hook rig ==\n'
 printf 'skill under test : %s\n' "$SKILL_DIR"
 printf 'image            : %s\n' "$IMAGE"
 
-# Serialise the build phase across concurrent rigs (no-op without flock).
-exec 9>"$BUILD_LOCK" 2>/dev/null || true
+# Serialise the build phase across concurrent rigs (no-op without flock). The braces keep
+# 2>/dev/null to this line: on `exec` itself it would silence every ABORT further down.
+{ exec 9>"$BUILD_LOCK"; } 2>/dev/null || true
 command -v flock >/dev/null 2>&1 && flock 9 2>/dev/null || true
 
 printf '\n-- building the test image\n'
@@ -207,6 +208,8 @@ for case_path in "${CASES[@]}"; do
   fi
   RESULTS+=("$status|$name|$((t1 - t0))s")
 done
+# A mistyped filter runs nothing, and nothing failed either: that must not read as a pass.
+[ "${#RESULTS[@]}" -gt 0 ] || die "no case ran, none matches: ${FILTERS[*]}"
 
 # ---------------------------------------------------------------------- report
 printf '\n\n%s\n' "=========================== RESULTS ==========================="

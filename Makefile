@@ -51,7 +51,7 @@ lint:
 	uv run ruff format .
 
 eval:
-	uv run python eval/run_eval.py
+	uv run python eval/run_eval.py $(EVAL_FLAGS)
 
 mcp:
 	uv run python -m kbmcp.server

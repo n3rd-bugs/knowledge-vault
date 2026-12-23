@@ -518,3 +518,9 @@ def test_the_cap_cannot_cut_the_reason_for_small_counts():
     }
     assert len(digest._fact_lines(counts)) > digest.DIGEST_MAX_LINES
     assert digest.digest_lines(counts)[4] == "stopped early (deadline): summaries_written(4)"
+
+    # Nor what is said once only: the test set is new, and its floors must be set again.
+    counts["eval_epoch_reset"] = {"golden_hash": "e" * 12, "queries": 71, "skipped_epoch": 7}
+    counts["eval_floor_hit_at_5"] = 0.97
+    reminder = digest.digest_lines(counts)[5]
+    assert reminder.startswith("eval epoch ") and "set the floors again" in reminder

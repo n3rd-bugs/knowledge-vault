@@ -86,7 +86,9 @@ This file says how the system is built and which rules it must keep. All phases 
 
 Everything comes from `.env` through `kbcore.config`; `KB_ENV_FILE` names another file, and empty means none (the tests
 start from the code defaults this way). [.env.example](.env.example) is the documented template, and a test checks that it names every setting;
-`COMPOSE_PROFILES` in it decides what runs besides the database and the three local services.
+`COMPOSE_PROFILES` in it decides what runs besides the database and the three local services. A test run that cannot
+reach its database ends with an error, because most tests are then skipped: `KB_TEST_DB_URL` with a password of its own
+names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run without one.
 
 ## 4. Schema
 
@@ -266,8 +268,24 @@ refused (invariant 9).
 ## 8. Search quality
 
 `eval/golden.yaml` holds questions with known answers. It quotes the owner's knowledge, so it is private to each
-server; `eval/golden.example.yaml` shows the format. The nightly pass replays it, compares hit@5 and MRR with
-earlier nights on the same set, and reports a drop. Changes to search, models or prompts are measured on it first.
+server; `eval/golden.example.yaml` shows the format. The whole file is checked before the first search
+(`eval_golden.py`): a mistake stops the test and is named by the number of the case, never by its words, and a key
+that the test does not know is only counted in the report.
+
+The nightly pass replays it, compares hit@5 and MRR with earlier nights on the same set and embedder, and reports a
+drop: an ALERT on the night it happens, then a line in the ordinary push until the figures are back or the owner
+dismisses the review row. Below a floor (`KB_EVAL_MIN_HIT5`, `KB_EVAL_MIN_MRR`) it alerts every night. Figures are
+compared as the push shows them, with four decimals. The floors are shares, so a longer set lets more questions go;
+the first push after a change of the set says how many, and asks to set them again.
+
+The hook that searches for each prompt reads three hits, not five. So the report and the weekly push also give hit@3
+and MRR@3, from the same replay. With `KB_EVAL_GROUP_VARIANT` (off by default) the questions are asked once more the
+way that hook asks them from the answer's project, with the reads of its group (`eval_group.py`). No alarm hangs on
+either.
+
+Changes to search, models or prompts are measured on it first. `make eval` prints the figures and every case by its
+number; `make eval EVAL_FLAGS=--compare` lists the cases whose rank or verdict changed since the newest clean nightly
+report of the same questions, also when that night had another embedder.
 
 ## 9. Operation
 
@@ -307,11 +325,12 @@ web page reads a small status file instead of the backups folder, which is no lo
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
 line each, when a step failed, when a model did not answer (windows not read, triage stopped), and when the search
-test did not run, or ran and could not be compared. That line gives only the class of the error, because its text
-may quote a private test question; a missing test file counts only if the test ran in the last 30 days. Triage
-counts as failed when at least three rows raised an unexpected error and no other row got an answer. The weekly push
-says beside its trend when the newest night has no completed search test. The push names the steps that were stopped
-early before its optional lines, so its 20-line limit cannot cut that. It is tried three times. If the newest
+test did not run, or ran and could not be compared. That line names a mistake in the test file by the number of the
+case, and of any other error only the class, because its text may quote a private test question; a missing test file
+counts only if the test ran in the last 30 days. Triage counts as failed when at least three rows raised an unexpected
+error and no other row got an answer. The weekly push says beside its trend when the newest night has no completed
+search test. The push names the steps that were stopped early, and the first night of a changed test set, before its
+optional lines, so its 20-line limit cannot cut either. It is tried three times. If the newest
 nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker`
 sends one push of its own per missing report, because a pass that hangs or never starts sends none.
 

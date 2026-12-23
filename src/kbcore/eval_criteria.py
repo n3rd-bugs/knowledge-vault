@@ -1,4 +1,5 @@
-"""kbcore.eval_criteria — the golden-set criteria: keys, validation, verdicts.
+"""kbcore.eval_criteria — the golden-set criteria: keys and verdicts (the check of what a
+case holds: kbcore.eval_golden).
 
 THE ESTABLISHED SEAM (mechanical split, E1 2026-09-16, KB 31857 review #8 H5):
 ``kbcore.eval_harness`` sat at 298/300 when the ``expect_item_id_raw``
@@ -73,21 +74,6 @@ class CriterionResult:
 def has_positive(case: dict) -> bool:
     """Does the case carry a positive criterion (MRR basis, n_positive member)?"""
     return any(k in case for k in POSITIVE_KEYS)
-
-
-def validate_case(case: dict) -> None:
-    """Reject a malformed case BEFORE any search runs (the harness must stay
-    trustworthy: a case that tests nothing must raise, never pass)."""
-    query = case.get("q")
-    if not any(k in case for k in CRITERIA_KEYS):
-        raise ValueError(f"golden case {query!r}: needs at least one of {CRITERIA_KEYS}")
-    if "expect_item_id" in case and "expect_item_id_raw" in case:
-        raise ValueError(
-            f"golden case {query!r}: expect_item_id and expect_item_id_raw are mutually "
-            "exclusive (a case pins one id, chain-resolved OR raw)"
-        )
-    if "expect_rank_le" in case and not has_positive(case):
-        raise ValueError(f"golden case {query!r}: expect_rank_le needs a positive criterion")
 
 
 def _substr_rank(

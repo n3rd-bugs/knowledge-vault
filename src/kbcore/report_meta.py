@@ -42,7 +42,8 @@ REPORT_PROJECT = "kb-system"  # where kbworker.run_report files the nightly repo
 # Scalar keys kept out of the indexed body (module docstring) — every scalar E2
 # added: the embed identity (eval_embed_*), the floors (eval_floor_hit_at_5 /
 # eval_floor_mrr / eval_floors_at_defaults), the echo-skip count, the epoch-close
-# keys, the two error statuses and the run's start stamp. No earlier key matches.
+# keys, the two error statuses and the run's start stamp — and, for the same reason,
+# the figures for the first three hits and for the group variant. No earlier key matches.
 BODY_EXCLUDED_PREFIXES = (
     "eval_embed_",
     "eval_floor",
@@ -50,6 +51,9 @@ BODY_EXCLUDED_PREFIXES = (
     "eval_regression_epoch_",
     "eval_persistence_",
     "eval_replay_",
+    "eval_hit_at_3",
+    "eval_mrr_at_3",
+    "eval_group_",
     "run_started_at",
 )
 

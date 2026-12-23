@@ -150,6 +150,10 @@ The nightly pass can replay questions with known answers and report when search 
 `eval/golden.example.yaml` to `eval/golden.yaml` and write your own, with the ids of your items. Without that
 file the step is skipped. The file quotes your own knowledge, so `.gitignore` keeps it out of the repository.
 
+`make eval` runs the test by hand. It checks the whole file first and names a mistake by the number of the case; the
+morning push does the same. It prints the cases by number too, and the questions only with
+`make eval EVAL_FLAGS=--text`.
+
 ## 8. Updates
 
 ```bash

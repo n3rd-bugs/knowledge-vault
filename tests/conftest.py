@@ -13,12 +13,16 @@ import random
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
+import httpx
 import pytest
 
 # A test run may name its own throwaway database (a parallel runner gives each process
 # one). Test-only, and read before the scrub below removes every KB_* name.
 _TEST_DB_URL = os.environ.get("KB_TEST_DB_URL", "")
+# 1 = a run without a database is meant that way (pytest_sessionfinish below). Test-only too.
+_ALLOW_NO_DB = os.environ.get("KB_TEST_ALLOW_NO_DB") == "1"
 # Clear every Settings environment name before importing kbcore. All fields are
 # KB_* except these three; the guard test checks this assumption as fields evolve.
 for _name in tuple(os.environ):
@@ -57,9 +61,18 @@ TEST_OVERRIDES = {
     "kb_raw": _test_tmp / "raw",
     "kb_backups": _test_tmp / "backups",
     "kb_state_dir": _test_tmp / "state",
+    # A closed port, so that a child process cannot reach the live Ollama either.
+    "ollama_url": "http://127.0.0.1:2",
+}
+# Where a language model could answer: Ollama's port on any host, and the closed one above.
+MODEL_PORTS = {
+    httpx.URL(url).port
+    for url in (Settings.model_fields["ollama_url"].default, TEST_OVERRIDES["ollama_url"])
 }
 _repo_settings = Settings(_env_file=Path(__file__).resolve().parents[1] / ".env")
-DB_CREDENTIALS = (
+# KB_TEST_DB_URL with a password of its own needs no .env: a git worktree has none, and the
+# whole file of secrets is too much to copy for a test run.
+DB_CREDENTIALS = bool(urlsplit(_TEST_DB_URL).password) or (
     all(
         name in _repo_settings.model_fields_set and bool(getattr(_repo_settings, name))
         for name in ("kb_db_url", "kb_db_password")
@@ -88,7 +101,7 @@ with os.fdopen(_fd, "w", encoding="utf-8") as _env:
 os.environ["KB_ENV_FILE"] = str(_test_env_path)
 SESSION_SETTINGS = settings.model_dump()
 SESSION_DEFAULTS = Settings(_env_file=None).model_dump()
-DB_SKIP_REASON = "compose Postgres not reachable" if DB_CREDENTIALS else "no DB credentials"
+DB_SKIP_REASON = "test database not reachable" if DB_CREDENTIALS else "no DB credentials"
 
 from kbcore import db, embed, llm_caps, triage_rest  # noqa: E402
 from kbcore.migrate import migrate  # noqa: E402
@@ -110,6 +123,28 @@ def _db_available() -> bool:
 
 
 DB_UP = _db_available()
+_skipped_without_db: set[str] = set()
+
+
+def pytest_runtest_logreport(report):
+    if report.skipped and DB_SKIP_REASON in str(report.longrepr):
+        _skipped_without_db.add(report.nodeid)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """More than half of the suite needs the database. Skips alone leave exit status 0, and a
+    branch would pass as green although none of those tests ran."""
+    if _skipped_without_db and exitstatus == 0 and not _ALLOW_NO_DB:
+        session.exitstatus = 1
+
+
+def pytest_terminal_summary(terminalreporter):
+    if skipped := len(_skipped_without_db):
+        terminalreporter.section(f"{skipped} test(s) did not run: {DB_SKIP_REASON}")
+        terminalreporter.line(
+            "KB_TEST_DB_URL=postgresql://user:password@host/name names a test database; "
+            "KB_TEST_ALLOW_NO_DB=1 accepts a run without one."
+        )
 
 
 def fake_vector(text: str) -> list[float]:
@@ -180,6 +215,37 @@ def _no_embed_identity_network(monkeypatch):
         raise RuntimeError(f"network refused in tests: GET {url}")
 
     monkeypatch.setattr(embed_identity, "_get", _refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_model(monkeypatch):
+    """A test that forgets to stub the model FAILS, before anything is sent.
+
+    Without this it loads a model on the owner's card and passes all the same, because the
+    nightly steps swallow what goes wrong in them. ``pytest.fail`` raises no ``Exception``, so
+    they cannot swallow this one. Every ordinary httpx call ends in this transport; a test
+    that replaces ``httpx.post`` never gets here.
+    """
+    send = httpx.HTTPTransport.handle_request
+
+    def guarded(transport, request):
+        if request.url.port in MODEL_PORTS:
+            pytest.fail(f"this test asks a language model, stub it: {request.method} {request.url}")
+        return send(transport, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", guarded)
+
+
+@pytest.fixture(autouse=True)
+def _no_private_golden_set(monkeypatch):
+    """No test reads the owner's private test questions (``eval/golden.yaml``).
+
+    Only the main checkout has the file: there a ``consolidate.main()`` in a test would replay
+    every question, and in a worktree none, so one commit would run different code.
+    """
+    from kbcore import eval_harness
+
+    monkeypatch.setattr(eval_harness, "GOLDEN_PATH", _test_tmp / "no-golden-set.yaml")
 
 
 @pytest.fixture(autouse=True)

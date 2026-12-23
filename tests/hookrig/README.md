@@ -14,7 +14,7 @@ recorded by writing it down — it is recorded by adding a case (see
 
 ```
 make hooktest                       # everything
-bash tests/hookrig/run.sh 05 07     # only cases whose name contains 05 or 07
+bash tests/hookrig/run.sh 05 07     # only cases whose name contains 05 or 07 (exit 2: none does)
 bash tests/hookrig/run.sh --clean   # also delete the built image(s) afterwards
 KB_SKILL_DIR=~/.claude/skills/kb-session-flush bash tests/hookrig/run.sh   # test an INSTALLED copy
 ```

@@ -75,7 +75,7 @@ def digest_lines(counts: Mapping[str, Any]) -> list[str]:
 def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     """The lines that must survive a truncated phone preview, rendered first."""
     lines: list[str] = health_alert_lines(counts) + backup_alert_lines(counts)
-    if counts.get("eval_regression"):  # E2: + one EVAL CASE line per persistent golden case
+    if counts.get("eval_regression") or counts.get("eval_regression_open"):  # + EVAL CASE lines
         lines += [_eval_red_line(counts), *eval_case_lines(counts)]
     if counts.get("eval_trust_status") == "watch":
         lines.append(_trust_watch_line(counts))
@@ -133,6 +133,8 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
     stopped_line = _stopped_line(counts.get("stopped"))
     if stopped_line and not stopped_line.startswith("paused"):
         lines.append(stopped_line)
+    if epoch := eval_epoch_line(counts):  # said once: a new test set, set the floors again
+        lines.append(epoch)
     lines += backup_fact_lines(counts) + capacity_lines(counts)
     if judged := judged_line(counts):  # "judged pairs: N", + trimmed / no verdict (KB 55589)
         lines.append(judged)
@@ -190,8 +192,6 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(f"promote-worthy: {promotable}")
     if promote_runs := _promote_runs_line(counts):  # H13c: uptake costs one paste
         lines.append(promote_runs)
-    if epoch := eval_epoch_line(counts):  # E1: tonight's eval has no WoW prior — say so
-        lines.append(epoch)
     lines += first_pass_lines(counts)  # E2: a case green again after a red streak (notice)
     # The rerank tally on a clean night is a routine fact (H7a: rendered
     # verbatim either way; a fallback night carried it in the alert tier).

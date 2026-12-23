@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from kbcore import eval_harness
+from kbcore import eval_golden, eval_harness
 from kbcore.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,8 +82,8 @@ def test_the_example_test_set_is_valid():
     assert len(cases) == 3
     for case in cases:
         assert case["q"]
-        assert set(case) <= {"q", "kwargs", "expect_rank_le", *eval_harness._CRITERIA_KEYS}
-        assert set(case.get("kwargs", {})) <= eval_harness.ALLOWED_CASE_KWARGS
+        assert set(case) <= eval_golden.CASE_KEYS
+        assert set(case.get("kwargs", {})) <= eval_golden.ALLOWED_CASE_KWARGS
 
 
 def test_the_image_does_not_depend_on_the_checkouts_file_modes():

@@ -8,17 +8,19 @@ row so the owner sees it in `kb review list`; quality climbing back to baseline
 auto-resolves that row. It NEVER fails or aborts consolidation — every path is
 caught.
 
-Two REPORT-ONLY instruments ride along after the primary metrics, each behind its
+Three REPORT-ONLY instruments ride along after the primary metrics, each behind its
 own guard so a broken instrument can never cost us the metric that gates
-regressions: the graph-expansion A/B (:func:`_graph_expansion_ab`) and the
-top-5 trust composition (:func:`_trust_composition`).
+regressions: the graph-expansion A/B (:func:`_graph_expansion_ab`), the
+top-5 trust composition (:func:`_trust_composition`) and the questions asked as a
+session hook would (:mod:`kbworker.eval_group`, off by default).
 
 Cost: with the A/B PARKED (:data:`GRAPH_AB_ENABLED` False) the nightly eval
 replays the golden set TWICE (primary + the trust/composition pass); re-arming
-the A/B restores its two extra replays. GPU courtesy (Invariant 8) is unchanged:
-real searches → embeds only; kbcore.search has no extractor path, so the 14B is
-never invoked. Kill switches: ``kb_eval_in_consolidation`` (whole eval),
-:data:`GRAPH_AB_ENABLED`, :data:`TRUST_METRIC_ENABLED`.
+the A/B restores its two extra replays, the group variant adds one. GPU courtesy
+(Invariant 8) is unchanged: real searches → embeds only; kbcore.search has no
+extractor path, so the 14B is never invoked. Kill switches:
+``kb_eval_in_consolidation`` (whole eval), :data:`GRAPH_AB_ENABLED`,
+:data:`TRUST_METRIC_ENABLED`, ``kb_eval_group_variant``.
 
 E1 TELEMETRY (review #8 H5, KB 31857): the composition pass also records WHICH
 hit satisfied each golden case — ``eval_satisfier_types`` /
@@ -34,15 +36,9 @@ stalled on 3/3 drain nights and measured 15-22 cases on the fused order;
 sidecar), and the primary replay's per-case ranks and rerank outcomes persist
 keyed by query (``kbworker.eval_cases`` — E1's per-case diff prerequisite).
 
-MRR QUANTUM: MRR is a mean of 1/rank over the positive-criterion cases, so ONE
-golden case slipping rank 1 -> 2 moves it by exactly (1 - 1/2) / n_positive =
-0.5/n — 0.5/52 = 0.0096 on the pre-E1 set, 0.5/59 = 0.0085 after (59
-positive-criterion cases of the 61 in all) — or an equivalent decomposition
-(two cases slipping 2 -> 3 and 3 -> 4 read the same).
-The 08-29 step 0.9365 -> 0.9269 was exactly one quantum of corpus composition
-(661 new summaries + doc-refresh churn, 22/22 top-5 ids swapped). A
-single-quantum move is a PER-CASE read at the eval epoch, never drift;
-REGRESSION_EPSILON (0.05) is ~5 quanta away. The epoch itself is recorded per
+MRR QUANTUM (the arithmetic: kbcore.eval_harness): ONE case slipping rank 1 -> 2
+moves the MRR by 0.5/n. Such a move is a PER-CASE read at the eval epoch, never
+drift; REGRESSION_EPSILON (0.05) is ~5 quanta away. The epoch itself is recorded per
 run as ``eval_golden_hash`` (kbcore.eval_epoch): the baseline read and the
 weekly series never compare nights measured on different golden sets.
 """
@@ -54,7 +50,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from kbcore import eval_baseline, eval_epoch, eval_harness, llm_meter, search_expand
+from kbcore import eval_baseline, eval_epoch, eval_golden, eval_harness, llm_meter, search_expand
 from kbcore.config import settings
 
 # `search` is the composition instrument's patch surface (tests patch
@@ -65,7 +61,7 @@ from kbcore.search import search  # noqa: F401
 # (mechanical split, 2026-09-03, review #8 H0) — same seam: callers and tests
 # reach it as ``eval_sentinel._trust_composition`` / ``TRUST_K``, and it reads
 # ``search`` back through this module (see its docstring).
-from kbworker import eval_cases
+from kbworker import eval_cases, eval_group
 from kbworker.eval_composition import (  # noqa: F401
     TRUST_K,
     _trust_composition,
@@ -119,7 +115,7 @@ def run_sentinel(counts: dict[str, Any]) -> None:
         except Exception as e:  # noqa: BLE001 — the sentinel must never break consolidation
             logger.exception("search-quality sentinel errored; consolidation unaffected")
             counts["eval_status"] = "error"
-            counts["eval_replay_error"] = type(e).__name__  # its text may quote a test question
+            counts["eval_replay_error"] = eval_golden.shown_error(e)  # never a test question
     finally:
         llm_meter.set_step(outer)
         secs = round(time.monotonic() - t0, 1)
@@ -136,6 +132,8 @@ def _run(counts: dict[str, Any]) -> None:
             counts["eval_replay_missing"] = True
         logger.info("search-quality sentinel: golden set missing/empty — eval skipped")
         return
+    if odd := eval_golden.unknown_key_cases(golden):  # case numbers; the loader logged them
+        counts["eval_unknown_key_cases"] = odd
     _warm_and_arm(counts)
     _results, hit_at_5, mrr = eval_harness.evaluate(golden=golden)
     counts["eval_status"] = "ok"
@@ -189,6 +187,8 @@ def _run(counts: dict[str, Any]) -> None:
         _instrument(counts, "eval_trust_status", lambda: _trust_composition(golden))
     else:
         counts["eval_trust_status"] = "disabled"
+    if settings.kb_eval_group_variant:
+        _instrument(counts, "eval_group_status", lambda: eval_group.group_variant(golden, _results))
 
 
 def _warm_and_arm(counts: dict[str, Any]) -> None:

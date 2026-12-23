@@ -16,12 +16,19 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from kbcore import db, eval_harness, llm
+from kbcore import db, eval_harness, llm, notify
 from kbcore import review as review_mod
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.items import get_item
-from kbworker import consolidate, eval_cases, eval_persistence, eval_regression, eval_sentinel
+from kbworker import (
+    consolidate,
+    digest,
+    eval_cases,
+    eval_persistence,
+    eval_regression,
+    eval_sentinel,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -180,6 +187,54 @@ def test_recovery_auto_resolves_open_flag(kb, monkeypatch):
 
     assert recovered["eval_regression"] is False
     assert _open_regression_rows() == [], "recovered quality auto-resolves the flag"
+
+
+def test_a_drop_stays_in_the_digest_until_it_has_recovered(kb, monkeypatch):
+    """The second night compares with the first bad one and finds no drop, but the review row
+    is still open: it must not read like a healthy night."""
+    pushed: list[tuple[list[str], str]] = []
+
+    def push(lines, *, title="KB nightly", priority="default"):
+        pushed.append((list(lines), priority))
+        return True
+
+    monkeypatch.setattr(notify, "push_digest", push)
+
+    def night(hit: float, mrr: float) -> tuple[dict, list[str], str]:
+        _stub_eval(monkeypatch, hit, mrr)
+        counts = consolidate.main()
+        lines, priority = pushed[-1]
+        return counts, [line for line in lines if line.startswith("EVAL RED")], priority
+
+    healthy = (53 + 1 / 3) / 59  # a real mean: stored and shown as 0.904, a little above itself
+    assert night(1.0, healthy)[1:] == ([], "default")
+    counts, red, priority = night(1.0, 0.8)  # above both floors: only the drop trips
+    assert counts["eval_regression_cause"] == ["drop_mrr"] and priority == "high"
+    assert red == ["EVAL RED: hit@5 1.0 (floor 0.75), MRR 0.8 (floor 0.5) - drop_mrr"]
+    ((row, _item, _detail),) = _open_regression_rows()
+    for _ in range(2):
+        counts, red, priority = night(1.0, 0.8)
+        assert counts["eval_regression"] is False and priority == "default", "one alert, not 34"
+        assert red == [
+            f"EVAL RED: hit@5 1.0 (floor 0.75), MRR 0.8 (floor 0.5) - review row {row} still open, "
+            "closes on a clean night at hit@5 1.0, MRR 0.904"
+        ]
+    assert night(1.0, healthy)[1:] == ([], "default"), "recovered: the figures of the first night"
+    assert _open_regression_rows() == []
+
+    night(1.0, 0.8)
+    review_mod.dismiss(_open_regression_rows()[0][0])  # the owner accepts the new level
+    assert night(1.0, 0.8)[1:] == ([], "default")
+
+
+def test_a_night_that_proves_nothing_keeps_the_line_of_an_open_row(kb):
+    row = {"baseline_hit_at_5": 0.9, "baseline_mrr": 0.8}
+    review_mod.queue_review(None, eval_regression.REVIEW_REASON, row)
+    fell_back = {"eval_hit_at_5": 0.95, "eval_rerank_tally": {"active": 3, "fallback": 2, "off": 0}}
+    eval_sentinel._detect_regression(fell_back, 0.95, 0.95)
+    red, tally, *_ = digest.digest_lines(fell_back)
+    assert red.startswith("EVAL RED") and "at hit@5 0.9, MRR 0.8" in red
+    assert tally == "rerank: active 3 / fallback 2 / off 0" and not digest.escalates(fell_back)
 
 
 # --- kill switch -------------------------------------------------------------
@@ -345,7 +400,7 @@ def test_the_warning_prints_the_anchor_the_resolve_test_reads(kb, caplog):
 # --- review #10 fix round: boundaries, a single default floor, the guarded fold --------
 
 
-def test_a_night_exactly_at_a_floor_or_epsilon_is_no_trip(kb):
+def test_a_night_exactly_at_a_floor_or_epsilon_is_no_trip(kb, monkeypatch):
     """F6 (iii) / TA-11: the boundaries are strict — AT the floor or a decimal drop of
     exactly epsilon (0.90 -> 0.85 is 0.05000000000000004 in floats) never trips."""
     at_floor = {"eval_regression": False, "eval_golden_hash": EPOCH}
@@ -359,6 +414,11 @@ def test_a_night_exactly_at_a_floor_or_epsilon_is_no_trip(kb):
     eval_sentinel._detect_regression(past, 0.8499, 0.85)  # one stored quantum past epsilon
     assert past["eval_regression_cause"] == ["drop_hit_at_5"]
     assert _open_regression_rows() != []
+    # A floor copied from the push is the rounded figure: the same night must not trip on it.
+    monkeypatch.setattr(settings, "kb_eval_min_mrr", 0.904)
+    copied = {"eval_regression": False, "eval_golden_hash": EPOCH}
+    eval_sentinel._detect_regression(copied, 0.9, (53 + 1 / 3) / 59)
+    assert copied["eval_regression"] is False and _open_regression_rows() == []
 
 
 def test_only_one_floor_at_its_default_sets_no_flag(monkeypatch, caplog):

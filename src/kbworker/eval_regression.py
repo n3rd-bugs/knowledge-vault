@@ -44,8 +44,9 @@ itself and so blocks the auto-resolve until the case passes; when tonight's
 persistence is UNKNOWN (its read or fold raised) nothing trips on it, the
 floors and drops still gate, and no row auto-resolves that night
 (``eval_persistence_status='error'``) — a night that cannot see the case cannot
-prove it recovered. A drop is compared at the metrics' stored 4-decimal
-precision, so a drop of exactly epsilon (or a night exactly at a floor) is no trip.
+prove it recovered. Everything is compared at the metrics' stored 4-decimal
+precision, so a drop of exactly epsilon (or a night exactly at a floor) is no trip,
+and a night exactly at the anchor closes the row.
 """
 
 from __future__ import annotations
@@ -111,6 +112,13 @@ def _dropped(prior: float, tonight: float) -> bool:
     return round(prior - tonight, 4) > REGRESSION_EPSILON
 
 
+def _reaches(figure: float, bound: float) -> bool:
+    """``figure >= bound``, at the stored precision too. A mean of 0.90396 is stored and shown
+    as 0.904: unrounded, the same figure would never again reach the anchor of its row, nor a
+    floor that the owner copied from the push."""
+    return round(figure, 4) >= round(bound, 4)
+
+
 def _trip_cause(
     hit_at_5: float,
     mrr: float,
@@ -120,8 +128,8 @@ def _trip_cause(
 ) -> list[str]:
     """The trips that fired tonight, sorted (``eval_regression_cause``); [] = none."""
     fired = {
-        "floor_hit_at_5": hit_at_5 < floors[0],
-        "floor_mrr": mrr < floors[1],
+        "floor_hit_at_5": not _reaches(hit_at_5, floors[0]),
+        "floor_mrr": not _reaches(mrr, floors[1]),
         "drop_hit_at_5": prior is not None and _dropped(prior["hit_at_5"], hit_at_5),
         "drop_mrr": prior is not None and _dropped(prior["mrr"], mrr),
         "persistent": bool(persistent),
@@ -132,6 +140,12 @@ def _trip_cause(
 def _detect_regression(counts: dict[str, Any], hit_at_5: float, mrr: float) -> None:
     golden_hash = counts.get("eval_golden_hash")
     open_row = _close_other_epoch_rows(counts, golden_hash)  # E2: FIRST, every night
+    if open_row is not None:  # until it closes, the digest keeps its EVAL RED line
+        counts["eval_regression_open"] = {
+            "review": open_row[0],
+            "hit_at_5": float(open_row[1].get("baseline_hit_at_5", 0.0)),
+            "mrr": float(open_row[1].get("baseline_mrr", 0.0)),
+        }
     floor_h, floor_m = _record_floors(counts)
     prior, skips = eval_baseline.read_baseline(golden_hash)
     fallbacks = _tonights_fallbacks(counts)
@@ -257,8 +271,9 @@ def _detect_regression(counts: dict[str, Any], hit_at_5: float, mrr: float) -> N
         queue_id, detail = open_row
         base_h = float(detail.get("baseline_hit_at_5", 0.0))
         base_m = float(detail.get("baseline_mrr", 0.0))
-        if hit_at_5 >= base_h and mrr >= base_m and hit_at_5 >= floor_h and mrr >= floor_m:
+        if _reaches(hit_at_5, max(base_h, floor_h)) and _reaches(mrr, max(base_m, floor_m)):
             review_mod.resolve_review(queue_id)
+            del counts["eval_regression_open"]
             logger.info(
                 "search-quality recovered to baseline; auto-resolved review row %d", queue_id
             )

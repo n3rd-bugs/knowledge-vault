@@ -315,8 +315,9 @@ def test_expect_item_id_raw_honours_expect_rank_le():
 
 def test_both_id_criteria_in_one_case_is_rejected_naming_the_case():
     case = {"q": "which-pin", "expect_item_id": 1, "expect_item_id_raw": 1}
-    with pytest.raises(ValueError, match="'which-pin'.*mutually exclusive"):
+    with pytest.raises(ValueError, match="case #1: .*mutually exclusive") as caught:
         eval_harness.evaluate(golden=[case])
+    assert "which-pin" not in str(caught.value), "by its number: the text is private"
     assert "expect_item_id_raw" in eval_harness._CRITERIA_KEYS
     assert eval_criteria.has_positive({"expect_item_id_raw": 1})
 
@@ -397,7 +398,7 @@ def test_kb_eval_mine_cli_prints_yaml_stubs_and_never_writes_golden():
     item = ingest(project="p", type="note", title="UART fix note", body="ring buffer fix")
     _log(item, "mcp.kb_search", "uart byte loss fix", T0)
     _log(item, "mcp.kb_get", None, T0 + timedelta(minutes=3))
-    golden = eval_harness.GOLDEN_PATH  # absent on a server that has no golden set yet
+    golden = eval_harness.GOLDEN_PATH  # tests/conftest.py names a file that does not exist
     golden_before = golden.read_bytes() if golden.exists() else None
 
     result = CliRunner().invoke(app, ["eval", "mine"])

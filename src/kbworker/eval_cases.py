@@ -63,8 +63,11 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from kbcore.eval_criteria import POSITIVE_KEYS
+
 logger = logging.getLogger("kbworker.eval_sentinel")
 RERANK_OUTCOMES = ("active", "fallback", "off")
+HOOK_K = 3  # hits a session hook asks for at each prompt (contrib/claude/kb-session-flush)
 EMBED_HOST_RUNS_MAX = 6  # serving runs eval_embed_host names before a '+N' suffix
 # The per-case dicts replay_keys mints (in this order), each {case_key: value}.
 CASE_DICTS = (
@@ -138,7 +141,7 @@ def replay_telemetry(counts: dict[str, Any], results: Sequence[Any]) -> None:
     are absent, the error is logged and ``eval_replay_telemetry_status`` reads
     ``'error'`` (scalar; absent on a clean fold).
     """
-    for produce in (per_case_keys, replay_keys):
+    for produce in (per_case_keys, replay_keys, top3_keys):
         try:
             counts.update(produce(results))
         except Exception:  # noqa: BLE001 — telemetry may never cost the measurement
@@ -148,6 +151,32 @@ def replay_telemetry(counts: dict[str, Any], results: Sequence[Any]) -> None:
                 exc_info=True,
             )
             counts["eval_replay_telemetry_status"] = "error"
+
+
+def window_scores(results: Iterable[Any], k: int) -> tuple[float, float] | None:
+    """``(hit@k, MRR@k)`` of a replay from the ranks it already has; None without a result.
+
+    A case is a hit when it passed and its answer stood among the first ``k``. The MRR is over
+    the cases that name an answer. At the replay's own K both equal ``eval_harness.evaluate``'s.
+    """
+    rows = [r for r in results if isinstance(getattr(r, "query", None), str)]
+    if not rows:
+        return None
+    ranks = [r.rank for r in rows if r.rank is not None and r.rank <= k]
+    hits = sum(1 for r in rows if r.passed and (r.rank is None or r.rank <= k))
+    asked = sum(
+        1 for r in rows if r.rank is not None or any(c.name in POSITIVE_KEYS for c in r.criteria)
+    )
+    return hits / len(rows), sum(1.0 / rank for rank in ranks) / asked if asked else 0.0
+
+
+def top3_keys(results: Iterable[Any]) -> dict[str, float]:
+    """``eval_hit_at_3`` / ``eval_mrr_at_3``: the test as a session hook sees it, which reads
+    three hits. hit@5 stays at 1.0 while an answer slips to rank 4, where no hook finds it.
+    Report only: no floor and no alarm hangs on them."""
+    if (scores := window_scores(results, HOOK_K)) is None:
+        return {}
+    return {"eval_hit_at_3": round(scores[0], 4), "eval_mrr_at_3": round(scores[1], 4)}
 
 
 def _host_runs(runs: list[str]) -> str:

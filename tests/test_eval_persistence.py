@@ -695,6 +695,16 @@ def test_the_real_report_writer_persists_what_sticky_arming_reads_back(kb, monke
     [
         ({}, False),
         ({"eval_regression": False}, False),
+        ({"eval_regression": False, "eval_regression_open": {"review": 7}}, False),
+        (  # a floor escalates every night, also while its row is open
+            {
+                "eval_regression": True,
+                "eval_regression_cause": ["floor_hit_at_5"],
+                "eval_regression_open": {"review": 7},
+                "eval_persistence_repeat": True,
+            },
+            True,
+        ),
         ({"eval_regression": True}, True),  # a report from before the keys
         ({"eval_regression": True, "eval_regression_cause": ["persistent"]}, True),
         (

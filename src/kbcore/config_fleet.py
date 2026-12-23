@@ -73,3 +73,6 @@ class FleetSettings(BaseSettings):
     # Only tells kbcore which read grants to write (kb project group sync, and new
     # tokens); the grants are the authority. Empty = no groups (kbcore.project_groups).
     kb_project_groups: str = ""
+    # Ask the search test's questions once more as a session hook of such a group would
+    # (kbworker.eval_group): one more search per question and night, figures in the report only.
+    kb_eval_group_variant: bool = False

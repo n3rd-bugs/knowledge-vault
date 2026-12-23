@@ -96,7 +96,7 @@ def test_golden_hash_is_content_derived_stable_and_twelve_hex(tmp_path):
     assert eval_epoch.golden_hash(tmp_path / "absent.yaml") == eval_epoch.golden_hash(
         tmp_path / "also-absent.yaml"
     ), "a missing file hashes deterministically (empty bytes) instead of raising"
-    live = eval_epoch.golden_hash()  # the default: the repo's eval/golden.yaml
+    live = eval_epoch.golden_hash()  # the default: eval_harness.GOLDEN_PATH
     assert len(live) == 12 and live == eval_epoch.golden_hash()
 
 
@@ -170,6 +170,8 @@ def test_detector_marks_the_first_night_of_an_epoch_and_not_the_second(kb, caplo
     assert first["eval_regression"] is False, "no prior: a -0.06 MRR step is not a WoW drop"
     assert "eval epoch e1e1e1e1e1e1 (n=59): first night" in caplog.text
     assert "floors 0.75/0.50 still apply" in caplog.text
+    (line,) = [ln for ln in digest.digest_lines(first) if ln.startswith("eval epoch")]
+    assert line.endswith("(hit@5 floor 0.75 lets 14 of 59 questions go)")
     _ok(eval_mrr=0.85, eval_golden_hash=E1)  # tonight's report, persisted as the run does
     second = {"eval_regression": False, "eval_queries": 59, "eval_golden_hash": E1}
     eval_sentinel._detect_regression(second, 0.98, 0.85)
@@ -234,12 +236,41 @@ def test_digest_names_the_first_night_of_an_epoch_only_when_the_run_carries_the_
     )
     counts["eval_epoch_reset"] = {"golden_hash": E1, "queries": 59, "skipped_epoch": 7}
     lines = digest.digest_lines(counts)
-    assert "eval epoch e1e1e1e1e1e1 (n=59): first night - WoW baseline reset, floors only" in lines
+    assert (
+        "eval epoch e1e1e1e1e1e1 (n=59): first night - WoW baseline reset, floors only; "
+        "set the floors again" in lines
+    )
     assert all(ln.isascii() for ln in lines), "ntfy to a phone: pure ASCII"
     assert lines.index("drained: 3") < lines.index(next(ln for ln in lines if "epoch" in ln)), (
         "a routine fact, after the flows"
     )
     assert eval_epoch_lines.eval_epoch_line({"eval_epoch_reset": "bogus"}) is None
+
+
+@pytest.mark.parametrize(
+    ("n", "floor", "lost"),
+    [
+        (61, 0.97, 1),
+        (71, 0.97, 2),
+        (71, 0.98, 1),
+        (71, 1.0, 0),
+        (4, 0.75, 1),
+        (71, 0.9437, 4),  # 67 of 71 as the push shows it, a little above the exact share
+        (71, 0.97183, 2),  # 69 of 71 with a digit more, a little above the shown share
+    ],
+)
+def test_the_first_night_says_how_many_questions_the_floor_lets_go(n, floor, lost):
+    """0.97 lets one question of 61 go and two of 71: a longer set makes the same floor weaker."""
+    counts = {"eval_epoch_reset": {"golden_hash": E1, "queries": n}, "eval_floor_hit_at_5": floor}
+    line = eval_epoch_lines.eval_epoch_line(counts)
+    assert line.endswith(
+        f"set the floors again (hit@5 floor {floor:g} lets {lost} of {n} questions go)"
+    )
+    trips = [
+        eval_regression._trip_cause((n - gone) / n, 1.0, (floor, 0.0), None, [])
+        for gone in (lost, lost + 1)
+    ]
+    assert trips == [[], ["floor_hit_at_5"]], "the number is the detector's own"
 
 
 def test_eval_red_names_mrr_and_the_floors_the_detector_compared_plus_the_cause():
@@ -675,7 +706,11 @@ def test_the_key_inputs_are_what_the_epoch_key_hashes(tmp_path, monkeypatch):
     golden = _golden(tmp_path)
     model, hosts = inputs["eval_embed_model"], inputs["eval_embed_hosts_key"]
     parts = (golden.read_bytes(), model.encode(), hosts.encode())  # the key's own order
-    assert eval_epoch.golden_hash(golden) == hashlib.sha256(b"\x00".join(parts)).hexdigest()[:12]
+    night = hashlib.sha256(b"\x00".join(parts)).hexdigest()[:12]
+    assert eval_epoch.golden_hash(golden) == night
+    monkeypatch.setattr(settings, "kb_embed_model", model + "-next")
+    assert eval_epoch.golden_hash(golden) != night
+    assert eval_epoch.golden_hash(golden, inputs=inputs) == night, "as that night's report has it"
 
 
 _TAGS = {

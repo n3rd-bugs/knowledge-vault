@@ -97,7 +97,7 @@ def eval_lost_words(meta: Mapping[str, Any]) -> str:
 def eval_lost_reason(meta: Mapping[str, Any]) -> str | None:
     """Why a run's search test is missing, or None when nothing is wrong.
 
-    For an error only the exception's class: its text may quote a private test question. A
+    An error is told as far as it is safe to show (``kbcore.eval_golden.shown_error``). A
     missing test file counts only on a server that had one lately (``eval_replay_missing``,
     kbworker.eval_sentinel), so a server without a test stays silent.
     """

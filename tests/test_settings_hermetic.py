@@ -108,3 +108,9 @@ def test_children_never_reach_the_live_data_dirs():
         assert path == Path(TEST_OVERRIDES[name]).resolve()
         assert path.is_dir()
         assert live not in path.parents and path != live
+
+
+def test_children_never_reach_the_live_model():
+    child_settings = Settings(_env_file=Path(os.environ["KB_ENV_FILE"]))
+    assert child_settings.ollama_url == child_settings.embed_url == TEST_OVERRIDES["ollama_url"]
+    assert child_settings.ollama_url != SESSION_DEFAULTS["ollama_url"]

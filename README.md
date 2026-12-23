@@ -333,7 +333,8 @@ hit@5/MRR regression versus the prior run (kill switch `KB_EVAL_IN_CONSOLIDATION
 The golden set is versioned in **eval epochs**: every report carries the golden set's hash, and
 the week-over-week baseline resets whenever `eval/golden.yaml` changes, so a night is only ever
 compared with runs of the same case set. Change it in batches rather than case by case, and
-set the hit@5/MRR floors in `.env` again afterwards.
+set the hit@5/MRR floors in `.env` again afterwards: they are shares, so 0.97 lets one question of
+61 go, but two of 71. The first push after the change says how many.
 
 Both auto-resolution tiers have kill-switch flags in `.env`
 (`KB_AUTO_SUPERSEDE_DOC_REFRESH`, `KB_AUTO_RESOLVE_EVIDENCE`); with them off the KB reverts to

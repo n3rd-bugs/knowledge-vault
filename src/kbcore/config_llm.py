@@ -153,6 +153,15 @@ class LLMSettings(BaseSettings):
     # Ollama `think` for that seat, read ONLY while its model is set (the rule above).
     kb_contradiction_judge_think: bool | None = None
 
+    # What a confirmed note, and a note of the caller's own project (boost_project), is worth in
+    # the reranker's final order, in points of log-odds (kbcore.rerank_prior). 0 = relevance
+    # alone, which cancels V4's "ranked slightly lower" and the project boost for every result
+    # that is served. Measured 2026-12-23 on 79 private questions: 1.0 for verified lifts the
+    # MRR from 0.904 to 0.945 and loses none; of the notes that sessions opened after a search,
+    # 27 % instead of 20 % stand first. At 2.0 unverified notes start to leave the top five.
+    kb_rerank_prior_verified: float = 0.0
+    kb_rerank_prior_project: float = 0.0
+
     @property
     def llm_num_predict(self) -> int | None:
         """The output cap every generation request carries: the knob, 0 meaning the context

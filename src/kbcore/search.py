@@ -160,11 +160,7 @@ def search(
         # _to_hits re-sort (see kbcore.rerank). Reuses the legs' connection.
         if settings.kb_rerank_url and fused:
             fused = rerank_mod.rerank_fused(
-                conn,
-                query,
-                fused,
-                settings.kb_rerank_top_n,
-                evidence=_rerank_evidence(fused),
+                conn, query, fused, settings.kb_rerank_top_n, _rerank_evidence(fused), boost_project
             )
         else:
             rerank_mod.reset_outcome()  # participation telemetry: rerank did not run

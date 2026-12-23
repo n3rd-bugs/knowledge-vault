@@ -602,7 +602,7 @@ def _reversing_rerank(monkeypatch):
 
     real = rerank.rerank_fused
 
-    def spy(conn, query, fused, top_n, evidence=None):
+    def spy(conn, query, fused, top_n, evidence=None, boost_project=None):
         seen["pre"] = [t[0] for t in sorted(fused, key=lambda t: -t[1])]
         return real(conn, query, fused, top_n, evidence=evidence)
 

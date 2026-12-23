@@ -143,7 +143,9 @@ Removes secrets from all text before it is stored: private keys, cloud, GitHub, 
    `curl -K`); they mean OR and NOT only in a query with a double quote or an upper-case `OR` in it.
 2. Fused with reciprocal ranks (`Σ 1/(60+rank)`), the best chunk per item. `boost_project` multiplies by 1.25:
    it decides between hits that are close, and a hit from another project that is clearly better stays ahead.
-3. The optional reranker orders the top results. If it does not answer, the fused order stands.
+3. The optional reranker orders the top results by how well they answer. Between answers that are about equally good
+   a `verified` one (`KB_RERANK_PRIOR_VERIFIED`) and one of the own project (`KB_RERANK_PRIOR_PROJECT`) come first
+   (`rerank_prior.py`); both are off by default. If the reranker does not answer, the fused order stands.
 4. Default scope is **all** projects the caller may read. Filters: project, domain, type, tag (`item_filters.py`).
    Over MCP, REST and in the CLI an unknown type is refused with the list of the valid ones. Over MCP and in the CLI a
    filtered search that finds nothing says which filters it had, and nothing about whether such a project exists.

@@ -31,6 +31,7 @@ import time
 
 import httpx
 
+from kbcore import rerank_prior
 from kbcore.config import settings
 
 logger = logging.getLogger("kbcore.rerank")
@@ -260,15 +261,14 @@ def rerank_fused(
     fused: list[tuple[int, float, str]],
     top_n: int,
     evidence: dict[int, str] | None = None,
+    boost_project: str | None = None,
 ) -> list[tuple[int, float, str]]:
-    """Reorder the top ``top_n`` fused candidates by cross-encoder relevance.
+    """Reorder the top ``top_n`` fused candidates by cross-encoder relevance and the small
+    advantages of :mod:`kbcore.rerank_prior`.
 
-    Returns ``fused`` unchanged on any failure or when there is nothing to
-    reorder. The tail beyond ``top_n`` is never touched. ``evidence`` is the
-    optional per-item chunk text to score instead of the body prefix (see
-    :func:`_documents`); None — the code default for a fresh install — keeps
-    the documents byte-identical to the pre-flag behaviour (this deployment
-    passes chunk evidence: .env flag ON since the 2026-08-01 A/B, KB 6495).
+    Returns ``fused`` unchanged on any failure or when there is nothing to reorder. The
+    tail beyond ``top_n`` is never touched. ``evidence`` is the optional chunk text per
+    item that is scored instead of the body prefix (:func:`_documents`).
 
     Participation telemetry: entry marks 'off'; a failed sidecar call marks
     'fallback' (in :func:`_scores`); success marks 'active' with the top-1
@@ -288,7 +288,7 @@ def rerank_fused(
         return fused
     _note("active", max(scores))
     by_id = {t[0]: t for t in head}
-    rerank_order = [i for _, i in sorted(zip(scores, ranked_ids, strict=True), key=lambda p: -p[0])]
+    rerank_order = rerank_prior.order(conn, ranked_ids, scores, boost_project)
     rerank_order += [t[0] for t in head if t[0] not in docs_by_id]  # doc-less keep rank
     # Reassign the window's own fused scores to the new order (see module docstring), strictly
     # decreasing: equal RRF scores are common, and _to_hits would re-sort a tie by recency.

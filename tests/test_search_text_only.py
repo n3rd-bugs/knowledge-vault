@@ -64,7 +64,7 @@ def test_the_identifier_leg_and_the_reranker_still_run(monkeypatch, no_embedder)
     monkeypatch.setattr(settings, "kb_rerank_url", "http://rerank.invalid")
     seen: list[list[int]] = []
 
-    def fake_rerank(conn, query, fused, top_n, evidence=None):
+    def fake_rerank(conn, query, fused, top_n, evidence=None, boost_project=None):
         seen.append([f[0] for f in fused])
         return fused
 

@@ -8,17 +8,38 @@ migrate printed "applied" but persisted nothing.
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import pytest
 
 from kbcore import db
-from kbcore.migrate import migrate
+from kbcore.migrate import MIGRATIONS_DIR, migrate
 from tests.conftest import DB_SKIP_REASON, DB_UP
 
 # conftest's probe: a plain db.ping() here is refused by the live-data guard, and these
 # tests then skipped themselves on every run.
-pytestmark = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
+needs_db = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
+
+CHECKSUMS = Path(__file__).with_name("migrations.sha256")
 
 
+def test_an_applied_migration_never_changes():
+    """A database that has applied a file never runs it again, while every test starts from
+    an empty one: a change to an old file passed here and was missing where it mattered."""
+    lines = CHECKSUMS.read_text().splitlines()
+    known = {name: digest for digest, name in (line.split() for line in lines)}
+    files = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in MIGRATIONS_DIR.glob("*.sql")
+    }
+    assert files == known, (
+        "a migration that is on any server must stay as it is: write a new one. For a new one: "
+        "(cd migrations && sha256sum *.sql) > tests/migrations.sha256"
+    )
+
+
+@needs_db
 def test_migrate_persists_and_is_idempotent(kb_schema):
     # Run against the ISOLATED kb_test schema (the kb_schema fixture already
     # created + migrated it). Asserting the layout in kb_test — not public — is
@@ -50,6 +71,7 @@ def test_migrate_persists_and_is_idempotent(kb_schema):
     assert migrate() == []
 
 
+@needs_db
 @pytest.mark.parametrize(
     ("lookup", "index"),
     [

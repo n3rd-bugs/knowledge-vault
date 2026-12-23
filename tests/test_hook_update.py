@@ -346,7 +346,8 @@ def test_scripts_that_do_not_work_here_stay_out(machine, shelf, monkeypatch):
 
     (shelf / "kb-selftest.sh").write_text(PASSES)
     (bad.folder / "kb-selftest.sh").write_text("exit 0\n")  # asked again, it would be refused
-    assert machine.auto() == state | {"checked": machine.auto()["checked"]}, "not tried again"
+    again = machine.auto()
+    assert again == state | {"checked": again["checked"]}, "not tried again"
     assert (machine.setup / "update.log").read_text() == log
 
     good = release(shelf, 7.5, monkeypatch)

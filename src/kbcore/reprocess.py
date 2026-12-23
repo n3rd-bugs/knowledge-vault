@@ -238,7 +238,11 @@ def reprocess_source(source_id: int, *, shadow: bool) -> dict[str, Any]:
     from kbworker.sessions import assemble_text, extract_and_ingest  # lazy (see module doc)
 
     ctx = _source_context(source_id)
-    text = assemble_text(_read_raw(ctx["raw_path"]), kind="session")
+    transcript = str(ctx["uri"]).startswith("session:")
+    text = assemble_text(_read_raw(ctx["raw_path"]), kind="session", transcript=transcript)
+    if not text.strip():  # nobody spoke in this piece: its archive is tool output, never mined
+        nothing = dict.fromkeys(("would_save", "new", "dedup", "saved", "rejected"), 0)
+        return {"source_id": source_id, "shadow": shadow, **nothing}
     if shadow:
         new, dedup, rejected = _shadow_counts(
             text, ctx["existing_hashes"], ctx["project"], ctx["uri"]

@@ -13,6 +13,8 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 
@@ -42,6 +44,7 @@ from kbcore.queue_groups import (  # noqa: F401
     pending_groups,
 )
 from kbcore.queue_repair import (  # noqa: F401
+    UNREAD_KEY,
     drain_day_start,
     near_deferral_cap_groups,
     requeue_extracted,
@@ -228,7 +231,9 @@ def pending(limit: int = 50) -> list[dict[str, Any]]:
     ]
 
 
-def mark_group_extracted(ids: list[int], saved: int, rejected: int) -> None:
+def mark_group_extracted(
+    ids: list[int], saved: int, rejected: int, *, unread: bool = False
+) -> None:
     """Flip a whole coalesced group to 'extracted' in ONE transaction, booking the
     group's totals on ONE row. All-or-nothing: every id flips together, so a group
     extracted once cannot leave rows pending for a partial re-extraction.
@@ -245,6 +250,9 @@ def mark_group_extracted(ids: list[int], saved: int, rejected: int) -> None:
     the key can never be read back against a re-opened row (and a stale one could
     only ever skip a window with the same text anyway). See
     :mod:`kbcore.queue_checkpoint`.
+
+    ``unread`` marks rows that no model read, because nobody said anything in them. If that was
+    a mistake, :func:`requeue_extracted` brings exactly these back.
     """
     if not ids:
         return
@@ -253,7 +261,7 @@ def mark_group_extracted(ids: list[int], saved: int, rejected: int) -> None:
             "UPDATE ingest_queue SET status='extracted', "
             "saved_count = CASE WHEN id = %(first)s THEN %(saved)s ELSE 0 END, "
             "rejected_count = CASE WHEN id = %(first)s THEN %(rejected)s ELSE 0 END, "
-            "meta = coalesce(meta, '{}'::jsonb) - %(cpkey)s::text, "
+            "meta = coalesce(meta, '{}'::jsonb) - %(cpkey)s::text || %(mark)s, "
             "processed_at = now() WHERE id = ANY(%(ids)s)",
             {
                 "first": ids[0],
@@ -261,5 +269,6 @@ def mark_group_extracted(ids: list[int], saved: int, rejected: int) -> None:
                 "rejected": rejected,
                 "ids": list(ids),
                 "cpkey": CHECKPOINT_KEY,
+                "mark": Jsonb({UNREAD_KEY: True} if unread else {}),
             },
         )

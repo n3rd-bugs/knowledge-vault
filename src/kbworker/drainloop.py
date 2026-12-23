@@ -218,7 +218,9 @@ def _drain_ingest_queue() -> tuple[int, int]:
     # AFTER the loop, so tonight's deferral bumps are counted: an impending
     # deferral-cap escalation must reach the digest (review #3 P1 rider).
     record_deferral_pressure()
-    return drained, saved_total
+    # Rows without a word left the queue too, only without a job.
+    unread = _COHORT_STATS.get("transcripts", {}).get("unread_rows", 0)
+    return drained + unread, saved_total
 
 
 def _drain_step(counts: dict[str, Any], stop: StopCheck | None) -> int:

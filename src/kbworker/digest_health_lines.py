@@ -48,6 +48,8 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(f"ALERT: failed step(s): {names} (journalctl --user -u kb-consolidate)")
     if outage := _models_line(counts):
         lines.append(outage)
+    if silent := _transcripts_line(counts):
+        lines.append(silent)
     if lost := eval_lost_reason(counts):
         lines.append(f"ALERT: {eval_lost_words(counts)} ({lost})")
     return lines
@@ -64,6 +66,24 @@ def _models_line(counts: Mapping[str, Any]) -> str | None:
     if any(isinstance(s, Mapping) and s.get("reason") == MODEL_UNAVAILABLE for s in stops):
         parts.append("triage stopped")
     return f"ALERT: a model did not answer: {', '.join(parts)}" if parts else None
+
+
+#: A night brings a few KB of pieces without words (35 KB in three weeks). Much more means that
+#: the reader no longer finds the words of some machine: the format is Claude Code's own and can
+#: change with any update. Pieces are counted, not the night: one ordinary session would hide it.
+_SILENT_NIGHT_CHARS = 200_000
+
+
+def _transcripts_line(counts: Mapping[str, Any]) -> str | None:
+    """``ALERT: almost no words in 2.7 MB of sessions: ...`` or None."""
+    seen = counts.get("transcripts")
+    silent = seen.get("silent_chars") if isinstance(seen, Mapping) else None
+    if not silent or silent < _SILENT_NIGHT_CHARS:
+        return None
+    return (
+        f"ALERT: almost no words in {silent / 1e6:.1f} MB of sessions: has the format of "
+        "Claude Code's transcripts changed? (kbworker.session_records)"
+    )
 
 
 def eval_lost_words(meta: Mapping[str, Any]) -> str:

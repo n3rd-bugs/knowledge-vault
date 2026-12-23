@@ -16,6 +16,7 @@ from typing import Any
 from kbcore import ingest_queue, llm
 from kbcore.config import settings
 from kbworker import ensemble
+from kbworker.session_records import FEW_WORDS, SILENT_MAX_CHARS
 
 logger = logging.getLogger("kbworker.consolidate")
 
@@ -24,7 +25,7 @@ logger = logging.getLogger("kbworker.consolidate")
 # to answer "did it even run?" without grepping journald — the same blind spot
 # that let 40% of embeddings run on CPU unnoticed. An optimisation you cannot
 # observe is an optimisation you cannot trust.
-_COHORT_STATS: dict[str, int] = {}
+_COHORT_STATS: dict[str, Any] = {}
 
 
 def reset_cohort_stats(cohort_size: int) -> None:
@@ -92,6 +93,25 @@ def reset_cohort_stats(cohort_size: int) -> None:
     )
     for key in llm.JSON_COUNTERS:
         llm.JSON_COUNTERS[key] = 0
+
+
+def note_transcript(raw_chars: int, text_chars: int, rows: int) -> None:
+    """Add one piece of a session to ``transcripts``: how much of the night's transcripts was
+    words, and how much came in pieces with next to none (``silent_chars``; the push warns of
+    it, :mod:`kbworker.digest_health_lines`). ``unread_rows`` left the queue without a model.
+
+    ONE nested value on purpose: a plain number would become a line in the body of the
+    report, and that body is searched (kbcore.report_meta).
+    """
+    seen = _COHORT_STATS.setdefault(
+        "transcripts", {"raw_chars": 0, "text_chars": 0, "silent_chars": 0, "unread_rows": 0}
+    )
+    seen["raw_chars"] += raw_chars
+    seen["text_chars"] += text_chars
+    if text_chars < raw_chars * FEW_WORDS:
+        seen["silent_chars"] += raw_chars
+    if not text_chars and raw_chars <= SILENT_MAX_CHARS:
+        seen["unread_rows"] += rows
 
 
 def note_prefetch(replies: list[dict[str, Any]]) -> bool:

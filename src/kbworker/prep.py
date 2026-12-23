@@ -15,8 +15,11 @@ from typing import Any
 
 from kbcore import ingest_queue
 from kbcore.config import settings
+from kbcore.errors import InvalidOperation
 from kbworker import capacity_stats, sessions
-from kbworker.cohort import _COHORT_STATS
+from kbworker.cohort import _COHORT_STATS, _fail_group
+from kbworker.drainstats import note_transcript
+from kbworker.session_records import SILENT_MAX_CHARS
 
 # The budget and the cut live in kbworker.windows; call sites and tests look them up here.
 from kbworker.windows import (  # noqa: F401
@@ -132,7 +135,24 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ids = [r["id"] for r in rows]
         try:
             meta = row["meta"] or {}
-            text = sessions.assemble_text("".join(r["content"] for r in rows), row["kind"])
+            # group_uri, never raw meta: the SQL guards degenerates and btrims —
+            # 'session:' is truthy, so `or` missed it (review #5 pipe-5).
+            uri = group.get("group_uri") or f"queue:{row['kind']}:{row['id']}"
+            raw = "".join(r["content"] for r in rows)
+            transcript = uri.startswith("session:")
+            text = sessions.assemble_text(raw, row["kind"], transcript=transcript)
+            if transcript:
+                note_transcript(len(raw), len(text), len(ids))
+            if not text.strip():
+                if len(raw) > SILENT_MAX_CHARS:
+                    size = len(raw) / 1e6
+                    raise InvalidOperation(
+                        f"no words in {size:.1f} MB of transcript: has its format changed?"
+                    )
+                # Nobody said anything in this piece, so there is nothing to read. No job for
+                # it: the reply to an empty text would pass for a model that is alive.
+                ingest_queue.mark_group_extracted(ids, 0, 0, unread=True)
+                continue
             windows = _fit_windows(text)
             resumed, saved, rejected = _resume_windows(row, windows)
             # ONE state per group, shared by its window jobs: the queue flip and
@@ -153,9 +173,6 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 # it would be an UPDATE per drained note for no benefit.
                 "checkpoint": bool(settings.kb_drain_window_checkpoint and len(windows) > 1),
             }
-            # group_uri, never raw meta: the SQL guards degenerates and btrims —
-            # 'session:' is truthy, so `or` missed it (review #5 pipe-5).
-            uri = group.get("group_uri") or f"queue:{row['kind']}:{row['id']}"
             for i, window in enumerate(windows):
                 if i in resumed:
                     continue  # extracted on an earlier run; its items are stored
@@ -192,8 +209,8 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 )
         except Exception as e:  # noqa: BLE001 — one bad submission must not abort the drain
             logger.exception("assembling ingest_queue group %s failed", ids)
-            for rid in ids:
-                ingest_queue.mark_failed(rid, f"{type(e).__name__}: {e}")
+            _COHORT_STATS["content_failures"] = _COHORT_STATS.get("content_failures", 0) + 1
+            _fail_group(ids, f"{type(e).__name__}: {e}")
     return jobs
 
 

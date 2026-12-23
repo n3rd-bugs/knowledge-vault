@@ -80,6 +80,18 @@ after a change of `num_ctx`, is read again.
 
 ## 3 · Nightly
 
+**Reading a transcript** (`kbworker.session_records`): about one percent of it is words. They are
+the text of `user` and `assistant` records, a `queued_command` attachment (whatever arrived while
+the session was working: a typed message, an agent's report, a message from another session) and
+the questions and answers of a dialog. Measured over two weeks: 60 % of the words are summaries
+after a compaction, 13 % messages between sessions, 13 % what Claude answered, 11 % agents'
+reports. Of a task notification only an agent's report is read; a command that ended, or a line
+that a watched command printed, is tool output. A few pieces a week hold no words at all, none over
+6 KB: they are closed without a model and marked (`closed_unread`), so that `requeue_extracted` can
+bring back exactly these. The format is Claude Code's own and can change with any update, so a
+piece over 100 KB without a word fails like one that cannot be read, and a night with more than
+0.2 MB in pieces of under 0.1 % words is an ALERT (in three weeks: 35 KB in all).
+
 **Drain** (GPU-heavy, first): refills cohort-by-cohort, oldest first. Each
 session is split into token-fitted windows (at most 6,233 tokens by `cl100k`; a prompt past
 `num_ctx-1` is cut to ~`num_ctx/2`, system prompt first — so windows are *measured*). A window is

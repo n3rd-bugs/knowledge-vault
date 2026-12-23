@@ -242,8 +242,8 @@ def new_texts(conn, ids: list[int]) -> list[str]:
         {"ids": list(ids)},
     ).fetchall():
         by_project.setdefault(str(project), []).append(str(content))
-        texts.append(assemble_text(str(content)))
+        texts.append(assemble_text(str(content), notices=True))
     for contents in by_project.values():
         if len(contents) > 1:
-            texts.append(assemble_text("".join(contents)))
+            texts.append(assemble_text("".join(contents), notices=True))
     return texts

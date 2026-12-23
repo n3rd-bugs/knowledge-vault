@@ -137,8 +137,8 @@ def _attribute_quotes(conn, p: GroupPlan, fresh: list[tuple[int, str | None]]) -
 
     dup_ids = set(p.dup_ids)  # the same set tier 1 used — includes this run's planned flips
     rows = group_rows(conn, p.project, p.uri)
-    dup_text = [assemble_text(r["content"]) for r in rows if r["id"] in dup_ids]
-    own_text = [assemble_text(r["content"]) for r in rows if r["id"] not in dup_ids]
+    dup_text = [assemble_text(r["content"], notices=True) for r in rows if r["id"] in dup_ids]
+    own_text = [assemble_text(r["content"], notices=True) for r in rows if r["id"] not in dup_ids]
     for iid, quote in fresh:
         q = (quote or "").strip()
         if not q:

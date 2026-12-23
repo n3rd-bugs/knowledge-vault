@@ -34,6 +34,10 @@ from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 from kbcore.queue_checkpoint import CHECKPOINT_KEY
 
+#: ``meta`` key of a row that left the queue without a model, because it held no words
+#: (:func:`kbcore.ingest_queue.mark_group_extracted`).
+UNREAD_KEY = "closed_unread"
+
 logger = logging.getLogger("kbcore.ingest_queue")
 
 
@@ -121,9 +125,10 @@ def requeue_extracted(
     re-opened: a row that produced knowledge would, if re-drained, duplicate it.
     Because :func:`kbcore.ingest_queue.mark_group_extracted` books a group's total
     on ONE row and 0 on the rest, "zero" is judged over the whole (project,
-    source_uri) group. And a selector is REQUIRED — ``ids``, a ``project``, or a
-    ``since`` cutoff — so this cannot become an accidental whole-table replay of
-    every empty extraction the KB has ever done.
+    source_uri) group. Rows that were closed unread (:data:`UNREAD_KEY`) are the exception:
+    no model saw them, whatever the rest of the session gave. And a selector is
+    REQUIRED — ``ids``, a ``project``, or a ``since`` cutoff — so this cannot become an
+    accidental whole-table replay of every empty extraction the KB has ever done.
 
     THE PER-WINDOW CHECKPOINT IS CLEARED (2026-08-10). A group re-opened here is
     one an owner has deliberately decided to MINE AGAIN, so it must start at
@@ -148,7 +153,7 @@ def requeue_extracted(
             """
             UPDATE ingest_queue
                SET status = 'pending', attempts = 0, deferrals = 0, processed_at = NULL,
-                   meta = coalesce(meta, '{}'::jsonb) - %(cpkey)s::text,
+                   meta = coalesce(meta, '{}'::jsonb) - %(cpkey)s::text - %(unread)s::text,
                    error = CASE
                              WHEN %(reason)s = '' THEN error
                              ELSE left(
@@ -160,7 +165,7 @@ def requeue_extracted(
                -- GROUP-AWARE zero-yield: a per-row 0 re-opens only when NO row in
                -- its (project, source_uri) group produced anything (else re-mining
                -- a productive session duplicates it); a degenerate uri has none.
-               AND NOT EXISTS (
+               AND (coalesce(meta, '{}'::jsonb) ? %(unread)s::text OR NOT EXISTS (
                    SELECT 1
                      FROM ingest_queue sib
                     WHERE sib.status = 'extracted'
@@ -171,7 +176,7 @@ def requeue_extracted(
                             !~ '^[^:]*:[/[:space:]]*$'
                       AND btrim(coalesce(sib.meta->>'source_uri', ''))
                             = btrim(coalesce(ingest_queue.meta->>'source_uri', ''))
-               )
+               ))
                AND (%(ids)s::bigint[] IS NULL OR id = ANY(%(ids)s::bigint[]))
                AND (%(project)s::text IS NULL OR project = %(project)s)
                AND (%(since)s::timestamptz IS NULL OR processed_at >= %(since)s)
@@ -183,6 +188,7 @@ def requeue_extracted(
                 "since": since,
                 "reason": reason,
                 "cpkey": CHECKPOINT_KEY,
+                "unread": UNREAD_KEY,
             },
         ).fetchall()
     out = [r[0] for r in rows]

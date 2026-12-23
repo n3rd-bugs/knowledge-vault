@@ -19,6 +19,7 @@ from kbcore.models import ITEM_TYPES
 from kbcore.quote_modality import is_aspirational
 from kbcore.quote_repair import find_span
 from kbcore.scrub import scrub
+from kbworker.session_records import without_question
 
 MAX_GATE_REASONS = 20  # rejection/skip reasons kept in review_queue.detail
 
@@ -86,7 +87,7 @@ def gate_quotes(
             # hallucinated text too).
             final = span
             repair = {"ratio": round(ratio, 4), "model_quote": quote}
-        modality = is_aspirational(final)
+        modality = is_aspirational(without_question(final))
         if modality is not None:
             rejected += 1  # FIX 1: grounded, but a PLAN — never established fact
             sessions._record_reason(rejections, it, f"aspirational quote — {modality}")

@@ -39,6 +39,7 @@ from kbcore.quote_repair import find_span
 from kbcore.review import queue_review_in
 from kbcore.scrub import scrub
 from kbcore.unicode_safe import clean
+from kbworker.session_records import SILENT_MAX_CHARS
 
 if TYPE_CHECKING:  # kbworker.judging imports kbcore only — no runtime cycle either way
     from kbworker.judging import EnsemblePlan
@@ -107,6 +108,11 @@ def ingest_session(
 
         transcript_text = assemble_transcript(chunk)
         if not transcript_text.strip():
+            if len(chunk) > SILENT_MAX_CHARS:  # the words are there: do not step over them
+                size = len(chunk) / 1e6
+                raise InvalidOperation(
+                    f"no words in {size:.1f} MB of {abs_path.name}: has the format changed?"
+                )
             set_checkpoint(key, new_offset)
             return SessionSummary(path=str(path), project=project, offset=new_offset)
 

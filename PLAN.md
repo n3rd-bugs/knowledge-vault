@@ -204,7 +204,11 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 
 Hooks on each machine send new transcript text before a compaction and at the end of a session. It is scrubbed
 and queued at once, without the graphics card. At night language models extract items with a word-for-word quote;
-the survivors are stored as `unverified` and go to the review queue. The same hooks bring knowledge back: a
+the survivors are stored as `unverified` and go to the review queue. They read what a person or an agent said: the
+conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
+session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
+notices about background commands. A piece of a session without words is closed unread; one over 100 KB fails, and more
+than 0.2 MB of them in a night raises an ALERT, because then the transcript format has changed. The same hooks bring knowledge back: a
 briefing at the start and a search for each prompt; both float the session's own project (`boost_project`) without
 hiding the others, over MCP and over REST alike. Only sessions of machines that were set up for it are read.
 

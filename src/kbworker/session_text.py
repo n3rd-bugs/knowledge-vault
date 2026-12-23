@@ -15,6 +15,7 @@ from typing import Any
 
 from kbcore.errors import InvalidOperation
 from kbcore.unicode_safe import clean
+from kbworker.session_records import record_text
 
 
 def _text_windows(text: str, max_bytes: int) -> list[str]:
@@ -70,35 +71,20 @@ def _hard_split(line: str, max_bytes: int) -> list[str]:
     return out
 
 
-def _message_text(obj: dict[str, Any]) -> str:
-    """Pull plain text out of one transcript JSON object, skipping tool noise."""
+def _message_text(obj: dict[str, Any], *, notices: bool = False) -> str:
+    """The words in one transcript JSON object, without the tool noise."""
     from kbworker import sessions
 
-    role = obj.get("type") or obj.get("role")
-    if role not in sessions._KEEP_ROLES:
-        return ""
-    message = obj.get("message")
-    message = message if isinstance(message, dict) else obj
-    content = message.get("content")
-    if isinstance(content, str):
-        return content.strip()
-    if not isinstance(content, list):
-        return ""
-    parts: list[str] = []
-    for block in content:
-        if not isinstance(block, dict):
-            continue
-        # Keep prose text blocks; drop tool_use / tool_result and images.
-        if block.get("type") in (None, "text") and isinstance(block.get("text"), str):
-            parts.append(block["text"])
-    return "\n".join(p for p in parts if p.strip()).strip()
+    return record_text(obj, sessions._KEEP_ROLES, notices=notices)
 
 
-def assemble_transcript(data: bytes) -> str:
-    """Assemble user/assistant text from a slice of a ``.jsonl`` transcript.
+def assemble_transcript(data: bytes, *, notices: bool = False) -> str:
+    """Assemble what was said from a slice of a ``.jsonl`` transcript
+    (:mod:`kbworker.session_records`).
 
     Unparseable lines (e.g. a partially written trailing line) are skipped, so
-    a mid-write read simply yields less text rather than crashing.
+    a mid-write read simply yields less text rather than crashing. ``notices``: see
+    :func:`~kbworker.session_records.record_text`.
     """
     from kbworker import sessions
 
@@ -120,7 +106,7 @@ def assemble_transcript(data: bytes) -> str:
             continue
         if not isinstance(obj, dict):
             continue
-        text = sessions._message_text(obj)
+        text = sessions._message_text(obj, notices=notices)
         if text:
             out.append(text)
     # json.loads turns an orphaned "\ud83e" escape (a Node.js slice that split a
@@ -133,7 +119,9 @@ def assemble_transcript(data: bytes) -> str:
 def _mostly_jsonl(text: str) -> bool:
     """True if the majority of non-empty lines parse as JSON — i.e. a real
     transcript, not prose that merely contains a stray JSON line."""
-    lines = [ln for ln in text.splitlines() if ln.strip()]
+    # "\n" only: splitlines() also cuts at U+2028 and U+0085, which stand unescaped inside the
+    # strings of a record, and a record cut in two does not parse.
+    lines = [ln for ln in text.split("\n") if ln.strip()]
     if not lines:
         return False
     parsed = 0
@@ -146,7 +134,13 @@ def _mostly_jsonl(text: str) -> bool:
     return parsed >= max(1, (len(lines) + 1) // 2)
 
 
-def assemble_text(data: bytes | str, kind: str = "session") -> str:
+def assemble_text(
+    data: bytes | str,
+    kind: str = "session",
+    *,
+    transcript: bool = False,
+    notices: bool = False,
+) -> str:
     """Text to extract from, for either a JSONL transcript OR a plain blob.
 
     ``kind='memory'`` is always treated as plain text. ``kind='session'`` uses
@@ -154,6 +148,10 @@ def assemble_text(data: bytes | str, kind: str = "session") -> str:
     prose 'session' (or a memory dump misrouted here) that happens to contain one
     message-shaped JSON line would collapse to that single line, silently
     dropping the rest (review finding).
+
+    ``transcript`` says that the blob came from a session. If nothing was said in it, the
+    result is empty: its raw lines are tool output, which is never mined. Other JSON lines
+    (a submitted document) come back as they are.
     """
     from kbworker import sessions
 
@@ -161,8 +159,8 @@ def assemble_text(data: bytes | str, kind: str = "session") -> str:
     if kind == "memory" or not sessions._mostly_jsonl(plain):
         return plain
     raw = data.encode("utf-8") if isinstance(data, str) else data
-    assembled = sessions.assemble_transcript(raw)
-    return assembled if assembled.strip() else plain
+    assembled = sessions.assemble_transcript(raw, notices=notices)
+    return assembled if transcript or assembled.strip() else plain
 
 
 def _session_provenance(repo: str | None, commit: str | None) -> dict[str, str]:

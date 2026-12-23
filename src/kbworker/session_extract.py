@@ -142,6 +142,28 @@ def extract_and_ingest(
     return saved, rejected
 
 
+def read_windows(
+    text: str, project: str, uri: str, *, extra_detail: dict[str, Any] | None = None, **how: Any
+) -> tuple[int, int]:
+    """:func:`extract_and_ingest` for a text of any length, one window after the other.
+
+    For what the owner starts by hand (`kb ingest-session`, `kb reprocess`), cut as the
+    nightly pass cuts it. In one call Ollama would silently drop all but the end of a long
+    text, and the whole of it would count as read (:mod:`kbworker.windows`).
+    """
+    from kbworker import sessions
+    from kbworker.windows import _fit_windows
+
+    windows = _fit_windows(text)
+    saved = rejected = 0
+    for i, window in enumerate(windows):
+        part = {"window": i, "windows": len(windows)} if len(windows) > 1 else {}
+        detail = {**(extra_detail or {}), **part}
+        new, refused = sessions.extract_and_ingest(window, project, uri, extra_detail=detail, **how)
+        saved, rejected = saved + new, rejected + refused
+    return saved, rejected
+
+
 def ingest_ensemble_report(
     report: dict[str, Any], text: str, *, extra_meta: dict[str, Any] | None = None
 ) -> tuple[int, int]:

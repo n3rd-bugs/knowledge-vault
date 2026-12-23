@@ -156,7 +156,7 @@ def ingest_session(
                 offset=new_offset,
             )
 
-        saved, rejected = extract_and_ingest(
+        saved, rejected = read_windows(
             transcript_text,
             project,
             uri,
@@ -177,6 +177,7 @@ def ingest_session(
 from kbworker.session_extract import (  # noqa: E402, F401
     extract_and_ingest,
     ingest_ensemble_report,
+    read_windows,
 )
 from kbworker.session_mint import (  # noqa: E402, F401
     MAX_GATE_REASONS,

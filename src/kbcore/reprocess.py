@@ -197,26 +197,32 @@ def _read_raw(raw_path: str) -> bytes:
 def _shadow_counts(text: str, existing: set[str], project: str, uri: str) -> tuple[int, int, int]:
     """(new, dedup, rejected) the CURRENT pipeline WOULD produce — compute only.
 
-    Mirrors kbworker.sessions.extract_and_ingest's write set without writing:
+    Mirrors kbworker.sessions.read_windows' write set without writing:
     ensemble live mode reuses run_ensemble (compute-and-report by design — it
     imports no DB machinery); otherwise the v1 extractor plus the SHARED
     gate_quotes. Candidate hashes use the exact ingest transforms (normalize →
     scrub → content_hash) and are checked against the uri's existing sources,
     so new-vs-dedup is reported without touching the database.
     """
-    from kbworker.sessions import gate_quotes  # lazy: kbworker imports kbcore at load
+    # lazy: kbworker imports kbcore at load
+    from kbworker.sessions import gate_quotes
+    from kbworker.windows import _fit_windows
 
-    if settings.extract_ensemble and not settings.kb_ensemble_shadow:
-        from kbworker import ensemble
+    candidates: list[dict[str, Any]] = []
+    rejected = 0
+    for window in _fit_windows(text):
+        if settings.extract_ensemble and not settings.kb_ensemble_shadow:
+            from kbworker import ensemble
 
-        report = ensemble.run_ensemble(text, project, uri)
-        candidates = [s["item"] for s in report["survivors"]]
-        rejected = report["unanchored"] + report["rejected_reps"]
-    else:
-        survivors, rejected, _reasons = gate_quotes(
-            llm.extract_items(text), text, settings.kb_quote_repair_min_ratio
-        )
-        candidates = [it for it, _repair in survivors]
+            report = ensemble.run_ensemble(window, project, uri)
+            candidates += [s["item"] for s in report["survivors"]]
+            rejected += report["unanchored"] + report["rejected_reps"]
+        else:
+            survivors, refused, _reasons = gate_quotes(
+                llm.extract_items(window), window, settings.kb_quote_repair_min_ratio
+            )
+            candidates += [it for it, _repair in survivors]
+            rejected += refused
     hashes: set[str] = set()
     for it in candidates:
         title = (it.get("title") or "").strip() or "session note"
@@ -235,12 +241,12 @@ def reprocess_source(source_id: int, *, shadow: bool) -> dict[str, Any]:
     """Replay ONE retained raw through the current pipeline.
 
     shadow=True: report {would_save, new, dedup, rejected} — writes NOTHING.
-    shadow=False: run :func:`kbworker.sessions.extract_and_ingest` on the SAME
+    shadow=False: run :func:`kbworker.sessions.read_windows` on the SAME
     uri, so identical re-extractions dedupe to no-ops and only new/different
     items land (unverified + review row), each stamped with provenance in both
     the item meta and the review detail. Returns {saved, rejected, source_id}.
     """
-    from kbworker.sessions import assemble_text, extract_and_ingest  # lazy (see module doc)
+    from kbworker.sessions import assemble_text, read_windows  # lazy (see module doc)
 
     ctx = _source_context(source_id)
     transcript = str(ctx["uri"]).startswith("session:")
@@ -267,7 +273,7 @@ def reprocess_source(source_id: int, *, shadow: bool) -> dict[str, Any]:
     if ctx["prev_extractor"]:
         provenance["prev_pipeline"] = ctx["prev_extractor"]
     sender = {"submitted_by": ctx["submitted_by"]} if ctx["submitted_by"] else {}
-    saved, rejected = extract_and_ingest(
+    saved, rejected = read_windows(
         text,
         ctx["project"],
         ctx["uri"],

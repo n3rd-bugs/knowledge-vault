@@ -9,6 +9,7 @@ and per-source error isolation.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,9 +18,11 @@ from typer.testing import CliRunner
 
 from kbcore import db, llm, reprocess
 from kbcore import ingest as ingest_mod
+from kbcore.chunk import count_tokens
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
-from kbworker.sessions import extract_and_ingest
+from kbworker.sessions import extract_and_ingest, ingest_session
+from kbworker.windows import window_budget_tokens
 
 pytestmark = pytest.mark.usefixtures("kb")
 
@@ -134,6 +137,45 @@ def test_richer_rerun_lands_one_new_unverified_item(monkeypatch):
             "SELECT status, superseded_by FROM items WHERE id = ANY(%s)", (orig_ids,)
         ).fetchall()
     assert all(st == "active" and sb is None for st, sb in originals)
+
+
+def test_a_long_text_is_read_in_windows_that_the_model_can_hold(monkeypatch, tmp_path):
+    """In one call Ollama keeps the end of a long text, and the start was never read at all."""
+    monkeypatch.setattr(settings, "kb_llm_num_ctx", 3200)
+    facts = {f"FACT-{n}": f"FACT-{n} says that relay {n} is active low." for n in range(3)}
+    filler = "\n".join(f"line {n}: nothing that anybody has to remember" for n in range(120))
+    text = f"\n{filler}\n".join(facts.values())
+    read: list[str] = []
+
+    def extractor(window, **_):
+        assert count_tokens(window) <= window_budget_tokens(), "more than the model can hold"
+        read.append(window)
+        return [
+            {"type": "note", "title": name, "body": f"Relay of {name}.", "quote": said, "tags": []}
+            for name, said in facts.items()
+            if said in window
+        ]
+
+    monkeypatch.setattr(llm, "extract_items", extractor)
+    transcript = tmp_path / "long.jsonl"
+    record = {"type": "user", "message": {"role": "user", "content": text}}
+    transcript.write_text(json.dumps(record) + "\n")
+    assert ingest_session(transcript, "proj").saved == 3
+    assert len(read) > 3 and text in "".join(read)
+    with db.connect() as conn:
+        details = [r[0] for r in conn.execute("SELECT detail FROM review_queue ORDER BY id")]
+    assert {d["windows"] for d in details} == {len(read)} and details[0]["window"] == 0
+
+    # A raw text from before the pass cut its sessions: the whole of it in one archive.
+    monkeypatch.setattr(llm, "extract_items", lambda window, **_: [])
+    with db.transaction() as conn:
+        old = {"kind": "session", "uri": "old", "raw_content": text.encode()}
+        ingest_mod.ingest_in(conn, "proj", "note", "old", "read in one go", **old)
+    source = max(row["source_id"] for row in reprocess.reprocessable_sources())
+    monkeypatch.setattr(llm, "extract_items", extractor)
+    assert reprocess.reprocess_source(source, shadow=True)["would_save"] == 3
+    assert reprocess.reprocess_source(source, shadow=False)["saved"] == 3
+    assert reprocess.reprocess_source(source, shadow=True)["dedup"] == 3
 
 
 def test_shadow_writes_nothing_but_reports_counts(monkeypatch):

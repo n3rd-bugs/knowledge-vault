@@ -113,6 +113,7 @@ curl -H "$H" -H 'Content-Type: application/json' -X POST \
 ```
 Read: `GET /api/{search,items/{id},projects,timeline,similar/{id},trace/{node_id},stats,review}`.
 Write: `POST /api/{items,items/{id}/supersede,links,review/{queue_id}/resolve,ingest-session}`.
+For the session hooks: `POST /api/recall` (plain text for a prompt or a session start; form fields).
 Enrolment: `POST /api/enrol` (redeem a one-time `kbe_` code for this machine's own credential) and
 `GET /api/setup/{name}` (fetch one of the hook scripts). Both are reachable with an unredeemed
 enrolment code as the bearer, because a new machine holds nothing else; a GET does **not** spend the
@@ -194,7 +195,8 @@ running the installer — an existing config is never overwritten.
   session's address, its new mail, and whom it can write to. `KB_MAIL_NOTE=0` turns just this off.
   See [docs/SESSION_MAIL.md](docs/SESSION_MAIL.md).
 - **Per-prompt recall** (`UserPromptSubmit`): each substantive prompt also gets a KB search seeded by
-  the prompt itself. Self-throttling; `KB_PROMPT_RECALL=0` turns just this off.
+  the prompt itself. A session is shown a note once, until its context is compacted. Self-throttling;
+  `KB_PROMPT_RECALL=0` turns just this off.
 
 **Which project a session files under.** The **git root's** directory name, slugified — so a
 session started in a subdirectory files under the repo, not the subdirectory. A workspace can name

@@ -174,6 +174,10 @@ class LLMSettings(BaseSettings):
     # 27 % instead of 20 % stand first. At 2.0 unverified notes start to leave the top five.
     kb_rerank_prior_verified: float = 0.0
     kb_rerank_prior_project: float = 0.0
+    # The least relevance, 0 to 1, that a note needs to be put into a session unasked
+    # (kbcore.recall). 0 = every match is shown, however little it has to do with the prompt.
+    # A search that somebody asks for never leaves anything out.
+    kb_recall_min_relevance: float = 0.0
 
     @property
     def llm_num_predict(self) -> int | None:

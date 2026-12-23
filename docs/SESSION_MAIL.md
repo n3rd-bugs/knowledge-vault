@@ -112,7 +112,9 @@ typing in its chat.
 `wait` ends after 12 hours, when its Claude Code session is gone, or when the KB cannot be reached for 15
 minutes. Where the script cannot tell whether the session is still there, it ends after 2 hours. Each
 address has one `wait`, and a newer one takes over. **Once `wait` has ended, for whatever reason, nothing
-wakes the session until it starts `wait` again.**
+wakes the session until it starts `wait` again.** A session that is at work without it hears of new mail
+with its next prompt: where the hooks search for notes, they also print one line with the number of unread
+messages, and no word of them (`KB_MAIL_NOTE=0` turns that off too).
 
 Exit codes: `0` done, or mail is here · `1` refused · `3` KB not reached · `4` `wait` ended without mail ·
 `5` token refused · `6` hourly limit reached, nothing sent.

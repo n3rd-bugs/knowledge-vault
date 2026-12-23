@@ -13,6 +13,7 @@ Verified >= unverified at equal score.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from datetime import datetime
 
 from kbcore import read_mask, scope, search_expand, search_rank, search_text_only, search_trace
@@ -66,11 +67,15 @@ def search(
     k: int = 8,
     tool: str | None = "search",
     summaries: bool = True,
+    pick: Callable[[list[SearchHit]], list[SearchHit]] | None = None,
 ) -> list[SearchHit]:
     """Hybrid search over all projects by default (cross-domain reuse is the point).
 
     The machine's own nightly and weekly reports only come with type='report'.
     ``summaries=False`` leaves the topic summaries out as well (recall, PLAN.md §7.2).
+
+    pick: chooses which hits the caller will show. Only those are returned and logged as read;
+    the record of misses still judges what the search found.
 
     as_of (WP1 valid-time): when set, restrict to facts whose validity interval
     covers that instant; unset (default) applies no valid-time filter. A naive
@@ -178,6 +183,9 @@ def search(
     hits = _to_hits(fused, k)
     for h in hits:  # stamp the collapse map on the kept hit (additive; [] when off)
         h.collapsed = folded.get(h.item_id, [])
+    top_id = hits[0].item_id if hits else None
+    if pick is not None:
+        hits = pick(hits)
     if tool is not None:
         # Telemetry chokepoint (review #5 sec-1): scrub ONCE, feed the SAME clean
         # text to BOTH durable sinks — search_misses (empty/thin demand, KB 21332)
@@ -186,7 +194,6 @@ def search(
         from kbcore import search_misses
 
         q_clean, _ = scrub(query)
-        top_id = hits[0].item_id if hits else None
         if not text_only:  # what only the vectors would have found is no gap in the KB
             legs = (vec_rows, kw_rows, id_rows + rare_rows)
             search_misses.observe(q_clean, project, tool, top_id, legs)

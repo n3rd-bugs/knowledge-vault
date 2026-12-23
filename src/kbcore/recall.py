@@ -1,0 +1,154 @@
+"""kbcore.recall — what the session hooks put into a Claude session (PLAN.md §7.2).
+
+The hooks ask at every prompt and at the start of a session, and print the answer as it is. The
+KB writes all of it, so the choice of notes and the wording can change without an update on any
+machine.
+
+* ONLY WHAT IS PRINTED COUNTS AS READ. A row in access_log keeps a note from expiring and speaks
+  for confirming it, so a note that is left out gets none.
+* A SESSION IS SHOWN A NOTE ONCE, because from then on it has it in its context. After a
+  compaction it has not, and the hook says so (``reset``). Only this process remembers what was
+  shown: after a restart of the server a note may come a second time.
+* An embedder that is away, a search that finds nothing and a caller without a mailbox are
+  ordinary answers, never an error.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from kbcore import mail, recall_text, rerank, scope, search_text_only
+from kbcore.config import settings
+from kbcore.db import connect
+from kbcore.errors import InvalidOperation
+from kbcore.models import SearchHit
+from kbcore.read_mask import masked
+from kbcore.search import search
+
+TOOL = "rest.recall"  # in access_log and search_misses
+#: So much of a prompt is searched for.
+QUERY_CHARS = 240
+#: How many notes one event may bring.
+PLACES = {"prompt": 3, "start": 5}
+#: With a floor so many hits are looked at, because what falls below it makes room. Without one a
+#: note that was shown before leaves its place empty: the next hits are weaker, and nothing says
+#: whether they answer the prompt at all.
+LOOK_AT = 8
+MAX_SESSIONS = 2_000
+REMEMBER_SECONDS = 24 * 3600
+
+
+@dataclass(frozen=True)
+class Recalled:
+    text: str = ""  # ready to print; empty if there is nothing to say
+    ids: list[int] = field(default_factory=list)
+    left_out: int = 0  # hits that this session was shown before, or that are not relevant enough
+
+
+class _Shown:
+    """The notes that each session was shown, by caller and session."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._ids: OrderedDict[tuple[str, str], tuple[float, frozenset[int]]] = OrderedDict()
+
+    def to(self, who: tuple[str, str]) -> frozenset[int]:
+        with self._lock:
+            return self._fresh(who)
+
+    def add(self, who: tuple[str, str], ids: Iterable[int]) -> None:
+        with self._lock:
+            self._ids[who] = (time.monotonic(), self._fresh(who).union(ids))
+            self._ids.move_to_end(who)
+            while len(self._ids) > MAX_SESSIONS:
+                self._ids.popitem(last=False)
+
+    def forget(self, who: tuple[str, str]) -> None:
+        with self._lock:
+            self._ids.pop(who, None)
+
+    def _fresh(self, who: tuple[str, str]) -> frozenset[int]:
+        at, ids = self._ids.get(who, (0.0, frozenset()))
+        return ids if time.monotonic() - at < REMEMBER_SECONDS else frozenset()
+
+
+_shown = _Shown()
+
+
+def recall(
+    event: str, text: str = "", project: str = "", session: str = "", mailbox: str = ""
+) -> Recalled:
+    """The text for one ``event`` of a session: ``prompt`` (``text`` is the prompt), ``start``
+    (``text`` says what was done here lately) or ``reset`` (its context was compacted).
+
+    ``project`` is the session's own; it is preferred, and hides no other. Without a ``session``
+    nothing is remembered. ``mailbox`` is the name that the session uses for mail, ``-`` for the
+    address without a name; if it is empty, nothing is said about mail.
+    """
+    who = (scope.current().name, session)
+    if event != "prompt":
+        _shown.forget(who)
+    if event == "reset":
+        return Recalled()
+    query = " ".join(text.split())[:QUERY_CHARS]
+    if event not in PLACES or not query:
+        raise InvalidOperation("recall needs an event (prompt, start or reset) and a text")
+
+    places, floor = PLACES[event], settings.kb_recall_min_relevance
+    seen = _shown.to(who) if session else frozenset()
+    found: list[str] = []
+    left_out = 0
+
+    def pick(hits: list[SearchHit]) -> list[SearchHit]:
+        nonlocal left_out
+        relevance = rerank.last_scores()  # empty if the reranker did not run: then all may pass
+        new = [h for h in hits if h.item_id not in seen and relevance.get(h.item_id, 1.0) >= floor]
+        left_out = len(hits) - len(new)
+        best = new[:places]
+        found.extend(recall_text.lines(best, _short_bodies(best)))
+        return best[: len(found)]
+
+    hits = search(
+        query,
+        boost_project=project or None,
+        k=LOOK_AT if floor > 0 else places,
+        tool=TOOL,
+        summaries=False,
+        pick=pick,
+    )
+    if session and hits:
+        _shown.add(who, [i for h in hits for i in (h.item_id, *h.collapsed)])
+    parts = []
+    # At the start the hook prints the whole mail note (kbrest.mail_note).
+    if event == "prompt" and mailbox and (waiting := _mail_line(project, mailbox)):
+        parts.append(waiting)
+    if found:
+        parts.append(recall_text.block(event, project, found, search_text_only.note(hits)))
+    return Recalled("\n\n".join(parts), [h.item_id for h in hits], left_out)
+
+
+@masked
+def _short_bodies(hits: list[SearchHit]) -> dict[int, str]:
+    """The whole text of the short ones among ``hits``, by id."""
+    if not hits:
+        return {}
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, body FROM items WHERE id = ANY(%s) AND length(body) <= %s",
+            ([h.item_id for h in hits], recall_text.WHOLE_CHARS),
+        ).fetchall()
+    return dict(rows)
+
+
+def _mail_line(project: str, mailbox: str) -> str:
+    if settings.kb_mail_hourly_limit <= 0:  # sending is switched off on this server
+        return ""
+    try:
+        me, new, urgent = mail.unannounced(project or None, "" if mailbox == "-" else mailbox)
+    except InvalidOperation:  # this credential has no mailbox
+        return ""
+    return recall_text.mail_line(me, new, urgent) if new else ""

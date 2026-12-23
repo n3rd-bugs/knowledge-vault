@@ -20,12 +20,13 @@ COLS = (
     f"(SELECT p.until_at {_POST}) AS until_at, "
     f"(SELECT p.taken_down_at {_POST}) AS taken_down_at, {over_app('sent_by')} AS over_app"
 )
-# Message.over and Message.closes_itself for the database, as conditions on mail_messages.
+# Message.over, .closes_itself and .only_an_end for the database, as conditions on mail_messages.
 OVER = (
     "EXISTS (SELECT 1 FROM mail_posts p WHERE p.id = post_id "
     "AND (p.taken_down_at IS NOT NULL OR p.until_at <= now()))"
 )
 CLOSES_ITSELF = f"(from_address = '{KB_ADDRESS}' OR {OVER})"
+ONLY_AN_END = f"({OVER} OR (from_address = '{KB_ADDRESS}' AND starts_with(subject, '{OFF_BOARD}')))"
 
 
 @dataclass(frozen=True)

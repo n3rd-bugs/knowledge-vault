@@ -110,6 +110,9 @@ stub_delay() { # [ms]
   [ -n "${1:-}" ] && body="{\"ms\": $1}"
   stub_knob __delay "$body" stub_delay
 }
+# What POST /api/recall answers until the next reset: {"status": 404} is a KB from before
+# that route, {"body": "..."} replaces the whole answer, {"ms": N} makes it slow.
+stub_recall() { stub_knob __recall "$1" stub_recall; }
 stub_count() { # jq-filter -> count of matching records
   stub_requests | "$RIG_JQ" -c "select($1)" 2>/dev/null | wc -l | tr -d ' '
 }

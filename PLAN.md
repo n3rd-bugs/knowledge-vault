@@ -249,8 +249,8 @@ full, and the web page gives a constant text. The CLI prints it, because only th
 
 ### 6a. REST (`kbrest`, port 8322)
 
-The same functions as JSON for scripts and for the session hooks, plus enrolment, the hook scripts
-(`/api/setup/…`) and session mail. Same bearer, same rules.
+The same functions as JSON for scripts, plus what the session hooks need: enrolment, their scripts
+(`/api/setup/…`), the text for a session (`/api/recall`, §7.2) and session mail. Same bearer, same rules.
 
 ### 6b. Web page (`kbweb`, port 8323)
 
@@ -279,30 +279,43 @@ Files in `~/kb/inbox/<project>/` become items: text, Markdown, PDF, DOCX, and si
 types in `watcher_parsers.py`. Trust is `verified`, because a person put them there. The original moves to
 `~/kb/raw`, behind the same filter as its text (§5.1).
 
-### 7.2 Sessions (`sessions.py`, `contrib/claude/kb-session-flush`)
+### 7.2 Sessions (`sessions.py`, `recall.py`, `contrib/claude/kb-session-flush`)
 
-Hooks on each machine send new transcript text before a compaction and at the end of a session. A session files
-under its repository's name, or under its folder's without one; the home folder's name holds only until something was
-sent. What the KB refuses stays in the hook's log in the KB's own words, and the next session is told, with the call
-to make when a token is missing or refused. The text is scrubbed
-and queued at once, without the graphics card. At night language models extract items with a word-for-word quote. A
-quote too short to point at one passage is refused, and so is a repaired one that differs from the source in a number
-or a negation (`quote_rules.py`). An item that only an additional model found is stored only if the main model finds
-it in the text again (`judging.py`): by one question that it thinks about, or by short ones (`KB_JUDGE_QUICK`). The
-survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
-conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
-session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
-notices about background commands. A piece of a session without words is closed unread; one over 100 KB fails, and more
-than 0.2 MB of them in a night raises an ALERT, because then the transcript format has changed.
+**What goes in.** Hooks on each machine send new transcript text before a compaction and at the end of a session. A
+session files under its repository's name, or under its folder's without one; the home folder's name holds only until
+something was sent. What the KB refuses stays in the hook's log in the KB's own words, and the next session is told,
+with the call to make when a token is missing or refused. The text is scrubbed and queued at once, without the
+graphics card. At night language models extract items with a word-for-word quote. A quote too short to point at one
+passage is refused, and so is a repaired one that differs from the source in a number or a negation
+(`quote_rules.py`). An item that only an additional model found is stored only if the main model finds it in the text
+again (`judging.py`): by one question that it thinks about, or by short ones (`KB_JUDGE_QUICK`). The survivors are
+stored as `unverified` and go to the review queue. The models read what a person or an agent said: the conversation,
+what arrived while the session was working (a typed message, an agent's report, a message from another session), the
+answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the notices about
+background commands. A piece of a session without words is closed unread; one over 100 KB fails, and more than 0.2 MB of
+them in a night raises an ALERT, because then the transcript format has changed.
 A fork begins with a copy of all that was said before. What the KB gets from the original is not read again under the
 fork, and a piece that holds nothing else is not stored (`kbcore/session_copies.py`).
-An item about the KB's own tooling moves to `kb-system` only if the owner sent the text, or a machine whose project
-shares a group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that several
-senders added to counts as nobody's. The same hooks bring knowledge back: a
-briefing at the start and a search for each prompt; both float the session's own project (`boost_project`) without
-hiding the others, over MCP and over REST alike. REST leaves topic summaries out for a caller that names a
-`boost_project`, as the hooks do; every other search finds them. Only sessions of machines that were set up for it are
-read.
+An item about the KB's own tooling moves to `kb-system` only if the owner sent the text, or a machine whose
+project shares a group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that
+several senders added to counts as nobody's. Only sessions of machines that were set up for it are read.
+
+**What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
+to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the
+wording change without an update on any machine (`recall.py`, `recall_text.py`):
+
+- Up to five notes at a start and three for a prompt, found by the first 240 characters of the text. Notes of the
+  session's own project are preferred (`boost_project`), and no other is hidden. Topic summaries stay out.
+- One line a note, with its trust, project, date and number, so that the session can open or replace it. A text of at
+  most 400 characters is shown whole, of a longer one the passage that matched.
+- A session is shown a note once. After a compaction the hook says so, and it may come again. The server keeps this in
+  memory only: 2,000 sessions, 24 hours.
+- Only what is printed is logged as read. `KB_RECALL_MIN_RELEVANCE` (off by default) leaves out notes that the reranker
+  finds less relevant than that; then up to eight hits are looked at.
+- One line of numbers tells a session about its unread mail, unless its `wait` is running.
+
+With a KB from before that route the hooks search over `GET /api/search`, which leaves topic summaries out for a caller
+that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.
 
 ### 7.3 The nightly pass (`consolidate.py`)
 

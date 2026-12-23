@@ -13,12 +13,14 @@ from __future__ import annotations
 from kbcore.db import connect
 
 _SEARCH_TOOL_LIKE = "%kb_search%"
+# What the hooks printed into a session (kbcore.recall): its lines carry the number of the note.
+_RECALL_TOOL = "rest.recall"
 _GET_TOOL_LIKE = "%kb_get%"
 
 
 def mine_candidates(window_minutes: int = 15, limit: int = 50) -> list[dict]:
-    """Mine access_log for golden-case candidates: a kb_search hit that the user
-    then opened via kb_get within ``window_minutes`` is real evidence that
+    """Mine access_log for golden-case candidates: a hit of a kb_search or of a recall that
+    was then opened via kb_get within ``window_minutes`` is real evidence that
     (query → item) was a good retrieval. READ-ONLY, parameterized; never writes.
 
     Returns dicts: {q, expect_item_id, title, confirmations, first_searched,
@@ -39,7 +41,7 @@ def mine_candidates(window_minutes: int = 15, limit: int = 50) -> list[dict]:
              AND g.ts > s.ts
              AND g.ts <= s.ts + make_interval(mins => %(window)s)
             JOIN items i ON i.id = s.item_id
-            WHERE s.tool LIKE %(search_like)s
+            WHERE (s.tool LIKE %(search_like)s OR s.tool = %(recall)s)
               AND s.query IS NOT NULL AND s.query <> ''
             GROUP BY s.query, s.item_id, i.title
             ORDER BY confirmations DESC, last_confirmed DESC
@@ -48,6 +50,7 @@ def mine_candidates(window_minutes: int = 15, limit: int = 50) -> list[dict]:
             {
                 "get_like": _GET_TOOL_LIKE,
                 "search_like": _SEARCH_TOOL_LIKE,
+                "recall": _RECALL_TOOL,
                 "window": window_minutes,
                 "limit": limit,
             },

@@ -49,9 +49,12 @@ _DOC_BODY_CHARS = 1500  # title + this much body per candidate document
 _participation = threading.local()
 
 
-def _note(outcome: str, top_relevance: float | None = None) -> None:
+def _note(
+    outcome: str, top_relevance: float | None = None, scores: dict[int, float] | None = None
+) -> None:
     _participation.outcome = outcome
     _participation.top_relevance = top_relevance
+    _participation.scores = scores or {}
     # Armed-tally accumulation (review #6): 'active'/'fallback' are each FINAL
     # when noted — at most one of the two fires per search, and nothing renotes
     # after it. 'off' is entry/reset noise here; outcome_tally derives it.
@@ -95,6 +98,15 @@ def last_outcome() -> str:
     meta, not journald archaeology.
     """
     return getattr(_participation, "outcome", "off")
+
+
+def last_scores() -> dict[int, float]:
+    """``{item id: relevance}`` of this thread's last 'active' rerank, else empty.
+
+    The relevance alone, without the advantages that :mod:`kbcore.rerank_prior` adds for the
+    order: kbcore.recall leaves out what does not answer the prompt.
+    """
+    return getattr(_participation, "scores", {})
 
 
 def last_top_relevance() -> float | None:
@@ -286,7 +298,7 @@ def rerank_fused(
     scores = _scores(query, [docs_by_id[i] for i in ranked_ids])
     if scores is None:
         return fused
-    _note("active", max(scores))
+    _note("active", max(scores), dict(zip(ranked_ids, scores, strict=True)))
     by_id = {t[0]: t for t in head}
     rerank_order = rerank_prior.order(conn, ranked_ids, scores, boost_project)
     rerank_order += [t[0] for t in head if t[0] not in docs_by_id]  # doc-less keep rank

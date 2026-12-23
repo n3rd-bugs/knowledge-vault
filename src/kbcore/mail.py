@@ -38,7 +38,7 @@ from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.mail_board import tell_next
 from kbcore.mail_identity import Address, may_write, parse_address, touch, whoami
-from kbcore.mail_message import CLOSES_ITSELF, COLS, Message
+from kbcore.mail_message import CLOSES_ITSELF, COLS, ONLY_AN_END, Message
 from kbcore.mail_notice import KB_ADDRESS, lock_sending
 from kbcore.scrub import scrub
 
@@ -216,6 +216,25 @@ def unread_elsewhere(project: str | None = None, label: str = "") -> list[tuple[
             """,  # noqa: S608 — constant fragment
             (str(me), me.verified, f"{me.verified}/"),
         ).fetchall()
+
+
+def unannounced(project: str | None = None, label: str = "") -> tuple[Address, int, int]:
+    """``(my address, new messages, urgent ones)`` for a session that is not waiting for mail; 0
+    while it is, because its ``wait`` announces them. Unlike :func:`inbox` this changes nothing,
+    presence included: a session that types a prompt has not looked at its mail."""
+    me = whoami(project, label)
+    with connect() as conn:
+        new, urgent = conn.execute(
+            f"""
+            SELECT count(*), count(*) FILTER (WHERE urgent) FROM mail_messages
+             WHERE to_address = %(me)s AND done_at IS NULL AND read_at IS NULL
+               AND NOT {ONLY_AN_END}
+               AND NOT EXISTS (SELECT 1 FROM mail_boxes
+                                WHERE address = %(me)s AND listening_until > now())
+            """,  # noqa: S608 — constant fragment
+            {"me": str(me)},
+        ).fetchone()
+    return me, new, urgent
 
 
 def get(message_id: int, project: str | None = None, label: str = "") -> Message:

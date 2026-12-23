@@ -773,10 +773,10 @@ _RELAY_RECORDER = r"""#!/usr/bin/env bash
 D="$RELAY_REC"
 mkdir -p "$D"
 N=$(( $(cat "$D/.n" 2>/dev/null || echo 0) + 1 ))
-printf '%s' "$N" >"$D/.n"
 cat >"$D/chunk.$N"
 : >"$D/argv.$N"
 for a in "$@"; do printf '%s\0' "$a" >>"$D/argv.$N"; done
+printf '%s' "$N" >"$D/.n" # last: whoever waits for the count reads the rest at once
 echo $((4000 + N))
 """
 

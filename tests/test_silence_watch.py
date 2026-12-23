@@ -12,7 +12,7 @@ import pytest
 from kbcore import consolidation, db, notify
 from kbcore.config import settings
 from kbcore.ingest import ingest
-from kbworker import silence_watch, watcher
+from kbworker import container_watch, silence_watch, watcher
 
 NOW = datetime(2026, 12, 23, 6, 0, tzinfo=UTC)
 
@@ -200,7 +200,10 @@ def test_the_worker_loop_looks_every_few_minutes_not_on_every_tick(monkeypatch, 
 
     monkeypatch.setattr(watcher, "time", _Time)
     monkeypatch.setattr(silence_watch, "check", lambda: looks.append(clock["now"]))
+    containers: list[float] = []
+    monkeypatch.setattr(container_watch, "check", containers.append)
 
     watcher.main()
 
     assert looks == [1000.0, 1000.0 + silence_watch.CHECK_INTERVAL]
+    assert containers == [1000.0 + n * container_watch.CHECK_INTERVAL for n in range(3)]

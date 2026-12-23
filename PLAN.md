@@ -453,7 +453,7 @@ report of the same questions, also when that night had another embedder.
 
 | Unit | When | What |
 |---|---|---|
-| `kb-worker` | always | Inbox, daily document scan, requested jobs, the alarm for a missing nightly report |
+| `kb-worker` | always | Inbox, daily document scan, requested jobs, the alarms for a missing nightly report and for a container that keeps crashing |
 | `kb-ollama-bridge` | always | Lets the containers reach the local Ollama, which stays on loopback |
 | `kb-backup.timer` | 00:30 | Database and originals; keeps 14 days and 8 weeks |
 | `kb-consolidate.timer` | 01:30 | The nightly pass, then a fresh backup on this disk only |
@@ -510,6 +510,8 @@ search test. The push names the steps that were stopped early, and the first nig
 optional lines, so its 20-line limit cannot cut either. It is tried three times. If the newest
 nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker`
 sends one push of its own per missing report, because a pass that hangs or never starts sends none.
+It also asks Docker every five minutes how often it started each container again. Three times within an hour send
+one push, and the next one only after an hour without a crash. A container that is stopped raises no alarm.
 
 The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
 install, or with an update that failed or was refused, until the machine says something better. Two are left out: who

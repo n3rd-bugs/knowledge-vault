@@ -24,7 +24,7 @@ from kbcore.config import settings
 from kbcore.deepsearch import deep_search
 from kbcore.errors import client_text
 from kbcore.ingest import archive_original, ingest
-from kbworker import consolidate, eval_cases, reposcan, silence_watch
+from kbworker import consolidate, container_watch, eval_cases, reposcan, silence_watch
 from kbworker.watcher_parsers import is_supported, parse
 
 logger = logging.getLogger("kbworker.watcher")
@@ -173,6 +173,7 @@ def main() -> None:
 
     last_reposcan: float | None = None  # None ⇒ due immediately at startup
     last_silence: float | None = None
+    last_containers: float | None = None
     try:
         while True:
             scan_inbox()
@@ -185,6 +186,9 @@ def main() -> None:
             if last_silence is None or now - last_silence >= silence_watch.CHECK_INTERVAL:
                 silence_watch.check()
                 last_silence = now
+            if last_containers is None or now - last_containers >= container_watch.CHECK_INTERVAL:
+                container_watch.check(now)
+                last_containers = now
             time.sleep(POLL_INTERVAL)
     except KeyboardInterrupt:
         pass

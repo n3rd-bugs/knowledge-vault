@@ -2,10 +2,10 @@
 
 Split out of :mod:`kbcore.review_apply` (300-line ratchet): this half decides
 WHICH rows the machine may touch, that half performs the flips. Everything here
-is read-only — selection plus the rails (cooling-off, access exclusion, and the
-dup partition delegated to :mod:`kbcore.review_apply_dups`) — so a rail can be
-tested without any write path, which is exactly how they are pinned in
-``tests/test_auto_apply.py``.
+is read-only — selection plus the rails (cooling-off, access exclusion, open
+contradictions, and the dup partition delegated to :mod:`kbcore.review_apply_dups`)
+— so a rail can be tested without any write path, which is exactly how they are
+pinned in ``tests/test_auto_apply.py``.
 
 See :func:`kbcore.review_apply.auto_apply_rejects` for the owner decision
 (2026-08-02) these rails exist to bound.
@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from kbcore import review_apply_dups
+from kbcore import retired, review_apply_dups
 from kbcore.db import connect
 from kbcore.triage_sql import sql_triage_field, sql_triage_prior_field
 
@@ -60,6 +60,7 @@ COUNT_KEYS = (
     "skipped_linked_alternative",
     "cluster_winners_closed",
     "cluster_winner_remaining",
+    "skipped_contested",
 )
 
 
@@ -84,7 +85,7 @@ class Row(NamedTuple):
 class RunPlan(NamedTuple):
     """What one auto-apply run may do, partitioned so each list is a single fact.
 
-    ``eligible`` rows retire (rails 1-4 passed; surviving duplicates carry the
+    ``eligible`` rows retire (the rails passed; surviving duplicates carry the
     CLUSTER canonical in ``dup_of``). ``cluster_winners`` are duplicate rows whose
     OWN item won its cluster — never retired, closed as ``cluster_winner_closed``
     (the manual path's disposition since 2026-07-18, made undoable).
@@ -168,19 +169,50 @@ def candidates() -> list[Row]:
     return out
 
 
+def contested_items() -> set[int]:
+    """The items on either side of an OPEN contradiction row. Which of the two stays is that
+    row's question, often one that waits for the owner. Retiring one of them on a verdict
+    about it alone would answer the question, and the next moot sweep would close the row.
+
+    A side that the dedupe folded into another copy left search, and the copy carries its
+    claim now (:mod:`kbcore.review_moot` keeps such a row open), so that copy counts too."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT i.id, i.status FROM review_queue rq
+            JOIN items i ON i.id IN ((rq.detail->>'a_id')::bigint, (rq.detail->>'b_id')::bigint)
+            WHERE rq.resolved = false AND rq.reason = 'contradiction'
+            """
+        ).fetchall()
+        copies = {retired.successor(conn, i) for i, status in rows if status == "duplicate"}
+    return ({i for i, _status in rows} | copies) - {None}
+
+
+def stopping_rail(r: Row, cutoff: datetime, contested: set[int]) -> str | None:
+    """The count key of the first of the rails 1-3 that stops ``r``, whatever its verdict;
+    None when all of them let it pass."""
+    # Rail 1 COOLING-OFF: the owner must have seen this queued in >= N nightly
+    # digests before the machine acts. A missing stamp fails closed.
+    if r.triage_at is None or r.triage_at > cutoff:
+        return "skipped_cooling"
+    if r.accessed:  # Rail 2 ACCESS EXCLUSION
+        return "skipped_accessed"
+    return "skipped_contested" if r.item_id in contested else None  # Rail 3
+
+
 def _as_id(text: str | None) -> int | None:
     """A stored jsonb id as an int; None when absent or not an integer (fails CLOSED)."""
     return int(text) if text and text.lstrip("-").isdigit() else None
 
 
 def plan_run(cooling_days: int, counts: dict[str, int]) -> RunPlan:
-    """Apply rails 1-3 to the candidates; PARTITION them into a :class:`RunPlan`.
+    """Apply rails 1-4 to the candidates; PARTITION them into a :class:`RunPlan`.
 
     A row stopped by a rail is counted under the FIRST rail that stops it, in
-    order (cooling -> accessed), so the counters PARTITION the candidates and can
-    never double-count one row. At rail 3 each surviving ``reject_duplicate`` row
-    splits six ways (:func:`kbcore.review_apply_dups.split_dups`, whose docstring
-    holds the reasoning):
+    order (cooling -> accessed -> contested, :func:`stopping_rail`), so the counters
+    PARTITION the candidates and can never double-count one row. At rail 4 each
+    surviving ``reject_duplicate`` row splits six ways
+    (:func:`kbcore.review_apply_dups.split_dups`, whose docstring holds the reasoning):
 
     * retargeted onto its CLUSTER canonical → ``eligible`` (retire);
     * its OWN item is the cluster winner → ``skipped_cluster_winner`` /
@@ -198,14 +230,11 @@ def plan_run(cooling_days: int, counts: dict[str, int]) -> RunPlan:
     leaves of them — which is why each is its own key rather than a shared one.
     """
     cutoff = datetime.now(UTC) - timedelta(days=cooling_days)
+    contested = contested_items()
     survivors: list[Row] = []
     for r in candidates():
-        # Rail 1 COOLING-OFF: the owner must have seen this queued in >= N nightly
-        # digests before the machine acts. A missing stamp fails closed.
-        if r.triage_at is None or r.triage_at > cutoff:
-            counts["skipped_cooling"] += 1
-        elif r.accessed:  # Rail 2 ACCESS EXCLUSION
-            counts["skipped_accessed"] += 1
+        if stopped := stopping_rail(r, cutoff, contested):
+            counts[stopped] += 1
         else:
             survivors.append(r)
     split = review_apply_dups.split_dups(
@@ -218,7 +247,7 @@ def plan_run(cooling_days: int, counts: dict[str, int]) -> RunPlan:
     for r in survivors:
         if r.action != "reject_duplicate":
             eligible.append(r)
-        elif r.qid in split.retarget:  # Rail 3 — retire onto the cluster canonical
+        elif r.qid in split.retarget:  # Rail 4 — retire onto the cluster canonical
             eligible.append(r._replace(dup_of=split.retarget[r.qid]))
         elif r.qid in split.winners:
             counts["skipped_cluster_winner"] += 1

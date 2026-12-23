@@ -201,6 +201,7 @@ class ItemRef(BaseModel):
     title: str
     type: str
     status: str
+    project: str = ""
 
 
 class DeepSearchResult(BaseModel):
@@ -223,6 +224,7 @@ class ReviewEntry(BaseModel):
     status: str | None = None
     trust: str | None = None
     detail: dict = Field(default_factory=dict)
+    waits: str | None = None  # why its suggestion waits for the owner: a hold in force
 
 
 class SessionSummary(BaseModel):

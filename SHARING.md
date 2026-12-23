@@ -219,7 +219,7 @@ kb_project_token(project="myproj", machine="laptop")
 
 | Property | Behaviour |
 | --- | --- |
-| Scope | `contributor` role + exactly ONE read-write grant. It can search, browse and save in that project and **nothing anywhere else** |
+| Scope | `contributor` role + exactly ONE read-write grant. It can search, browse and save in that project and **nothing anywhere else**, unless you put the project in a group (`KB_PROJECT_GROUPS`): then it also reads the other members, and if `kb-system` is one of them, what its sessions report about the KB's own files is filed there |
 | Naming | `<project>@<machine>`, so `access_log` names the machine and revocation is per machine |
 | Revoke | `kb principal revoke myproj@laptop` — a timestamp flip; the next request stops |
 | Re-issue | Issuing again for the same (project, machine) **revokes the previous token**, so a leaked one dies when you replace it. Only the owner can replace a live token; a machine can renew its own. Do not revoke first: a revoked name cannot be issued again |

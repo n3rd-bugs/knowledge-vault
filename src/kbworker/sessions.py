@@ -25,7 +25,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from kbcore import extract_hygiene, llm
+from kbcore import extract_hygiene, llm, scope
 from kbcore.checkpoints import get_checkpoint, set_checkpoint
 from kbcore.config import settings
 from kbcore.db import transaction
@@ -163,7 +163,10 @@ def ingest_session(
             code_ref=None,  # FIX 6: a session window anchors no FILE (_session_provenance)
             branch=branch,
             extra_detail={"offset_range": f"{offset}-{new_offset}"},
-            extra_meta=_session_provenance(repo, commit),
+            extra_meta={
+                **_session_provenance(repo, commit),
+                "submitted_by": scope.current().name,  # as the queue stamps it
+            },
         )
         set_checkpoint(key, new_offset)
         return SessionSummary(

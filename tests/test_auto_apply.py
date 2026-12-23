@@ -22,12 +22,15 @@ import pytest
 from typer.testing import CliRunner
 
 from kbcore import (
+    consolidation,
     db,
     graph,
     notify,
     review_apply,
     review_apply_rails,
     review_apply_rows,
+    review_moot,
+    review_rejects,
     review_triage,
 )
 from kbcore import review as review_mod
@@ -163,7 +166,78 @@ def test_recently_accessed_items_are_left_for_the_human(kb):
     assert _status(old_use) == "archived"
 
 
-# --- rail 3: dup-target liveness --------------------------------------------
+# --- rail 3: open contradictions ---------------------------------------------
+
+
+def _contradiction(a: int, b: int) -> int:
+    assert consolidation.record_contradiction(a, b)
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT id FROM review_queue WHERE reason = 'contradiction' "
+            "AND (detail->>'a_id')::bigint = %s",
+            (a,),
+        ).fetchone()[0]
+
+
+@pytest.mark.parametrize("side", ["a", "b"])
+@pytest.mark.parametrize("action", ["reject_noise", "reject_duplicate"])
+def test_a_side_of_an_open_contradiction_is_never_retired(kb, action, side):
+    """A correction and the old note sit in a contradiction row that waits for the owner.
+    "Duplicate of the old note" retired the correction, and the next sweep closed the row."""
+    from kbcli.main import app
+
+    old = ingest("p", "note", "the port", "The API listens on 8080.", uri="old")
+    fix, qid = _unverified("fix")
+    contra = _contradiction(*((fix, old) if side == "a" else (old, fix)))
+    _triage(qid, action, dup_of=old if action == "reject_duplicate" else None)
+    untouched = _snapshot()
+
+    counts = review_apply.auto_apply_rejects()
+    assert counts == {**dict.fromkeys(review_apply_rails.COUNT_KEYS, 0), "skipped_contested": 1}
+    assert _snapshot() == untouched, "no write at all: the row and the item stay as they were"
+    out = runner.invoke(app, ["review", "auto-apply", "--dry-run"]).output
+    assert "0 accessed, 1 contested, 0 target gone" in out
+
+    review_mod.dismiss(contra)  # the owner settled the pair: the verdict counts again
+    counts = review_apply.auto_apply_rejects()
+    assert counts["skipped_contested"] == 0
+    assert counts["applied_noise"] + counts["applied_duplicate"] == 1
+    assert _status(fix) == review_apply_rails.APPLIED_STATUS[action] and _status(old) == "active"
+
+
+@pytest.mark.parametrize("action", ["reject_noise", "reject_duplicate"])
+def test_the_copy_that_carries_a_folded_side_is_never_retired(kb, action):
+    """The dedupe folded one side into an older copy. The moot sweep keeps the row open for the
+    owner, because that copy was never compared with the other side; it carries the claim now."""
+    older = ingest("p", "note", "ports", "An older text about ports.", uri="older")
+    copy, qid = _unverified("copy")
+    side, _q = _unverified("side")
+    other, _q = _unverified("other")
+    contra = _contradiction(side, other)
+    assert consolidation.mark_duplicate(side, copy)
+    _triage(qid, action, dup_of=older if action == "reject_duplicate" else None)
+
+    counts = review_apply.auto_apply_rejects()
+    assert counts == {**dict.fromkeys(review_apply_rails.COUNT_KEYS, 0), "skipped_contested": 1}
+    assert _status(copy) == "active"
+    assert review_moot.close_moot_contradictions() == 0 and _row(contra)[0] is False
+
+
+def test_the_wall_blocked_close_leaves_a_contested_row_open_too(kb):
+    """It closes exactly the rows that the run counts as cross-project."""
+    elsewhere = ingest("other", "note", "canonical", "the surviving body", uri="x-canon")
+    old = ingest("p", "note", "the port", "The API listens on 8080.", uri="old")
+    fix, qid = _unverified("fix")
+    contra = _contradiction(old, fix)
+    _triage(qid, "reject_duplicate", dup_of=elsewhere)
+    assert review_apply.auto_apply_rejects()["skipped_contested"] == 1
+    assert review_rejects.close_wall_blocked_rows() == 0 and _row(qid)[0] is False
+    review_mod.dismiss(contra)
+    assert review_apply.auto_apply_rejects()["skipped_cross_project"] == 1
+    assert review_rejects.close_wall_blocked_rows() == 1
+
+
+# --- rail 4: dup-target liveness --------------------------------------------
 
 
 def test_duplicate_applies_against_a_live_canonical(kb):
@@ -511,7 +585,7 @@ def test_the_walls_do_not_touch_an_ordinary_same_project_duplicate(kb):
     assert _status(dup) == "duplicate"
 
 
-# --- rail 4: state guard (raced by a human) ----------------------------------
+# --- rail 5: state guard (raced by a human) ----------------------------------
 
 
 def test_rows_raced_by_a_human_are_skipped_silently(kb, monkeypatch):
@@ -716,7 +790,7 @@ def test_dry_run_reports_but_changes_nothing(kb):
         assert resolved is False and "auto_resolution" not in detail
 
 
-# --- rail 5: the stamp -------------------------------------------------------
+# --- the stamp ---------------------------------------------------------------
 
 
 def test_applied_rows_carry_a_full_undo_stamp(kb):
@@ -743,7 +817,7 @@ def test_applied_rows_carry_a_full_undo_stamp(kb):
     assert _row(q_noise)[1]["triage"]["action"] == "reject_noise"
 
 
-# --- rail 6: undo ------------------------------------------------------------
+# --- undo --------------------------------------------------------------------
 
 
 def test_undo_restores_items_reopens_rows_and_vetoes_reapply(kb):

@@ -30,6 +30,7 @@ from kbcore import (
     review_bulk_rejects,
     review_moot,
     review_rejects,
+    review_since,
     review_triage,  # noqa: F401 — patch surface: tests patch `consolidate.review_triage.*`
 )
 from kbcore.config import settings
@@ -82,6 +83,7 @@ from kbworker.eval_cases import loggable
 from kbworker.evidence_step import (  # noqa: F401
     _EVIDENCE_STATS,
     _GATE_STATS,
+    _TRUST_STATS,
     _evidence,
     _evidence_batch,
 )
@@ -392,6 +394,7 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
             counts["auto_resolve_moot"] = moot
             counts.update(_EVIDENCE_STATS)  # recency guard: held tonight / held open
             counts.update(_GATE_STATS)  # precision gate: held tonight / open / judge gone
+            counts.update(_TRUST_STATS)  # trust guard: held tonight / held open
             return refreshed
 
         _run_step(counts, "evidence_refreshed", _ev)
@@ -456,6 +459,10 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
             logger.exception("host memory telemetry failed")
         counts["extraction_rejection_rate"] = _rejection_rate()
         _rerank_probe_step(counts)  # sidecar health into tonight's meta (review #5)
+
+        # Last, because the next report counts from this one's date on.
+        _run_step(counts, "newly_verified", lambda: review_since.promotions(since))
+        _run_step(counts, "auto_resolved_pairs", lambda: review_since.resolved_pairs(since))
 
         counts["run_secs"] = round(time.monotonic() - run_t0, 1)  # ADDED key (H7)
         report_id = _write_report(counts)

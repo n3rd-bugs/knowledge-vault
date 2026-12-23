@@ -173,6 +173,13 @@ def current() -> Principal:
     return val
 
 
+def sign_in() -> str:
+    """How the caller is known, for audit stamps: ``google`` or ``token`` on a served request,
+    ``local`` for the CLI and the worker, which run under the owner's ``.env``."""
+    val = _PRINCIPAL.get()
+    return "local" if val is _UNSET else (val.via or "token")
+
+
 @contextmanager
 def use_principal(principal: Principal):
     """Bind ``principal`` for the duration of the block (set/reset the ContextVar)."""

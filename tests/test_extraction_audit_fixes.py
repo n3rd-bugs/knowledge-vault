@@ -247,6 +247,7 @@ def test_tooling_item_routes_to_kb_system_domain_item_stays():
                 },
             ]
         ),
+        extra_meta={"submitted_by": "owner"},  # who may do this: test_tooling_sender.py
     )
     assert (saved, rejected) == (2, 0)
 

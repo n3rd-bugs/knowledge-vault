@@ -1,11 +1,13 @@
 """Owner-declared project groups: the projects of one client read each other.
 
-``KB_PROJECT_GROUPS`` ("acme=acme-api,acme-web;globex=globex,globex-fw") only tells
+``KB_PROJECT_GROUPS`` ("acme=acme-api,acme-web;globex=globex,globex-fw") tells
 kbcore WHICH grant rows to write; it is never consulted at request time. The
 authority is the rows themselves (Invariant 12): a machine token whose home project
 (its rw grant) is a member gets a READ-ONLY grant on every other member, so
 scope.project_predicate widens every read surface with no change to scope.py.
-Writing stays per project, and nothing is re-filed.
+Writing stays per project, with one exception that the nightly drain takes from this
+list: what a machine of ``kb-system``'s group reports about the KB's own files is
+filed there (:func:`kbcore.project_router.may_place`).
 
 Sibling rows are written only with INSERT ... ON CONFLICT DO NOTHING, never through
 principals.grant(), whose DO UPDATE SET rw = EXCLUDED.rw would turn a home rw grant

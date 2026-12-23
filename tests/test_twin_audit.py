@@ -327,6 +327,7 @@ def test_twin_audit_imports_no_write_path():
         "kbcore.ingest",
         "kbcore.ingest_queue",
         "kbcore.supersede",
+        "kbcore.doc_revisions",
         "kbcore.review",
         "kbcore.web_write",
         "kbcore.consolidation",

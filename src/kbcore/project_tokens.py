@@ -9,7 +9,8 @@ A project token is the narrow version:
 
 * **Scoped.** A ``kbg_`` principal with the ``contributor`` role and exactly one
   read-write grant — the named project. It can search, browse and save there,
-  and it can do nothing anywhere else.
+  and it can do nothing anywhere else, unless the owner puts the project in a
+  group (:mod:`kbcore.project_groups`).
 * **Per machine.** Named ``<project>@<machine>``, so revoking one laptop does
   not disturb the same project on another, and the audit log names which
   machine wrote what.

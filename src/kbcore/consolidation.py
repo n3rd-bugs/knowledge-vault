@@ -361,13 +361,16 @@ def mark_duplicate(dup_id: int, canonical_id: int) -> bool:
 
 
 def _prior_summaries(project: str, topic: str, exclude: int) -> list[int]:
+    """The active MACHINE summaries of a topic. A verified one is what a person confirmed or
+    corrected: it stays beside the new text."""
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT id FROM items
-            WHERE project = %s AND type = 'summary' AND status = 'active'
-              AND meta->>'topic' = %s AND id <> %s
-            ORDER BY id
+            SELECT i.id FROM items i LEFT JOIN sources s ON s.id = i.source_id
+            WHERE i.project = %s AND i.type = 'summary' AND i.status = 'active'
+              AND i.meta->>'topic' = %s AND i.id <> %s
+              AND COALESCE(s.trust, 'verified') <> 'verified'
+            ORDER BY i.id
             """,
             (project, topic, exclude),
         ).fetchall()
@@ -375,12 +378,13 @@ def _prior_summaries(project: str, topic: str, exclude: int) -> list[int]:
 
 
 def create_summary(project: str, topic: str, body: str, source_item_ids: list[int]) -> int:
-    """Create a NEW type='summary' item and supersede any prior one for the topic.
+    """Create a NEW type='summary' item and supersede any prior machine one for the topic.
 
     Fresh chunked+embedded item (trust='unverified' — auto-generated), linked
     ``derived_from`` to every source id; a prior active summary for the same
-    (project, topic) is superseded, never edited (Invariant 1). The timestamped
-    source uri makes the refresh a new item even if the body is byte-identical.
+    (project, topic) is superseded, never edited (Invariant 1), unless it is verified
+    (:func:`_prior_summaries`). The timestamped source uri makes the refresh a new item
+    even if the body is byte-identical.
 
     FIX 5 (audit 2026-07-26): the summary carries its PROVENANCE — ``source_ids``
     and ``source_trust``, the MINIMUM trust across those sources. Summaries built

@@ -135,6 +135,10 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ids = [r["id"] for r in rows]
         try:
             meta = row["meta"] or {}
+            # Who sent a text decides where its items may be filed (kbcore.project_router), so
+            # one joined from several senders names none; each row keeps its own stamp.
+            senders = {(r["meta"] or {}).get("submitted_by") for r in rows}
+            sender = senders.pop() if len(senders) == 1 else None
             # group_uri, never raw meta: the SQL guards degenerates and btrims —
             # 'session:' is truthy, so `or` missed it (review #5 pipe-5).
             uri = group.get("group_uri") or f"queue:{row['kind']}:{row['id']}"
@@ -203,7 +207,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         },
                         "extra_meta": {
                             **sessions._session_provenance(meta.get("repo"), meta.get("commit")),
-                            **({"submitted_by": s} if (s := meta.get("submitted_by")) else {}),
+                            **({"submitted_by": sender} if sender else {}),
                         },
                     }
                 )

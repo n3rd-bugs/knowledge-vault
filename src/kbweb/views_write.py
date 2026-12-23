@@ -101,10 +101,12 @@ def _ghost_404() -> Response:
 
 
 # A CONSTANT authz rejection — never the raw exception (which embeds the project
-# name): withheld vs read-only vs cap-lacking all collapse to identical bytes.
+# name): withheld vs read-only vs cap-lacking all collapse to identical bytes, and so
+# does an item that was replaced since the page was loaded.
 _REJECT_BODY = (
     "<h1>Operation not permitted</h1>"
-    "<p>This action is not available with your access.</p><p><a href='/'>search</a></p>"
+    "<p>This action is not available with your access, or the item has changed since you "
+    "loaded the page.</p><p><a href='/'>search</a></p>"
 )
 
 
@@ -244,10 +246,11 @@ async def supersede_item(request: Request) -> Response:  # POST /supersede/{id}
     _csrf_guard(request, form)
     new_body = str(form.get("new_body") or "")
     reason = str(form.get("reason") or "")
+    title = str(form.get("title") or "")  # empty: the old title stays
     if not new_body.strip():
         return _invalid()
     try:
-        supersede_for_review(item_id, new_body=new_body, reason=reason)
+        supersede_for_review(item_id, new_body=new_body, title=title, reason=reason)
     except DuplicateContent:
         # FIX 3: byte-identical to a fresh save (same 303 confirmation) — no dedupe
         # oracle, mirroring /save (a replacement dup could also collide cross-project).

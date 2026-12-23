@@ -29,7 +29,7 @@ _ORDER = (
 # verifies it. Who reads one item did not ask for its neighbours, so they must not carry the words
 # of such a save into a session: not while it waits, and not because it was rejected or replaced.
 # The status comes first to spare most reads the look into the queue: an active one was promoted.
-_UNAPPROVED_WEB_SAVE = (
+UNAPPROVED_WEB_SAVE = (
     "o.status <> 'active' AND s.trust = 'unverified' AND o.id IN "
     "(SELECT item_id FROM review_queue WHERE reason = 'web_contribution')"
 )
@@ -48,7 +48,7 @@ def read(conn: psycopg.Connection, item_id: int) -> list[Relation]:
     rows = conn.execute(
         f"""
         SELECT r.src_id, r.rel, r.dst_id, r.direction, r.other_kind, o.type,
-               CASE WHEN {_UNAPPROVED_WEB_SAVE} THEN NULL ELSE o.title END, o.status,
+               CASE WHEN {UNAPPROVED_WEB_SAVE} THEN NULL ELSE o.title END, o.status,
                CASE WHEN o.id IS NOT NULL THEN COALESCE(s.trust, 'verified') END
         FROM (
             SELECT id, src_id, rel, dst_id, 'out' AS direction,

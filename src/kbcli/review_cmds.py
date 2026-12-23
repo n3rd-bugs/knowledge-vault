@@ -13,7 +13,14 @@ import typer
 
 from kbcli import bulk_cmds, expire_cmds, promote_cmds
 from kbcli.repair_shared import _locked_apply
-from kbcore import render, review_apply, review_recency, review_restore, review_triage, triage_rest
+from kbcore import (
+    render,
+    review_apply,
+    review_restore,
+    review_triage,
+    review_trust_guard,
+    triage_rest,
+)
 from kbcore import review as review_mod
 from kbcore.config import settings
 from kbcore.errors import KBError
@@ -54,10 +61,16 @@ def review_list() -> None:
 
 
 @review_app.command("promote")
-def review_promote(queue_id: int = typer.Argument(...)) -> None:
-    """Promote the queued item to trust='verified' and resolve the row."""
+def review_promote(
+    queue_id: int = typer.Argument(...),
+    replaces: int | None = typer.Option(
+        None, "--replaces", help="for a web proposal: the item to replace, not the one it names"
+    ),
+) -> None:
+    """Promote the queued item to trust='verified' and resolve the row. A web proposal also
+    replaces the item it was written for."""
     try:
-        item_id = review_mod.promote(queue_id)
+        item_id = review_mod.promote(queue_id, replaces=replaces)
     except KBError as e:
         _fail(e)
     typer.echo(f"promoted item {item_id} to verified (queue {queue_id} resolved)")
@@ -131,10 +144,10 @@ def review_auto_apply(
 
     The same entry point the nightly worker calls (owner decision 2026-08-02).
     Only reject_* suggestions past the cooling-off window, never recalled in 30
-    days, with a live SAME-PROJECT dup target the twin linker has not already
-    ruled on — 'keep' is never touched and trust is never raised. Every effect,
-    retirement and cluster-winner close alike, is stamped and reversible via
-    ``undo-auto``, and both share the one --cap.
+    days, on neither side of an open contradiction, with a live SAME-PROJECT dup
+    target the twin linker has not already ruled on — 'keep' is never touched and
+    trust is never raised. Every effect, retirement and cluster-winner close alike,
+    is stamped and reversible via ``undo-auto``, and both share the one --cap.
     """
     try:
         counts = review_apply.auto_apply_rejects(cap, dry_run=dry_run)
@@ -146,7 +159,8 @@ def review_auto_apply(
     )
     typer.echo(
         f"skipped: {counts['skipped_cooling']} cooling, "
-        f"{counts['skipped_accessed']} accessed, {counts['skipped_target_gone']} target gone, "
+        f"{counts['skipped_accessed']} accessed, {counts['skipped_contested']} contested, "
+        f"{counts['skipped_target_gone']} target gone, "
         f"{counts['skipped_unresolvable_target']} unresolvable, "
         f"{counts['skipped_cross_project']} cross-project, "
         f"{counts['skipped_linked_alternative']} linked"
@@ -197,19 +211,27 @@ def review_apply_suggestion(
         False, "--include-held", help="with --all: also apply rows a hold keeps for the owner"
     ),
 ) -> None:
-    """Apply the suggested resolution(s) computed by the nightly evidence pass. --all
-    skips rows whose auto-resolve hold is in force (recency guard, precision gate)."""
+    """Apply the suggested resolution(s) computed by the nightly evidence pass. --all skips
+    the rows that wait for the owner: those with a hold in force (recency guard, trust guard,
+    precision gate), and those that one of the two guards would hold on the next night."""
     try:
         if apply_all:
             applied = skipped = 0
             for e in review_mod.list_open_review():
-                if not e.detail.get("suggested_resolution"):
+                sugg = e.detail.get("suggested_resolution")
+                if not sugg:
                     continue
-                if not include_held and review_recency.hold_in_force(e.detail):
-                    typer.echo(f"[{e.queue_id}] skipped: {e.detail['auto_resolve_hold']['reason']}")
+                # A hold is stamped on the second night; the guards are asked for the first.
+                hold = e.waits or review_trust_guard.waits_for_owner(sugg["keep"], sugg["retire"])
+                if hold and not include_held:
+                    typer.echo(f"[{e.queue_id}] skipped: {hold}")
                     skipped += 1
                     continue
-                retired = review_mod.apply_suggestion(e.queue_id)
+                try:
+                    retired = review_mod.apply_suggestion(e.queue_id)
+                except KBError as why:  # its item was retired meanwhile; the others still count
+                    typer.echo(f"[{e.queue_id}] not applied: {why}")
+                    continue
                 typer.echo(f"[{e.queue_id}] applied: item {retired} superseded")
                 applied += 1
             tail = f"; {skipped} held row(s) skipped (--include-held)" if skipped else ""

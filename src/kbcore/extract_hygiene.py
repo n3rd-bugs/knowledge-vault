@@ -44,6 +44,7 @@ class Hygiene:
     tags: list[str] = field(default_factory=list)
     code_ref: dict[str, Any] | None = None
     rerouted_from: str | None = None
+    kb_tooling: bool = False  # about the KB itself, but its sender may not place it there
     dropped_tags: list[str] = field(default_factory=list)
     unresolved_refs: list[str] = field(default_factory=list)
     noise_reason: str | None = None
@@ -53,6 +54,8 @@ class Hygiene:
         out: dict[str, Any] = {}
         if self.rerouted_from:
             out["rerouted_from"] = self.rerouted_from
+        if self.kb_tooling:
+            out["kb_tooling"] = True
         if self.dropped_tags:
             out["dropped_tags"] = list(self.dropped_tags)
         if self.unresolved_refs:
@@ -81,25 +84,30 @@ def evaluate(
     body: str,
     tags: list[str] | None = None,
     code_ref: dict[str, Any] | None = None,
+    sender: str | None = None,
 ) -> Hygiene:
     """Run every post-extraction rule over one candidate item. Never writes.
 
     The caller skips minting when ``noise_reason`` is set (counting the skip in
     the review detail), and otherwise ingests with the returned project / tags /
-    code_ref plus :meth:`Hygiene.meta` stamped onto the item meta.
+    code_ref plus :meth:`Hygiene.meta` stamped onto the item meta. ``sender`` is who
+    submitted the text (``submitted_by``), None when that is not known.
     """
     clean_ref = sanitize_code_ref(code_ref)
     reason = session_noise.noise_reason(title, body)
-    routed, rerouted_from = project_router.route_project(
-        project, title=title, body=body, code_ref=clean_ref
-    )
+    item = {"title": title, "body": body, "code_ref": clean_ref}
+    routed, rerouted_from = project_router.route_project(project, **item, sender=sender)
+    kb_tooling = rerouted_from is None and project_router.about_tooling(project, **item)
     kept_tags, dropped = tag_hygiene.filter_bled_tags(list(tags or []), title, body)
-    refs = ref_check.unresolved_refs(f"{title}\n{body}", project=routed)
+    # Names are looked up in the tree the item is ABOUT, wherever it is filed.
+    about = project_router.KB_TOOLING_PROJECT if kb_tooling else routed
+    refs = ref_check.unresolved_refs(f"{title}\n{body}", project=about)
     return Hygiene(
         project=routed,
         tags=kept_tags,
         code_ref=clean_ref,
         rerouted_from=rerouted_from,
+        kb_tooling=kb_tooling,
         dropped_tags=dropped,
         unresolved_refs=refs,
         noise_reason=reason,

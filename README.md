@@ -67,8 +67,8 @@ tokens are long-lived and refresh silently.
 | `kb_deep_search(question, project?, save?)` | **Multi-query retrieval + grounded, cited synthesis** for architecture digs (see §5) |
 | `kb_get(id, with_relations?)` | Full item: body, tags, code anchor, relations, supersession chain |
 | `kb_save(project, type, title, body, tags?, code_ref?, links?, valid_from?, valid_to?)` | Save a **verified** item (decision/gotcha/snippet/bug/…); `valid_from`/`valid_to` set its validity interval |
-| `kb_supersede(old_id, reason, new_body?/new_item_id?, valid_from?, valid_to?)` | Correct without losing history |
-| `kb_link(src, rel, dst, evidence_item_id?)` | Relate items (`fixes`, `alternative_to`, `depends_on`, …) |
+| `kb_supersede(old_id, reason, new_body?/new_item_id?, title?, valid_from?, valid_to?)` | Correct without losing history. `title` replaces a title that states the wrong claim; the duplicate of a living item is refused, with the id of the item to correct instead |
+| `kb_link(src, rel, dst, evidence_item_id?)` | Relate items (`fixes`, `alternative_to`, `depends_on`, …). Like `kb_supersede`, it replies with title and project of the items it touched |
 | `kb_timeline(project, from_date?, to_date?, limit?, types?, trust?)` | Chronological history incl. superseded; `types=["decision","gotcha"]` or `trust="verified"` narrow it |
 | `kb_projects()` | Registry: names, domains, item counts, last activity |
 | `kb_trace(node_id, node_kind?, depth?)` | BFS the relation + supersession graph as a tree |
@@ -150,7 +150,14 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
 - Instant + idempotent (re-submitting identical content is a no-op); ≤1 MB per call; content **and**
   metadata are scrubbed for secrets before storage; the reserved `kb-system` project can't be
   targeted remotely; the queue has a backlog cap.
+- An extracted item about the KB's own files moves to `kb-system` only if you sent the text, or a machine
+  whose project shares a group with `kb-system` in `KB_PROJECT_GROUPS`. Any other stays in its project,
+  marked `meta.kb_tooling`. A session that more than one sender added to counts as nobody's.
 - Nothing is trusted automatically — review with `kb review list` / `kb_review_resolve`, or the web UI.
+  Promote and reject refuse an item that was replaced meanwhile and name its successor. If the item that a
+  web proposal corrects was replaced, `kb review promote <id> --replaces <item>` applies the proposal to
+  another one. Each promotion records when and by which sign-in it was made, and the morning push counts
+  the new ones.
 
 ### Claude Code session hooks (both directions)
 
@@ -318,15 +325,22 @@ failure never aborts the rest:
    automatically supersedes the stale one (same source path). Git history is the decision; the KB
    just mirrors it. This also happens at scan time, so old-and-new never linger.
 3. **Dedupe** near-identical items to one canonical (keeps history).
-4. **Summaries** — (re)write topic summaries for tags that accumulated enough new items.
+4. **Summaries** — (re)write topic summaries for tags that accumulated enough new items. One that you
+   confirmed stays, and one that you corrected becomes a note that feeds the next summary.
 5. **Contradictions** — flag pairs of items that assert incompatible facts, into the review queue.
 6. **Evidence weightage** — for each open contradiction, judge nearby items as supporting side A, B,
    or neither, and record **raw + trust-weighted** counts (verified sources outweigh unverified
-   extractions). Counts accumulate night over night as new corroboration lands.
+   extractions; one session counts once per side, however often it says the same, and other witnesses
+   are asked before its repeats). Counts accumulate night over night as new corroboration lands.
 7. **Auto-resolve (bounded)** — when one side's evidence is decisively lopsided **and holds for two
-   consecutive nights**, the losing item is auto-superseded and the row closed (fully audited and
-   reversible). Everything below that bar stays in the queue with its evidence counts and a
-   **suggested resolution** you can apply anytime with `kb review apply <id>` (or `--all`).
+   consecutive nights**, the losing item is auto-superseded and the row closed. It is fully audited and
+   reversible: the morning push names the pairs, and `kb review restore <retired id> --apply` takes one
+   back (without `--apply` it only shows what it would do). Some pairs wait for you instead, and the push
+   counts them: a **verified item never loses to an unverified one** (confirm the other one, and the pair
+   is judged again), and no item loses to a clearly older one. Everything below that bar stays in the
+   queue with its evidence counts and a **suggested resolution** you can apply anytime with
+   `kb review apply <id>` (or `--all`, which leaves out the pairs that wait). While a contradiction is
+   open, no reject suggestion is applied to either side automatically.
 8. **Archive** stale items, **re-embed** anything on an old embedding model, write a report item.
 
 The pass also runs a **search-quality sentinel**: it replays the golden retrieval eval and flags any
@@ -363,7 +377,8 @@ watcher + daily repo-docs scan, and the nightly consolidation on a timer).
   (Google sign-in) for MCP.
 - Secrets scrubbed on every ingest (cloud/API keys, private keys, JWTs, `password=…`).
 - Automatic/remote extraction is `trust='unverified'`, quote-grounded, and review-gated — it can
-  contribute knowledge but never poison the `verified` tier.
+  contribute knowledge but never poison the `verified` tier, nor replace a verified item in a
+  contradiction.
 - Automatic contradiction resolution is bounded: mechanical (git-derived doc refreshes) and
   decisively-corroborated (2-night stable) cases only; everything is a reversible supersession, never
   a delete; both tiers have kill switches. See §9.

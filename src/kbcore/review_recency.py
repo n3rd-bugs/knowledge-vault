@@ -41,8 +41,11 @@ the gap it was taken at; raising the knob past that gap releases the row back
 into the refresh (the knob is the owner's policy, read at call time). An
 ``owner_restore`` hold (``kbcore.review_restore``) is an unconditional veto.
 
-PRECISION GATE (2026-10-25, :mod:`kbcore.review_judge_gate`): a retire the recency
-guard lets through is re-judged by the contradiction seat first; "no conflict"
+TRUST GUARD (:mod:`kbcore.review_trust_guard`): a verified item is never retired for an
+unverified one; the row is held the same way (kind ``verified_retire``).
+
+PRECISION GATE (2026-10-25, :mod:`kbcore.review_judge_gate`): a retire that both guards
+let through is re-judged by the contradiction seat first; "no conflict"
 holds the row the same way (kind ``judge_no_conflict``).
 """
 
@@ -68,6 +71,7 @@ AUTO_RESOLVE_REASON = "auto: evidence margin stable across nightly refreshes"
 HOLD_KEY = "auto_resolve_hold"
 HOLD_NEWER = "newer_retire"  # the recency guard held it
 HOLD_RESTORED = "owner_restore"  # the owner restored the retired side: veto
+HOLD_VERIFIED = "verified_retire"  # the trust guard held it: verified loses to unverified
 HOLD_JUDGE = "judge_no_conflict"  # the precision gate's judge found no conflict
 HOLD_FAILED = "judge_failed"  # the gate's judge gave no verdict on THIS pair (final at 3)
 GATE_RETRY = "gate_retry"  # a no-verdict counted on the row; re-judged next pass
@@ -116,22 +120,23 @@ def hold_in_force(detail: Mapping[str, Any] | None) -> bool:
     * ``newer_retire`` — while the stored suggestion is still the one that was
       held AND its gap is still beyond the CURRENT window: a raised knob
       releases the row, a changed suggestion means the hold is stale.
-    * ``judge_no_conflict`` and a FINAL ``judge_failed`` — while the suggestion is
-      unchanged: STICKY like the owner veto (a held row is never refreshed, so in
-      practice until the owner acts). Releasing it on a gate-off or seat rollback
-      would retire the pair on the very next pass — its streak is past the threshold.
+    * ``verified_retire``, ``judge_no_conflict`` and a FINAL ``judge_failed`` — while the
+      suggestion is unchanged: STICKY like the owner veto (a held row is never refreshed,
+      so in practice until the owner acts; ``review_trust_guard.release`` lifts the first
+      kind once its reason is gone). Releasing one on a gate-off or seat rollback would
+      retire the pair on the very next pass — its streak is past the threshold.
     """
     hold = (detail or {}).get(HOLD_KEY)
     if not isinstance(hold, Mapping):
         return False
     if hold.get("kind") == HOLD_RESTORED:
         return True
-    if hold.get("kind") not in (HOLD_NEWER, HOLD_JUDGE, HOLD_FAILED):
+    if hold.get("kind") not in (HOLD_NEWER, HOLD_VERIFIED, HOLD_JUDGE, HOLD_FAILED):
         return False
     sugg = (detail or {}).get("suggested_resolution") or {}
     if (sugg.get("keep"), sugg.get("retire")) != (hold.get("keep"), hold.get("retire")):
         return False
-    if hold.get("kind") == HOLD_JUDGE:
+    if hold.get("kind") in (HOLD_JUDGE, HOLD_VERIFIED):
         return True
     if hold.get("kind") == HOLD_FAILED:
         return hold.get("final") is True  # until then the pair is re-judged next pass
@@ -139,43 +144,41 @@ def hold_in_force(detail: Mapping[str, Any] | None) -> bool:
     return isinstance(gap, int | float) and not isinstance(gap, bool) and would_hold(float(gap))
 
 
-def held_newer(detail: Mapping[str, Any] | None) -> bool:
-    """A row held by the recency guard (not an owner veto) — the digest's count."""
-    hold = (detail or {}).get(HOLD_KEY)
-    return hold_in_force(detail) and isinstance(hold, Mapping) and hold.get("kind") == HOLD_NEWER
-
-
-def held_judge(detail: Mapping[str, Any] | None, kind: str) -> bool:
-    """A row whose precision-gate hold of ``kind`` is in force — the digest's counts."""
+def held(detail: Mapping[str, Any] | None, kind: str) -> bool:
+    """A row whose hold of ``kind`` is in force — the digest's counts."""
     hold = (detail or {}).get(HOLD_KEY)
     return hold_in_force(detail) and isinstance(hold, Mapping) and hold.get("kind") == kind
 
 
-def hold_row(queue_id: int, keep: int, retire: int, gap_days: float) -> bool:
-    """Stamp the recency hold on an OPEN row; the row stays pending. True iff new.
+def waits(detail: Mapping[str, Any] | None) -> str | None:
+    """Why the row waits for the owner: the reason of the hold in force, None without one."""
+    if not hold_in_force(detail):
+        return None
+    return detail[HOLD_KEY].get("reason", "held - owner decision")
 
-    Idempotent: a row already held for the same ``(keep, retire)`` is left
-    byte-identical (its first ``at`` stands), and a resolved row is never
-    touched. A JSONB merge into the row's own key — never a new row.
+
+def hold_row(queue_id: int, keep: int, retire: int, gap_days: float) -> bool:
+    """Stamp the recency hold on an OPEN row; the row stays pending. True iff new."""
+    # UNROUNDED gap: hold_in_force re-tests it against the window every night, and
+    # a rounded gap just past the window would release + re-hold it nightly.
+    why = {"gap_days": gap_days, "window_days": window_days(), "reason": hold_reason(gap_days)}
+    return stamp_hold(queue_id, {"kind": HOLD_NEWER, "keep": keep, "retire": retire}, why)
+
+
+def stamp_hold(queue_id: int, probe: dict[str, Any], why: dict[str, Any]) -> bool:
+    """Write a hold (``probe`` = its kind and pair) on an OPEN row. True iff new.
+
+    Idempotent: a row already held for the same ``probe`` is left byte-identical
+    (its first ``at`` stands), and a resolved row is never touched. A JSONB merge
+    into the row's own key — never a new row.
     """
-    stamp = {
-        "kind": HOLD_NEWER,
-        "keep": keep,
-        "retire": retire,
-        # UNROUNDED: hold_in_force re-tests it against the window every night, and
-        # a rounded gap just past the window would release + re-hold it nightly.
-        "gap_days": gap_days,
-        "window_days": window_days(),
-        "reason": hold_reason(gap_days),
-        "at": datetime.now(UTC).isoformat(),
-    }
-    probe = {"kind": HOLD_NEWER, "keep": keep, "retire": retire}
+    stamp = {**probe, **why, "at": datetime.now(UTC).isoformat()}
     with transaction() as conn:
         row = conn.execute(
             "UPDATE review_queue SET detail = COALESCE(detail, '{}'::jsonb) || %s "
             "WHERE id = %s AND resolved = false "
             "AND NOT COALESCE(detail->'auto_resolve_hold' @> %s, false) "
-            # never overwrite an owner's restore veto with a recency hold
+            # never overwrite an owner's restore veto with a hold of ours
             "AND COALESCE(detail->'auto_resolve_hold'->>'kind', '') <> %s RETURNING id",
             (Jsonb({HOLD_KEY: stamp}), queue_id, Jsonb(probe), HOLD_RESTORED),
         ).fetchone()
@@ -185,8 +188,8 @@ def hold_row(queue_id: int, keep: int, retire: int, gap_days: float) -> bool:
 class Outcome(NamedTuple):
     """What one auto-resolution attempt did: ``retired`` = the superseded id when
     automation acted; ``hold`` = the hold kind stamped THIS call (HOLD_NEWER,
-    HOLD_JUDGE, HOLD_FAILED), GATE_DEFERRED, or None (nothing stamped — e.g. the
-    owner closed the row meanwhile). Counts come from this, never a re-query."""
+    HOLD_VERIFIED, HOLD_JUDGE, HOLD_FAILED), GATE_DEFERRED, or None (nothing stamped —
+    e.g. the owner closed the row meanwhile). Counts come from this, never a re-query."""
 
     retired: int | None
     hold: str | None
@@ -201,11 +204,12 @@ def resolve_contradiction(queue_id: int, keep: int, retire: int, *, judge: bool 
     audited (supersede reason + relation + an ``auto_resolution`` stamp on the
     row + report count + log line) and reversible (``kb review restore``).
 
-    RECENCY GUARD (module docstring): when ``retire`` is newer than ``keep`` by
-    more than the window, NOTHING is superseded — the row is held (stamped,
-    still open). A side that is no longer active (retired earlier in the pass, or
-    archived) raises ``AlreadySuperseded`` FIRST, gate on or off: the moot path
-    closes the row, which open_contradiction_rows could never return again.
+    RECENCY GUARD, TRUST GUARD (module docstring): when ``retire`` is newer than
+    ``keep`` by more than the window, or verified while ``keep`` is not, NOTHING is
+    superseded — the row is held (stamped, still open). A side that is no longer
+    active (retired earlier in the pass, or archived) raises ``AlreadySuperseded``
+    FIRST, gate on or off: the moot path closes the row, which
+    open_contradiction_rows could never return again.
     PRECISION GATE (when on, :mod:`kbcore.review_judge_gate`): the contradiction
     seat re-judges the pair with a strict three-state parse; "no conflict" or no
     verdict holds the row; ``judge=False`` (the pass has lost its judge) defers such
@@ -221,12 +225,17 @@ def resolve_contradiction(queue_id: int, keep: int, retire: int, *, judge: bool 
         if stamped:
             logger.info("contradiction row %s held: %s", queue_id, hold_reason(gap))
         return Outcome(None, HOLD_NEWER if stamped else None)
-    if settings.kb_auto_resolve_judge_gate:
-        from kbcore import review_judge_gate  # lazy: it imports this module's hold kinds
+    from kbcore import review_judge_gate, review_trust_guard  # lazy: they import the hold kinds
 
+    if held := review_trust_guard.check(queue_id, keep, retire):
+        return held
+    if settings.kb_auto_resolve_judge_gate:
         why = review_judge_gate.gate(queue_id, keep, retire, judge=judge)
         if why is not review_judge_gate.CONFIRMED:
             return Outcome(None, why or None)
+        # The judge takes its time, and the owner may have confirmed the item meanwhile.
+        if held := review_trust_guard.check(queue_id, keep, retire):
+            return held
     if not _still_open(queue_id):  # the owner closed or vetoed it since the snapshot
         return Outcome(None, None)
     supersede(retire, new_item_id=keep, reason=AUTO_RESOLVE_REASON)

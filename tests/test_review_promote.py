@@ -283,6 +283,8 @@ def test_apply_promotes_and_closes_the_row_exactly_as_the_singular_promote(kb):
     m_resolved, m_detail = _row(q_manual)
     b_resolved, b_detail = _row(q_batched)
     assert m_resolved and b_resolved, "both paths resolve the open row"
+    for detail in (m_detail, b_detail):  # when, and by which sign-in; nothing else is added
+        assert set(detail.pop("promoted")) == {"at", "by"}
     assert m_detail == b_detail == {"rejected_count": 0}, "neither path rewrites detail"
 
 

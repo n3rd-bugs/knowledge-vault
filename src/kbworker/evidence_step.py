@@ -15,11 +15,12 @@ from datetime import UTC, datetime
 from types import ModuleType
 from typing import Any
 
-from kbcore import evidence, review_recency
+from kbcore import evidence, review_recency, review_trust_guard
 from kbcore.config import settings
 from kbcore.db import lock_lost
 from kbcore.errors import AlreadySuperseded, ExtractorUnavailable
 from kbcore.review import close_contradiction_rows_for
+from kbcore.review_recency import GATE_RETRY, HOLD_FAILED, HOLD_JUDGE, HOLD_NEWER, HOLD_VERIFIED
 from kbworker.tail_ops import STOP_CHECK_EVERY, StopCheck
 
 logger = logging.getLogger("kbworker.consolidate")
@@ -42,6 +43,36 @@ _GATE_STATS: dict[str, int] = {
     "auto_resolve_judge_failed_open": 0,
     "auto_resolve_gate_unavailable": 0,
 }
+# TRUST GUARD tallies (kbcore.review_trust_guard), like the recency guard's.
+_TRUST_STATS: dict[str, int] = {
+    "auto_resolve_verified_held": 0,
+    "auto_resolve_verified_held_open": 0,
+}
+# A hold kind -> where it counts: rows held THIS pass, and every open row it holds now.
+_TALLY: dict[str, tuple[dict[str, int], str, str | None]] = {
+    HOLD_NEWER: (_EVIDENCE_STATS, "auto_resolve_held", "auto_resolve_held_open"),
+    HOLD_VERIFIED: (_TRUST_STATS, "auto_resolve_verified_held", "auto_resolve_verified_held_open"),
+    HOLD_JUDGE: (_GATE_STATS, "auto_resolve_judge_held", "auto_resolve_judge_held_open"),
+    HOLD_FAILED: (_GATE_STATS, "auto_resolve_judge_failed", "auto_resolve_judge_failed_open"),
+    GATE_RETRY: (_GATE_STATS, "auto_resolve_judge_retry", None),  # counted, not held
+}
+
+
+def _reset_tallies(rows: list[Row]) -> None:
+    """Start a pass: nothing held yet, and what earlier passes hold."""
+    for stats in (_EVIDENCE_STATS, _GATE_STATS, _TRUST_STATS):
+        stats.update(dict.fromkeys(stats, 0))
+    for kind, (stats, _tonight, held_open) in _TALLY.items():
+        if held_open:
+            stats[held_open] = sum(1 for r in rows if review_recency.held(r[3], kind))
+
+
+def _count_hold(kind: str | None, by: int = 1) -> None:
+    """One row held this pass; ``by=-1`` takes it back."""
+    if kind in _TALLY:
+        stats, *keys = _TALLY[kind]
+        for key in filter(None, keys):
+            stats[key] += by
 
 
 def _seam() -> ModuleType:
@@ -109,6 +140,10 @@ def _evidence(
     forever). A stable suggestion kbcore holds tonight counts in
     ``_EVIDENCE_STATS`` instead of ``auto_resolved``.
 
+    TRUST GUARD: a verified item is never retired for an unverified one; such a row is
+    held and skipped the same way (``_TRUST_STATS``), until the owner decides it or
+    confirms the item to keep.
+
     PRECISION GATE (2026-10-25): with ``kb_auto_resolve_judge_gate`` on, kbcore
     re-judges each stable suggestion (strict three-state parse) before retiring; a
     gate hold counts in ``_GATE_STATS`` (and is skipped the same way afterwards).
@@ -123,27 +158,14 @@ def _evidence(
     advancing them.
     """
     started = evidence.utc_instant(pass_at) or datetime.now(UTC)
+    review_trust_guard.release()  # before the rows are read: a lifted hold is live again
     rows = evidence.open_contradiction_rows()
     refreshed = 0
     auto_resolved = 0
     moot = 0
-    held = 0
     gate_down = False  # the first unreachable gate judge: defer what needs it, all pass
     live = [r for r in rows if not review_recency.hold_in_force(r[3])]
-    held_before = sum(1 for r in rows if review_recency.held_newer(r[3]))
-    _EVIDENCE_STATS.update(auto_resolve_held=0, auto_resolve_held_open=held_before)
-    _GATE_STATS.update(
-        auto_resolve_judge_held=0,
-        auto_resolve_judge_failed=0,
-        auto_resolve_judge_retry=0,
-        auto_resolve_judge_held_open=sum(
-            1 for r in rows if review_recency.held_judge(r[3], review_recency.HOLD_JUDGE)
-        ),
-        auto_resolve_judge_failed_open=sum(
-            1 for r in rows if review_recency.held_judge(r[3], review_recency.HOLD_FAILED)
-        ),
-        auto_resolve_gate_unavailable=0,
-    )
+    _reset_tallies(rows)
     batch = _evidence_batch(live)
     # Phase 1 refreshes every row (evidence_side calls on the default model); phase 2
     # resolves the rows whose suggestion is stable. Split so the precision gate's
@@ -223,30 +245,17 @@ def _evidence(
             continue
         if out.retired is None:  # every unresolved candidate gets the post-pass moot check
             unresolved.append((queue_id, sugg["keep"], sugg["retire"], out.hold))
-        if out.hold in (review_recency.GATE_RETRY, review_recency.HOLD_FAILED):
-            if out.hold == review_recency.HOLD_FAILED:  # the third: final, sticky
-                _GATE_STATS["auto_resolve_judge_failed"] += 1
-                _GATE_STATS["auto_resolve_judge_failed_open"] += 1
-            else:
-                _GATE_STATS["auto_resolve_judge_retry"] += 1
-            no_verdict_run += 1
-            if no_verdict_run >= 2 and not gate_down:
-                gate_down = True
-                logger.warning("precision gate: two no-verdicts in a row; judge treated as down")
-            continue
-        if out.hold == review_recency.HOLD_JUDGE:  # the judge answered: the run resets
-            no_verdict_run = 0
-            _GATE_STATS["auto_resolve_judge_held"] += 1
-            _GATE_STATS["auto_resolve_judge_held_open"] += 1
-            continue
-        if out.hold == review_recency.HOLD_NEWER:  # no judge asked: the run is untouched
-            held += 1
-            _EVIDENCE_STATS.update(
-                auto_resolve_held=held, auto_resolve_held_open=held_before + held
-            )
-            continue
-        if out.retired is None:  # nothing stamped (the owner closed it meanwhile)
-            continue
+            _count_hold(out.hold)
+            if out.hold in (GATE_RETRY, HOLD_FAILED):
+                no_verdict_run += 1
+                if no_verdict_run >= 2 and not gate_down:
+                    gate_down = True
+                    logger.warning(
+                        "precision gate: two no-verdicts in a row; judge treated as down"
+                    )
+            elif out.hold == HOLD_JUDGE:  # the judge answered: the run resets
+                no_verdict_run = 0
+            continue  # held by a guard (no judge asked), or closed by the owner meanwhile
         if gated:
             no_verdict_run = 0  # a gated retirement means the judge confirmed
         auto_resolved += 1
@@ -261,11 +270,6 @@ def _evidence(
     # A candidate left unresolved earlier in phase 2 whose keeper OR loser a later row
     # then retired is moot: close it (open_contradiction_rows, both sides active, would
     # never return it) and take back any hold it was counted under tonight.
-    undo = {
-        review_recency.HOLD_JUDGE: ("auto_resolve_judge_held", "auto_resolve_judge_held_open"),
-        review_recency.HOLD_FAILED: ("auto_resolve_judge_failed", "auto_resolve_judge_failed_open"),
-        review_recency.GATE_RETRY: ("auto_resolve_judge_retry", None),
-    }
     if lock_lost():
         unresolved = []  # ...and close nothing either: the next step's check_lock ends the pass
     for queue_id, keep, retire, kind in unresolved:
@@ -278,14 +282,7 @@ def _evidence(
             continue
         moot += 1
         logger.warning("contradiction row %s moot after phase 2 (%d closed)", queue_id, closed)
-        if kind == review_recency.HOLD_NEWER:
-            held -= 1
-            _EVIDENCE_STATS.update(
-                auto_resolve_held=held, auto_resolve_held_open=held_before + held
-            )
-        for key in undo.get(kind, ()):
-            if key:
-                _GATE_STATS[key] -= 1
+        _count_hold(kind, by=-1)
     if len(live) > len(batch):
         logger.info(
             "evidence refresh capped at %d pairs; %d open pairs deferred to the next run",

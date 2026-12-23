@@ -52,7 +52,7 @@ from kbworker.digest_lines import (  # noqa: F401
     _trust_watch_line,
     night_of,
 )
-from kbworker.digest_recency_lines import auto_resolve_held_line, judge_held_line, judged_line
+from kbworker.digest_recency_lines import contradiction_lines, verified_line
 from kbworker.eval_epoch_lines import escalates, eval_case_lines, eval_epoch_line, first_pass_lines
 
 logger = logging.getLogger("kbworker.tail_steps")
@@ -135,13 +135,9 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(stopped_line)
     if epoch := eval_epoch_line(counts):  # said once: a new test set, set the floors again
         lines.append(epoch)
+    lines += verified_line(counts)  # also where the cap cannot cut it
     lines += backup_fact_lines(counts) + capacity_lines(counts)
-    if judged := judged_line(counts):  # "judged pairs: N", + trimmed / no verdict (KB 55589)
-        lines.append(judged)
-    if held := auto_resolve_held_line(counts):  # recency guard: pairs awaiting the owner
-        lines.append(held)
-    if gated := judge_held_line(counts):  # precision gate: judge found no conflict
-        lines.append(gated)
+    lines += contradiction_lines(counts)  # judged, resolved and held pairs
     # Deferral-cap pressure (review #3 P1 rider): fires ~2 nights of deferrals
     # BEFORE the escalation it warns about (the escalation line is ALERT-class).
     if near_cap := counts.get("groups_near_deferral_cap"):

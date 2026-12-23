@@ -21,9 +21,10 @@ from datetime import datetime
 
 from kbcore import consolidation, llm, review_judge_gate
 from kbcore.config import settings
+from kbcore.doc_revisions import same_uri_active_pairs
 from kbcore.errors import KBError
 from kbcore.review import close_contradiction_rows_for
-from kbcore.supersede import same_uri_active_pairs, supersede
+from kbcore.supersede import supersede
 from kbworker import contradiction_blanks, prep, summary_budget, summary_stamps
 from kbworker.contradiction_budget import _contradiction_pair_cap, no_verdict_guard
 

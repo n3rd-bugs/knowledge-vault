@@ -25,7 +25,7 @@ from kbcli import (
     review_cmds,
     seeds,
 )
-from kbcore import graph, item_filters, items, search, search_text_only
+from kbcore import browse, graph, item_filters, items, search, search_text_only
 from kbcore import ingest as ingest_mod
 from kbcore import migrate as migrate_mod
 from kbcore import reembed as reembed_mod
@@ -217,6 +217,7 @@ def supersede_cmd(
     reason: str = typer.Option(..., "--reason"),
     new_body: str | None = typer.Option(None, "--body"),
     new_item_id: int | None = typer.Option(None, "--new-item"),
+    title: str | None = typer.Option(None, "--title", help="New title (--body path)"),
     valid_from: str | None = typer.Option(
         None, "--valid-from", help="Override the replacement's valid-time start (--body path)"
     ),
@@ -230,13 +231,14 @@ def supersede_cmd(
             old_id,
             new_item_id=new_item_id,
             new_body=new_body,
+            title=title,
             reason=reason,
             valid_from=items.parse_instant(valid_from, "valid_from") if valid_from else None,
             valid_to=items.parse_instant(valid_to, "valid_to") if valid_to else None,
         )
     except (KBError, ValueError) as e:
         _fail(e)
-    typer.echo(f"item {old_id} superseded by {new_id}")
+    typer.echo(browse.touched(f"item {old_id} superseded by {new_id}", old_id, new_id))
 
 
 @app.command("archive")
@@ -271,7 +273,7 @@ def link_cmd(
         graph.link(src, rel, dst, evidence_item=evidence)
     except KBError as e:
         _fail(e)
-    typer.echo(f"linked {src} -{rel}-> {dst}")
+    typer.echo(browse.touched(f"linked {src} -{rel}-> {dst}", src, dst))
 
 
 @app.command()

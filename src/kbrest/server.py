@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from kbcore import (
+    browse,
     compress,
     enrolment,
     graph,
@@ -350,15 +351,10 @@ def _register_write(app: FastAPI) -> None:
 
     @app.post("/api/items/{item_id}/supersede")
     def api_supersede(item_id: int, payload: SupersedeRequest) -> dict:
-        new_id = supersede.supersede(
-            item_id,
-            new_item_id=payload.new_item_id,
-            new_body=payload.new_body,
-            reason=payload.reason,
-            valid_from=payload.valid_from,
-            valid_to=payload.valid_to,
-        )
-        return {"old_item_id": item_id, "new_item_id": new_id}
+        new_id = supersede.supersede(item_id, **payload.model_dump())
+        ref = browse.item_refs([new_id]).get(new_id)
+        named = {"title": ref.title, "project": ref.project} if ref else {}
+        return {"old_item_id": item_id, "new_item_id": new_id, **named}
 
     @app.post("/api/links", status_code=201)
     def api_link(payload: LinkRequest) -> dict:

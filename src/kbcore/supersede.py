@@ -8,16 +8,38 @@ relation records the edge (Invariant 1/5).
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from typing import Any
 
+import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import scope
-from kbcore.db import connect, transaction
+from kbcore import retired, scope
+from kbcore.db import transaction
 from kbcore.errors import AlreadySuperseded, DuplicateContent, InvalidOperation, NotFound
 from kbcore.ingest import _as_utc, ingest_in
 
 logger = logging.getLogger("kbcore.supersede")
+
+#: What an item's meta says about its OLD text: the quote behind it and how that was repaired,
+#: the names in it that exist nowhere, the secrets taken out of it.
+_ABOUT_THE_TEXT = ("redactions", "quote", "quote_repair", "unresolved_refs")
+#: What the nightly notes on a topic summary (consolidation.create_summary).
+_ABOUT_A_SUMMARY = ("topic", "consolidation", "extractor", "source_ids", "source_trust")
+
+
+def inherited(type_: str, meta: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    """``(type, meta)`` that a correction inherits from the item it corrects.
+
+    Anchors and provenance go along; what described the old text does not. A corrected topic
+    summary becomes a note with the topic's tag: the next refresh reads that as a source,
+    where it would replace or ignore another summary.
+    """
+    left_behind = _ABOUT_THE_TEXT
+    if type_ == "summary":
+        type_, left_behind = "note", _ABOUT_THE_TEXT + _ABOUT_A_SUMMARY
+    return type_, {k: v for k, v in (meta or {}).items() if k not in left_behind}
 
 
 def supersede(
@@ -25,11 +47,19 @@ def supersede(
     *,
     new_item_id: int | None = None,
     new_body: str | None = None,
+    title: str | None = None,
     reason: str,
     valid_from: datetime | None = None,
     valid_to: datetime | None = None,
+    conn: psycopg.Connection | None = None,
 ) -> int:
     """Supersede *old_id* with an existing item or a new body. Returns the new item id.
+
+    On the ``new_body`` path the replacement keeps the old title unless ``title`` is given;
+    :func:`inherited` says what else it keeps. A duplicate is refused while the copy it was
+    folded into lives on, because that text would stay as it is; when no copy is left, the
+    correction brings the fact back. ``conn`` runs this inside the caller's transaction
+    (:func:`kbcore.review.promote`).
 
     Valid-time (WP1): the MANDATED correction path must not erase a fact's validity
     window. On the ``new_body`` path the replacement INHERITS the old item's
@@ -65,8 +95,11 @@ def supersede(
         # would edit that item's window from a supersede call — reject instead of
         # silently ignoring the arguments.
         raise InvalidOperation("valid_from/valid_to apply only to the new_body path")
+    title = (title or "").strip() or None
+    if new_item_id is not None and title:
+        raise InvalidOperation("title applies only to the new_body path")
 
-    with transaction() as conn:
+    with transaction() if conn is None else nullcontext(conn) as conn:
         row = conn.execute(
             "SELECT project, type, title, tags, status, meta, valid_from, valid_to "
             "FROM items WHERE id = %s FOR UPDATE",  # lock the old row: serialize
@@ -76,7 +109,7 @@ def supersede(
         ).fetchone()
         if row is None:
             raise NotFound(f"item {old_id} does not exist")
-        project, type_, title, tags, status, old_meta, old_valid_from, old_valid_to = row
+        project, type_, old_title, tags, status, old_meta, old_valid_from, old_valid_to = row
         # A withheld old item must be byte-identical to a missing one — gate readability
         # BEFORE writability, else assert_writable would leak the withheld project's NAME
         # (existence + project-name oracle over arbitrary old_ids). Mirrors the
@@ -90,7 +123,9 @@ def supersede(
         scope.require_cap(scope.CAP_SAVE)
         scope.assert_writable(project)
         if status == "superseded":
-            raise AlreadySuperseded(f"item {old_id} is already superseded")
+            raise AlreadySuperseded(retired.describe(conn, old_id, "already superseded"))
+        if status == "duplicate" and (heir := retired.successor(conn, old_id)):
+            raise InvalidOperation(f"item {old_id} is a duplicate of item {heir}: correct that one")
 
         # The instant (if any) at which the OLD ROW stops being the current record:
         # a NEW start (explicit override or the new item's own valid_from) when one
@@ -99,16 +134,14 @@ def supersede(
         close_from: datetime | None = None
         inferred_close = False
         if new_body is not None:
-            # Carry knowledge anchors (code_ref etc.) onto the replacement;
-            # redaction counts belong to the old body, not the new one.
-            carried = {k: v for k, v in (old_meta or {}).items() if k != "redactions"}
+            type_, carried = inherited(type_, old_meta)
             repl_from = valid_from if valid_from is not None else old_valid_from
             repl_to = valid_to if valid_to is not None else old_valid_to
             new_item_id = ingest_in(
                 conn,
                 project,
                 type_,
-                title,
+                title or old_title,
                 new_body,
                 kind="manual",
                 trust="verified",
@@ -222,74 +255,3 @@ def supersede(
         )
         scope.log_write(conn, old_id, "supersede")  # audit: attribute grantee writes
     return new_item_id
-
-
-def supersede_doc_refresh(new_item_id: int) -> list[int]:
-    """Supersede ALL prior ACTIVE items sharing the new item's source ``(kind, uri)``.
-
-    A re-ingested changed document (same source uri, new content hash) is a
-    NEWER REVISION, not competing knowledge — the repo owner already "disposed"
-    by committing the change, so mirroring git history here is V4-compatible
-    (owner decision, 2026-07). Returns the superseded ids ([] when the doc is
-    new or the predecessors are already non-active). Per-predecessor isolation:
-    one failure logs and the rest proceed.
-    """
-    with connect() as conn:
-        src = conn.execute(
-            """
-            SELECT i.project, s.kind, s.uri FROM items i
-            JOIN sources s ON s.id = i.source_id
-            WHERE i.id = %s
-            """,
-            (new_item_id,),
-        ).fetchone()
-        if src is None or not src[2]:
-            return []  # no source uri to key on (manual/chat items)
-        project, kind, uri = src
-        olds = conn.execute(
-            """
-            SELECT i.id FROM items i
-            JOIN sources s ON s.id = i.source_id
-            WHERE s.kind = %s AND s.uri = %s AND i.project = %s
-              AND i.status = 'active' AND i.id <> %s
-            ORDER BY i.id
-            """,
-            (kind, uri, project, new_item_id),
-        ).fetchall()
-
-    superseded: list[int] = []
-    for (old_id,) in olds:
-        try:
-            supersede(old_id, new_item_id=new_item_id, reason=f"auto: newer revision of {uri}")
-            superseded.append(old_id)
-        except (InvalidOperation, NotFound):  # raced/already superseded — fine
-            logger.info("doc-refresh: item %s already resolved; skipping", old_id)
-    return superseded
-
-
-def same_uri_active_pairs(project: str) -> list[tuple[int, int]]:
-    """(stale_id, newest_id) pairs of ACTIVE git-doc items sharing a source uri.
-
-    Backlog finder for the nightly doc-refresh sweep: any documents whose
-    revisions still coexist (scanned before the scan-time hook existed, or with
-    the flag off) — the newest item per (kind, uri) survives, every other
-    active revision pairs with it.
-    """
-    with connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT s.uri, array_agg(i.id ORDER BY i.created_at, i.id) AS ids
-            FROM items i JOIN sources s ON s.id = i.source_id
-            WHERE i.project = %s AND i.status = 'active' AND s.kind = 'git'
-              AND s.uri <> ''
-            GROUP BY s.kind, s.uri
-            HAVING count(*) > 1
-            ORDER BY s.uri
-            """,
-            (project,),
-        ).fetchall()
-    pairs: list[tuple[int, int]] = []
-    for _uri, ids in rows:
-        newest = ids[-1]
-        pairs.extend((stale, newest) for stale in ids[:-1])
-    return pairs

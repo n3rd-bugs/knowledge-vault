@@ -6,9 +6,9 @@ through the nightly's own parts now. :func:`kbcore.review_apply_dups.split_dups`
 of every duplicate cluster, and :func:`kbcore.review_apply._apply_one` writes the stamp that
 ``kb review undo-auto --batch`` reverses.
 
-Two of the nightly's rails are left to the owner on purpose: the waiting time, and the
-protection of items that were read lately. The preview says how many those are and names them
-first.
+Three of the nightly's rails are left to the owner on purpose: the waiting time, and the
+protection of items that were read lately or that sit in an open contradiction. The preview
+says how many were read lately and names them first.
 """
 
 from __future__ import annotations

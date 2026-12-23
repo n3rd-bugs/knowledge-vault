@@ -179,7 +179,9 @@ def auto_apply_rejects(cap: int | None = None, *, dry_run: bool = False) -> dict
     1. COOLING-OFF — ``detail.triage.at`` >= ``kb_auto_apply_cooling_days`` (3) old
        (owner saw >= 3 digests, veto=resolve); missing stamp fails CLOSED (skipped_cooling).
     2. ACCESS EXCLUSION — any access_log hit in 30 days hands it back (skipped_accessed).
-    3. TARGET LIVENESS + JURISDICTION (reject_duplicate) — the six-way partition in
+    3. OPEN CONTRADICTION — an item that is a side of one stays, whatever the verdict,
+       until that row is settled (skipped_contested).
+    4. TARGET LIVENESS + JURISDICTION (reject_duplicate) — the six-way partition in
        :mod:`kbcore.review_apply_dups`. A cluster-winner row is CLOSED as a keep
        (skipped_cluster_winner), never retired; a provably-dead ``dup_of`` is
        RE-QUEUED once for a fresh verdict (:func:`invalidate_dead_dup`;
@@ -188,7 +190,7 @@ def auto_apply_rejects(cap: int | None = None, *, dry_run: bool = False) -> dict
        (triage_unresolvable); a live-but-refusable target, a cross-project
        retirement and a pair the twin linker already joined are each counted and
        left strictly alone.
-    4. STATE GUARD (re-checked atomically by :func:`_claim`) + STAMP
+    5. STATE GUARD (re-checked atomically by :func:`_claim`) + STAMP
        (``detail.auto_resolution`` = the undo record for a retirement).
 
     A human-raced row is skipped SILENTLY. ``cap`` (None -> ``kb_auto_apply_cap``,

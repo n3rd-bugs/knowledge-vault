@@ -15,7 +15,7 @@ import logging
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
-from kbcore import graph, items, render
+from kbcore import browse, graph, items, render
 from kbcore import supersede as supersede_mod
 from kbcore.errors import KBError, client_text
 from kbmcp import ANNOTATIONS_READ, ANNOTATIONS_WRITE, ANNOTATIONS_WRITE_IDEMPOTENT
@@ -44,6 +44,7 @@ def kb_supersede(
     reason: str,
     new_body: str | None = None,
     new_item_id: int | None = None,
+    title: str | None = None,
     valid_from: str | None = None,
     valid_to: str | None = None,
 ) -> str:
@@ -52,6 +53,9 @@ def kb_supersede(
     Use this instead of saving a contradicting note: pass new_body (a corrected
     replacement is created, carrying the old item's tags and code anchor) or
     new_item_id (an existing active item takes over). Always give the reason.
+    With new_body the replacement keeps the OLD TITLE unless you pass title: pass
+    one whenever the old title states the claim you correct, because search shows
+    it first. The reply names title and project of both items.
     valid_from/valid_to (optional, ISO-8601, new_body path only) set the
     replacement's validity interval instead of inheriting the old item's; when a
     new valid_from is supplied the old fact's still-open window is closed at it.
@@ -61,12 +65,13 @@ def kb_supersede(
             old_id,
             new_item_id=new_item_id,
             new_body=new_body,
+            title=title,
             reason=reason,
             valid_from=items.parse_instant(valid_from, "valid_from") if valid_from else None,
             valid_to=items.parse_instant(valid_to, "valid_to") if valid_to else None,
         )
         log.info("kb_supersede old=%s new=%s", old_id, new_id)
-        return f"item {old_id} superseded by {new_id}"
+        return browse.touched(f"item {old_id} superseded by {new_id}", old_id, new_id)
     except KBError as e:
         raise _wrap(e) from e
 
@@ -84,7 +89,8 @@ def kb_link(
     try:
         graph.link(src_item_id, rel, dst_item_id, evidence_item=evidence_item_id)
         log.info("kb_link %s -%s-> %s", src_item_id, rel, dst_item_id)
-        return f"linked {src_item_id} -{rel}-> {dst_item_id}"
+        done = f"linked {src_item_id} -{rel}-> {dst_item_id}"
+        return browse.touched(done, src_item_id, dst_item_id)
     except KBError as e:
         raise _wrap(e) from e
 

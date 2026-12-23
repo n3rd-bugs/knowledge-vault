@@ -17,13 +17,21 @@ weight is counted AGAINST a suggestion's margin (as if it had backed the losing
 side), so a vote nobody cast can never tip a pair into an auto-resolution. Seeds
 are fixed, so the same cut recurs on every refresh: without this, a cut on the
 losing side's only supporter would have created a stable suggestion.
+
+ONE SOURCE, ONE VOTE. A session that restates a claim in eight windows is one witness, not
+eight, so its items count once per side, with the best trust among them. And the slots go
+round: the two sides name candidates in turn, and each side names every source once before
+it names one again. Many near-copies would otherwise take the slots of witnesses that have a
+vote of their own, on the other side or on theirs.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import zip_longest
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -38,7 +46,9 @@ logger = logging.getLogger("kbcore.evidence")
 # session extractions when tallying which side the corpus supports.
 TRUST_WEIGHTS = {"verified": 2, "unverified": 1}
 MAX_CANDIDATES = 8  # LLM judge calls per pair per night (cost bound)
-SIMILAR_K = 8  # nearest-neighbour fan per side
+# Nearest-neighbour fan per side: as many as the vector index looks at for one question
+# (pgvector's default hnsw.ef_search), because one session may fill many of the places.
+SIMILAR_K = 40
 # Suggestion / auto-resolve thresholds (owner V4 refinement, 2026-07): a side
 # must have >=2 supporters, weighted score >=4, and >=3x the other side's
 # weight to be SUGGESTED; the suggestion must then hold for 2 consecutive
@@ -148,64 +158,84 @@ def utc_instant(value: Any) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def candidate_texts(item_ids: Sequence[int]) -> dict[int, tuple[str, str, str]]:
-    """``id -> (title, body, trust)`` for the judge, in one query."""
+#: The local flush (kbworker.sessions) names one PIECE of a transcript: ``<path>:<start>-<end>``,
+#: and ``#p<n>`` per queue row. Any other address is its sender's own word for a whole session,
+#: whatever it ends in (``session:20261223-1015``).
+_PIECE = re.compile(r"^(/.*?)(:\d+-\d+)?(#p\d+)?$")
+
+
+def candidate_texts(item_ids: Sequence[int]) -> dict[int, tuple[str, str, str, str]]:
+    """``id -> (title, body, trust, source)`` for the judge, in one query. ``source`` is the
+    same for all items of one session and differs for everything else."""
     ids = sorted({int(i) for i in item_ids})
     if not ids:
         return {}
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT i.id, i.title, i.body, COALESCE(s.trust, 'verified')
+            SELECT i.id, i.title, i.body, COALESCE(s.trust, 'verified'),
+                   CASE WHEN s.kind = 'session' THEN s.uri END
             FROM items i LEFT JOIN sources s ON s.id = i.source_id
             WHERE i.id = ANY(%s)
             """,
             (ids,),
         ).fetchall()
-    return {r[0]: (r[1], r[2], r[3]) for r in rows}
+    return {r[0]: (r[1], r[2], r[3], _PIECE.sub(r"\1", r[4] or "") or f"item {r[0]}") for r in rows}
+
+
+def _each_source_first(
+    fan: Sequence[int], texts: Mapping[int, tuple[str, str, str, str]]
+) -> list[int]:
+    """One side's neighbours, nearest first: every source once, then the repeats, which have
+    no vote of their own and only fill the slots that are left."""
+    nearest: dict[str, int] = {}
+    for cid in fan:
+        nearest.setdefault(texts[cid][3], cid)
+    return list(dict.fromkeys([*nearest.values(), *fan]))
 
 
 def gather_evidence(a_id: int, b_id: int) -> dict[str, Any]:
     """Judge the items nearest to a contradiction pair; return the detail payload.
 
-    Pure gather — no writes. Candidates are the union of ``similar()`` fans from
-    both sides (dedup keeping the best score, minus the pair itself, minus
-    summary/report items — a summary derived from one side would trivially echo
-    it), capped at :data:`MAX_CANDIDATES`. 'neither' judgements are kept in the
-    evidence list for audit but excluded from the counts; a reply that named no side
-    is kept as ``no_verdict`` and weighs against the margin (module docstring).
+    Pure gather — no writes. Candidates are the ``similar()`` fans of both sides
+    (minus the pair itself, minus summary/report items — a summary derived from one
+    side would trivially echo it), taken in turn, each source before its repeats, and
+    capped at :data:`MAX_CANDIDATES`. 'neither' judgements are kept in the evidence
+    list for audit but excluded from the counts; a reply that named no side is kept as
+    ``no_verdict`` and weighs against the margin. One source has one vote per side
+    (module docstring).
     """
-    fans: dict[int, tuple[float, str]] = {}  # id -> (best score, type)
-    for anchor in (a_id, b_id):
-        for h in similar(anchor, k=SIMILAR_K):
-            if h.item_id in (a_id, b_id) or h.type in ("summary", "report"):
-                continue
-            prev = fans.get(h.item_id)
-            if prev is None or h.score > prev[0]:
-                fans[h.item_id] = (h.score, h.type)
-    ranked = sorted(fans, key=lambda i: -fans[i][0])[:MAX_CANDIDATES]
+    fans = [
+        [
+            h.item_id
+            for h in similar(anchor, k=SIMILAR_K)
+            if h.item_id not in (a_id, b_id) and h.type not in ("summary", "report")
+        ]
+        for anchor in (a_id, b_id)
+    ]
+    texts = candidate_texts([cid for fan in fans for cid in fan])
+    turns = zip_longest(*(_each_source_first(fan, texts) for fan in fans))
+    ranked = list(dict.fromkeys(cid for turn in turns for cid in turn if cid is not None))
 
     (a_title, a_body), (b_title, b_body) = item_pair_texts(a_id, b_id)
-    texts = candidate_texts(ranked)
-    in_favor = {"a": 0, "b": 0}
-    weighted = {"a": 0, "b": 0}
-    unjudged = no_verdict = 0
+    votes: dict[str, dict[str, int]] = {"a": {}, "b": {}, "unjudged": {}}  # source -> weight
+    no_verdict = 0
     evidence: list[dict[str, Any]] = []
-    for cid in ranked:
-        if cid not in texts:
-            continue
-        c_title, c_body, trust = texts[cid]
+    for cid in ranked[:MAX_CANDIDATES]:
+        c_title, c_body, trust, source = texts[cid]
         side = llm.evidence_side(a_title, a_body, b_title, b_body, c_title, c_body)
         entry = {"item_id": cid, "side": side or "neither", "trust": trust, "title": c_title}
         if side is None:  # the reply named no side: unknown, not 'neither' (KB 68380)
             entry["no_verdict"] = True
             no_verdict += 1
-            unjudged += TRUST_WEIGHTS.get(trust, 1)
             logger.warning("evidence for pair %s/%s: item %s gave no verdict", a_id, b_id, cid)
         evidence.append(entry)
-        if side in in_favor:
-            in_favor[side] += 1
-            weighted[side] += TRUST_WEIGHTS.get(trust, 1)
+        cast = votes.get("unjudged" if side is None else side)
+        if cast is not None:  # not 'neither'
+            cast[source] = max(cast.get(source, 0), TRUST_WEIGHTS.get(trust, 1))
+    in_favor = {side: len(votes[side]) for side in ("a", "b")}
+    weighted = {side: sum(votes[side].values()) for side in ("a", "b")}
+    unjudged = sum(votes["unjudged"].values())
     sugg = suggestion_for(a_id, b_id, in_favor, weighted, unjudged)
     if no_verdict:
         NO_VERDICT["entries"] += no_verdict

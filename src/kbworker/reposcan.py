@@ -14,11 +14,11 @@ import subprocess
 from pathlib import Path, PurePosixPath
 
 from kbcore.config import settings
+from kbcore.doc_revisions import supersede_doc_refresh
 from kbcore.errors import KBError
 from kbcore.ingest import ingest
 from kbcore.items import project_for_repo
 from kbcore.models import RepoScanSummary
-from kbcore.supersede import supersede_doc_refresh
 
 logger = logging.getLogger("kbworker.reposcan")
 

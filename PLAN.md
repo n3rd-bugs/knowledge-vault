@@ -168,10 +168,14 @@ result with a trust of its own.
 
 ### 5.5 Supersede, link, trace, similar (`supersede.py`, `graph.py`, `item_links.py`)
 
-`supersede` replaces an item and keeps the old one with its reason. `link` relates two items, `trace` walks
-relations and replacements, `similar` finds the nearest items by meaning. `timeline` (`items.py`) lists a project's
-items by date, replaced ones included. It hides nothing unless the caller filters by `types` or `trust` (V4), so an
-unfiltered list is mostly what the last nights extracted. All of them show the trust of every item.
+`supersede` replaces an item and keeps the old one with its reason. A correction inherits tags, code anchor and
+validity, and the old title unless it brings a new one. What described the old text (its quote, names that exist
+nowhere) stays behind. A corrected topic summary becomes a note, so that the nightly pass uses it as a source instead
+of replacing it. A duplicate cannot be corrected while its copy lives on: the refusal names the item that search
+serves. `link` relates two items, `trace` walks relations and replacements, `similar` finds the nearest items by
+meaning. `timeline` (`items.py`) lists a project's items by date, replaced ones included. It hides nothing unless the
+caller filters by `types` or `trust` (V4), so an unfiltered list is mostly what the last nights extracted. All of them
+show the trust of every item.
 
 An item is shown with its links to other items (`item_links.py`), each with type, trust, status and title of the
 other one: `supersedes`, `contradicts`, `fixes` and the other typed links first, then what it was made from. The
@@ -230,7 +234,10 @@ the survivors are stored as `unverified` and go to the review queue. They read w
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
 session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
 notices about background commands. A piece of a session without words is closed unread; one over 100 KB fails, and more
-than 0.2 MB of them in a night raises an ALERT, because then the transcript format has changed. The same hooks bring knowledge back: a
+than 0.2 MB of them in a night raises an ALERT, because then the transcript format has changed.
+An item about the KB's own tooling moves to `kb-system` only if the owner sent the text, or a machine whose project
+shares a group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that several
+senders added to counts as nobody's. The same hooks bring knowledge back: a
 briefing at the start and a search for each prompt; both float the session's own project (`boost_project`) without
 hiding the others, over MCP and over REST alike. Only sessions of machines that were set up for it are read.
 
@@ -246,10 +253,15 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    Before each project the duplicate scan, like the contradiction scan in step 5, asks whether the run must stop;
    a project it does not reach is scanned on the next night.
 3. Review queue: close what no longer applies, suggest keep or reject, apply rejections after a waiting time,
-   let old rows expire. All of it can be undone.
+   let old rows expire. All of it can be undone. Neither side of an open contradiction is retired this way, nor
+   the copy that one of them was folded into.
 4. Remove spent enrolment codes and abandoned upload parts.
-5. Topic summaries, contradictions, and evidence for both sides. A contradiction is only resolved without the
-   owner when the evidence is clearly one-sided on two nights in a row.
+5. Topic summaries (a verified one is never replaced), contradictions, and evidence for both sides. The two sides
+   name the items to ask in turn. One session has one vote per side, and its repeats are asked after all others.
+   A contradiction is only resolved without the owner when the evidence is clearly one-sided on two nights in a row.
+   A pair that would retire a verified item for an unverified one, or an item for a clearly older one, is held for the
+   owner and not judged again, unless the owner confirms the item to keep. The push counts the held pairs and names
+   the resolved ones, also those of a pass that was cut before its push.
 6. Archive what nobody has used for a long time. On days without a time limit also re-embed after a model change
    and use the remaining time for the review queue.
 7. Test search against the golden set (§8), write the report, push a short summary to the owner. The report
@@ -277,7 +289,10 @@ measurements: [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
 ### 7.4 Review
 
 `kb review` lists, promotes, rejects, supersedes, and applies or undoes suggestions, singly or in batches. The MCP
-review tools and the web page offer parts of it.
+review tools and the web page offer parts of it. Promoting and rejecting refuse an item that was replaced or folded
+meanwhile and name its successor. A promoted web proposal is applied whole or not at all; if the item it corrects was
+replaced, `kb review promote <id> --replaces <item>` names another one. A promotion is stamped with its time and the
+sign-in (`google`, `token`, or `local` for the command line), and the morning push counts the new ones.
 
 ### 7.5 Repository documents (`reposcan.py`)
 
@@ -385,7 +400,8 @@ are in the journal.
 
 Projects of one client can read each other. The owner lists them in `KB_PROJECT_GROUPS`, and
 `kb project group sync <group> --apply` gives recently used machine tokens of a member a read grant on the
-other members; a new token gets them when it is issued. Writing stays with the token's own project.
+other members; a new token gets them when it is issued. Writing stays with the token's own project, except that
+items about the KB's own tooling move to `kb-system` if that project is in the group (§7.2).
 `kb project group show <group>` lists the reads still missing, `unsync` takes them away again; both
 show what they would do unless `--apply` is given. Sync skips tokens with no sign of use in 60 days
 unless `--include-dormant` is given; `kb principal dormant` lists them for owner review. Activity

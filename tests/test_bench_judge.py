@@ -53,6 +53,7 @@ WRITE_MODULES = {
     "kbcore.db",  # transaction()
     "kbcore.ingest",
     "kbcore.supersede",
+    "kbcore.doc_revisions",
     "kbcore.graph",  # link()
     "kbcore.documents",  # put_document()
     "kbcore.items",

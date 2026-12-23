@@ -73,8 +73,9 @@ class FleetSettings(BaseSettings):
     kb_mail_hub: str = ""
 
     # Projects of one client that read each other: "acme=acme-api,acme-web;globex=...".
-    # Only tells kbcore which read grants to write (kb project group sync, and new
-    # tokens); the grants are the authority. Empty = no groups (kbcore.project_groups).
+    # Tells kbcore which read grants to write (kb project group sync, and new tokens);
+    # the grants are the authority. The nightly drain also asks it whose items may be filed
+    # under kb-system (kbcore.project_router). Empty = no groups (kbcore.project_groups).
     kb_project_groups: str = ""
     # Ask the search test's questions once more as a session hook of such a group would
     # (kbworker.eval_group): one more search per question and night, figures in the report only.

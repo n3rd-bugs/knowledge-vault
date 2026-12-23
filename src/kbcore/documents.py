@@ -242,7 +242,10 @@ def put_document(
         uri=uri,
         trust="verified",  # the submission itself is a fact, not an extracted claim
         tags=list(tags or []),
-        meta={"document": {"name": name, "bytes": len(raw), "sha256": digest, "lines": lines}},
+        meta={
+            "document": {"name": name, "bytes": len(raw), "sha256": digest, "lines": lines},
+            "submitted_by": scope.current().name,  # who sent the text, as the queue stamps it
+        },
         raw_content=raw,  # <- archived zstd under KB_RAW by ingest_in
         is_source=True,
     )

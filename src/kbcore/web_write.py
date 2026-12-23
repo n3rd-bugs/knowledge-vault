@@ -24,6 +24,7 @@ from kbcore.errors import DuplicateContent, InvalidOperation, NotFound
 from kbcore.ingest import ingest_in
 from kbcore.models import WEB_ITEM_TYPES, CodeRef
 from kbcore.review import queue_review_in
+from kbcore.supersede import inherited
 
 # The web contract, hardwired here (never accepted from a request):
 _WEB_KIND = "manual"  # web saves share the (manual, '') dedupe namespace (finding 7)
@@ -105,6 +106,7 @@ def supersede_for_review(
     old_id: int,
     *,
     new_body: str,
+    title: str | None = None,
     reason: str,
     valid_from: datetime | None = None,
     valid_to: datetime | None = None,
@@ -128,9 +130,9 @@ def supersede_for_review(
     archives just the replacement, leaving the original untouched and active.
 
     require_cap(CAP_SAVE) + assert_writable(old item's project) (writability inherited
-    via ingest_in; CAP_SAVE asserted explicitly). The old item's type/title/tags/meta
-    and valid-time interval are inherited by the replacement (an explicit valid_from/
-    valid_to OVERRIDES the inherited interval), mirroring supersede()'s new_body path.
+    via ingest_in; CAP_SAVE asserted explicitly). The replacement keeps the old item's
+    title (unless ``title`` is given), tags, valid-time interval (an explicit valid_from/
+    valid_to OVERRIDES it) and what :func:`kbcore.supersede.inherited` lets it keep.
     Returns ``(new_item_id, queue_id)``; raises DuplicateContent on a no-op dup.
     """
     scope.require_cap(scope.CAP_SAVE)
@@ -142,7 +144,8 @@ def supersede_for_review(
         ).fetchone()
         if row is None:
             raise NotFound(f"item {old_id} does not exist")
-        project, type_, title, tags, status, old_meta, old_vf, old_vt = row
+        project, type_, old_title, tags, status, old_meta, old_vf, old_vt = row
+        type_, carried = inherited(type_, old_meta)
         # FIX 6 (A11-3 WEB_ITEM_TYPES on supersede): the replacement inherits the OLD
         # item's type verbatim, and ingest_in validates only against the full
         # ITEM_TYPES — so a contributor superseding a 'summary'/'report' would mint a
@@ -160,16 +163,13 @@ def supersede_for_review(
             raise InvalidOperation(
                 f"item {old_id} is {status}; only an active item may be superseded"
             )
-        # Carry knowledge anchors (code_ref etc.) onto the replacement; redaction
-        # counts belong to the OLD body, not the new one (mirrors supersede()).
-        carried = {k: v for k, v in (old_meta or {}).items() if k != "redactions"}
         repl_vf = valid_from if valid_from is not None else old_vf
         repl_vt = valid_to if valid_to is not None else old_vt
         new_id = ingest_in(
             conn,
             project,
             type_,
-            title,
+            (title or "").strip() or old_title,
             new_body,
             kind=_WEB_KIND,
             uri="",

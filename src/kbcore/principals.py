@@ -23,7 +23,7 @@ from datetime import datetime
 
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.scope import ROLE_CAPS, Principal
+from kbcore.scope import OWNER, ROLE_CAPS, Principal
 
 log = logging.getLogger("kbcore.principals")
 
@@ -86,6 +86,8 @@ def create_principal(
     if not name or not name.strip():
         raise InvalidOperation("principal name is required")
     name = name.strip()
+    if name.lower() == OWNER.name:  # a text's sender is a name (kbcore.project_router)
+        raise InvalidOperation("'owner' cannot name a principal: it would read as the KB owner")
     token: str | None = None
     secret_hash: str | None = None
     if kind == "token":

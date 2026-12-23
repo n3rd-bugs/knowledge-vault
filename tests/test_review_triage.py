@@ -484,4 +484,5 @@ def test_mcp_dismiss_itemless_row_and_bulk_apply_triage(kb):
 def test_toolset_version_bumped_for_new_tool():
     from kbmcp import KB_TOOLSET_VERSION
 
-    assert KB_TOOLSET_VERSION == "2026-12-23"  # kb_timeline's types and trust
+    # kb_timeline takes types and trust, kb_supersede takes a title
+    assert KB_TOOLSET_VERSION == "2026-12-23"

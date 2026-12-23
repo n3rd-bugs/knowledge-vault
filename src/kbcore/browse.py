@@ -7,10 +7,12 @@ so these functions leak no existence signal. No writes live here.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from kbcore import scope
 from kbcore.db import connect
+from kbcore.item_links import UNAPPROVED_WEB_SAVE, WITHHELD
 from kbcore.models import ItemRef
 
 
@@ -18,6 +20,39 @@ def _gate(column: str) -> tuple[str, list[Any]]:
     """AND-prefixed visibility gate for a WHERE clause + its params, or ('', [])."""
     frag, params = scope.project_predicate(column)
     return (f"AND {frag}" if frag else "", params)
+
+
+def item_refs(ids: Sequence[int]) -> dict[int, ItemRef]:
+    """Light refs (title/type/status/project) for a set of item ids, in one query.
+
+    Withheld (non-public) or missing ids are absent from the dict — callers
+    render a neutral fallback ("id N") without learning which case it was. A web save
+    that the owner has not approved comes without its title (kbcore.item_links).
+    """
+    unique = sorted({int(i) for i in ids})
+    if not unique:
+        return {}
+    gate, gparams = _gate("o.project")
+    with connect() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT o.id, CASE WHEN {UNAPPROVED_WEB_SAVE} THEN %s ELSE o.title END,
+                   o.type, o.status, o.project
+            FROM items o LEFT JOIN sources s ON s.id = o.source_id
+            WHERE o.id = ANY(%s) {gate}
+            """,  # noqa: S608 — constant fragments only; values ride params
+            (WITHHELD, unique, *gparams),
+        ).fetchall()
+    return {
+        r[0]: ItemRef(item_id=r[0], title=r[1], type=r[2], status=r[3], project=r[4]) for r in rows
+    }
+
+
+def touched(done: str, *ids: int) -> str:
+    """A write's reply: what it did, then title and project of the items it touched. A wrong
+    id, or a title that still states the old claim, is seen at once that way."""
+    refs = sorted(item_refs(ids).items())
+    return "\n".join([done, *(f"  {i}: {r.title} ({r.type}, {r.project})" for i, r in refs)])
 
 
 def list_tags(project: str | None = None, limit: int = 100) -> list[tuple[str, int]]:

@@ -176,7 +176,12 @@ def _mint_entries(
             continue
         tags = [t for t in (it.get("tags") or []) if isinstance(t, str)]
         hygiene = extract_hygiene.evaluate(
-            project=project, title=title, body=body, tags=tags, code_ref=code_ref
+            project=project,
+            title=title,
+            body=body,
+            tags=tags,
+            code_ref=code_ref,
+            sender=(extra_meta or {}).get("submitted_by"),
         )
         if hygiene.noise_reason is not None:
             sessions._record_reason(skipped, it, hygiene.noise_reason)
@@ -208,7 +213,8 @@ def _mint_entries(
             }
         if branch:
             meta["branch"] = branch
-        meta.update(hygiene.meta())  # rerouted_from / dropped_tags / unresolved_refs
+        # rerouted_from / kb_tooling / dropped_tags / unresolved_refs
+        meta.update(hygiene.meta())
         for k, v in (extra_meta or {}).items():
             meta.setdefault(k, v)  # provenance stamp (kb reprocess); pipeline keys win
         item_detail = detail

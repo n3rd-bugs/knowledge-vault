@@ -137,7 +137,9 @@ def reprocessable_sources(
 def _source_context(source_id: int) -> dict[str, Any]:
     """Load one source's replay context: uri/raw_path, the uri's existing
     content hashes (the dedupe baseline), and code_ref/branch/extractor
-    reconstructed from the sibling items' meta (first non-null wins)."""
+    reconstructed from the sibling items' meta (first non-null wins). ``submitted_by``
+    only if ALL of them, a document's card included, name the same sender: it decides
+    where an item may be filed."""
     with connect() as conn:
         row = conn.execute(
             "SELECT kind, project, uri, raw_path FROM sources WHERE id = %s", (source_id,)
@@ -168,8 +170,10 @@ def _source_context(source_id: int) -> dict[str, Any]:
             ).fetchall()
         }
     code_ref = branch = prev = None
+    senders = set()
     for (meta,) in metas:
         meta = meta if isinstance(meta, dict) else {}
+        senders.add(meta.get("submitted_by"))
         code_ref = code_ref or meta.get("code_ref")
         branch = branch or meta.get("branch")
         prev = prev or meta.get("extractor")
@@ -181,6 +185,7 @@ def _source_context(source_id: int) -> dict[str, Any]:
         "code_ref": code_ref,
         "branch": branch,
         "prev_extractor": prev,
+        "submitted_by": senders.pop() if len(senders) == 1 else None,
     }
 
 
@@ -261,6 +266,7 @@ def reprocess_source(source_id: int, *, shadow: bool) -> dict[str, Any]:
     }
     if ctx["prev_extractor"]:
         provenance["prev_pipeline"] = ctx["prev_extractor"]
+    sender = {"submitted_by": ctx["submitted_by"]} if ctx["submitted_by"] else {}
     saved, rejected = extract_and_ingest(
         text,
         ctx["project"],
@@ -268,7 +274,7 @@ def reprocess_source(source_id: int, *, shadow: bool) -> dict[str, Any]:
         code_ref=ctx["code_ref"],
         branch=ctx["branch"],
         extra_detail=provenance,
-        extra_meta=provenance,
+        extra_meta={**provenance, **sender},
     )
     return {"source_id": source_id, "shadow": False, "saved": saved, "rejected": rejected}
 

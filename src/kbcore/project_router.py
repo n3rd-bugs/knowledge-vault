@@ -10,18 +10,26 @@ search and lets the same tooling gotcha be re-learned indefinitely.
 in ``sungrow`` legitimately yields both hook knowledge and domain knowledge) when
 its code anchor, title, or body references the KB's own tooling surface. The
 caller stamps ``meta.rerouted_from`` with the original project so the reroute is
-auditable and reversible. Pure string matching — no LLM, no DB.
+auditable and reversible. String matching and settings — no LLM, no DB.
+
+WHO SENT IT DECIDES. The drain runs as the owner, but the text is the sender's, and one
+word such as ``src/kbcore`` would place a note where the sessions that maintain this
+server look first. So an item moves only if :func:`may_place` trusts its sender; any
+other stays where it is and carries ``meta.kb_tooling``.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-# Reserved home for KB-system knowledge (kbcore.ingest_queue.RESERVED_PROJECTS).
-# The LOCAL ingest path (kbcore.ingest.ingest_in) imposes no reserved-name check,
-# so a locally-extracted item may target it directly; only the REMOTE submission
-# path (ingest_queue.enqueue) gates the name, and the trusted local flush already
-# passes allow_reserved=True.
+from kbcore import project_groups, scope
+from kbcore.errors import InvalidOperation
+
+logger = logging.getLogger("kbcore.project_router")
+
+# Reserved home for KB-system knowledge (kbcore.ingest_queue.RESERVED_PROJECTS): a remote
+# submission may not name it (ingest_queue.enqueue), a trusted sender's item may move there.
 KB_TOOLING_PROJECT = "kb-system"
 
 # Surfaces that make an item KB-tooling knowledge. Session-hook assets first
@@ -52,22 +60,45 @@ def tooling_marker(*parts: str | None) -> str | None:
     return None
 
 
+def may_place(sender: str | None) -> bool:
+    """Whether text that ``sender`` submitted may put an item into ``kb-system``: the owner,
+    and a machine token (``<project>@<machine>``) of a project that shares a group with it in
+    ``KB_PROJECT_GROUPS``. An unknown sender may not."""
+    if sender == scope.OWNER.name:
+        return True
+    home, at, _machine = (sender or "").partition("@")
+    try:
+        trusted = {KB_TOOLING_PROJECT} | project_groups.siblings(KB_TOOLING_PROJECT)
+    except InvalidOperation as err:  # a malformed list must not stop the drain
+        logger.error("KB_PROJECT_GROUPS is malformed, so it trusts no sender: %s", err)
+        return False
+    return bool(at) and home in trusted
+
+
+def about_tooling(
+    project: str, *, title: str, body: str, code_ref: dict[str, Any] | None = None
+) -> bool:
+    """The item is about the KB's own tooling and not filed under ``kb-system`` yet."""
+    ref_path = str((code_ref or {}).get("path") or "")
+    return project != KB_TOOLING_PROJECT and bool(tooling_marker(ref_path, title, body))
+
+
 def route_project(
     project: str,
     *,
     title: str,
     body: str,
     code_ref: dict[str, Any] | None = None,
+    sender: str | None = None,
 ) -> tuple[str, str | None]:
     """``(project, rerouted_from)`` for one extracted item.
 
     Returns the ORIGINAL project and ``None`` unless the item is about the KB
-    tooling, in which case it returns ``(KB_TOOLING_PROJECT, original)``. An item
-    already filed under ``kb-system`` is never touched (nothing to reroute).
+    tooling and :func:`may_place` trusts its ``sender``, in which case it returns
+    ``(KB_TOOLING_PROJECT, original)``. An item already filed under ``kb-system``
+    is never touched (nothing to reroute).
     """
-    if project == KB_TOOLING_PROJECT:
-        return project, None
-    ref_path = str((code_ref or {}).get("path") or "")
-    if tooling_marker(ref_path, title, body) is None:
-        return project, None
-    return KB_TOOLING_PROJECT, project
+    about = about_tooling(project, title=title, body=body, code_ref=code_ref)
+    if about and may_place(sender):
+        return KB_TOOLING_PROJECT, project
+    return project, None

@@ -169,19 +169,33 @@ def test_a_living_copy_whose_verdict_was_sent_back_still_counts(kb):
     assert _state(a, b, c) == ["archived", "archived", "active"]
 
 
+def _reject_as_before(qid: int) -> None:
+    """What `review.reject` did to an item that was already replaced or folded: it refuses such
+    an item since 2026-12-23, and the rows it closed before that are still there."""
+    with pytest.raises(InvalidOperation, match="took over"):
+        review.reject(qid)
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE items SET status = 'archived', updated_at = now() "
+            "WHERE id = (SELECT item_id FROM review_queue WHERE id = %s)",
+            (qid,),
+        )
+        conn.execute("UPDATE review_queue SET resolved = true WHERE id = %s", (qid,))
+
+
 def test_rejecting_a_replaced_or_folded_item_does_not_make_it_lost(kb):
-    """`review.reject` sets "archived" whatever the item was. A replaced one would come back
+    """`review.reject` set "archived" whatever the item was. A replaced one would come back
     beside its corrected version, a folded one beside its original."""
     (a, qa), (_b, qb) = _pair("replaced")
     supersede(a, new_body="the corrected version", reason="it was wrong")
-    review.reject(qa)
+    _reject_as_before(qa)
     review.reject(qb)
     assert {c.skip for c in lost_copies.find()} == {lost_copies.NEWER}
 
     (d, qd), (_e, qe) = _pair("folded")
     original, _q = _note("folded-original")
     assert consolidation.mark_duplicate(d, original)
-    review.reject(qd)
+    _reject_as_before(qd)
     review.reject(qe)
     assert [c for c in lost_copies.find() if c.item_id in (d, _e)] == []
 

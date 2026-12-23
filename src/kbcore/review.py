@@ -1,27 +1,29 @@
 """kbcore.review — the review queue for unverified/automatic knowledge (§7.3/§7.4).
 
 Automatic extractions land in ``review_queue`` so a human can promote or reject
-them in batches (Verdict V4). Phase 3 only enqueues; the interactive ``kb
-review`` workflow arrives in Phase 4. All SQL lives here (Invariant 2).
+them in batches (Verdict V4). All SQL lives here (Invariant 2).
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import scope
+from kbcore import retired, review_proposal, review_since, scope
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.models import REVIEW_REASONS, ReviewEntry
 
 # auto_resolve_contradiction + its RECENCY GUARD (2026-10-24) live in
 # kbcore.review_recency (this file sits at its ratchet); re-exported for callers.
-from kbcore.review_recency import auto_resolve_contradiction  # noqa: F401
+from kbcore.review_recency import auto_resolve_contradiction, waits  # noqa: F401
 from kbcore.supersede import supersede
+
+logger = logging.getLogger("kbcore.review")
 
 
 def queue_review_in(
@@ -243,6 +245,7 @@ def list_open_review(limit: int | None = None) -> list[ReviewEntry]:
                     status=r[4],
                     trust=r[5],
                     detail=detail,
+                    waits=waits(detail),
                 )
             )
     return entries
@@ -316,7 +319,18 @@ def _queued_item_id(conn: psycopg.Connection, queue_id: int) -> int:
     return row[0]
 
 
-def promote(queue_id: int) -> int:
+def _lock_current(conn: psycopg.Connection, item_id: int) -> None:
+    """Lock the item a row decides about, and refuse one that is no longer current.
+
+    A replaced or folded item left search for good: promoting it would change nothing that
+    anybody sees, and rejecting it would overwrite the state ``kb review restore`` needs.
+    """
+    row = conn.execute("SELECT status FROM items WHERE id = %s FOR UPDATE", (item_id,)).fetchone()
+    if row[0] not in ("active", "pending"):
+        raise InvalidOperation(retired.describe(conn, item_id, row[0]) + ". Nothing was changed")
+
+
+def promote(queue_id: int, *, replaces: int | None = None) -> int:
     """Promote the queued item to trust='verified' (on its source) + resolve the row.
 
     OWNER-ONLY (FIX 3a, A11-3 findings 1/2/9/12/15): the unverified->verified trust
@@ -326,35 +340,34 @@ def promote(queue_id: int) -> int:
     CLI/worker run as implicit OWNER and MCP already require_owner; this makes a
     trust escalation from a non-owner impossible on EVERY surface, present or future.
 
-    QUARANTINE LIFECYCLE (A11-3 finding 6): when the promoted item is
-    status='pending' (a non-owner WEB save held out of retrieval), also flip it to
-    'active' in the SAME transaction — un-quarantine on promotion, so
-    pending+unverified becomes active+verified (visible) atomically. Non-pending
-    rows (e.g. automatic 'unverified_extraction') are unaffected: the guarded UPDATE
-    matches nothing and only the trust flip runs, exactly as before.
+    QUARANTINE LIFECYCLE (A11-3 finding 6): a status='pending' item (a non-owner WEB
+    save held out of retrieval) also flips to 'active' in the SAME transaction, so
+    pending+unverified becomes active+verified (visible) atomically.
 
     PROPOSED SUPERSESSION (kbcore.web_write.supersede_for_review): a web supersede
     parks the REPLACEMENT as pending+queued and leaves the OLD item ACTIVE (so a
     contributor can never hide verified knowledge behind an invisible pending item).
     The actual supersession is deferred to owner promotion: when the row's ``detail``
-    carries ``proposed_supersede``, retire the old item with the now-active
-    replacement AFTER this transaction commits (a fresh supersede() transaction that
-    can see the just-promoted active replacement; owner scope short-circuits its caps).
+    carries ``proposed_supersede``, the old item is retired in this same transaction. If
+    something else replaced it meanwhile, all of it is refused and the row stays open; the
+    owner may then name another item to replace (``replaces``, :mod:`kbcore.review_proposal`).
 
     RACE-SAFE (review #8 H13a): ``_queued_item_id`` locks the row (``FOR UPDATE OF
     rq``) and refuses one already resolved, so a bulk/auto reject that commits first
-    makes this raise ``InvalidOperation`` rather than verify an archived item.
+    makes this raise ``InvalidOperation`` rather than verify an archived item;
+    :func:`_lock_current` refuses an item that was retired some other way.
     """
     scope.require_owner("promote")
     with transaction() as conn:
         item_id = _queued_item_id(conn, queue_id)
+        _lock_current(conn, item_id)
         drow = conn.execute("SELECT detail FROM review_queue WHERE id = %s", (queue_id,)).fetchone()
         detail = drow[0] if drow and isinstance(drow[0], dict) else {}
-        conn.execute(
-            "UPDATE sources SET trust = 'verified' "
-            "WHERE id = (SELECT source_id FROM items WHERE id = %s)",
+        became = conn.execute(
+            "UPDATE sources SET trust = 'verified' WHERE trust <> 'verified' "
+            "AND id = (SELECT source_id FROM items WHERE id = %s) RETURNING id",
             (item_id,),
-        )
+        ).fetchone()
         # Un-quarantine: pending web save -> active. Guarded so a non-pending row
         # (already-active extraction) is left exactly as it was (Invariant 5 flip).
         conn.execute(
@@ -362,17 +375,14 @@ def promote(queue_id: int) -> int:
             "WHERE id = %s AND status = 'pending'",
             (item_id,),
         )
-        conn.execute("UPDATE review_queue SET resolved = true WHERE id = %s", (queue_id,))
-    proposed = detail.get("proposed_supersede") if isinstance(detail, dict) else None
-    if proposed is not None:
-        # Replacement is now active+verified; apply the deferred supersession of the
-        # old item under owner scope (its own transaction — the replacement is
-        # committed active above, so supersede's 'must be active' check passes).
-        supersede(
-            int(proposed),
-            new_item_id=item_id,
-            reason=detail.get("supersede_reason") or "review: promoted proposed supersession",
+        stamp = review_since.stamp() if became else {}  # when, and by which sign-in
+        conn.execute(
+            "UPDATE review_queue SET resolved = true, "
+            "detail = COALESCE(detail, '{}'::jsonb) || %s WHERE id = %s",
+            (Jsonb(stamp), queue_id),
         )
+        review_proposal.carry_out(conn, queue_id, item_id, detail, replaces)
+    logger.info("promoted item %s (queue %s), sign-in: %s", item_id, queue_id, scope.sign_in())
     return item_id
 
 
@@ -393,6 +403,7 @@ def reject(queue_id: int) -> int:
     scope.require_cap(scope.CAP_REVIEW_RESOLVE, "reject")
     with transaction() as conn:
         item_id = _queued_item_id(conn, queue_id)
+        _lock_current(conn, item_id)
         if not scope.current().is_owner:
             row = conn.execute(
                 "SELECT s.trust FROM sources s JOIN items i ON i.source_id = s.id WHERE i.id = %s",

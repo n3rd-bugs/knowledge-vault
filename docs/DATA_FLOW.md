@@ -103,16 +103,20 @@ out of the cohorts that follow. Three extractors run
 **model-major** (each model loads once per cohort — 0.017 loads/call measured).
 Extracted items must quote the transcript verbatim (fuzzy repair ≥ 0.95) or are
 rejected. Cross-model clusters corroborate; singletons face a judge. Survivors
-ingest as `unverified` + a review row.
+ingest as `unverified` + a review row. One about the KB's own tooling is filed under
+`kb-system` only if the owner sent the text, or a machine of a project in that group;
+rows of several senders under one session address count as nobody's.
 
 **Tail** (reserved 3 h): triage suggests keep/reject per row (500/night);
-**reject suggestions auto-apply** after a 3-day cooling window (accessed items
-excluded; duplicates only within one project and never across a pair the
-cross-project twin linker already joined; cluster-winner closes share the same
-cap; everything undoable); contradiction pairs are judged (budget-fitted prompts) with a
-per-pair memory (never re-pay a verdict; no verdict = re-asked); stable suggestions auto-resolve at
-streak 2; summaries, evidence, dedupe, doc-refresh supersede, 30-day quiet
-expiry (capped at 500/night by default, `KB_REVIEW_EXPIRE_CAP`, oldest first; untriaged and
+**reject suggestions auto-apply** after a 3-day cooling window (accessed items and
+both sides of an open contradiction excluded, with the copy that a side was folded into;
+duplicates only within one project and never across a pair the cross-project twin linker
+already joined; cluster-winner closes share the same cap; everything undoable);
+contradiction pairs are judged (budget-fitted prompts) with a per-pair memory (never re-pay
+a verdict; no verdict = re-asked); stable suggestions auto-resolve at streak 2 (one session
+= one vote per side, its repeats asked last; a verified item that would lose to an unverified
+one is held for the owner); summaries (verified ones stay), evidence, dedupe, doc-refresh
+supersede, 30-day quiet expiry (capped at 500/night by default, `KB_REVIEW_EXPIRE_CAP`, oldest first; untriaged and
 reject-suggested rows never expire, and the batch is undoable), re-embed, then the eval sentinel
 and a short **ntfy digest** to the owner. A failed step, models that did not answer, a search test
 that did not run or a backup problem that no failed unit has paged make it a high-priority `KB ALERT`;

@@ -4,8 +4,9 @@
 #       kb-session-brief.sh prints what the KB says about the session's mail
 #       (kb-mail.sh note -> GET /api/mail/note):
 #         * on startup and clear once, before the pre-brief;
-#         * on resume, compact and fork it is ALL that is printed: one request, no
-#           manifest, no search, no pre-brief;
+#         * on resume, compact and fork it is ALL that is printed: no manifest, no
+#           search, no pre-brief (a compaction also tells the KB that the session has
+#           lost its notes, case 63);
 #         * asked with the project's OWN token, never with the shared one (mail refuses
 #           that), and at the name this session has used before;
 #         * never in an unattended run (claude -p), which would take the mail of the
@@ -58,7 +59,9 @@ step "C. a resumed, compacted or forked session gets the note and nothing else"
 for src in resume compact fork; do
   start "$src"
   assert_eq "$NOTE." "$OUT" "$src: only the note"
-  assert_eq "1" "$(stub_total)" "$src: one request, no manifest and no search"
+  want="/api/mail/note"
+  [ "$src" != compact ] || want="/api/mail/note /api/recall"
+  assert_eq "$want" "$(stub_field true '.path' | sort | paste -sd' ' -)" "$src: no manifest and no search"
 done
 tokens
 

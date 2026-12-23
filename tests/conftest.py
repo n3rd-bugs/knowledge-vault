@@ -423,6 +423,20 @@ def _isolated_state_dir(tmp_path, monkeypatch):
     yield
 
 
+@pytest.fixture(autouse=True)
+def _isolated_live_folders(tmp_path, monkeypatch):
+    """The inbox, the dumps and the backup settings of the live server are out of reach too.
+
+    A test of the backups page read the real settings, and one button of that page replaces
+    the recovery key in them."""
+    away = tmp_path / "kb_away"
+    monkeypatch.setattr(settings, "kb_inbox", away / "inbox")
+    monkeypatch.setattr(settings, "kb_backups", away / "backups")
+    monkeypatch.setattr(settings, "kb_offsite_conf", str(away / "webconf" / "offsite.env"))
+    monkeypatch.setattr(settings, "kb_rclone_conf_dir", str(away / "webconf" / "rclone"))
+    yield
+
+
 @pytest.fixture()
 def each_pass_a_night(monkeypatch):
     """Count every evidence pass as a new night (the KB 61594 gap off), for tests whose premise

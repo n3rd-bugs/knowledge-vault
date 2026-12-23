@@ -29,6 +29,7 @@ PUBLIC recipient is persisted.
 
 from __future__ import annotations
 
+from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
@@ -40,7 +41,7 @@ from kbweb.ui import templates
 
 # Reuse the EXACT admin gate (single source of truth for the owner-only + CSRF +
 # same-origin discipline) — /backups is owner-only just like /admin.
-from kbweb.views_admin import _authorized_form, _owner_or_404
+from kbweb.views_admin import _owner_or_404, owner_form
 
 # The downloaded recovery-key filename (the age private identity is the file BODY).
 _RECOVERY_KEY_FILENAME = "kb-backup-recovery-key.txt"
@@ -100,7 +101,8 @@ def backups_connect(request: Request) -> Response:  # GET /backups/connect
     return resp
 
 
-async def backups_config(request: Request) -> Response:  # POST /backups/config
+@owner_form
+def backups_config(request: Request, form: FormData) -> Response:  # POST /backups/config
     """Toggle nightly backups. The form supplies ONLY ``enabled`` — the remote,
     recipient and retention are AUTO-SET by the connect/keygen flows and merely
     carried through here (the owner never sees them).
@@ -109,7 +111,6 @@ async def backups_config(request: Request) -> Response:  # POST /backups/config
     is connected AND a recovery key exists — otherwise a restore would be
     impossible. Disabling is always allowed. On validation error re-render 400 with
     a plain message (never a secret); on success redirect to the masked page."""
-    form = await _authorized_form(request)
     enabled = _truthy(form.get("enabled"))
     status = offsite_config.read_status()
     if enabled and not (status["drive_connected"] and status["age_recipient"]):
@@ -130,7 +131,8 @@ async def backups_config(request: Request) -> Response:  # POST /backups/config
     return RedirectResponse("/backups", status_code=303)
 
 
-async def backups_keygen(request: Request) -> Response:  # POST /backups/keygen
+@owner_form
+def backups_keygen(request: Request, form: FormData) -> Response:  # POST /backups/keygen
     """Generate an age recovery keypair, store ONLY the public recipient, and return
     the PRIVATE key as a file DOWNLOAD.
 
@@ -140,7 +142,6 @@ async def backups_keygen(request: Request) -> Response:  # POST /backups/keygen
     recipient is merged into the config (so the other settings survive). Losing the
     downloaded file means the *.age backups cannot be restored — which is the whole
     point of keeping it off this box."""
-    form = await _authorized_form(request)  # owner + CSRF + same-origin
     status = offsite_config.read_status()
     if status["age_recipient"] and form.get("confirm") != "REPLACE":
         return _backups_page(

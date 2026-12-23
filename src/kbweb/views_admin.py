@@ -25,9 +25,12 @@ Enforcement layers (each independently sufficient):
 
 from __future__ import annotations
 
+import functools
 import re
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -95,6 +98,17 @@ async def _authorized_form(request: Request) -> FormData:
     return form
 
 
+def owner_form(work: Callable[[Request, FormData], Response]) -> Callable:
+    """The endpoint for a form that only the owner may send. It is checked here, and ``work``
+    runs on another thread: a slow one must not hold up everybody else's pages."""
+
+    @functools.wraps(work)
+    async def endpoint(request: Request) -> Response:
+        return await run_in_threadpool(work, request, await _authorized_form(request))
+
+    return endpoint
+
+
 def _admin_page(request: Request, *, error: str | None = None, status_code: int = 200) -> Response:
     """Render the dashboard (also the re-render target for form errors — no
     oracle concern: only the owner can ever see this page)."""
@@ -121,8 +135,8 @@ def admin_view(request: Request) -> Response:  # GET /admin
     return _admin_page(request)
 
 
-async def grant_share(request: Request) -> Response:  # POST /admin/grant
-    form = await _authorized_form(request)
+@owner_form
+def grant_share(request: Request, form: FormData) -> Response:  # POST /admin/grant
     name = str(form.get("name") or "").strip()
     project = str(form.get("project") or "").strip()
     # Only grant a project that actually exists (same wall as create_grantee) —
@@ -138,8 +152,8 @@ async def grant_share(request: Request) -> Response:  # POST /admin/grant
     return RedirectResponse("/admin", status_code=303)
 
 
-async def revoke_share(request: Request) -> Response:  # POST /admin/revoke
-    form = await _authorized_form(request)
+@owner_form
+def revoke_share(request: Request, form: FormData) -> Response:  # POST /admin/revoke
     name = str(form.get("name") or "").strip()
     project = str(form.get("project") or "").strip()
     principals.ungrant(name, project)
@@ -161,7 +175,8 @@ def _grantee_form_error(name: str, email: str, note: str, role: str) -> str | No
     return None
 
 
-async def create_grantee(request: Request) -> Response:  # POST /admin/principal
+@owner_form
+def create_grantee(request: Request, form: FormData) -> Response:  # POST /admin/principal
     """Create a google grantee + its initial READ-ONLY shares in one submit.
 
     The kind is HARDWIRED "google" (owner decision 2026-07-19): the web never
@@ -169,7 +184,6 @@ async def create_grantee(request: Request) -> Response:  # POST /admin/principal
     forged ``kind`` form field is never even read. Every grant is a right to read.
     The role field is restricted to _WEB_ROLE_ALLOWLIST (A11-2a): a forged
     elevated role is a 400 re-render, no row created."""
-    form = await _authorized_form(request)
     name = str(form.get("name") or "").strip()
     email = str(form.get("email") or "").strip().lower()
     note = str(form.get("note") or "").strip()

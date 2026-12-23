@@ -34,6 +34,7 @@ import re
 from urllib.parse import urlencode
 
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -193,6 +194,8 @@ def review_url(show: str = "", project: str = "", before: str = "") -> str:
 
 
 # --- the four confined write routes -------------------------------------------
+# What they call works on another thread: it waits for the database and for the embedder, up to
+# a minute, and everybody else's pages would wait with it on the one event loop.
 
 
 def _save_page(request: Request, *, saved: bool = False, status_code: int = 200) -> Response:
@@ -226,8 +229,14 @@ async def save(request: Request) -> Response:  # GET renders the form, POST save
     except ValidationError:
         return _invalid()
     try:
-        save_for_review(
-            req.project, req.type, req.title, req.body, tags=req.tags, code_ref=req.code_ref
+        await run_in_threadpool(
+            save_for_review,
+            req.project,
+            req.type,
+            req.title,
+            req.body,
+            tags=req.tags,
+            code_ref=req.code_ref,
         )
     except DuplicateContent:
         # FIX 3 (A11-3 global-dedupe cross-project oracle): a content-hash duplicate —
@@ -258,7 +267,9 @@ async def supersede_item(request: Request) -> Response:  # POST /supersede/{id}
     if not new_body.strip():
         return _invalid()
     try:
-        supersede_for_review(item_id, new_body=new_body, title=title, reason=reason)
+        await run_in_threadpool(
+            supersede_for_review, item_id, new_body=new_body, title=title, reason=reason
+        )
     except DuplicateContent:
         # FIX 3: byte-identical to a fresh save (same 303 confirmation) — no dedupe
         # oracle, mirroring /save (a replacement dup could also collide cross-project).
@@ -283,7 +294,7 @@ async def link_item(request: Request) -> Response:  # POST /link/{id}
     except ValueError:
         return _invalid()
     try:
-        link(src_id, rel, dst_id)
+        await run_in_threadpool(link, src_id, rel, dst_id)
     except NotFound:
         return _ghost_404()
     except InvalidOperation:
@@ -306,7 +317,7 @@ async def resolve(request: Request) -> Response:  # POST /resolve/{qid} — reje
     # Do NOT pre-query review_queue (a per-case confirmation UI would leak
     # existence/state); let kbcore's WALLED reject/dismiss raise and map uniformly.
     try:
-        (reject if action == "reject" else dismiss)(qid)
+        await run_in_threadpool(reject if action == "reject" else dismiss, qid)
     except NotFound:
         return _ghost_404()
     except InvalidOperation:

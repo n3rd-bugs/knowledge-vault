@@ -19,7 +19,6 @@ the owner a third time.
 
 from __future__ import annotations
 
-from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
@@ -30,7 +29,7 @@ from kbcore.errors import InvalidOperation, NotFound
 from kbcore.items import list_projects
 from kbweb import auth
 from kbweb.ui import templates
-from kbweb.views_admin import _authorized_form, _owner_or_404
+from kbweb.views_admin import _owner_or_404, owner_form
 
 
 def _page(request: Request, *, error: str | None = None, status_code: int = 200) -> Response:
@@ -62,12 +61,9 @@ def _number(form: FormData, name: str, what: str) -> int:
     return int(raw)
 
 
-async def change_pools(request: Request) -> Response:  # POST /mail/pools
+@owner_form
+def change_pools(request: Request, form: FormData) -> Response:  # POST /mail/pools
     """One form target for the four pool actions; an unknown action changes nothing."""
-    return await run_in_threadpool(_change_pools, request, await _authorized_form(request))
-
-
-def _change_pools(request: Request, form: FormData) -> Response:
     action = str(form.get("action") or "")
     project = str(form.get("project") or "").strip()
     try:
@@ -110,15 +106,9 @@ def channel_view(request: Request) -> Response:  # GET /mail/channel/{id}
     return _channel_page(request, request.path_params["channel_id"])
 
 
-async def change_channels(request: Request) -> Response:  # POST /mail/channels
-    """One form target for everything the owner decides about channels.
-
-    Off the event loop: a decision waits while a message is being stored, and everybody
-    else's pages must not wait with it."""
-    return await run_in_threadpool(_change_channels, request, await _authorized_form(request))
-
-
-def _change_channels(request: Request, form: FormData) -> Response:
+@owner_form
+def change_channels(request: Request, form: FormData) -> Response:  # POST /mail/channels
+    """One form target for everything the owner decides about channels."""
     action = str(form.get("action") or "")
     address = str(form.get("address") or "")
     purpose = str(form.get("purpose") or "")

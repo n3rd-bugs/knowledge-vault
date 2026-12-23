@@ -92,6 +92,70 @@ def test_google_round_trips_cannot_take_the_db_lookup_slots():
     anyio.run(scenario)
 
 
+@pytest.mark.parametrize(
+    ("path", "slow", "form"),
+    [
+        (
+            "/save",
+            "kbweb.views_write.save_for_review",
+            {"project": "p", "type": "note", "title": "t", "body": "b"},
+        ),
+        ("/supersede/1", "kbweb.views_write.supersede_for_review", {"new_body": "b"}),
+        ("/link/1", "kbweb.views_write.link", {"rel": "fixes", "dst_id": "2"}),
+        ("/resolve/1", "kbweb.views_write.dismiss", {"action": "dismiss"}),
+        ("/admin/grant", "kbweb.views_admin.list_projects", {"name": "x", "project": "p"}),
+        ("/admin/revoke", "kbcore.principals.ungrant", {"name": "x", "project": "p"}),
+        (
+            "/admin/principal",
+            "kbcore.principals.create_principal",
+            {"name": "x", "email": "x@example.com"},
+        ),
+        ("/backups/config", "kbcore.offsite_config.read_status", {"enabled": "off"}),
+        ("/backups/keygen", "kbcore.offsite_config.generate_age_keypair", {}),
+        ("/mail/pools", "kbcore.mail_pools.create_pool", {"action": "create", "name": "x"}),
+    ],
+)
+def test_a_slow_form_does_not_stop_the_other_pages(app, monkeypatch, path, slow, form):
+    """One save that waited for the embedder held up every page of everybody."""
+    import threading
+
+    import anyio
+    import httpx
+
+    from kbcore.errors import InvalidOperation
+    from kbweb import auth
+
+    started, release = threading.Event(), threading.Event()
+    in_time: list[bool] = []
+
+    def stuck(*_args, **_kwargs):
+        started.set()
+        in_time.append(release.wait(10))
+        raise InvalidOperation("enough")
+
+    browser = TestClient(app, base_url="https://testserver")
+    assert browser.post("/login", data={"token": TEST_TOKEN}).status_code == 200
+    monkeypatch.setattr(slow, stuck)
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="https://testserver",
+            cookies=dict(browser.cookies),
+        ) as client:
+            async with anyio.create_task_group() as tg:
+                sent = {**form, "csrf": auth.issue_csrf(auth.OWNER_IDENTITY)}
+                tg.start_soon(lambda: client.post(path, data=sent))
+                with anyio.fail_after(8):
+                    while not started.is_set():
+                        await anyio.sleep(0.01)
+                    assert (await client.get("/login")).status_code == 200
+                release.set()
+
+    anyio.run(scenario)
+    assert in_time == [True], "the other page was answered while the form was still at work"
+
+
 def test_the_owner_gate_needs_no_database(app, monkeypatch):
     """The owner cookie resolves inline: through the gate to a route-less path
     (the router's own 404) without a single connect attempt."""

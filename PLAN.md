@@ -298,7 +298,7 @@ in the file; the night's new notes reach both with the next 00:30 backup. The
 web page reads a small status file instead of the backups folder, which is no longer mounted into it.
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
-line each, when a step failed, when models did not answer (windows not read, triage stopped), and when the search
+line each, when a step failed, when a model did not answer (windows not read, triage stopped), and when the search
 test did not run, or ran and could not be compared. That line gives only the class of the error, because its text may
 quote a private test question; a missing test file counts only if the test ran in the last 30 days. Triage counts as
 failed when at least three rows raised an unexpected error and no other row got an answer. The weekly push says beside

@@ -171,7 +171,10 @@ def _capacity(counts: dict[str, Any]) -> None:
         logger.exception("capacity figures failed")
         return
     flow |= llm_meter.figures(timing, DRAIN_STEP)
-    flow.update(queue_flow.capacity_metrics(flow, work, counts.get("cohort_jobs", 0)))
+    # Not cohort_jobs: windows that no model answered cost nothing, and an outage would make
+    # a window, and with it the backlog, look cheap.
+    read = counts.get("cohort_jobs_read", counts.get("cohort_jobs", 0))
+    flow.update(queue_flow.capacity_metrics(flow, work, read))
     try:
         flow["drain_deficit_7d_h"] = queue_flow.drain_deficit(flow)
     except Exception:  # noqa: BLE001 — historical telemetry is optional

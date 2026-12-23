@@ -54,7 +54,8 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
 
 
 def _models_line(counts: Mapping[str, Any]) -> str | None:
-    """``ALERT: models unreachable: N window(s) not read, triage stopped`` or None."""
+    """``ALERT: a model did not answer: N window(s) not read, triage stopped`` or None. The
+    model may be gone or only slow once: a judge's timeout puts off its whole session."""
     parts: list[str] = []
     if windows := counts.get("cohort_windows_deferred"):
         parts.append(f"{windows} window(s) not read")
@@ -62,7 +63,7 @@ def _models_line(counts: Mapping[str, Any]) -> str | None:
     stops = [stopped.get(step) for step in _TRIAGE_STEPS] if isinstance(stopped, Mapping) else []
     if any(isinstance(s, Mapping) and s.get("reason") == MODEL_UNAVAILABLE for s in stops):
         parts.append("triage stopped")
-    return f"ALERT: models unreachable: {', '.join(parts)}" if parts else None
+    return f"ALERT: a model did not answer: {', '.join(parts)}" if parts else None
 
 
 def eval_lost_words(meta: Mapping[str, Any]) -> str:

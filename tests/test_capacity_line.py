@@ -328,15 +328,23 @@ def test_a_half_read_session_counts_only_its_unread_windows(kb):
             _row(conn, 1_000_000, "pending", day)
         _row(conn, 1_000_000, "extracted", day, read_ago=day / 2)
         ids = [r[0] for r in conn.execute("SELECT id FROM ingest_queue ORDER BY id").fetchall()]
-        for qid, done in zip(ids, ([0, 1, 2], ["0", "1"], "3", None, {"0": 1}, [0]), strict=True):
+        checkpoints = (
+            {"v": 2, "done": ["a", "b", "c"]},
+            {"v": 2, "done": ["a", "b"]},
+            {"v": 2, "done": "3"},
+            {"v": 2, "done": None},
+            {"fp": "f", "done": [0, 1, 2]},  # the old form: the drain reads it all again
+            {"v": 2, "done": ["a"]},  # on the row that is read
+        )
+        for qid, checkpoint in zip(ids, checkpoints, strict=True):
             conn.execute(
                 "UPDATE ingest_queue SET meta = %s WHERE id = %s",
-                (Jsonb({"extract_checkpoint": {"done": done}}), qid),
+                (Jsonb({"extract_checkpoint": checkpoint}), qid),
             )
         conn.execute(  # a session that failed for good waits for nothing
             "INSERT INTO ingest_queue (project, kind, content, content_hash, status, attempts,"
             " meta) VALUES ('acme', 'session', 'x', 'h', 'failed', 3, %s)",
-            (Jsonb({"extract_checkpoint": {"done": [0, 1]}}),),
+            (Jsonb({"extract_checkpoint": {"v": 2, "done": ["a", "b"]}}),),
         )
     flow = queue_flow.queue_flow(datetime.now(UTC))
     assert flow["pending_rows"] == 5 and flow["banked_windows"] == 5

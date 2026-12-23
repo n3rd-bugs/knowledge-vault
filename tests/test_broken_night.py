@@ -148,7 +148,7 @@ def test_a_night_without_models_says_what_was_left(kb, monkeypatch, pushes):
     assert counts["cohort_windows_deferred"] == 2
     assert counts["stopped"]["review_triaged"] == {"reason": "model unavailable", "deferred": 3}
     ((lines, title, priority),) = pushes
-    assert "ALERT: models unreachable: 2 window(s) not read, triage stopped" in lines
+    assert "ALERT: a model did not answer: 2 window(s) not read, triage stopped" in lines
     assert (title, priority) == ("KB ALERT", "high")
     assert ingest_queue.queue_depth() == 2, "the rows wait for the next night"
 
@@ -170,7 +170,7 @@ def test_only_an_unreachable_model_counts_as_an_outage(kb, monkeypatch, error, w
 
     stats = dict(consolidate._COHORT_STATS)
     assert stats["cohort_windows_deferred"] == windows
-    assert any("unreachable" in line for line in digest.digest_lines(stats)) is bool(windows)
+    assert any("did not answer" in line for line in digest.digest_lines(stats)) is bool(windows)
 
 
 # --- why triage stood down --------------------------------------------------------
@@ -221,7 +221,7 @@ def test_the_topup_notes_a_model_that_went_away(kb, monkeypatch):
     stop = {"reason": "model unavailable", "deferred": 1}
     assert consolidate._STOP_LOG == {"review_triaged_topup": stop}
     assert digest_health_lines.health_alert_lines({"stopped": dict(consolidate._STOP_LOG)}) == [
-        "ALERT: models unreachable: triage stopped"
+        "ALERT: a model did not answer: triage stopped"
     ]
 
 

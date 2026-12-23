@@ -21,7 +21,7 @@ from typing import Any
 
 from kbcore.db import connect
 from kbcore.ingest_queue import MAX_ATTEMPTS
-from kbcore.queue_checkpoint import CHECKPOINT_KEY
+from kbcore.queue_checkpoint import CHECKPOINT_KEY, CHECKPOINT_VERSION
 
 WINDOW_DAYS = 7
 MIN_HISTORY_DAYS = 6  # with the current run, a nightly service then covers the week
@@ -45,6 +45,7 @@ SELECT
     WHERE {_LEFT} AND processed_at >= now() - make_interval(days => %(days)s)), 0) AS read_b,
   COALESCE(sum(CASE
     WHEN jsonb_typeof(meta->%(cpkey)s::text->'done') = 'array'
+         AND meta->%(cpkey)s::text->>'v' = %(cpversion)s::text
     THEN jsonb_array_length(meta->%(cpkey)s::text->'done') END)
     FILTER (WHERE {_WAITING}), 0) AS banked
 FROM ingest_queue
@@ -58,7 +59,8 @@ def queue_flow(since: datetime) -> dict[str, Any]:
     are windows already read of sessions that still wait: their rows leave the queue only
     with the last window, so ``pending_bytes`` holds them in full."""
     with connect() as conn:
-        args = {"since": since, "days": WINDOW_DAYS, "maxa": MAX_ATTEMPTS, "cpkey": CHECKPOINT_KEY}
+        args = {"since": since, "days": WINDOW_DAYS, "maxa": MAX_ATTEMPTS}
+        args |= {"cpkey": CHECKPOINT_KEY, "cpversion": CHECKPOINT_VERSION}
         row = conn.execute(_SQL, args).fetchone()
     pending_b, pending_rows, oldest_h, run_b, run_rows, in_b, read_b, banked = row
     in_day, read_day = in_b / _MB / WINDOW_DAYS, read_b / _MB / WINDOW_DAYS

@@ -11,8 +11,10 @@ journald grep recipes depend on it.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from kbcore import ingest_queue, llm
+from kbcore.config import settings
 from kbworker import ensemble
 
 logger = logging.getLogger("kbworker.consolidate")
@@ -37,6 +39,8 @@ def reset_cohort_stats(cohort_size: int) -> None:
             "cohort_size": cohort_size,
             "cohort_batches": 0,
             "cohort_jobs": 0,
+            "cohort_jobs_read": 0,  # ADDED 2026-12-23: of these, read by at least one model
+            "cohort_primary_answered": False,  # ADDED 2026-12-23: the primary, last seen
             "cohort_failures": 0,
             "cohort_plans": 0,
             "cohort_plan_failures": 0,
@@ -88,6 +92,22 @@ def reset_cohort_stats(cohort_size: int) -> None:
     )
     for key in llm.JSON_COUNTERS:
         llm.JSON_COUNTERS[key] = 0
+
+
+def note_prefetch(replies: list[dict[str, Any]]) -> bool:
+    """Count what one cohort's models read, and say whether the primary extractor is alive.
+
+    One window alone cannot prove that it is not: then what the run last saw counts, or a
+    text that the model cannot read would pass for an outage. Several windows without its
+    reply are one. ``cohort_jobs_read`` counts the windows that at least one model read: what
+    a window costs is counted over these.
+    """
+    here = any(settings.kb_extract_model in reply for reply in replies)
+    if here or len(replies) > 1:
+        _COHORT_STATS["cohort_primary_answered"] = here
+    read = sum(1 for reply in replies if reply)
+    _COHORT_STATS["cohort_jobs_read"] = _COHORT_STATS.get("cohort_jobs_read", 0) + read
+    return here or bool(_COHORT_STATS.get("cohort_primary_answered"))
 
 
 def record_deferral_pressure() -> None:

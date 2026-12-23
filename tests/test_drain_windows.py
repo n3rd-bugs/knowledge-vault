@@ -24,7 +24,7 @@ from kbcore.chunk import count_tokens
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
-from kbworker import allocator, consolidate, sessions
+from kbworker import allocator, cohort, consolidate, drainstats, sessions
 
 
 def _group(uri: str, text: str, n_rows: int = 1) -> dict:
@@ -277,6 +277,40 @@ def test_the_models_never_read_the_later_cohorts_of_a_failed_group(kb, monkeypat
     assert prepared == [["session:big"] * 2, ["session:small"]]
     assert (drained, _status(small.id)[0]) == (1, "extracted")
     assert _status(big.id)[0] == "failed"
+
+
+def test_one_window_alone_is_judged_by_what_the_run_saw_before(monkeypatch):
+    """A text that the primary cannot read, left alone in its cohort, passed for an outage: ten
+    nights instead of three attempts, and an alert on each. The windows that would have
+    proved the model alive are often left out now, because their session failed."""
+    primary = settings.kb_extract_model
+    replies: list[list[dict]] = []
+    drainstats.reset_cohort_stats(2)
+    monkeypatch.setattr(cohort.ensemble, "prefetch_extractions", lambda texts: replies.pop(0))
+
+    def no_plan(*_a, **_k):
+        raise ExtractionFailed("not what is tested here")
+
+    monkeypatch.setattr(cohort.ensemble, "plan_ensemble", no_plan)
+
+    def alive(*pre: dict) -> bool:
+        replies.append(list(pre))
+        jobs = [
+            {"key": f"k{n}", "text": "t", "project": "p", "uri": "u", "branch": None, "detail": {}}
+            for n in range(len(pre))
+        ]
+        cohort._cohort_prepare(jobs)
+        (verdict,) = {job["primary_alive"] for job in jobs}
+        return verdict
+
+    assert alive({}) is False, "the first window of a run proves nothing"
+    assert alive({primary: []}, {"another": []}) is True
+    assert alive({}) is True, "it answered a moment ago: this text is the problem"
+    assert alive({}, {"another": []}) is False, "several without its reply: it is gone"
+    assert alive({}) is False
+    assert alive({primary: []}) is True, "and it is back"
+    assert consolidate._COHORT_STATS["cohort_jobs"] == 8
+    assert consolidate._COHORT_STATS["cohort_jobs_read"] == 4, "read by any model at all"
 
 
 def test_only_open_windows_count_as_deferred_and_reach_the_tail_reserve(kb, monkeypatch):

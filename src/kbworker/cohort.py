@@ -16,7 +16,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from kbcore import ingest_queue, jobs
-from kbcore.config import settings
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed, ExtractorUnavailable
 from kbworker import capacity_stats, ensemble, sessions
 
@@ -27,6 +26,7 @@ from kbworker import capacity_stats, ensemble, sessions
 # rebound.
 from kbworker.drainstats import (  # noqa: F401
     _COHORT_STATS,
+    note_prefetch,
     record_deferral_pressure,
     reset_cohort_stats,
 )
@@ -79,7 +79,7 @@ def _cohort_prepare(
     # dicts because the per-job fallback (_drain_job → extract_and_ingest) replans
     # from the SAME prefetch and must classify identically, or the plan-phase
     # verdict is laundered right back into a connectivity defer.
-    primary_alive = any(settings.kb_extract_model in pre for pre in pre_by_key.values())
+    primary_alive = note_prefetch(list(pre_by_key.values()))
     for job in batch:
         job["primary_alive"] = primary_alive
 

@@ -271,7 +271,7 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 
 `uv run kb <cmd>`:
 `add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`, `project set`,
-`trace`, `similar`, `stats`,
+`trace`, `similar`, `stats`, `scrub-audit`,
 `review {list,promote,reject,supersede,apply}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`.
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no
@@ -375,7 +375,9 @@ watcher + daily repo-docs scan, and the nightly consolidation on a timer).
 - The master bearer works on the server itself only; anything that comes through the tunnel is
   refused. Other machines use their own `kbg_` tokens over REST, or the claude.ai connector
   (Google sign-in) for MCP.
-- Secrets scrubbed on every ingest (cloud/API keys, private keys, JWTs, `password=…`).
+- Credentials in a known form (cloud and API keys, private keys, JWTs, `password=…`, keys in JSON and `.env`)
+  are removed on every ingest, and hidden again when older text is shown. `kb scrub-audit` counts what is
+  still stored from before a rule existed: table, rule and row ids, never the value (PLAN §5.3).
 - Automatic/remote extraction is `trust='unverified'`, quote-grounded, and review-gated — it can
   contribute knowledge but never poison the `verified` tier, nor replace a verified item in a
   contradiction.

@@ -13,7 +13,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import retired, review_proposal, review_since, scope
+from kbcore import read_mask, retired, review_proposal, review_since, scope
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.models import REVIEW_REASONS, ReviewEntry
@@ -204,6 +204,7 @@ def _scrub_detail(conn: psycopg.Connection, detail: dict[str, Any]) -> dict[str,
     return _scrub_node(detail, readable)
 
 
+@read_mask.masked
 def list_open_review(limit: int | None = None) -> list[ReviewEntry]:
     """Unresolved review-queue rows joined to their item (kb review list, §7.4).
 

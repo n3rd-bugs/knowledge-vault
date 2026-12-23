@@ -23,7 +23,7 @@ from kbcore import jobs, logsafe
 from kbcore.config import settings
 from kbcore.deepsearch import deep_search
 from kbcore.errors import client_text
-from kbcore.ingest import archive_raw, ingest
+from kbcore.ingest import archive_original, ingest
 from kbworker import consolidate, eval_cases, reposcan, silence_watch
 from kbworker.watcher_parsers import is_supported, parse
 
@@ -64,7 +64,7 @@ def process_file(path: Path) -> int | None:
         # Scanned/image PDF, empty DOCX, blank file: an empty body yields a
         # chunk-less, search-invisible item. Archive the original and drop it
         # from the inbox instead of ingesting a ghost (review finding).
-        archive_raw(project, parsed.raw)
+        archive_original(project, parsed.raw)
         path.unlink(missing_ok=True)
         logger.warning("inbox %s: no extractable text; archived raw, not ingested", uri)
         return None
@@ -84,7 +84,7 @@ def process_file(path: Path) -> int | None:
         # Dedup no-op: ingest archived nothing this round, so archive here to
         # preserve a distinct original whose scrubbed body collided with a
         # previously ingested one (review finding).
-        archive_raw(project, parsed.raw)
+        archive_original(project, parsed.raw)
         logger.info("inbox %s: duplicate content (archived copy is canonical)", uri)
     else:
         logger.info("inbox %s: ingested item %s (project=%s)", uri, item_id, project)

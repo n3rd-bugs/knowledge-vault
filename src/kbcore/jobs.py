@@ -15,6 +15,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from kbcore import read_mask
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 
@@ -29,11 +30,8 @@ _ACTIVE = ("pending", "running")
 # queue rows (227 MB) sat at attempts=0 for 13 hours while each nightly request
 # returned the dead id.
 #
-# DURATION ALONE IS THE WRONG TEST, and a first attempt got it wrong: a 6-hour
-# ceiling set from a 14-minute baseline taken on a nearly-empty queue. Measured
-# on a real backlog the drain runs ~0.5 rows/min, so a full QUEUE_BATCH of 200
-# takes ~6.2 hours — the reaper would have killed a HEALTHY run still working,
-# which is worse than the failure it was written to fix.
+# DURATION ALONE IS THE WRONG TEST: on a real backlog the drain runs ~0.5 rows/min,
+# so a full QUEUE_BATCH of 200 takes ~6.2 hours, and age would kill a HEALTHY run.
 #
 # So the test is LIVENESS, not age: dead only if old AND nothing has moved
 # recently. ingest_queue.processed_at is that heartbeat — written by the work
@@ -246,6 +244,7 @@ def finish_deep_search(job_id: int, result: dict[str, Any], ok: bool = True) -> 
         )
 
 
+@read_mask.masked
 def list_deep_search_jobs(limit: int = 20) -> list[dict[str, Any]]:
     """Recent deep-search jobs — STATUS FIELDS ONLY, never the stored report text.
 
@@ -279,6 +278,7 @@ def list_deep_search_jobs(limit: int = 20) -> list[dict[str, Any]]:
     ]
 
 
+@read_mask.masked
 def deep_search_status(job_id: int) -> dict[str, Any] | None:
     """A deep-search job's current state + stored result, for kb_deep_search_status."""
     with connect() as conn:

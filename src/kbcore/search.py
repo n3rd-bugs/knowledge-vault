@@ -15,8 +15,8 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
+from kbcore import read_mask, scope, search_expand, search_rank, search_text_only, search_trace
 from kbcore import rerank as rerank_mod
-from kbcore import scope, search_expand, search_rank, search_text_only, search_trace
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.ingest import _as_utc
@@ -173,7 +173,7 @@ def search(
     # unverified tie-break must apply globally, not only inside the top-k
     # window (review finding — an unverified item tied at the k boundary used
     # to displace a verified one).
-    hits = _to_hits(fused)[:k]
+    hits = _to_hits(fused, k)
     for h in hits:  # stamp the collapse map on the kept hit (additive; [] when off)
         h.collapsed = folded.get(h.item_id, [])
     if tool is not None:
@@ -261,7 +261,7 @@ def _apply_bonuses(
     return [(item_id, scores[item_id], snippet) for item_id, _score, snippet in fused]
 
 
-def _to_hits(top: list[tuple[int, float, str]]) -> list[SearchHit]:
+def _to_hits(top: list[tuple[int, float, str]], k: int | None = None) -> list[SearchHit]:
     if not top:
         return []
     by_id = {item_id: (score, snippet) for item_id, score, snippet in top}
@@ -276,7 +276,7 @@ def _to_hits(top: list[tuple[int, float, str]]) -> list[SearchHit]:
             LEFT JOIN sources s ON s.id = i.source_id
             WHERE i.id = ANY(%s)
             """,
-            (SNIPPET_CHARS, list(by_id)),
+            (SNIPPET_CHARS + read_mask.MARGIN, list(by_id)),
         ).fetchall()
         # Batch-mask superseded_by pointers into withheld projects (one scoped lookup)
         # — parity with get_item/timeline; owner sees everything. sup_by is column 11.
@@ -320,7 +320,7 @@ def _to_hits(top: list[tuple[int, float, str]]) -> list[SearchHit]:
                 trust=trust or "verified",
                 tags=tags or [],
                 created_at=created,
-                snippet=snippet[:SNIPPET_CHARS],
+                snippet=snippet,
                 source_uri=uri or None,
                 code_ref=code_ref,
                 superseded_by=sup_by,
@@ -331,7 +331,7 @@ def _to_hits(top: list[tuple[int, float, str]]) -> list[SearchHit]:
         )
     # verified >= unverified at equal score, then recency for stability
     hits.sort(key=lambda h: (h.score, h.trust == "verified", h.created_at), reverse=True)
-    return hits
+    return read_mask.excerpts(hits[:k], SNIPPET_CHARS)
 
 
 def _log_access(hits: list[SearchHit], tool: str, query: str) -> None:

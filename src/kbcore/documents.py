@@ -38,7 +38,7 @@ from typing import Any
 
 import zstandard
 
-from kbcore import scope
+from kbcore import read_mask, scope
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation, NotFound
@@ -349,6 +349,7 @@ def _read_blob(path: Path) -> bytes:
     return blob
 
 
+@read_mask.masked
 def describe_raw(source_id: int) -> dict[str, Any]:
     """Size and digest of a source's raw content, without transferring it."""
     with connect() as conn:

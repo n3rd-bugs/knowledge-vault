@@ -291,24 +291,7 @@ def ingest_in(
     source_id = row[0]
 
     if raw_content is not None and kind in ("file", "session", "git"):
-        # Archive the SCRUBBED bytes. This used to store the caller's originals,
-        # so the raw store held exactly what scrub() exists to remove — and
-        # kb_read_raw hands whole blobs back. Reprocess re-scrubs anyway, so
-        # nothing downstream depends on the originals. The blob stays keyed on
-        # the hash of the ORIGINAL, so two documents that scrub alike still
-        # cannot overwrite each other's archive.
-        # TEXT is scrubbed; BINARY is stored verbatim. Decoding binary with
-        # errors="replace" to run text regexes over it would corrupt the very
-        # thing the archive exists to preserve — a dataset or image would come
-        # back mangled — while finding nothing, since the patterns are textual.
-        try:
-            _text = raw_content.decode("utf-8")
-        except UnicodeDecodeError:
-            raw_path = archive_raw(project, raw_content)
-        else:
-            _clean_raw, _raw_red = scrub(_text)
-            merge_redactions(redactions, _raw_red)
-            raw_path = archive_raw(project, _clean_raw.encode("utf-8"), key=raw_content)
+        raw_path = archive_original(project, raw_content, redactions)
         conn.execute("UPDATE sources SET raw_path = %s WHERE id = %s", (raw_path, source_id))
 
     full_meta = dict(meta or {})
@@ -448,14 +431,48 @@ def _insert_chunks(conn: psycopg.Connection, item_id: int, chunks: list[str]) ->
     )
 
 
-def archive_raw(project: str, raw: bytes, *, key: bytes | None = None) -> str:
-    """Store the original bytes zstd-compressed under KB_RAW (OPS-4). Idempotent.
+def archive_original(project: str, raw: bytes, redactions: dict[str, int] | None = None) -> str:
+    """Archive an original behind the filter that its text gets, and return the path.
 
-    Keyed by the hash of the ORIGINAL bytes, not the scrubbed content hash —
-    two originals whose scrubbed bodies coincide must not overwrite each
-    other's archive (review finding). Public so the inbox watcher can preserve
-    a distinct original even when the item itself dedupes away (a re-drop whose
-    raw bytes differ but scrub to an already-stored body).
+    kb_read_raw hands whole blobs back, so what scrub() keeps out of an item must not lie here
+    in clear. What is no text (PDF, DOCX, an image) is stored byte for byte: the rules would
+    find nothing in it and could damage it. The blob is named by the ORIGINAL's hash, so two
+    documents that scrub alike cannot overwrite each other. What was removed is counted into
+    ``redactions``.
+    """
+    text = _original_text(raw)
+    if text is None:
+        return archive_raw(project, raw)
+    clean, found = scrub(text[0])
+    if redactions is not None:
+        merge_redactions(redactions, found)
+    return archive_raw(project, clean.encode(text[1], errors="surrogateescape"), key=raw)
+
+
+def _original_text(raw: bytes) -> tuple[str, str] | None:
+    """A file's text and the codec that turns it back into the same bytes; None if it is no text.
+
+    What is not UTF-8 is still text when it holds no NUL byte (one CP1252 character is enough
+    for that): surrogateescape carries such bytes through. PowerShell writes UTF-16 with a mark.
+    A PDF can lack NUL bytes too, when its pages are packed as ASCII85, and a rule that hits in
+    there leaves a file that no reader opens. So it is known by its first bytes.
+    """
+    if raw[:64].lstrip(b"\xef\xbb\xbf\r\n\t ").startswith((b"%PDF-", b"%!PS")):
+        return None
+    marked = {b"\xff\xfe": "utf-16-le", b"\xfe\xff": "utf-16-be"}.get(raw[:2])
+    for codec in (marked, "utf-8"):
+        try:
+            if codec:
+                return raw.decode(codec), codec
+        except UnicodeDecodeError:
+            continue
+    return None if b"\x00" in raw else (raw.decode("utf-8", errors="surrogateescape"), "utf-8")
+
+
+def archive_raw(project: str, raw: bytes, *, key: bytes | None = None) -> str:
+    """Store bytes zstd-compressed under KB_RAW (OPS-4), exactly as given. Idempotent: a file
+    that exists is never rewritten. Callers use :func:`archive_original`, which scrubs first.
+    ``key`` is what the file is named by (its hash), ``raw`` itself by default.
     """
     directory = settings.raw / project
     directory.mkdir(parents=True, exist_ok=True)

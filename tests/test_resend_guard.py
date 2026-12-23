@@ -13,7 +13,7 @@ import logging
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import db, ingest_queue, queue_guard, scope, stats
+from kbcore import db, ingest_queue, queue_enqueue, queue_guard, scope, scrub_previous, stats
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 
@@ -368,3 +368,76 @@ def test_the_ledger_scrubs_a_token_shaped_box_label():
     with db.connect() as conn:
         dump = str(conn.execute("SELECT row_to_json(e) FROM ingest_resend_events e").fetchall())
     assert fake not in dump
+
+
+# (18) a chunk that is stored under the previous scrub rules --------------------------------------
+
+# What today's rules redact and those before them did not: the chunk gets another hash.
+CHANGED = 'user: {"password": "hunter42secret"} is in the config\nassistant: replace it.\n'
+
+
+def _stored_before(monkeypatch, project: str, text: str, uri: str = URI) -> int:
+    """Enqueue as it was before the rules changed: the old rules, and only their hash."""
+    from kbcore.scrub import scrub
+
+    with monkeypatch.context() as m:
+        m.setattr(queue_enqueue, "scrub_lines", lambda t: scrub(t, rules=scrub_previous.RULES))
+        qid = ingest_queue.enqueue(project, text, source_uri=uri).id
+    assert qid is not None
+    return qid
+
+
+@pytest.mark.parametrize("project", ["proj-a", "proj-b"])
+@pytest.mark.parametrize("mined", [False, True])
+def test_a_chunk_stored_under_the_previous_rules_is_not_taken_twice(monkeypatch, project, mined):
+    """October's re-send cost 282 MB because no hash matched. A new rule does the same to every
+    stored chunk it touches, unless the guard also asks for the hash of the rules before."""
+    a = _stored_before(monkeypatch, "proj-a", CHANGED)
+    assert _content(a) == CHANGED, "the premise: the old rules did not know the form"
+    if mined:
+        ingest_queue.mark_extracted(a, saved=1, rejected=0)
+    res = ingest_queue.enqueue(project, CHANGED, source_uri=URI)
+    assert res == ingest_queue.EnqueueResult(None, requeued=False, resend_of=a)
+    assert _rows() == 1 and _ledger()[0]["canonical"] == a
+    # The same session copied to another one, by the same sender: the third probe.
+    assert ingest_queue.enqueue("proj-a", CHANGED, source_uri="session:copy").resend_of == a
+
+
+def test_new_text_of_the_same_session_is_still_taken(monkeypatch):
+    _stored_before(monkeypatch, "proj-a", CHANGED)
+    b = ingest_queue.enqueue("proj-a", CHANGED + "user: done\n", source_uri=URI).id
+    assert b is not None and "hunter42secret" not in _content(b)
+
+
+def test_a_chunk_that_failed_for_good_under_the_previous_rules_gets_its_second_chance(monkeypatch):
+    """A re-send re-arms such a row today. Its old hash cannot meet the UNIQUE key any more, so
+    the new row takes that part."""
+    a = _stored_before(monkeypatch, "proj-a", CHANGED)
+    _set(a, "status = 'failed', attempts = 3")
+    b = ingest_queue.enqueue("proj-a", CHANGED, source_uri=URI).id
+    assert b not in (None, a) and _row(b)["status"] == "pending"
+
+
+def _content(qid: int) -> str:
+    with db.connect() as conn:
+        return conn.execute("SELECT content FROM ingest_queue WHERE id = %s", (qid,)).fetchone()[0]
+
+
+def test_the_previous_rules_are_the_ones_that_were_in_force():
+    """They only help while they give the very text that was stored then. These outputs were
+    taken from the scrubber of 2026-12-23."""
+    from kbcore.scrub import scrub
+
+    before = {
+        "KB_TOKEN=abcdef12 x": "KB_[REDACTED:credential] x",
+        'password: "hunter2", b': "[REDACTED:credential] b",
+        "token:\n```bash": "[REDACTED:credential]",
+        "curl -u me:hunter2 https://a.b": "curl [REDACTED:basic_auth] https://a.b",
+        "Authorization: Bearer abcdefgh1 x": "[REDACTED:auth_header] x",
+        "https://u:pw@h redis://:pw@h": "https://[REDACTED:url_credentials]@h redis://:pw@h",
+        "ghp_" + "0" * 40: "[REDACTED:github_token]0000",
+        "task-" + "a" * 20: "ta[REDACTED:api_key]",
+        '{"password": "hunter42secret"}': '{"password": "hunter42secret"}',
+        "xoxb-" + "1" * 30: "xoxb-" + "1" * 30,
+    }
+    assert {t: scrub(t, rules=scrub_previous.RULES)[0] for t in before} == before

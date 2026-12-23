@@ -31,7 +31,7 @@ from typing import Any, NamedTuple
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import queue_guard, scope
+from kbcore import queue_guard, scope, scrub_previous
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
@@ -39,6 +39,7 @@ from kbcore.models import FlushStamp
 from kbcore.queue_checkpoint import CHECKPOINT_PRESERVE_SQL
 from kbcore.queue_groups import normalise_source_uri
 from kbcore.scrub import scrub
+from kbcore.scrub_lines import scrub_lines
 
 logger = logging.getLogger("kbcore.ingest_queue")
 
@@ -95,24 +96,6 @@ def _refuse(
     return EnqueueResult(None, requeued=False, resend_of=prior.id)
 
 
-def _probe(
-    conn: psycopg.Connection, uri: str, content_hash: str, *, project: str, principal: str
-) -> tuple[queue_guard.PriorRow, str] | None:
-    """Appendix F step 2 in order: (a) cross-project prior, (b) mined twin anywhere,
-    (c) same-principal hash-xsession (gated). The hit and its ledger kind, or None."""
-    prior = queue_guard.find_prior(conn, uri, content_hash)
-    if prior is not None and prior.project != project:
-        return prior, queue_guard.KIND_HASH
-    twin = queue_guard.extracted_twin(conn, uri, content_hash)
-    if twin is not None:
-        return twin, queue_guard.KIND_EXTRACTED
-    if settings.kb_ingest_xsession_guard:
-        twin = queue_guard.xsession_twin(conn, uri, content_hash, principal)
-        if twin is not None:
-            return twin, queue_guard.KIND_XSESSION
-    return None
-
-
 def enqueue(
     project: str,
     content: str,
@@ -129,7 +112,8 @@ def enqueue(
 
     Rejects unknown kinds, empty content, and oversized content (domain errors);
     a full backlog raises :class:`kbcore.ingest_queue.QueueFull` (REST 429).
-    The content is SCRUBBED before storage and the dedupe hash is over the
+    The content is SCRUBBED before storage (line by line where it is JSON, so that
+    each line still parses: :mod:`kbcore.scrub_lines`) and the dedupe hash is over the
     scrubbed text, so re-submitting identical content is a no-op. ``allow_reserved``
     is set only by trusted LOCAL callers (the CLI flush); REST/MCP leave it false.
 
@@ -170,7 +154,7 @@ def enqueue(
         raise InvalidOperation(f"content exceeds the {ingest_queue.MAX_CONTENT_BYTES}-byte limit")
     if ingest_queue.queue_depth() >= ingest_queue.MAX_PENDING:
         raise ingest_queue.QueueFull("ingest queue is full; try again after the nightly drain")
-    clean, redactions = scrub(content)
+    clean, redactions = scrub_lines(content)
     content_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
     meta: dict[str, Any] = {}
     # A DEGENERATE session id is dropped at the door rather than stored: it is a
@@ -205,10 +189,13 @@ def enqueue(
         else None
     )
     refuse_kw: dict[str, Any] = {"project": project, "flush": flush, "raw_len": raw_len}
+    # Both hashes the chunk may be stored under (its own, and the one from before the scrub
+    # rules changed), taken before a connection is held.
+    hashes = (content_hash, scrub_previous.content_hash(content)) if guarded_uri else ()
 
     with transaction() as conn:
         if guarded_uri is not None:
-            hit = _probe(conn, guarded_uri, content_hash, project=project, principal=principal)
+            hit = queue_guard.probe(conn, guarded_uri, hashes, project=project, principal=principal)
             if hit is not None:
                 return _refuse(conn, hit[0], kind=hit[1], uri=guarded_uri, **refuse_kw)
             # A same-project prior falls through to today's ON CONFLICT: live

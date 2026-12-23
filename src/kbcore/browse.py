@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from kbcore import scope
+from kbcore import read_mask, scope
 from kbcore.db import connect
 from kbcore.item_links import UNAPPROVED_WEB_SAVE, WITHHELD
 from kbcore.models import ItemRef
@@ -22,6 +22,7 @@ def _gate(column: str) -> tuple[str, list[Any]]:
     return (f"AND {frag}" if frag else "", params)
 
 
+@read_mask.masked
 def item_refs(ids: Sequence[int]) -> dict[int, ItemRef]:
     """Light refs (title/type/status/project) for a set of item ids, in one query.
 
@@ -55,6 +56,7 @@ def touched(done: str, *ids: int) -> str:
     return "\n".join([done, *(f"  {i}: {r.title} ({r.type}, {r.project})" for i, r in refs)])
 
 
+@read_mask.masked
 def list_tags(project: str | None = None, limit: int = 100) -> list[tuple[str, int]]:
     """Most-used tags over ACTIVE items, optionally within one project."""
     limit = max(1, min(int(limit), 500))
@@ -77,6 +79,7 @@ def list_tags(project: str | None = None, limit: int = 100) -> list[tuple[str, i
     return [(r[0], r[1]) for r in rows]
 
 
+@read_mask.masked
 def items_with_tag(tag: str, project: str | None = None, limit: int = 200) -> list[ItemRef]:
     """Items carrying ``tag`` (active first, newest first), public-scope-gated."""
     limit = max(1, min(int(limit), 500))

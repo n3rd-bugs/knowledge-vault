@@ -23,6 +23,7 @@ from kbcli import (
     render,
     repair_cmds,
     review_cmds,
+    scrub_audit_cmd,
     seeds,
 )
 from kbcore import browse, graph, item_filters, items, search, search_text_only
@@ -48,6 +49,7 @@ app.command("deep-search")(deepsearch_cmd.deep_search_cmd)
 app.command("trace")(graph_cmds.trace_cmd)
 app.command("similar")(graph_cmds.similar_cmd)
 app.command("backfill-entities")(graph_cmds.backfill_cmd)
+app.command("scrub-audit")(scrub_audit_cmd.scrub_audit_cmd)
 
 TAGS_HELP = "Namespaced tags, repeatable: lang:c hw:tps55288 protocol:spi tool:systemd …"
 

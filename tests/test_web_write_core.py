@@ -209,6 +209,15 @@ def test_supersede_for_review_is_a_proposal_until_promote():
     assert old_after.superseded_by == new_id
 
 
+def test_the_reason_of_a_proposal_is_scrubbed_before_it_is_stored():
+    set_project("a", public=False)
+    old = ingest("a", "note", "login of the test box", "the old login", uri="old-login")
+    _new, qid = web_write.supersede_for_review(
+        old, new_body="the new login", reason="now it is password=hunter42secret"
+    )
+    assert _rq(qid)[2]["supersede_reason"] == "now it is password=[REDACTED:credential]"
+
+
 def test_supersede_for_review_reject_leaves_original_untouched():
     set_project("a", public=False)
     old = ingest(

@@ -19,7 +19,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from kbcore import llm
+from kbcore import llm, read_mask
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed, InvalidOperation
@@ -102,6 +102,7 @@ def _retrieve(queries: list[str], project: str | None, k_per_query: int) -> list
     return sorted(best.values(), key=lambda h: -h.score)
 
 
+@read_mask.masked
 def _fetch_docs(ids: list[int]) -> list[dict[str, Any]]:
     """Full bodies for the selected ids, in the given (ranked) order."""
     if not ids:

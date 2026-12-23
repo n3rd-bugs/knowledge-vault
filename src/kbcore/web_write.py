@@ -24,6 +24,7 @@ from kbcore.errors import DuplicateContent, InvalidOperation, NotFound
 from kbcore.ingest import ingest_in
 from kbcore.models import WEB_ITEM_TYPES, CodeRef
 from kbcore.review import queue_review_in
+from kbcore.scrub import scrub
 from kbcore.supersede import inherited
 
 # The web contract, hardwired here (never accepted from a request):
@@ -188,6 +189,6 @@ def supersede_for_review(
             conn,
             new_id,
             _WEB_REASON,
-            _web_detail({"proposed_supersede": int(old_id), "supersede_reason": reason}),
+            _web_detail({"proposed_supersede": int(old_id), "supersede_reason": scrub(reason)[0]}),
         )
     return new_id, queue_id

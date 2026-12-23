@@ -116,8 +116,8 @@ Entities come from tags and `code_ref`, without a model.
 ### 5.1 Ingest (`ingest.py`)
 
 Normalise, scrub, hash, register the project and source, insert the item, chunk, embed, insert the chunks: one
-transaction. The original of a file, session or document is stored compressed under `~/kb/raw`: text after scrubbing,
-binary files (PDF, DOCX, images) byte for byte.
+transaction. The original of a file, session or document is stored compressed under `~/kb/raw`: text in any encoding
+after scrubbing, binary files (PDF, DOCX, images) byte for byte.
 
 ### 5.2 Chunker (`chunk.py`)
 
@@ -125,12 +125,28 @@ Prose is split at headings and packed to 300 to 500 tokens with about 15 % overl
 never split. Each chunk starts with its title and heading path. Curated source snippets are split at top-level
 definitions; Tree-sitter stays out until the search tests show a need (V8).
 
-### 5.3 Scrubber (`scrub.py`)
+### 5.3 Scrubber (`scrub.py`, rules in `scrub_rules.py`)
 
-Removes secrets from all text before it is stored: private keys, cloud, GitHub, Google and ntfy tokens, our own
-`kbg_` and `kbe_` credentials, age keys, JWTs, authorization headers, passwords in URLs, in command lines and in
-`password=` or `token=` form, and the secret values of this server's own `.env`. The count goes into
-`meta.redactions`. A new kind of credential needs a pattern here first. It does not look inside binary originals.
+Removes credentials in a known form before they are stored: from items (title, body, tags, source, anchor, and the
+reason of a correction), queued transcripts, originals that are text, and logged searches. The forms: private keys;
+tokens of AWS, GitHub, GitLab, Slack, Stripe, Google and ntfy, and `sk-…`; our own `kbg_` and `kbe_`; age keys; JWTs;
+authorization headers; passwords in URLs and after `curl -u`; what is set as `password`, `secret`, `token`, `api_key`,
+`access_key` or `secret_key` in `.env`, YAML, JSON or code, as `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after
+`--token` and `--password`; and the secret values of this server's own `.env`. The count goes into `meta.redactions`.
+Session mail with such text is refused.
+
+It knows forms, not meanings. These pass: a password in a sentence, one of fewer than 6 characters, what follows a
+blank, quote or backslash inside one, a short value or a plain word under a quoted key, the inside of a binary
+original, and the question and report of a deep-search job. Code and names stay on purpose (`token = mint_token()`,
+`${DB_PASSWORD}`). A transcript line stays valid JSON; one that a rule would break is scrubbed value by value
+(`scrub_lines.py`).
+
+A new rule does not reach what is stored, because that is never rewritten. So the rules run again on what a reader
+gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search (`read_mask.py`). The
+marker there is `[HIDDEN:label]`; in stored text it is `[REDACTED:label]`. The database, the dumps, `~/kb/raw` with
+`kb_read_raw`, and session mail still show the value. `kb scrub-audit` counts what is left, per table and rule, with
+row ids and never a value. A new kind of credential needs a rule here first. The rules before it move to
+`scrub_previous.py`, so that a chunk stored under them is still recognised when it is sent again.
 
 ### 5.4 Search (`search.py`)
 
@@ -226,7 +242,7 @@ files and never in git. If either copy fails, the local backup is still there an
 
 Files in `~/kb/inbox/<project>/` become items: text, Markdown, PDF, DOCX, and single source files of the
 types in `watcher_parsers.py`. Trust is `verified`, because a person put them there. The original moves to
-`~/kb/raw`.
+`~/kb/raw`, behind the same filter as its text (§5.1).
 
 ### 7.2 Sessions (`sessions.py`, `contrib/claude/kb-session-flush`)
 

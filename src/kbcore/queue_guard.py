@@ -22,6 +22,7 @@ from typing import Any, NamedTuple
 
 import psycopg
 
+from kbcore.config import settings
 from kbcore.models import FlushStamp
 from kbcore.scrub import scrub
 
@@ -34,7 +35,7 @@ CHUNK_KEY_VERSION = "session-chunk/1"
 CHUNK_KEY_UIDX = "ingest_queue_chunk_key_uidx"
 
 # Refusal kinds recorded in the ledger's ``last_kind`` (string labels, never parsed).
-KIND_HASH = "hash"  # same (uri, hash) already queued under ANOTHER project
+KIND_HASH = "hash"  # same (uri, hash) under ANOTHER project, or under the previous scrub rules
 KIND_EXTRACTED = "extracted"  # a mined twin exists — no re-arm behind it, any project
 KIND_XSESSION = "hash-xsession"  # same bytes, same submitter, a DIFFERENT session uri
 KIND_RACE = "race"  # lost the chunk_key arbiter to a concurrent insert
@@ -140,6 +141,34 @@ def prior_by_chunk_key(conn: psycopg.Connection, key: str) -> PriorRow | None:
         (key,),
     ).fetchone()
     return _prior(row)
+
+
+def probe(
+    conn: psycopg.Connection, uri: str, hashes: tuple[str, ...], *, project: str, principal: str
+) -> tuple[PriorRow, str] | None:
+    """Appendix F step 2 in order: (a) cross-project prior, (b) mined twin anywhere,
+    (c) same-principal hash-xsession (gated). The hit and its ledger kind, or None.
+
+    ``hashes`` is the chunk's own hash, then the one that the previous scrub rules gave it
+    (:mod:`kbcore.scrub_previous`). Under that one a row of the SAME project is a hit too,
+    because the UNIQUE key no longer sees it. A row that failed for good is not: the new row
+    is then its second chance, as a re-arm would be.
+    """
+    from kbcore.ingest_queue import MAX_ATTEMPTS
+
+    for i, content_hash in enumerate(dict.fromkeys(hashes)):
+        prior = find_prior(conn, uri, content_hash)
+        dead = prior is not None and prior.status == "failed" and prior.attempts >= MAX_ATTEMPTS
+        if prior is not None and (prior.project != project or (i > 0 and not dead)):
+            return prior, KIND_HASH
+        twin = extracted_twin(conn, uri, content_hash)
+        if twin is not None:
+            return twin, KIND_EXTRACTED
+        if settings.kb_ingest_xsession_guard:
+            twin = xsession_twin(conn, uri, content_hash, principal)
+            if twin is not None:
+                return twin, KIND_XSESSION
+    return None
 
 
 def record_refusal(

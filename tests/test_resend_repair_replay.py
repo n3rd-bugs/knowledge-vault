@@ -28,7 +28,7 @@ from typer.testing import CliRunner
 
 from kbcli.main import app
 from kbcli.repair_resend_replay import replay_report
-from kbcore import consolidation, db, resend_repair, resend_repair_replay, review
+from kbcore import consolidation, db, resend_repair, resend_repair_replay, review, scrub_previous
 from kbcore import resend_repair_replay_rows as rows_step
 from kbcore import resend_repair_rows as tier_rows
 from kbcore.errors import InvalidOperation
@@ -407,14 +407,14 @@ def test_scrubbed_quote_of_a_new_line_is_kept():
     """MUST-FIX 4a: a secret visible only in the DECODED text escapes the enqueue
     scrub; the drain grounds the raw quote, then stores scrub(quote)."""
     _seed()
-    fake = "hunter2-fake-pw9"  # a fake credential shape, never a real one
-    raw = _msg("assistant", f"rotate the db password:\n  {fake} before the next deploy")
-    stored_content, _ = scrub(raw)  # what enqueue stores (JSON-escaped: \\n, no match)
-    assert fake in stored_content, "the enqueue scrub cannot see the escaped secret"
+    fake = "hünter2-fake-pw9"  # a fake credential shape, never a real one
+    raw = _msg("assistant", f"rotate the db password: {fake} before the next deploy")
+    stored_content, _ = scrub(raw)  # what enqueue stores (JSON-escaped: \\u00fc, no match)
+    assert "nter2-fake-pw9" in stored_content, "the enqueue scrub cannot see the escaped secret"
     _q("h-qemu", stored_content, created=SINCE + timedelta(minutes=3), processed=DONE,
        stamp=(2600, 400))  # fmt: skip
     text = assemble_text(stored_content)
-    quote = f"password:\n  {fake} before the next deploy"
+    quote = f"password: {fake} before the next deploy"
     assert quote in text, "the drain grounds the UNSCRUBBED quote"
     stored_quote = scrub(quote)[0]
     assert stored_quote != quote and stored_quote not in text
@@ -423,6 +423,21 @@ def test_scrubbed_quote_of_a_new_line_is_kept():
     p = resend_repair_replay.plan(_sel())
     assert iid not in p.projects["h-qemu"].archive_ids
     assert p.projects["h-qemu"].keep_new_content == 3
+
+
+def test_a_quote_stored_under_the_previous_scrub_rules_is_kept():
+    """Until December 2026 the password rule also read on into the next line, and an item stored
+    then keeps the marker of that day; today's rules alone would not find its quote again and
+    the repair would archive it."""
+    _seed()
+    raw = _msg("assistant", "rotate the db password:\n  hunter2-fake-pw9 before the next deploy")
+    _q("h-qemu", raw, created=SINCE + timedelta(minutes=3), processed=DONE, stamp=(2600, 400))
+    quote = "password:\n  hunter2-fake-pw9 before the next deploy"
+    stored_quote = scrub(quote, rules=scrub_previous.RULES)[0]
+    assert stored_quote == "[REDACTED:credential] before the next deploy" != scrub(quote)[0]
+    iid, _ = _item("h-qemu", "db password rotation", stored_quote, LATE_AT)
+    p = resend_repair_replay.plan(_sel())
+    assert iid not in p.projects["h-qemu"].archive_ids
 
 
 def test_items_after_w1_are_not_candidates():

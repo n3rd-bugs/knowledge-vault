@@ -37,7 +37,7 @@ import logging
 import re
 from collections.abc import Sequence
 
-from kbcore import scope
+from kbcore import read_mask, scope
 from kbcore.config import settings
 from kbcore.db import connect
 
@@ -82,6 +82,7 @@ def suffix(project: str, item_type: str, title: str, item_id: int, has_links: bo
     return "".join(lines)
 
 
+@read_mask.masked
 def _similar_active_bugs(
     project: str, item_id: int, k: int = NUDGE_CANDIDATES
 ) -> list[tuple[int, str]]:

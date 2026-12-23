@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from kbcore import item_filters, item_links, report_meta, scope
+from kbcore import item_filters, item_links, read_mask, report_meta, scope
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.models import CodeRef, ItemDetail, ProjectInfo
 
 
+@read_mask.masked
 def get_item(item_id: int, with_relations: bool = True) -> ItemDetail:
     """Full item body + relations + supersession pointer (PLAN.md §6 kb_get)."""
     with connect() as conn:
@@ -112,6 +113,7 @@ def parse_instant(value: str, param: str) -> datetime:
 _parse_instant = parse_instant
 
 
+@read_mask.masked
 def timeline(
     project: str,
     from_date: str | None = None,

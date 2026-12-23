@@ -12,7 +12,7 @@ from typing import Any
 
 import psycopg
 
-from kbcore import scope
+from kbcore import read_mask, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
@@ -266,6 +266,7 @@ def expand_items_scored(
     return vouch
 
 
+@read_mask.masked
 def trace(node_kind: str, node_id: int, direction: str = "both", depth: int = 2) -> dict[str, Any]:
     """BFS the relation graph (item↔item and item↔entity) out to ``depth`` hops.
 
@@ -311,6 +312,7 @@ def trace(node_kind: str, node_id: int, direction: str = "both", depth: int = 2)
         return build(root, depth)
 
 
+@read_mask.masked
 def similar(item_id: int, k: int = 5) -> list[SimilarHit]:
     """Nearest ACTIVE items to ``item_id`` by lead-chunk cosine (current model).
 

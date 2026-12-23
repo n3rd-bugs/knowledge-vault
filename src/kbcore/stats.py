@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from kbcore import scope
+from kbcore import read_mask, scope
 from kbcore.config import settings
 from kbcore.db import connect
 
 
+@read_mask.masked
 def stats() -> dict[str, Any]:
     """Snapshot of corpus health/size for kb_stats.
 
@@ -120,6 +121,7 @@ def stats() -> dict[str, Any]:
     }
 
 
+@read_mask.masked
 def usage_stats(weeks: int = 12) -> dict[str, Any]:
     """Access-log-derived analytics — OWNER-ONLY (PLAN.md §10).
 

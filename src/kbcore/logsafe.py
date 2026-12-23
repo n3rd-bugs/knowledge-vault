@@ -51,11 +51,9 @@ _MAX_TRACEBACK = 16384  # head and tail of a traceback (its last line names the 
 # private key (RSA-16384 PEM ~12.6 KB) whose body runs into the kept tail.
 _MARGIN = 4096
 _LOOKBACK = 16384
-# Log-only, linear pre-pass for private keys, run BEFORE scrub. scrub's private_key
-# rule (kept unchanged for ingest) rescans up to 20000 chars from EVERY BEGIN header
-# — ~60 ms on a 16 KiB traceback full of them, holding the GIL — and needs the END
-# line, which a cut may have dropped. This one stops at the next BEGIN or at the end
-# of the scanned text, and redacts an unterminated key up to there (fail closed).
+# Log-only pre-pass for private keys, run BEFORE scrub. Without the END line, which a
+# cut may have dropped, scrub's rule takes only the lines that look like a key. This one
+# redacts everything up to the next BEGIN or the end of the scanned text (fail closed).
 _PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S])*?"
     r"(?:-----END [A-Z ]*PRIVATE KEY-----|(?=-----BEGIN )|\Z)"
@@ -67,8 +65,9 @@ _PRIVATE_KEY_TAIL = re.compile(r"\A(?:(?!-----BEGIN )[\s\S])*?-----END [A-Z ]*PR
 # own rule writes a 26-char marker for as little as "a:b", and a line packed with
 # them grows ~4x before every later rule scans it again.
 _URL_USERINFO = dict(scrub.SECRET_PATTERNS)["url_credentials"]
-# A credential under a quoted JSON key (`"password": "..."`): scrub's assignment
-# rule wants `=`/`:` right after the key, so JSON bodies in error logs slipped by.
+# A credential under a quoted JSON key (`"password": "..."`). scrub knows this form too,
+# but lets a short value or a plain word pass, because notes and code are full of it; a
+# log line needs no such care.
 _JSON_CREDENTIAL = re.compile(
     r"(?i)(\"(?:password|passwd|secret|client_secret|token|access_token|refresh_token|"
     r"id_token|api_key|apikey)\"\s*:\s*\")(?!\[REDACTED:)[^\"\\]{6,}(\")"
@@ -105,7 +104,7 @@ def redact(text: str) -> str:
     topic = (settings.kb_notify_topic or "").strip().strip("/")
     if len(topic) >= _MIN_TOPIC_LEN and topic in text:
         text = text.replace(topic, "[REDACTED:kb_notify_topic]")
-    text = _JSON_CREDENTIAL.sub(r"\1[REDACTED:credential]\2", _URL_USERINFO.sub("***", text))
+    text = _JSON_CREDENTIAL.sub(r"\1[REDACTED:credential]\2", _URL_USERINFO.sub(r"\1***", text))
     clean, _ = scrub.scrub(_PRIVATE_KEY.sub("[REDACTED:private_key]", text))
     return _SECRET_QUERY.sub(r"\1[REDACTED:query]", clean)
 

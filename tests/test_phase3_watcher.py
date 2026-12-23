@@ -13,9 +13,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import zstandard
 
 from kbcore import db
 from kbcore.config import settings
+from kbcore.scrub import scrub
 from kbcore.search import search
 from kbworker import watcher
 from kbworker.watcher_parsers import ParsedFile
@@ -40,8 +42,9 @@ def _item_count() -> int:
         return conn.execute("SELECT count(*) FROM items").fetchone()[0]
 
 
-def _make_pdf(text: str) -> bytes:
-    """Minimal single-page PDF with extractable text (pypdf reads it, §7.1)."""
+def _make_pdf(text: str, head: bytes = b"%PDF-1.4\n", *more: bytes) -> bytes:
+    """Minimal single-page PDF with extractable text (pypdf reads it, §7.1), and ``more`` objects
+    that no page shows."""
     objs = [
         b"<</Type/Catalog/Pages 2 0 R>>",
         b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
@@ -51,7 +54,8 @@ def _make_pdf(text: str) -> bytes:
     stream = b"BT /F1 24 Tf 72 700 Td (" + text.encode("latin-1") + b") Tj ET"
     objs.append(b"<</Length " + str(len(stream)).encode() + b">>stream\n" + stream + b"\nendstream")
     objs.append(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
-    pdf = bytearray(b"%PDF-1.4\n")
+    objs.extend(more)
+    pdf = bytearray(head)
     offsets = []
     for i, body in enumerate(objs, start=1):
         offsets.append(len(pdf))
@@ -223,6 +227,68 @@ def test_dup_drop_with_different_raw_is_archived(inbox_env):
     assert watcher.process_file(f) is None, "scrubs to an already-ingested body → dedupe"
     assert len(list((raw / "cfgproj").glob("*.zst"))) == 2, "distinct original preserved"
     assert not f.exists()
+    kept = _archived(raw / "cfgproj")
+    assert tok1.encode() not in kept and tok2.encode() not in kept, "neither lies there in clear"
+    assert kept.count(b"[REDACTED:github_token] for the config service") == 2
+
+
+@pytest.mark.parametrize(
+    "encode",
+    [
+        lambda text: text.encode("cp1252"),
+        lambda text: b"\xff\xfe" + text.encode("utf-16-le"),
+        lambda text: b"\xfe\xff" + text.encode("utf-16-be"),
+        lambda text: text.encode("utf-8") + b"\x00",
+    ],
+    ids=["one CP1252 degree sign", "UTF-16 from PowerShell", "UTF-16, big end first", "UTF-8+NUL"],
+)
+def test_the_original_of_a_text_file_is_archived_without_its_secret(inbox_env, encode):
+    """The item was scrubbed and the original was not, whenever a file was no strict UTF-8."""
+    inbox, raw = inbox_env
+    (inbox / "p").mkdir()
+    text = "Betrieb bei 40 °C\npassword=hunter42secret\nEnde: 50 °C\n"
+    (inbox / "p" / "cfg.txt").write_bytes(encode(text))
+    assert watcher.process_file(inbox / "p" / "cfg.txt") is not None
+    clean = text.replace("hunter42secret", "[REDACTED:credential]")
+    assert _archived(raw / "p").rstrip(b"\x00") == encode(clean).rstrip(b"\x00")
+
+
+def test_a_binary_original_is_archived_byte_for_byte(inbox_env):
+    """A DOCX or an image is not text: the rules would find nothing in it and could damage it."""
+    inbox, raw = inbox_env
+    (inbox / "p").mkdir()
+    data = _make_docx("the runbook")
+    (inbox / "p" / "a.docx").write_bytes(data)
+    assert watcher.process_file(inbox / "p" / "a.docx") is not None
+    assert _archived(raw / "p") == data
+
+
+@pytest.mark.parametrize(
+    "head",
+    [b"%PDF-1.4\n%\x93\x8c\x8b\x9e\n", b"%PDF-1.4\n", b"\xef\xbb\xbf\r\n%PDF-1.4\n"],
+    ids=["as ReportLab starts it", "characters only", "behind a byte order mark"],
+)
+def test_a_pdf_without_nul_bytes_is_archived_byte_for_byte(inbox_env, head):
+    """Pages packed as ASCII85 are characters, and by chance some of them look like a password.
+    With a marker in there no reader opened the file, and the inbox had already deleted its own."""
+    inbox, raw = inbox_env
+    (inbox / "p").mkdir()
+    packed = b'9jqo^-uBlbD:BleB1DJ+*#Gm\\>"1!~>'
+    data = _make_pdf(
+        "the runbook",
+        head,
+        b"<</Filter/ASCII85Decode/Length %d>>stream\n%s\nendstream" % (len(packed), packed),
+    )
+    assert b"\x00" not in data and scrub(data.decode("latin-1"))[1], "the premise: a rule hits"
+    (inbox / "p" / "a.pdf").write_bytes(data)
+    assert watcher.process_file(inbox / "p" / "a.pdf") is not None
+    assert _archived(raw / "p") == data
+
+
+def _archived(directory: Path) -> bytes:
+    return b"".join(
+        zstandard.ZstdDecompressor().decompress(p.read_bytes()) for p in directory.glob("*.zst")
+    )
 
 
 def test_empty_text_file_is_archived_not_ingested(inbox_env, monkeypatch):

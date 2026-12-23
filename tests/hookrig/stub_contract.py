@@ -13,7 +13,7 @@ DEDUPE KEY (wave S, KB 33783/34161; proposal_v2 Appendix F). A transcript chunk
 -- kind 'session' whose session_uri survives normalise_source_uri and starts with
 'session:' (src/kbcore/queue_guard.py:56-64) -- is identified by
 (session_uri, content_hash) across EVERY project (queue_guard.py:67-73 chunk_key;
-queue_enqueue.py:98-113 _probe + queue_guard.py:85-98 find_prior). A resubmission
+queue_guard.py probe + find_prior). A resubmission
 of that pair under another project is REFUSED and answered exactly like a
 same-project live duplicate: queue_id null, duplicate true, no oracle
 (queue_enqueue.py:63-95). Anything else -- no session_uri, a degenerate one

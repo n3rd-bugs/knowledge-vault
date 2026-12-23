@@ -171,6 +171,15 @@ def test_fix2_reingest_is_idempotent():
     assert second is None, "re-ingest of identical content must dedupe to a no-op"
 
 
+def test_the_reason_of_a_correction_is_scrubbed_too():
+    """It is stored beside the item and shown with it, and nothing read it before."""
+    old = ingest("a", "note", "login of the test box", "the old login")
+    supersede(old, new_body="the new login", reason="was wrong, now password=hunter42secret")
+    with db.connect() as conn:  # the stored column: reading an item masks what is left in it
+        stored = conn.execute("SELECT supersede_reason FROM items WHERE id = %s", (old,)).fetchone()
+    assert stored == ("was wrong, now password=[REDACTED:credential]",)
+
+
 # --- FIX 3: review-resolve authorization backstops ---------------------------
 
 

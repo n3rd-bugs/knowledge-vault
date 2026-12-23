@@ -166,7 +166,7 @@ def test_the_jwt_rewrite_is_byte_identical_to_the_old_pattern():
 
     old = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+")
     new = dict(scrub_mod.SECRET_PATTERNS)["jwt"]
-    repl = scrub_mod._REPLACEMENTS["jwt"]
+    repl = r"\1[REDACTED:jwt]"  # what scrub() builds: the kept group, then the marker
     rng = random.Random(7)
     alphabet = 'eyJ.-_a%3D "é'
     samples = [f"id_token%3D{_JWT}&x", f"%22{_JWT}", f"x.{_JWT}.y", f"abc{_JWT} {_JWT}"]

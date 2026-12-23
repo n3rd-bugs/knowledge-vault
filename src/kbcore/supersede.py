@@ -19,6 +19,7 @@ from kbcore import retired, scope
 from kbcore.db import transaction
 from kbcore.errors import AlreadySuperseded, DuplicateContent, InvalidOperation, NotFound
 from kbcore.ingest import _as_utc, ingest_in
+from kbcore.scrub import scrub
 
 logger = logging.getLogger("kbcore.supersede")
 
@@ -205,7 +206,7 @@ def supersede(
                 updated_at = now()
             WHERE id = %s
             """,
-            (new_item_id, reason, old_id),
+            (new_item_id, scrub(reason)[0], old_id),
         )
         # Auto-close the old validity window (world-changed semantics). Only when
         # the old fact was still open; a closed window is left as recorded.

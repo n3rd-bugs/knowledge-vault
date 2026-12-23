@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import tracemalloc
 import zlib
 
 import pytest
@@ -42,6 +43,32 @@ def test_rejects_zip_bomb():
     bomb = base64.b64encode(zlib.compress(b"\x00" * 60_000_000, 9)).decode()
     with pytest.raises(InvalidOperation, match="row limit"):
         compress.decode_transcript_gz(bomb)
+
+
+@pytest.mark.parametrize("pack", [zlib.compress, gzip.compress])
+def test_a_bomb_is_never_inflated_past_the_limit(pack):
+    """The size used to be checked after flush(), which inflates all that is left: 2 MB of
+    input could claim 2 GB of memory before the answer was no."""
+    bomb = base64.b64encode(pack(b"\x00" * 60_000_000)).decode()
+    tracemalloc.start()
+    try:
+        with pytest.raises(InvalidOperation, match="row limit"):
+            compress.decode_transcript_gz(bomb)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 5 * compress.MAX_DECOMPRESSED_BYTES, f"{peak / 1e6:.0f} MB"
+
+
+@pytest.mark.parametrize("over", [-1, 0, 1, 70_000])
+def test_the_limit_is_exact(over):
+    size = compress.MAX_DECOMPRESSED_BYTES + over
+    packed = base64.b64encode(gzip.compress(b"a" * size)).decode()
+    if over > 0:
+        with pytest.raises(InvalidOperation, match="row limit"):
+            compress.decode_transcript_gz(packed)
+    else:
+        assert len(compress.decode_transcript_gz(packed)) == size
 
 
 def test_rejects_oversized_compressed_input():

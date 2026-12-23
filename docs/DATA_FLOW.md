@@ -54,8 +54,11 @@ flowchart TB
 Every session on every machine flushes its transcript before compaction and at
 session end. Transport order: **LOCAL** enqueue → **MCP** → **CONNECTOR** →
 **REST** (900 KB chunks, resumable offsets). Per-project tokens are auto-minted
-on the owner box; remote boxes enrol once with a one-shot `kbe_` code. Secrets
-are scrubbed **before** storage; raw text with secrets is never persisted.
+on the owner box; remote boxes enrol once with a one-shot `kbe_` code. Text is
+scrubbed **before** it is stored: a credential in a form that the rules know
+(PLAN.md §5.3) is not stored, one in no such form is. A transcript line stays
+valid JSON. Text from before a rule keeps what it held; that is hidden when the
+text is shown, and `kb scrub-audit` counts it.
 
 Other doors: `kb_save` (direct knowledge, typed + tagged), `kb_put_doc` (raw
 documents, archived + anchorable via `raw_ref`), the web UI (writes land

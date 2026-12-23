@@ -37,10 +37,15 @@ def decode_transcript_gz(transcript_gz: str) -> str:
     d = zlib.decompressobj(wbits=47)
     try:
         out = d.decompress(raw, MAX_DECOMPRESSED_BYTES + 1)
-        out += d.flush()
+        # Checked BEFORE flush(), which has no limit: it would inflate all input that is
+        # still unread, 2 GB for the 2 MB that are allowed here.
+        too_long = len(out) > MAX_DECOMPRESSED_BYTES or bool(d.unconsumed_tail)
+        if not too_long:
+            out += d.flush()
+            too_long = len(out) > MAX_DECOMPRESSED_BYTES
     except zlib.error as e:
         raise InvalidOperation(f"transcript_gz is not valid gzip: {e}") from e
-    if len(out) > MAX_DECOMPRESSED_BYTES or d.unconsumed_tail:
+    if too_long:
         raise InvalidOperation(
             f"decompressed transcript exceeds the {MAX_DECOMPRESSED_BYTES}-byte row limit"
         )

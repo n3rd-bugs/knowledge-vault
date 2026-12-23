@@ -468,7 +468,8 @@ Drive token and account email; the host renders a private rclone configuration i
 from that token and the OAuth client settings in `oauth.env`. The destination is fixed to
 `gdrive:kb-backups`. Existing web-written rclone configurations are migrated automatically by reading
 only their Drive token. The page shows a recovery recipient fingerprint and requires confirmation to
-replace an existing recovery key.
+replace an existing recovery key. It shows when the last copy reached Drive, apart from the last backup on the
+server, and the key of the settings copy as long as that is another one.
 
 The nightly backup also keeps the settings, encrypted (`kb-secrets-<date>.tar.age`), everywhere the dumps go:
 the backups folder, the archive disk and the offsite copy. It holds the files that `KB_SETTINGS_BACKUP_PATHS` lists

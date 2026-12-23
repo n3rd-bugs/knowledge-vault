@@ -213,10 +213,17 @@ def read_status() -> dict:
     except ValueError:
         keep = settings.kb_offsite_keep
     backup = _backup_status()
+    recipient = conf.get(_KEY_RECIPIENT, "")
+    settings_key = str(backup.get("settings_key") or "")
+    if not recipient or settings_key == f"{recipient[:10]}...{recipient[-6:]}":
+        settings_key = ""
     return {
         "enabled": enabled,
         "rclone_remote": conf.get(_KEY_REMOTE, ""),
-        "age_recipient": conf.get(_KEY_RECIPIENT, ""),  # PUBLIC key — may show
+        "age_recipient": recipient,  # PUBLIC key — may show
+        # The settings copy follows KB_SECRETS_RECIPIENT in .env, never this page: the end
+        # of its public key as the last backup used it, while that is another one.
+        "settings_key": settings_key,
         "keep": keep,
         "rclone_cred_present": rclone_cred_present(),
         "drive_connected": drive_connected(),

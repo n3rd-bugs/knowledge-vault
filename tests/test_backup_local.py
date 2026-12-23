@@ -344,6 +344,7 @@ def test_backup_status_and_destination_changes(tmp_path):
     web = json.loads((tmp_path / "webconf/backup-status.json").read_text())
     assert web["dump_count"] == len(_dumps(backups)) and web["last_dump_at"]
     assert web["destination"] == first["destination"]
+    assert web["settings_key"] == "", "there is no copy of the settings here"
     (rclone / "drive_token.json").write_text("{}")
     assert _run(env, "--local-only").returncode == 0
     assert json.loads(path.read_text())["destination"]["remote"] == "gdrive:kb-backups"
@@ -356,8 +357,12 @@ def test_backup_status_and_destination_changes(tmp_path):
     assert _run(env, "--local-only").returncode == 0
     changed = json.loads(path.read_text())
     assert changed["dest_previous"]["remote"] == "gdrive:kb-backups" and changed["dest_changed_at"]
+    with envfile.open("a") as f:
+        f.write("KB_SECRETS_RECIPIENT=age1" + "z" * 58 + "\n")
     assert _run(env, "--local-only").returncode == 0
     assert json.loads(path.read_text())["dest_changed_at"] == changed["dest_changed_at"]
+    web = json.loads((tmp_path / "webconf/backup-status.json").read_text())
+    assert web["settings_key"] == "age1zzzzzz...zzzzzz" and web["destination"]["fingerprint"]
 
 
 def test_backup_status_records_failed_offsite_leg(tmp_path):

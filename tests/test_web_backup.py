@@ -12,6 +12,7 @@ the Google token exchange is monkeypatched (no network).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import stat
@@ -138,9 +139,32 @@ def test_page_uses_backup_status_snapshot(owner, env):
     (env.conf.parent / "backup-status.json").write_text(
         '{"last_dump_at":"2026-07-20T12:34:00+00:00","last_offsite_at":null,"dump_count":1}'
     )
-    assert "2026-07-20 12:34 UTC" in owner.get("/backups").text
+    page = owner.get("/backups").text
+    assert "2026-07-20 12:34 UTC" in page
+    assert "none yet" in page.split("Last copy on Google Drive")[1], "that one is not on Drive"
     (env.conf.parent / "backup-status.json").write_text("not json")
     assert "none yet" in owner.get("/backups").text
+
+
+def test_page_shows_the_copy_on_drive_and_the_key_of_the_settings(owner, env):
+    """The time of the dump on the server read as the time of the copy on Drive. And a new
+    recovery key does not open the copy of the settings, which the page never said."""
+    old, new = "age1" + "q" * 58, "age1" + "z" * 58
+    status = {
+        "last_dump_at": "2026-12-20T19:30:00+00:00",
+        "last_offsite_at": "2026-12-18T20:15:00+00:00",
+        "dump_count": 3,
+        "settings_key": f"{old[:10]}...{old[-6:]}",
+    }
+    (env.conf.parent / "backup-status.json").write_text(json.dumps(status))
+    keys = {"enabled": True, "rclone_remote": "gdrive:kb-backups", "keep": 2}
+    offsite_config.write_config(age_recipient=old, **keys)
+    page = owner.get("/backups").text
+    assert "2026-12-18 20:15 UTC" in page.split("Last copy on Google Drive")[1]
+    assert "Key of the settings copy" not in page, "one key opens both"
+    offsite_config.write_config(age_recipient=new, **keys)
+    page = owner.get("/backups").text
+    assert "Key of the settings copy" in page and status["settings_key"] in page
 
 
 def test_backups_nav_link_is_owner_only(app):

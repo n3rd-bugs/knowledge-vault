@@ -16,7 +16,9 @@
     <tr><td>Backups</td><td><span class="badge {{ 'verified' if status.enabled else '' }}">{{ 'ON' if status.enabled else 'OFF' }}</span></td></tr>
     <tr><td>Google account</td><td>{% if status.drive_email %}<span class="mono">{{ status.drive_email }}</span>{% else %}<span class="prov">—</span>{% endif %}</td></tr>
     <tr><td>Recovery key</td><td>{% if status.age_recipient %}set · {{ status.age_recipient[:10] }}...{{ status.age_recipient[-6:] }} (downloaded — keep it safe, off this box){% else %}<span class="prov">not set</span>{% endif %}</td></tr>
-    <tr><td>Last backup</td><td>{% if status.last_local_backup %}{{ status.last_local_backup.mtime.strftime('%Y-%m-%d %H:%M UTC') }}{% else %}<span class="prov">none yet</span>{% endif %}</td></tr>
+    {% if status.settings_key %}<tr><td>Key of the settings copy</td><td>{{ status.settings_key }} — another key. The nightly copy of the server's settings opens only with that one, so keep it too. To change it, set <span class="mono">KB_SECRETS_RECIPIENT</span> in <span class="mono">.env</span> on the server.</td></tr>{% endif %}
+    <tr><td>Last backup on the server</td><td>{% if status.last_local_backup %}{{ status.last_local_backup.mtime.strftime('%Y-%m-%d %H:%M UTC') }}{% else %}<span class="prov">none yet</span>{% endif %}</td></tr>
+    <tr><td>Last copy on Google Drive</td><td>{% if status.last_offsite_backup %}{{ status.last_offsite_backup.strftime('%Y-%m-%d %H:%M UTC') }}{% else %}<span class="prov">none yet</span>{% endif %}</td></tr>
   </table>
 </div>
 

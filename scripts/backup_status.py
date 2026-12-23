@@ -38,6 +38,12 @@ def size(name: str) -> int:
         return 0
 
 
+def fingerprint(recipient: str) -> str:
+    """What a page may show of a public key, "" for anything that is none."""
+    known = re.fullmatch(r"age1[0-9a-z]{58}", recipient)
+    return recipient[:10] + "..." + recipient[-6:] if known else ""
+
+
 def written_at(name: str) -> str:
     """When the dump itself was finished; this helper runs after the upload, hours later."""
     return datetime.fromtimestamp(Path(name).stat().st_mtime, UTC).isoformat()
@@ -55,18 +61,13 @@ def main() -> None:
         account = ""
     if not re.fullmatch(r"[A-Za-z0-9._+\-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", account):
         account = ""
-    recipient = env.get("KB_AGE_RECIPIENT", "")
-    fingerprint = (
-        recipient[:10] + "..." + recipient[-6:]
-        if re.fullmatch(r"age1[0-9a-z]{58}", recipient)
-        else ""
-    )
     remote = env.get("KB_RCLONE_REMOTE", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}:[A-Za-z0-9._/-]*", remote):
         remote = ""
     if (rclone / "drive_token.json").exists() or (rclone / "rclone.conf").exists():
         remote = "gdrive:kb-backups"
-    dest = {"fingerprint": fingerprint, "remote": remote, "account": account}
+    key = fingerprint(env.get("KB_AGE_RECIPIENT", ""))
+    dest = {"fingerprint": key, "remote": remote, "account": account}
     previous = read(state)
     good, suspect = env["SIDECAR_OK"] == "true", env.get("SUSPECT", "")
     record = {
@@ -142,6 +143,7 @@ def main() -> None:
         "dump_count": len(dumps),
         "last_offsite_at": now if env["OFFSITE_STATE"] == "ok" else last_offsite,
         "destination": dest,
+        "settings_key": fingerprint(env.get("KB_SECRETS_RECIPIENT", "")),
     }
     write(web_path, web)
 

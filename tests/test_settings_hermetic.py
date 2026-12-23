@@ -6,10 +6,11 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
 from dotenv import dotenv_values
 
 import kbcore.config as config
-from kbcore.config import Settings, get_settings
+from kbcore.config import Settings, get_settings, settings
 from tests.conftest import SESSION_DEFAULTS, SESSION_SETTINGS, TEST_OVERRIDES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,3 +115,16 @@ def test_children_never_reach_the_live_model():
     child_settings = Settings(_env_file=Path(os.environ["KB_ENV_FILE"]))
     assert child_settings.ollama_url == child_settings.embed_url == TEST_OVERRIDES["ollama_url"]
     assert child_settings.ollama_url != SESSION_DEFAULTS["ollama_url"]
+
+
+def test_the_settings_object_never_prints_what_it_holds(monkeypatch):
+    """Not in a message, not in a log line, and not in the error of a test that names a setting
+    that does not exist: that one printed the live database password."""
+    secret = "kbtest-" + "9" * 20
+    monkeypatch.setattr(settings, "kb_db_password", secret)
+    shown = [repr(settings), str(settings), f"{settings}", f"{[settings]}", repr({"s": settings})]
+    with pytest.raises(AttributeError) as error:
+        monkeypatch.setattr(settings, "kb_no_such_setting", 1)
+    shown.append(str(error.value))
+    assert "kb_no_such_setting" in shown[-1]
+    assert not [text for text in shown if secret in text or "password" in text.lower()]

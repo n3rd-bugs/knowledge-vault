@@ -25,6 +25,11 @@ class SettingsViews:
     what ``config.py`` declares.
     """
 
+    def __repr_args__(self) -> list[tuple[str, object]]:
+        """No values: this object holds every secret of the server, and whoever prints it does
+        so by accident. A failing test did on 2026-12-23, with the database password in it."""
+        return []
+
     @property
     def db_url(self) -> str:
         """DB URL with ``KB_DB_PASSWORD`` injected.

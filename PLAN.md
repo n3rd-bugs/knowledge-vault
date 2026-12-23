@@ -426,7 +426,9 @@ sign-in (`google`, `token`, or `local` for the command line), and the morning pu
 
 A daily scan of `KB_GIT_REPOS` and `kb ingest-repo` read README and CHANGELOG files, Markdown under `docs/`,
 `design/` and at the top, and text files under `adr/`, only if git tracks them. Source files and symbolic links are
-refused (invariant 9).
+refused (invariant 9). A document whose change was taken back is stored again with today's date, so the KB shows
+what git has. The daily scan archives the documents that a repository no longer has, and shows them again when they
+come back; it leaves that out for two repositories whose folders have the same name.
 
 ## 8. Search quality
 

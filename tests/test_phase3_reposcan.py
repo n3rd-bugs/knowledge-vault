@@ -15,7 +15,7 @@ import pytest
 from kbcore import db
 from kbcore.config import settings
 from kbcore.errors import KBError
-from kbcore.items import set_project
+from kbcore.items import archive_item, set_project
 from kbworker import reposcan
 from kbworker.reposcan import is_doc_path, scan_repo
 
@@ -324,3 +324,87 @@ def test_multiple_stale_revisions_all_superseded(kb, tmp_path):
     assert [r[1] for r in rows] == ["superseded", "superseded", "active"]
     newest = rows[-1][0]
     assert all(r[2] == newest for r in rows[:-1]), "all point at the newest revision"
+
+
+def _commit(repo: Path, message: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+def test_a_change_that_was_taken_back_shows_the_old_text_again(kb, tmp_path):
+    """The KB knew the text, stored nothing, and went on showing the one that was taken back."""
+    repo = tmp_path / "back-repo"
+    _init_fixture_repo(repo)
+    first = (repo / "README.md").read_text()
+    scan_repo(repo)
+    (repo / "README.md").write_text("# Fixture\n\nThe frobnicator now uses I2C, not SPI.")
+    _commit(repo, "a mistake")
+    scan_repo(repo)
+    (repo / "README.md").write_text(first)
+    _commit(repo, "take it back")
+
+    third = scan_repo(repo)
+    assert (third.saved, third.superseded) == (1, 1)
+    rows = _statuses_for_uri("back-repo:README.md")
+    assert [status for _id, status, _by in rows] == ["superseded", "superseded", "active"]
+    assert [by for _id, _status, by in rows] == [rows[1][0], rows[2][0], None], "one line"
+    with db.connect() as conn:
+        shown = conn.execute("SELECT body FROM items WHERE id = %s", (rows[2][0],)).fetchone()[0]
+    assert shown == first.strip()
+    assert scan_repo(repo).saved == 0, "and the next day there is nothing to do"
+
+
+def test_the_daily_scan_hides_what_git_no_longer_has(kb, tmp_path, monkeypatch):
+    repo = tmp_path / "gone-repo"
+    _init_fixture_repo(repo)
+    monkeypatch.setattr(settings, "kb_git_repos", str(repo))
+    uri = "gone-repo:docs/design.md"
+    (first,) = reposcan.scan_all()
+    assert (first.saved, first.gone, first.back) == (2, 0, 0)
+    text = (repo / "docs" / "design.md").read_text()
+    _git(repo, "rm", "-q", "docs/design.md")
+    _commit(repo, "drop it")
+
+    assert scan_repo(repo).gone == 0, "a scan by hand can be of any copy"
+    (second,) = reposcan.scan_all()
+    assert (second.gone, second.back) == (1, 0)
+    assert [r[1] for r in _statuses_for_uri(uri)] == ["archived"]
+    assert [r[1] for r in _statuses_for_uri("gone-repo:README.md")] == ["active"]
+    (third,) = reposcan.scan_all()
+    assert (third.gone, third.back) == (0, 0)
+
+    (repo / "docs").mkdir(exist_ok=True)
+    (repo / "docs" / "design.md").write_text(text)
+    _commit(repo, "and back")
+    (fourth,) = reposcan.scan_all()
+    assert (fourth.saved, fourth.gone, fourth.back) == (0, 0, 1)
+    assert [r[1] for r in _statuses_for_uri(uri)] == ["active"]
+
+
+def test_what_the_owner_archived_stays_archived(kb, tmp_path, monkeypatch):
+    repo = tmp_path / "owner-repo"
+    _init_fixture_repo(repo)
+    monkeypatch.setattr(settings, "kb_git_repos", str(repo))
+    reposcan.scan_all()
+    ((item, _status, _by),) = _statuses_for_uri("owner-repo:README.md")
+    archive_item(item, reason="noise")
+    (summary,) = reposcan.scan_all()
+    assert (summary.saved, summary.back) == (0, 0)
+    assert [r[1] for r in _statuses_for_uri("owner-repo:README.md")] == ["archived"]
+
+
+def test_an_empty_list_or_a_shared_folder_name_hides_nothing(kb, tmp_path, monkeypatch):
+    one, other = tmp_path / "a" / "same", tmp_path / "b" / "same"
+    for repo in (one, other):
+        repo.parent.mkdir()
+        _init_fixture_repo(repo)
+    _git(other, "rm", "-q", "docs/design.md")
+    _commit(other, "only one of them has it")
+    monkeypatch.setattr(settings, "kb_git_repos", f"{one}:{other}")
+    assert [s.gone for s in reposcan.scan_all()] == [0, 0]
+    assert [r[1] for r in _statuses_for_uri("same:docs/design.md")] == ["active"]
+
+    monkeypatch.setattr(settings, "kb_git_repos", str(one))
+    monkeypatch.setattr(reposcan, "_tracked_files", lambda _repo: [])
+    assert [s.gone for s in reposcan.scan_all()] == [0]
+    assert [r[1] for r in _statuses_for_uri("same:docs/design.md")] == ["active"]

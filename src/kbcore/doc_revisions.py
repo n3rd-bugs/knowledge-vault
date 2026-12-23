@@ -1,19 +1,27 @@
-"""kbcore.doc_revisions — a newer revision of a repository document replaces the older one.
+"""kbcore.doc_revisions — the KB shows of a repository document what git has now.
 
-Split from :mod:`kbcore.supersede` (300-line ratchet); nothing else changed. The scan calls
-:func:`supersede_doc_refresh` for each document it stores again, and the nightly sweep takes
-the pairs that coexist all the same from :func:`same_uri_active_pairs`.
+The scan calls :func:`supersede_doc_refresh` for each document it stores again, and the nightly
+sweep takes the pairs that coexist all the same from :func:`same_uri_active_pairs`. A text that
+the KB has seen before stores nothing, so the scan asks :func:`shows_another_text` when a change
+was taken back. :func:`follow_git` hides the documents that are gone.
 """
 
 from __future__ import annotations
 
 import logging
 
-from kbcore.db import connect
+from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
+from kbcore.ingest import normalize
+from kbcore.items import archive_item
+from kbcore.scrub import scrub
 from kbcore.supersede import supersede
 
 logger = logging.getLogger("kbcore.doc_revisions")
+
+#: ``meta.archived.reason`` of a document that its repository no longer has. Only these come
+#: back by themselves; one that the owner archived, or that nobody read, stays where it is.
+GONE = "auto: no longer in git"
 
 
 def supersede_doc_refresh(new_item_id: int) -> list[int]:
@@ -57,6 +65,50 @@ def supersede_doc_refresh(new_item_id: int) -> list[int]:
         except (InvalidOperation, NotFound):  # raced/already superseded — fine
             logger.info("doc-refresh: item %s already resolved; skipping", old_id)
     return superseded
+
+
+def shows_another_text(project: str, uri: str, text: str) -> bool:
+    """Whether the KB shows a text of this document, and not this one."""
+    with connect() as conn:
+        shown = conn.execute(
+            "SELECT i.body FROM items i JOIN sources s ON s.id = i.source_id "
+            "WHERE s.kind = 'git' AND s.uri = %s AND i.project = %s AND i.status = 'active'",
+            (uri, project),
+        ).fetchall()
+    return bool(shown) and scrub(normalize(text))[0] not in {body for (body,) in shown}
+
+
+def follow_git(project: str, repo: str, tracked: set[str]) -> tuple[list[int], list[int]]:
+    """Archive the documents of ``repo`` that are not in ``tracked`` (paths in git), and show
+    those again that are back. Returns the ids of both; a status flip each way.
+
+    A branch without the documents hides them until the next scan of one that has them. A
+    repository without any document is more likely a broken one: nothing happens."""
+    if not tracked:
+        return [], []
+    start = f"{repo}:"
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT i.id, s.uri, i.status FROM items i JOIN sources s ON s.id = i.source_id "
+            "WHERE s.kind = 'git' AND i.project = %s AND starts_with(s.uri, %s) "
+            "AND (i.status = 'active' "
+            "OR i.status = 'archived' AND i.meta->'archived'->>'reason' = %s) ORDER BY i.id",
+            (project, start, GONE),
+        ).fetchall()
+    here = {f"{start}{path}" for path in tracked}
+    shown = {uri for _id, uri, status in rows if status == "active"}
+    gone = [id_ for id_, uri, status in rows if status == "active" and uri not in here]
+    for id_ in gone:
+        archive_item(id_, reason=GONE)
+    newest = {uri: id_ for id_, uri, status in rows if status == "archived"}
+    back = [id_ for uri, id_ in newest.items() if uri in here - shown]
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE items SET status = 'active', updated_at = now(), meta = meta - 'archived' "
+            "WHERE id = ANY(%s) AND status = 'archived'",
+            (back,),
+        )
+    return gone, back
 
 
 def same_uri_active_pairs(project: str) -> list[tuple[int, int]]:

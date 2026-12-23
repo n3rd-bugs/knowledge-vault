@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from collections import Counter
+from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from kbcore.config import settings
-from kbcore.doc_revisions import supersede_doc_refresh
+from kbcore.doc_revisions import follow_git, shows_another_text, supersede_doc_refresh
 from kbcore.errors import KBError
 from kbcore.ingest import ingest
 from kbcore.items import project_for_repo
@@ -185,8 +188,11 @@ def _safe_repo_file(repo: Path, rel: str) -> Path | None:
     return resolved
 
 
-def scan_repo(path: str | Path) -> RepoScanSummary:
-    """Ingest git-tracked docs from one repo. Returns which paths were ingested."""
+def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
+    """Ingest git-tracked docs from one repo. Returns which paths were ingested.
+
+    ``follow`` also archives the documents that the repo no longer has. The daily scan asks
+    for it; a scan by hand can be of any copy of a repository."""
     repo = Path(path).expanduser().resolve()
     if not (repo / ".git").exists():
         raise KBError(f"{repo} is not a git repository (no .git)")
@@ -198,25 +204,32 @@ def scan_repo(path: str | Path) -> RepoScanSummary:
     skipped = 0
     errors = 0
     superseded = 0
-    for rel in _tracked_files(repo):
-        if not is_doc_path(rel):
-            continue
+    docs = [rel for rel in _tracked_files(repo) if is_doc_path(rel)]
+    gone, back = follow_git(project, repo_name, set(docs)) if follow else ([], [])
+    for rel in docs:
         file_path = _safe_repo_file(repo, rel)
         if file_path is None:
             continue
         try:
             raw = file_path.read_bytes()
-            item_id = ingest(
+            text, uri = raw.decode("utf-8", errors="replace"), f"{repo_name}:{rel}"
+            store = partial(
+                ingest,
                 project,
                 _doc_type(rel),
                 title=rel,
-                body=raw.decode("utf-8", errors="replace"),
+                body=text,
                 kind="git",
-                uri=f"{repo_name}:{rel}",
+                uri=uri,
                 trust="verified",
                 code_ref={"repo": repo_name, "path": rel, "commit": commit},
                 raw_content=raw,
             )
+            item_id = store()
+            if item_id is None and shows_another_text(project, uri, text):
+                # A change was taken back. The old text is true again from now on: with that
+                # date it is a revision of its own, and the history stays a line.
+                item_id = store(valid_from=datetime.now(UTC))
             # A changed doc = a NEWER REVISION of the same source uri: retire the
             # stale predecessor(s) instead of letting old-vs-new coexist and get
             # flagged as a contradiction later (owner decision — git history IS
@@ -240,18 +253,22 @@ def scan_repo(path: str | Path) -> RepoScanSummary:
         skipped_dupes=skipped,
         errors=errors,
         superseded=superseded,
+        gone=len(gone),
+        back=len(back),
     )
 
 
 def scan_all() -> list[RepoScanSummary]:
     """Scan every repo in ``KB_GIT_REPOS`` (the daily worker pass, §7.5)."""
     summaries: list[RepoScanSummary] = []
+    # Documents are known by the name of the folder: two of the same name share theirs.
+    names = Counter(repo.resolve().name for repo in settings.git_repos)
     for repo in settings.git_repos:
         if not (repo / ".git").exists():
             logger.warning("skipping %s: not a git repository", repo)
             continue
         try:
-            summaries.append(scan_repo(repo))
+            summaries.append(scan_repo(repo, follow=names[repo.resolve().name] == 1))
         except KBError:
             logger.exception("repo docs scan failed for %s", repo)
     return summaries

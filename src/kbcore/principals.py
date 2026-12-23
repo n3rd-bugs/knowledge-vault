@@ -211,7 +211,7 @@ def revoke(name: str) -> None:
 def rotate(name: str) -> str:
     """Mint a NEW secret for a token principal; the old hash dies immediately.
 
-    Returns the new plaintext (shown once). Rejects google principals (no secret)
+    Returns the plaintext secret exactly once. Rejects google principals (no secret)
     and revoked principals. Grants and audit history are preserved (same row)."""
     with transaction() as conn:
         row = conn.execute(
@@ -234,8 +234,9 @@ def restore(name: str) -> str | None:
     """Let a revoked principal in again, with the grants it had. The owner's decision, so only
     the command line offers it. An end date that has passed is dropped.
 
-    Returns the new secret of a token principal (shown once). The old one stays dead: it may
-    be why the principal was revoked. A google principal signs in as before (None)."""
+    Returns the plaintext secret exactly once: the new one of a token principal. The old one
+    stays dead: it may be why the principal was revoked. A google principal has none and signs
+    in as before (None)."""
     with transaction() as conn:
         row = conn.execute(
             "SELECT id, kind, revoked_at FROM principals WHERE name = %s FOR UPDATE", (name,)

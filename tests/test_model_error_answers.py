@@ -6,6 +6,7 @@ is for the server's log. Real DB in kb_test via the `kb` fixture; only the model
 
 from __future__ import annotations
 
+import html
 import logging
 from collections.abc import Callable
 
@@ -132,7 +133,7 @@ def test_the_search_page_gives_the_sentence_too(fail, server, caplog):
     fail(ExtractionFailed)
     with caplog.at_level(logging.INFO, logger="kbweb"):
         page = client.get("/", params={"q": "relay"})
-    assert page.status_code == 400 and MODEL_ERROR_TEXT in page.text
+    assert page.status_code == 400 and MODEL_ERROR_TEXT in html.unescape(page.text)
     assert "embed.example.com" not in page.text and DETAIL in caplog.text
 
 

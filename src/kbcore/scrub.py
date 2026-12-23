@@ -42,6 +42,8 @@ _WAS_HIDDEN = re.compile(r"\[HIDDEN:(?!label\])([a-z_]+\])")
 # would be false in its docstring — it stays hand-registered here.
 MINTED_SECRETS: dict[str, str] = {
     "kbcore.principals.create_principal": "kb_token",  # kbg_ grantee bearer
+    "kbcore.principals.rotate": "kb_token",
+    "kbcore.principals.restore": "kb_token",
     "kbcore.project_tokens.issue": "kb_token",  # kbg_ per-project token
     "kbcore.enrolment.mint_code": "kb_enrol_code",  # kbe_ enrolment code
     "kbcore.offsite_config.generate_age_keypair": "age_identity",  # AGE-SECRET-KEY-1…

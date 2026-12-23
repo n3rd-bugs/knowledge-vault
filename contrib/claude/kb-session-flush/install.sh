@@ -705,7 +705,8 @@ elif [ ! -f "$CFG" ]; then
   # install(1) sets the mode atomically at creation; the '>' rewrites below keep
   # it (redirection to an existing file does not change its mode). (LOW-3)
   install -m 600 /dev/null "$CFG"
-  KB_DIR_GUESS="${KB_DIR:-$HOME/data-server}"
+  KB_DIR_GUESS="${KB_DIR:-$HOME/kb/repo}" # where docs/INSTALL.md puts it
+  [ -n "${KB_DIR:-}" ] || [ -f "$KB_DIR_GUESS/pyproject.toml" ] || KB_DIR_GUESS="$HOME/data-server"
   MCP_LINE="$(_discover_mcp || true)"
   CLAUDE_BIN_FOUND="$(_find_claude || true)"
   if [ -f "$KB_DIR_GUESS/pyproject.toml" ] && command -v uv >/dev/null 2>&1; then

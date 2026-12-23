@@ -1766,7 +1766,10 @@ if [ -f "$TOKENS" ]; then
 fi
 # Fold the project slug into a legal shell variable name the same way
 # kb_project_token does when it prints the line to add.
-KB_REPO="${KB_REPO:-$HOME/data-server}"
+if [ -z "${KB_REPO:-}" ]; then
+  KB_REPO="$HOME/kb/repo" # where docs/INSTALL.md puts it
+  [ -f "$KB_REPO/pyproject.toml" ] || KB_REPO="$HOME/data-server"
+fi
 PROJ_KEY=$(printf '%s' "$PROJECT" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
 PROJ_TOKEN=$(eval "printf '%s' \"\${KB_TOKEN_${PROJ_KEY}:-}\"" 2>/dev/null || true)
 # AUTO-MINT. A session that finds no token for its project is knowledge SILENTLY

@@ -41,6 +41,16 @@ assert_contains "$OUT" "LOCAL enqueue via $HOME/data-server" "installer reports 
 assert_file_contains "$CFG" "KB_DIR=$HOME/data-server" "config carries KB_DIR"
 assert_eq "0" "$(grep -c 'KB_MCP_URL\|KB_CONNECTOR\|KB_REST_URL' "$CFG")" "LOCAL config is single-mode"
 
+step "1b: the repository where docs/INSTALL.md puts it counts first"
+new_home p1b
+export KB_REST_URL="$STUB"
+fake_kb_repo "$HOME/data-server"
+fake_kb_repo "$HOME/kb/repo"
+fake_uv
+OUT=$(install_hooks)
+assert_contains "$OUT" "LOCAL enqueue via $HOME/kb/repo" "installer finds ~/kb/repo"
+assert_file_contains "$CFG" "KB_DIR=$HOME/kb/repo" "config carries it"
+
 step "2a: pyproject.toml present but NO uv -> degrades to MCP (the AND matters)"
 new_home p2a
 export KB_REST_URL="$STUB"

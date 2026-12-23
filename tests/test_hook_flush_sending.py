@@ -606,9 +606,12 @@ def test_the_mint_leaves_the_repository_with_normal_file_modes(tmp_path: Path):
 
 def test_the_mint_stores_its_token_beside_the_others(tmp_path: Path):
     """kb-tokens.env was copied with grep, which prints nothing of a file with one odd byte in
-    it, and without the lock that install.sh takes. The machine has one name for all: KB_MACHINE."""
-    home, repo, binp = _hook_home(tmp_path), tmp_path / "repo", tmp_path / "bin"
-    repo.mkdir()
+    it, and without the lock that install.sh takes. The machine has one name for all: KB_MACHINE.
+    And the hook looks for the repository where docs/INSTALL.md puts it."""
+    home, binp = _hook_home(tmp_path), tmp_path / "bin"
+    repo = home / "kb" / "repo"
+    repo.mkdir(parents=True)
+    (repo / "pyproject.toml").touch()
     binp.mkdir()
     (binp / "uv").write_text(f'#!/usr/bin/env bash\necho "$*" >"{tmp_path}/said"\necho kbg_new\n')
     (binp / "uv").chmod(0o755)
@@ -620,7 +623,7 @@ def test_the_mint_stores_its_token_beside_the_others(tmp_path: Path):
     (_state(home) / f"{SID}.project").write_text("acme\tgitfirst\n")
     transcript = _grow(home, tmp_path)
     path = f"{binp}:{os.environ['PATH']}"
-    _fire(home, transcript, tmp_path, KB_REPO=str(repo), PATH=path)
+    _fire(home, transcript, tmp_path, KB_REPO="", PATH=path)
     assert (tmp_path / "said").read_text() == "run python - acme desk\n", _log(home)
     assert "auto-minted a project token (stored in" in _log(home) and "kbg_" not in _log(home)
     lines = tokens.read_bytes().splitlines()

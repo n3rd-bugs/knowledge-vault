@@ -73,7 +73,7 @@ def principal_name(project: str, machine: str) -> str:
 def refuse_machine_token(me: scope.Principal) -> None:
     """A machine's own token proves that machine, so it must never lead to a credential
     with another name: not here, and not by way of an enrolment code."""
-    if me.kind == "token" and "@" in me.name:
+    if principals.is_machine(me):
         raise InvalidOperation(
             f"{me.name} is a machine's own project token. It can renew itself, but only the "
             "KB owner can set up another machine."

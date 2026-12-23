@@ -16,7 +16,7 @@ import re
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import db, principals
+from kbcore import db, principals, project_tokens
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbweb import auth
@@ -119,6 +119,37 @@ def test_web_grant_is_read_only_even_if_form_lies(owner):
     )
     assert r.status_code == 303
     assert _grants_of("alice") == (("proj-x", False),), "an injected rw field must be ignored"
+
+
+def test_a_share_never_takes_a_right_to_write_away(owner):
+    """The form knows only "read-only". For somebody who could write, one click on it used to
+    end that."""
+    ingest("proj-x", "note", "seed", "seed body")
+    principals.create_principal("alice", kind="token")
+    principals.grant("alice", "proj-x", rw=True)
+    csrf = _csrf_from(owner.get("/admin").text)
+    form = {"name": "alice", "project": "proj-x", "csrf": csrf}
+    assert owner.post("/admin/grant", data=form, follow_redirects=False).status_code == 303
+    assert _grants_of("alice") == (("proj-x", True),)
+
+
+def test_a_machines_token_is_not_for_the_sharing_form(owner):
+    """It writes its own project; without that right the machine's sessions go nowhere."""
+    ingest("proj-x", "note", "seed", "seed body")
+    ingest("proj-y", "note", "seed", "seed body")
+    project_tokens.issue("proj-x", machine="laptop")
+    principals.create_principal("dev@example.com", kind="google", email="dev@example.com")
+    page = owner.get("/admin").text
+    form = page.split('action="/admin/grant"')[1].split("</form>")[0]
+    assert "dev@example.com" in form and "proj-x@laptop" not in form
+    assert "proj-x@laptop" in page, "the list below still shows it"
+    for project in ("proj-x", "proj-y"):
+        refused = owner.post(
+            "/admin/grant",
+            data={"name": "proj-x@laptop", "project": project, "csrf": _csrf_from(page)},
+        )
+        assert refused.status_code == 400 and "a machine&#39;s own token" in refused.text
+    assert _grants_of("proj-x@laptop") == (("proj-x", True),)
 
 
 def test_owner_grant_unknown_principal_is_404(owner):

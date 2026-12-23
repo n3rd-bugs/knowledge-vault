@@ -174,10 +174,11 @@ READ_ALLOWLIST = {
     # views_admin authz-config carve-out (A11-1/A11-2) + login resolution
     "principals.PrincipalInfo",
     "principals.create_principal",
-    "principals.grant",
+    "principals.is_machine",
     "principals.list_principals",
     "principals.resolve_email",
     "principals.resolve_name",
+    "principals.share",
     "principals.sign_in_mark",
     "principals.resolve_token",
     "principals.ungrant",

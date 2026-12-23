@@ -40,12 +40,13 @@
 
 <div class="card">
   <h3 style="margin-top:.2rem">Grant a project (read-only)</h3>
-  {% set live = principals | rejectattr("revoked_at") | list %}
-  {% if live and projects %}
+  <p class="prov">Only ever adds a right: whoever can write a project already keeps that. Machines
+    (<code>project@machine</code>) are not in the list: they read what the group of their project shares.</p>
+  {% if readers and projects %}
   <form method="post" action="/admin/grant" class="bar">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <select name="name" required>
-      {% for p in live %}
+      {% for p in readers %}
       <option value="{{ p.name }}">{{ p.name }} ({{ p.kind }}{% if p.email %} · {{ p.email }}{% endif %})</option>
       {% endfor %}
     </select>

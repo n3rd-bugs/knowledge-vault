@@ -3,8 +3,8 @@
 The ONLY mutating routes in the web UI (Invariant 11, amended 2026-07-18,
 extended 2026-07-19 — see ADVERSARIAL_REVIEW.md Amendments A11-1/A11-2):
 authorization-config actions that (a) grant / revoke a READ-ONLY project share
-via ``kbcore.principals.grant`` / ``ungrant`` — ``rw=false`` is hardwired and
-the form field is never even read — and (b) create a ``kind='google'``
+via ``kbcore.principals.share`` / ``ungrant`` — ``share`` can only add a right to
+read, and the form's ``rw`` field is never even read — and (b) create a ``kind='google'``
 email-identity grantee together with its initial read-only shares in one
 submit (owner decision 2026-07-19). NEVER knowledge mutation; NEVER a secret
 through the browser: the web cannot mint token principals (the kind is
@@ -104,6 +104,7 @@ def _admin_page(request: Request, *, error: str | None = None, status_code: int 
         "admin.html",
         {
             "principals": infos,
+            "readers": [p for p in infos if not (p.revoked_at or principals.is_machine(p))],
             "projects": [p.name for p in list_projects()],
             "csrf": auth.issue_csrf(auth.OWNER_IDENTITY),
             "invites": views_admin_invite.invite_blocks(infos),
@@ -126,11 +127,14 @@ async def grant_share(request: Request) -> Response:  # POST /admin/grant
     project = str(form.get("project") or "").strip()
     # Only grant a project that actually exists (same wall as create_grantee) —
     # an unknown string would otherwise upsert a dormant phantom grant that goes
-    # live if a project of that name is ever created. rw is HARDWIRED false
+    # live if a project of that name is ever created. ``share`` has no rw at all
     # (owner decision): the web admin only ever creates read-only shares.
     if project not in {p.name for p in list_projects()}:
         return _admin_page(request, error=f"unknown project {project!r}", status_code=400)
-    principals.grant(name, project, rw=False)
+    try:
+        principals.share(name, project)
+    except InvalidOperation as e:  # a machine's token, which the form does not offer
+        return _admin_page(request, error=str(e), status_code=400)
     return RedirectResponse("/admin", status_code=303)
 
 
@@ -162,7 +166,7 @@ async def create_grantee(request: Request) -> Response:  # POST /admin/principal
 
     The kind is HARDWIRED "google" (owner decision 2026-07-19): the web never
     mints a token principal — no secret may ever transit a browser — and a
-    forged ``kind`` form field is never even read. rw=False on every grant.
+    forged ``kind`` form field is never even read. Every grant is a right to read.
     The role field is restricted to _WEB_ROLE_ALLOWLIST (A11-2a): a forged
     elevated role is a 400 re-render, no row created."""
     form = await _authorized_form(request)
@@ -185,7 +189,7 @@ async def create_grantee(request: Request) -> Response:  # POST /admin/principal
     for value in form.getlist("projects"):
         project = str(value).strip()
         if project in known:
-            principals.grant(name, project, rw=False)
+            principals.share(name, project)
     return RedirectResponse("/admin", status_code=303)
 
 

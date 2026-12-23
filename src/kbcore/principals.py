@@ -150,6 +150,36 @@ def grant(name: str, project: str, *, rw: bool = False) -> None:
     _clear_cache()
 
 
+def is_machine(who: Principal | PrincipalInfo) -> bool:
+    """A machine's own token, ``<project>@<machine>`` (:mod:`kbcore.project_tokens`)."""
+    return who.kind == "token" and "@" in who.name
+
+
+def share(name: str, project: str) -> None:
+    """Let a person or program read ``project``. It only ever adds: a right that is there
+    stays as it is, so a click can not turn a right to write into a right to read.
+
+    A machine's token is refused. It writes its own project and reads what the project's
+    group shares (:mod:`kbcore.project_groups`); without the first its capture stops.
+    """
+    with transaction() as conn:
+        pid = _principal_id(conn, name)
+        if conn.execute(
+            "SELECT 1 FROM principals WHERE id = %s AND kind = 'token' AND name LIKE '%%@%%'",
+            (pid,),
+        ).fetchone():
+            raise InvalidOperation(
+                f"{name} is a machine's own token: it reads what the group of its project shares "
+                "(kb project group)"
+            )
+        conn.execute(
+            "INSERT INTO principal_grants (principal_id, project, rw) VALUES (%s, %s, false) "
+            "ON CONFLICT (principal_id, project) DO NOTHING",
+            (pid, project),
+        )
+    _clear_cache()
+
+
 def ungrant(name: str, project: str) -> None:
     """Remove a project grant from ``name`` (owner CLI action; automation never
     touches these tables, so Invariant 5 — 'automation never deletes' — is not

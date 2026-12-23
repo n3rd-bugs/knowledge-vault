@@ -672,13 +672,6 @@ else
           "${_local:-unversioned}" "$_remote"
         printf 'One command refreshes every script from the server manifest and re-installs:\n'
         printf '  bash ~/.claude/hooks/update.sh\n'
-        printf 'Or by hand (the same files update.sh fetches):\n'
-        printf '  cd ~/.claude/kb-setup 2>/dev/null || mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup\n'
-        printf '  for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \\\n'
-        printf '           kb-mcp-call.sh notify-complete.sh turn-start.sh \\\n'
-        printf '           kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh; do\n'
-        printf '    curl -fsS -4 -H "Authorization: Bearer $KB_TOKEN" "%s/api/setup/$f" -o "$f"\n' "${KB_REST_URL%/}"
-        printf '  done && bash install.sh\n'
         printf 'This is FYI — nothing is broken, but newer scripts may capture more.\n\n'
       fi
     fi

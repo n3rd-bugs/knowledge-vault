@@ -240,7 +240,7 @@ def test_phase5_tools_roundtrip(mcp_server):
             assert "items:" in stats_text and "entities:" in stats_text
 
             review_text = (await client.call_tool("kb_review_list", {})).content[0].text
-            assert "review queue is empty" in review_text or "[" in review_text
+            assert "Open rows:" in review_text
 
             # kb_ingest_session enqueues (no GPU at submit); re-submit is a no-op
             sub = await client.call_tool(

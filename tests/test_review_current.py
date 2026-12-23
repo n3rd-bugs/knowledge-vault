@@ -162,10 +162,10 @@ def test_the_review_page_only_dismisses_a_row_whose_item_is_retired(monkeypatch)
     client = TestClient(build_app(), base_url="https://testserver")
     client.post("/login", data={"token": settings.kb_token})
     item, qid = _queued("web")
-    page = client.get("/review").text
+    page = client.get("/review?show=all").text
     assert 'value="reject"' in page and f"kb review promote {qid}" in page
     _retire(item, "superseded")
-    after = client.get("/review").text
+    after = client.get("/review?show=all").text
     assert 'value="reject"' not in after and f"kb review promote {qid}" not in after
     assert 'value="dismiss"' in after and "superseded" in after
 

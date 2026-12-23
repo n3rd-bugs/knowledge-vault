@@ -194,7 +194,7 @@ def test_a_drop_stays_in_the_digest_until_it_has_recovered(kb, monkeypatch):
     is still open: it must not read like a healthy night."""
     pushed: list[tuple[list[str], str]] = []
 
-    def push(lines, *, title="KB nightly", priority="default"):
+    def push(lines, *, title="KB nightly", priority="default", page=""):
         pushed.append((list(lines), priority))
         return True
 

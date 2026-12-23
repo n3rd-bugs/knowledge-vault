@@ -22,6 +22,8 @@ Real DB in kb_test; the extractor is a stub and embeddings come from conftest
 
 from __future__ import annotations
 
+import signal
+
 import pytest
 
 from kbcore import consolidation, db
@@ -521,6 +523,24 @@ def test_session_receipts_are_skipped_but_a_real_runbook_survives():
 def test_noise_filter_favours_false_negatives(body):
     """A wrongly-kept item is cheap; a wrongly-dropped insight is not."""
     assert noise_reason("t", body) is None
+
+
+def test_a_long_list_of_counters_is_judged_at_once():
+    """The pattern once tried every division of such a run, twice as many with each pair: one
+    body of 400 characters would have held up the nightly pass for good."""
+
+    def too_long(*_):
+        raise AssertionError("the noise rule is still thinking about one short body")
+
+    before = signal.signal(signal.SIGALRM, too_long)
+    signal.alarm(10)
+    try:
+        run = "a=12" * 90
+        assert noise_reason("t", run) == "counter snapshot"
+        assert noise_reason("t", run + " or so!") is None
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def test_unresolved_refs_is_capped_and_ordered():

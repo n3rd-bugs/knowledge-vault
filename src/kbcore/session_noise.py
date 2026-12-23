@@ -31,7 +31,9 @@ _IDE_TELEMETRY = re.compile(r"may\s+or\s+may\s+not\s+be\s+(?:related|relevant)",
 #    non-negative integers): "Postgres 16: max_connections = 100" and
 #    "num_ctx=16384 keep_alive=-1" are configuration KNOWLEDGE and must survive,
 #    while "items: 3 chunks: 12" — a flush-log receipt — must not be minted.
-_COUNTER_RUN = re.compile(r"(?:[\w.-]+[ \t]*[:=][ \t]*\d[\d,_]*[ \t,;|]*){2,}")
+#    The `+` after a quantifier keeps what it took: without it, "a=12b=12c=12..." was tried
+#    in every possible division, twice as many with each pair, which is hours for one body.
+_COUNTER_RUN = re.compile(r"(?:[\w.-]++[ \t]*+[:=][ \t]*+\d[\d,_]*+[ \t,;|]*+){2,}")
 _MAX_SNAPSHOT_CHARS = 400
 
 # 3. Contentless receipt: "<thing> passed/worked", short, with no evidence.

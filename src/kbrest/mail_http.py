@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from collections.abc import Callable
 
 from fastapi import APIRouter
@@ -21,6 +22,7 @@ from kbcore import mail
 from kbcore.errors import InvalidOperation, KBError, NotFound
 
 END = "@kb-mail"
+PREFIX = "/api/mail"
 
 
 def b64(value: str, what: str) -> str:
@@ -67,6 +69,17 @@ class _Route(APIRoute):
 
 
 def new_router() -> APIRouter:
-    return APIRouter(
-        prefix="/api/mail", default_response_class=PlainTextResponse, route_class=_Route
-    )
+    return APIRouter(prefix=PREFIX, default_response_class=PlainTextResponse, route_class=_Route)
+
+
+def _worth_a_line(record: logging.LogRecord) -> bool:
+    """Every waiting session polls three times a minute, and in those lines nobody finds the
+    others. So a poll that went well leaves none in the access log; one that failed does."""
+    match record.args:
+        case (_client, _method, str(path), _version, 200):
+            return path.partition("?")[0] != f"{PREFIX}/unread"
+    return True
+
+
+# On the logger itself: uvicorn replaces its handlers when it starts, but keeps this.
+logging.getLogger("uvicorn.access").addFilter(_worth_a_line)

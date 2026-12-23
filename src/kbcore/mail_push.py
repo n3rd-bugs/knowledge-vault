@@ -22,6 +22,12 @@ log = logging.getLogger("kbcore.mail_push")
 QUIET_MINUTES = 10
 
 
+def always(address: str) -> bool:
+    """New mail for this mailbox is announced whenever it comes, also if no chat used it lately."""
+    on = settings.kb_mail_push_hours > 0 and settings.kb_notify_url and settings.kb_notify_topic
+    return bool(on) and address == hub()
+
+
 def due(conn: psycopg.Connection, addresses: list[str], urgent: bool) -> list[str]:
     """Which of these mailboxes get a push for what this transaction delivers to them."""
     if settings.kb_mail_push_hours <= 0 or not addresses:

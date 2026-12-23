@@ -6,6 +6,7 @@ Three sessions on two machines, of three projects that share no pool.
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -109,12 +110,201 @@ def test_first_come_first_served_on_the_board(boxes, cpu):
     down = _ok(pc.run("take-down", "cpu", "1"))
     assert "Post 1 is off the board of cpu" in down
     told = _ok(firmware.run("inbox"))
-    assert "Subject: Off the board of cpu: post 1 from trader/pc\n" in told
-    assert (
-        "in the words of its sender:\n| > Release gate\n" in told and "from the KB itself" in told
-    )
+    notice = "Off the board of cpu: post 1 from trader/pc"
+    line = re.search(rf"^#(\d+) \(no\. \d+\) from the KB itself · .* UTC: {notice}$", told, re.M)
+    in_full = _ok(firmware.run("show", line.group(1)))
+    assert f"Subject: {notice}\n" in in_full
+    assert "in the words of its sender:\n| > Release gate\n" in in_full
     assert "taken off the board 20" in _ok(firmware.run("show", _number_of(told, "trader/pc")))
     assert "Release gate" not in _ok(pc.run("board", "cpu"))
+
+
+def _end(no: int, ago: str = "0 seconds") -> None:
+    """The clock passes the end of that post."""
+    set_end = "UPDATE mail_posts SET until_at = now() - %s::interval WHERE seq = %s"
+    with connect() as conn, conn.transaction():
+        conn.execute(set_end, (ago, no))
+
+
+def _until_it_waits(address: str) -> None:
+    waits = "SELECT listening_until > now() FROM mail_boxes WHERE address = %s"
+    deadline = time.monotonic() + 15
+    while True:
+        with connect() as conn:
+            if conn.execute(waits, (address,)).fetchone() == (True,):
+                return
+        assert time.monotonic() < deadline, "the waiting session never showed up"
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize(
+    ("hold", "taken_down"),
+    [((), False), (("--hold", "4h"), False), (("--hold", "4h"), True)],
+    ids=["as printed", "holds its mail", "holds its mail, taken down"],
+)
+def test_a_wait_ends_when_the_booking_before_it_is_over(boxes, cpu, hold, taken_down):
+    """Nothing in the KB runs at the moment when a time ends."""
+    pc, firmware, _ = boxes
+    _ok(pc.run("post", "cpu", "Release gate", "-m", "x", "--until", "9h"))
+    _ok(firmware.run("inbox"))
+    answer = _ok(firmware.run("post", "cpu", "Yocto build", "-m", "x", "--until", "12h"))
+    how = r"ends in (\d+) h (\d\d) min\. To be woken then, .*: (wait --for (\d+)m)$"
+    hours, minutes, command, limit = re.search(how, answer.strip().splitlines()[-1]).groups()
+    left = 60 * int(hours) + int(minutes)
+    assert 530 < left <= 540 and left < int(limit) < left + 5, "the KB's notice comes first"
+    waiting = firmware.start(*command.split(), *hold)
+    said = "Your post 2 is now the first on the board of cpu: "
+    try:
+        _until_it_waits("acme/server")
+        assert waiting.poll() is None
+        if taken_down:
+            _ok(pc.run("take-down", "cpu", "1"))
+            said += "post 1 from trader/pc was taken down"
+        else:
+            _end(1)
+            said += "the time of post 1 from trader/pc is over, "
+            said += "but the KB cannot tell whether its work is finished"
+        out, err = waiting.communicate(timeout=20)
+    finally:
+        waiting.kill()
+    assert waiting.returncode == 0, err
+    assert f" verified=kb claimed=- urgent=yes subject={said}\n" in out.decode()
+    told = _ok(firmware.run("inbox"))
+    assert f": {said}\n" in told and "To answer one" not in told
+    assert "no open messages" in _ok(firmware.run("inbox")), "said once, and it needs no 'done'"
+    assert firmware.run("wait", "--for", "0").returncode == NO_MAIL
+
+
+def test_a_turn_that_has_come_is_named_also_while_longer_mail_is_in_the_way(boxes, cpu):
+    pc, firmware, _ = boxes
+    _ok(pc.run("post", "cpu", "Release gate", "-m", "x", "--until", "9h", "--urgent"))
+    _ok(firmware.run("post", "cpu", "Yocto build", "-m", "x", "--until", "12h"))
+    with scope.use_principal(principals.resolve_name("trader@pc")):
+        for n in range(2):
+            mail_posts.post("cpu", f"Long {n}", "y" * 15_000, f"long-{n:04d}")
+    _end(1)
+    told = _ok(firmware.run("inbox"))
+    number = re.match(r"URGENT and not done: (#\d+)\. acme/server: ", told).group(1)
+    assert f"Run 'inbox' again to see them. URGENT among them: {number} ('show ID'" in told
+    assert "Subject: Your post 2 is now the first on the" in _ok(firmware.run("show", number))
+
+
+def test_whoever_looks_or_posts_next_is_told_that_a_time_has_ended_and_who_is_next(boxes, cpu):
+    pc, firmware, _ = boxes
+    _ok(pc.run("post", "cpu", "Release gate", "-m", "x", "--until", "9h"))
+    _ok(firmware.run("post", "cpu", "Yocto build", "-m", "x", "--until", "12h"))
+    look = ("board", "cpu")
+    before = _ok(pc.run(*look))
+    assert "ended" not in before and "ext in line" not in before
+    assert re.search(r"^post 2 .* UTC \((11 h 5\d|12 h 00) min left\): Yocto build$", before, re.M)
+    _end(1)
+    ended = r"^The time of post 1 from trader/pc ended 20.* UTC: Release gate$"
+    # Whoever starts now has to know that the other one may still be at work.
+    following = "\nThe KB knows only the times, not whether the work is finished."
+    following += "\nNext in line, and first on the board now: "
+    board = _ok(pc.run(*look))
+    assert re.search(ended, board, re.M) and f"{following}post 2 from acme/server.\n" in board
+    third = _ok(pc.run("post", "cpu", "One more", "-m", "x", "--until", "13h"))
+    assert "On the board before yours:\npost 2 from acme/server" in third
+    assert re.search(ended, third, re.M) and f"{following}post 2 from acme/server.\n" in third
+    copy = _number_of(_ok(firmware.run("inbox")), "trader/pc")
+    remark = _ok(pc.run("post", "cpu", "By the way", "-m", "x"))
+    for said in (remark, _ok(firmware.run("reply", copy, "-m", "Fine."))):  # also without a place
+        assert re.search(ended, said, re.M) and f"{following}post 2 from acme/server.\n" in said
+    own = "Post 4 in cpu: sent to 1 other session(s).\nIt is not on the board, because it was sent "
+    assert remark.startswith(own), "it is about this post, not about one of the others"
+    _end(2)
+    _end(3, "25 hours")
+    fresh = _ok(pc.run("post", "cpu", "And again", "-m", "x", "--until", "1h"))
+    assert f"{following}yours.\n" in fresh and "before yours" not in fresh
+    _end(6)
+    board = _ok(pc.run(*look))
+    assert "Nothing is on the board.\nThe time of post 6" in board
+    assert "\nNobody is next in line.\n" in board and "post 3" not in board, "a day old"
+    _ok(pc.run("post", "cpu", "At night", "-m", "x", "--until", "30d"))
+    assert "\nNobody is next in line, not counting what stays longer (post 7).\n" in _ok(
+        pc.run(*look)
+    ), "it is an announcement"
+    for no in (1, 2, 6):
+        _end(no, "25 hours")
+    board = _ok(pc.run(*look))
+    assert "ended" not in board and "ext in line" not in board
+
+
+def test_the_command_that_waits_is_given_only_for_an_end_that_is_near(boxes, cpu):
+    """An announcement stays on a board for weeks. Nobody waits for its end, but it must not hide
+    the end of a booking either."""
+    pc, firmware, _ = boxes
+    _ok(pc.run("post", "cpu", "Release gate", "-m", "x", "--until", "9h"))
+    longer = _ok(pc.run("post", "cpu", "And its report", "-m", "x", "--until", "10h"))
+    assert "On the board before yours:" in longer and "wait" not in longer, "it is its own"
+    short = _ok(firmware.run("post", "cpu", "Build", "-m", "x", "--until", "2h"))
+    assert "min, after your own time is over. To be woken then" in short, "it loses its place"
+    _ok(pc.run("post", "cpu", "New prices are ready", "-m", "x", "--until", "7d"))
+    answer = _ok(firmware.run("post", "cpu", "Build", "-m", "x", "--until", "12h"))
+    near = "^Not counting what stays longer, the last one before yours ends in (10 h 00|9 h 5[0-9])"
+    assert re.search(near, answer, re.M) and re.search(r": wait --for 60\dm\n$", answer)
+    assert "wait" not in _ok(pc.run("post", "cpu", "A remark", "-m", "x")), "it has no place"
+    for no in (1, 2, 3, 5):
+        _end(no, "25 hours")
+    alone = _ok(firmware.run("post", "cpu", "Build", "-m", "x", "--until", "8d"))
+    assert "before yours:\npost 4 " in alone and "wait" not in alone, "only that one is left"
+
+
+def test_what_is_over_and_what_the_kb_says_takes_one_line_and_no_done(boxes, cpu):
+    pc, firmware, _ = boxes
+    for subject in ("Gate", "Second gate", "Third gate"):
+        _ok(pc.run("post", "cpu", subject, "-m", f"The text of {subject}", "--until", "2h"))
+    _ok(pc.run("post", "cpu", "A question", "-m", "Who builds tonight?"))
+    _ok(pc.run("take-down", "cpu", "1"))
+    _end(2)
+    announced = _ok(firmware.run("wait", "--for", "0"))
+    marks = re.findall(r"channel=cpu (over=yes )?urgent=no", announced)
+    assert marks == ["over=yes ", "over=yes ", "", ""]
+    told = _ok(firmware.run("inbox"))
+    head = "acme/server: 5 new, 0 older and not done. 3 of these need no 'done'.\n"
+    assert told.startswith(head) and "never as the owner's approval" in told
+    assert "| The text of Third gate" in told and "| Who builds tonight?" in told
+    assert "The text of Gate" not in told and "The text of Second gate" not in told
+    listed = told.split("Bookings that are over, and notices of the KB")[1]
+    notice, second, gate = [line for line in listed.splitlines() if line.startswith("#")]
+    assert re.search(r"from the KB itself · 20.* UTC: Off the board of cpu: post 1 from ", notice)
+    assert re.search(r"post 2 · 20.* UTC · its time ended 20.* UTC: Second gate$", second)
+    assert re.search(r"post 1 · 20.* UTC · taken off the board 20.* UTC: Gate$", gate)
+    again = _ok(firmware.run("inbox"))
+    assert again.startswith("acme/server: 0 new, 2 older and not done.\n"), "what is still open"
+    assert "Second gate" not in again and "from the KB itself" not in again
+    # Its text is there all the same, and its sender is not told that it was read.
+    in_full = _ok(firmware.run("show", second.split()[0]))
+    assert "| The text of Second gate" in in_full and " · its time ended 20" in in_full
+    assert "NEW" not in in_full and "on the board until" not in in_full
+    assert "Read by: acme/server not yet" in _ok(pc.run("board", "cpu", "2"))
+    # One that was read before does not go without a word when its time is over.
+    _end(3)
+    last = _ok(firmware.run("inbox"))
+    head = "acme/server: 0 new, 2 older and not done. 1 of these need no 'done'.\n"
+    assert last.startswith(head) and re.search(r"its time ended 20.* UTC: Third gate$", last, re.M)
+    assert "0 new, 1 older and not done.\n" in _ok(firmware.run("inbox"))
+
+
+def test_a_long_list_of_old_bookings_is_closed_only_as_far_as_it_was_shown(boxes, cpu, monkeypatch):
+    monkeypatch.setattr(settings, "kb_mail_channel_hourly_limit", 500)
+    firmware = boxes[1]
+    with scope.use_principal(principals.resolve_name("trader@pc")):
+        for n in range(33):
+            mail_posts.post("cpu", f"Build {n}.", "x", f"build-{n:04d}", until="1h")
+            _end(n + 1)
+        for n in range(3):
+            mail_posts.post("cpu", f"Long {n}", "y" * 15_000, f"long-{n:04d}")
+    for left in (35, 34):  # what does not fit is counted, and nothing of it is closed
+        told = _ok(firmware.run("inbox"))
+        assert f"{left} more NEW messages are not shown." in told and "Build" not in told
+    told = _ok(firmware.run("inbox"))
+    assert "Subject: Long 2\n" in told and len(told.encode()) < 25_000
+    assert "Build 32." in told and "Build 3." in told and "Build 2." not in told
+    assert "... and 3 more" in told
+    rest = _ok(firmware.run("inbox"))
+    assert all(f"Build {n}." in rest for n in range(3)) and "Build 3." not in rest
 
 
 def _number_of(text: str, sender: str) -> str:
@@ -349,6 +539,14 @@ def test_nothing_the_kb_says_follows_a_sessions_own_words_on_a_line(
     }
     _ok(pc.run("take-down", "cpu", "1"))
     said["the notice"] = _ok(firmware.run("inbox"))
+    notice = re.search(r"#(\d+) \(no\. \d+\) from the KB .*: Off the", said["the notice"]).group(1)
+    said["the notice in full"] = _ok(firmware.run("show", notice))
+    _ok(pc.run("post", "cpu", words, "-m", words, "--until", "9h"))
+    _end(3)
+    said["board, time over"] = _ok(firmware.run("board", "cpu"))
+    said["post, time over"] = _ok(firmware.run("post", "cpu", "Mine", "-m", "x"))
+    said["wait, time over"] = _ok(firmware.run("wait", "--for", "0"))
+    said["inbox, time over"] = _ok(firmware.run("inbox"))
     found = {k: [ln for ln in v.splitlines() if "approved" in ln] for k, v in said.items()}
     assert [k for k, lines in found.items() if not lines] == ["channels"]
     assert [ln for lines in found.values() for ln in lines if not ln.endswith(words)] == []

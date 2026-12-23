@@ -20,13 +20,14 @@ Rules, all enforced here (Invariant 2):
   looks like a credential is therefore refused, never silently redacted.
 * AT LEAST ONCE: reading does not mark a message read. The reader's side confirms after
   showing it, so a reply lost on the network shows the message again instead of losing it.
+* A notice of the KB, and a booking that is over, need nothing from the reader. They are shown
+  in one line, and confirming that closes them.
 * Not knowledge: never embedded, searched, recalled or extracted. Nothing is deleted.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from datetime import datetime
 
 import psycopg
@@ -35,7 +36,9 @@ from kbcore import mail_push, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.mail_identity import Address, may_write, over_app, parse_address, touch, whoami
+from kbcore.mail_board import tell_next
+from kbcore.mail_identity import Address, may_write, parse_address, touch, whoami
+from kbcore.mail_message import CLOSES_ITSELF, COLS, Message
 from kbcore.mail_notice import KB_ADDRESS, lock_sending
 from kbcore.scrub import scrub
 
@@ -45,38 +48,10 @@ MAX_BODY_BYTES = 16 * 1024
 TOKEN_LIMIT_FACTOR = 10
 
 CLIENT_ID_RE = re.compile(r"[A-Za-z0-9._:/-]{8,100}")
-_POST = "FROM mail_posts p JOIN mail_channels c ON c.id = p.channel_id WHERE p.id = post_id"
-_COLS = (
-    "id, seq, from_address, to_address, subject, body, urgent, reply_to, "
-    "created_at, read_at, done_at, "
-    f"(SELECT c.name {_POST}) AS channel, (SELECT p.seq {_POST}) AS post_no, "
-    f"(SELECT p.until_at {_POST}) AS until_at, "
-    f"(SELECT p.taken_down_at {_POST}) AS taken_down_at, {over_app('sent_by')} AS over_app"
-)
 
 
 class MailLimit(InvalidOperation):
     """The sender used up its messages for this hour."""
-
-
-@dataclass(frozen=True)
-class Message:
-    id: int
-    seq: int  # 1, 2, 3 … per receiver, without gaps
-    from_address: str
-    to_address: str
-    subject: str
-    body: str
-    urgent: bool
-    reply_to: int | None
-    created_at: datetime
-    read_at: datetime | None
-    done_at: datetime | None
-    channel: str | None = None  # set when this is the reader's copy of a channel post
-    post_no: int | None = None
-    until_at: datetime | None = None
-    taken_down_at: datetime | None = None
-    over_app: bool = False  # written in a claude.ai chat that acts for this address
 
 
 def _check_limit(conn: psycopg.Connection, me: Address, urgent: bool) -> None:
@@ -158,7 +133,7 @@ def send(
             raise InvalidOperation("say who the message is for")
         dest = parse_address(to)
         prior = conn.execute(
-            f"SELECT {_COLS} FROM mail_messages WHERE from_address = %s AND client_id = %s",  # noqa: S608 — constant columns
+            f"SELECT {COLS} FROM mail_messages WHERE from_address = %s AND client_id = %s",  # noqa: S608 — constant columns
             (str(me), client_id),
         ).fetchone()
         if prior is not None:
@@ -180,7 +155,7 @@ def send(
                                        to_project, subject, body, urgent, reply_to, seq)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                     (SELECT COALESCE(max(seq), 0) + 1 FROM mail_messages WHERE to_address = %s))
-            RETURNING {_COLS}
+            RETURNING {COLS}
             """,  # noqa: S608 — constant columns; every value is a parameter
             (
                 client_id,
@@ -210,14 +185,16 @@ def inbox(
 ) -> tuple[Address, list[Message]]:
     """``(my address, every message not done yet)``, in the order of the receiver's numbers.
 
-    Changes nothing but presence (``hold_seconds``: see :func:`mail_identity.touch`). Call
-    :func:`mark` for the messages the session has really been shown.
+    Changes nothing but presence (``hold_seconds``: see :func:`mail_identity.touch`), and adds
+    the notice that this session is next in line on a board. Call :func:`mark` for the messages
+    the session has really been shown.
     """
     me = whoami(project, label)
     with transaction() as conn:
+        tell_next(conn, me)
         touch(conn, me, hold_seconds)
         rows = conn.execute(
-            f"SELECT {_COLS} FROM mail_messages WHERE to_address = %s AND done_at IS NULL "  # noqa: S608 — constant columns
+            f"SELECT {COLS} FROM mail_messages WHERE to_address = %s AND done_at IS NULL "  # noqa: S608 — constant columns
             "AND (NOT %s OR read_at IS NULL) ORDER BY seq",
             (str(me), only_unread),
         ).fetchall()
@@ -226,16 +203,17 @@ def inbox(
 
 def unread_elsewhere(project: str | None = None, label: str = "") -> list[tuple[str, int, bool]]:
     """``(address, unread, any urgent)`` for the OTHER mailboxes of the caller's machine. A
-    session that forgot its name would otherwise see an empty mailbox and nothing wrong."""
+    session that forgot its name would otherwise see an empty mailbox and nothing wrong. What
+    closes itself does not count: a mailbox that nobody uses any more would collect it."""
     me = whoami(project, label)
     with connect() as conn:
         return conn.execute(
-            """
+            f"""
             SELECT to_address, count(*), bool_or(urgent) FROM mail_messages
              WHERE done_at IS NULL AND read_at IS NULL AND to_address <> %s
-               AND (to_address = %s OR starts_with(to_address, %s))
+               AND (to_address = %s OR starts_with(to_address, %s)) AND NOT {CLOSES_ITSELF}
              GROUP BY to_address ORDER BY to_address
-            """,
+            """,  # noqa: S608 — constant fragment
             (str(me), me.verified, f"{me.verified}/"),
         ).fetchall()
 
@@ -245,7 +223,7 @@ def get(message_id: int, project: str | None = None, label: str = "") -> Message
     me = whoami(project, label)
     with connect() as conn:
         row = conn.execute(
-            f"SELECT {_COLS} FROM mail_messages WHERE id = %s AND %s IN (from_address, to_address)",  # noqa: S608 — constant columns
+            f"SELECT {COLS} FROM mail_messages WHERE id = %s AND %s IN (from_address, to_address)",  # noqa: S608 — constant columns
             (message_id, str(me)),
         ).fetchone()
     if row is None:
@@ -257,14 +235,23 @@ def mark(
     ids: list[int], *, done: bool = False, project: str | None = None, label: str = ""
 ) -> list[int]:
     """Mark received messages read (shown) or done (handled). Idempotent: the first time
-    stays. Returns the ids that are in this mailbox."""
+    stays. Returns the ids that are in this mailbox.
+
+    One that closes itself is done as soon as it was shown. That does not count as read: the
+    reader saw one line of it, and the sender of a booking must not think its text was read.
+    """
     me = whoami(project, label)
     with transaction() as conn:
         rows = conn.execute(
-            "UPDATE mail_messages SET read_at = COALESCE(read_at, now()), "
-            "done_at = CASE WHEN %s THEN COALESCE(done_at, now()) ELSE done_at END "
-            "WHERE id = ANY(%s) AND to_address = %s RETURNING id",
-            (done, ids, str(me)),
+            f"""
+            UPDATE mail_messages
+               SET read_at = CASE WHEN %(done)s OR NOT {CLOSES_ITSELF}
+                                  THEN COALESCE(read_at, now()) ELSE read_at END,
+                   done_at = CASE WHEN %(done)s OR {CLOSES_ITSELF}
+                                  THEN COALESCE(done_at, now()) ELSE done_at END
+             WHERE id = ANY(%(ids)s) AND to_address = %(me)s RETURNING id
+            """,  # noqa: S608 — constant fragment
+            {"done": done, "ids": ids, "me": str(me)},
         ).fetchall()
     return sorted(r[0] for r in rows)
 
@@ -274,7 +261,7 @@ def sent(project: str | None = None, label: str = "", *, limit: int = 20) -> lis
     me = whoami(project, label)
     with connect() as conn:
         rows = conn.execute(
-            f"SELECT {_COLS} FROM mail_messages WHERE from_address = %s AND post_id IS NULL "  # noqa: S608 — constant columns
+            f"SELECT {COLS} FROM mail_messages WHERE from_address = %s AND post_id IS NULL "  # noqa: S608 — constant columns
             "ORDER BY id DESC LIMIT %s",
             (str(me), limit),
         ).fetchall()

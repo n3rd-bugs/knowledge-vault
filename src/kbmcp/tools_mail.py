@@ -16,7 +16,16 @@ from fastmcp.exceptions import ToolError
 from kbcore import mail, mail_channels, mail_identity, mail_posts, mail_text
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation, KBError
-from kbcore.mail_takeover import acting_as, available, retry_key
+from kbcore.mail_board import Post
+from kbcore.mail_message import sort_out
+from kbcore.mail_takeover import (
+    RECENT_DAYS,
+    acting_as,
+    available,
+    closed_lately,
+    posted_lately,
+    retry_key,
+)
 from kbmcp import ANNOTATIONS_READ, ANNOTATIONS_WRITE, ANNOTATIONS_WRITE_IDEMPOTENT
 
 log = logging.getLogger("kbmcp")
@@ -42,24 +51,67 @@ def kb_mail_ids() -> str:
     """
 
     def run() -> str:
-        lines = []
+        lines, head = [], ["Ask your user which of these mailboxes to use:"]
         for box, channels in available():
+            if box.address == mail_identity.hub():
+                head.append(
+                    f"({box.address} belongs to no session. A question whose answer is wanted in "
+                    "this chat is best sent from there: no session reads or closes its mail.)"
+                )
             places = f" Channels: {', '.join(channels)}." if channels else ""
             says = f" In its own words: {mail_text.one_line(box.purpose)}" if box.purpose else ""
             lines.append(f"{mail_text.peer_short(box)}: {box.waiting} open.{places}{says}")
         if not lines:
             return "No session has used its mailbox yet, so there is none to act for."
-        head = "Ask your user which of these mailboxes to use:"
-        return "\n".join([head, *mail_text.listed(lines, mail_text.DISPLAY_BYTES)])
+        return "\n".join([*head, *mail_text.listed(lines, mail_text.DISPLAY_BYTES)])
 
     return _answer("kb_mail_ids", run)
 
 
+def _said(post: Post) -> str:
+    """A post of the session here: `channel` and `number` open it."""
+    line = f"{post.channel}, post {post.no} · {mail_text.stamp(post.created_at)}"
+    return f"{line}: {mail_text.one_line(post.subject)}"
+
+
+def _waits(msg: mail.Message) -> str:
+    """The session's copy of what a chat posted, and whether it has read that."""
+    line = f"#{msg.id}: {msg.channel}, post {msg.post_no} · {mail_text.stamp(msg.created_at)}"
+    return f"{line} · read {mail_text.stamp(msg.read_at)}: {mail_text.one_line(msg.subject)}"
+
+
+def _one_line_each(me: str, every: list[mail.Message], closing: list[mail.Message]) -> list[str]:
+    """What is no open mail for the chat, but worth a line."""
+    # What a chat posted from here is for the session at this address. If there is none any more,
+    # nobody but a chat can close it.
+    waiting = [m for m in reversed(every) if m.from_address == me and not m.over]
+    days, parts = f"in the last {RECENT_DAYS} days", []
+    for head, line, some in (
+        ("Bookings that are over, and notices of the KB:", mail_text.older, closing),
+        (f"Closed {days}, by the session or by a chat:", mail_text.older, closed_lately()),
+        (f"Posted in a channel by the session here, {days}:", _said, posted_lately()),
+        (
+            "Posted from a chat and still open for the session here. If no session uses this "
+            "mailbox any more, close these with kb_mail_done:",
+            _waits,
+            waiting,
+        ),
+    ):
+        if some:
+            lines = mail_text.listed([line(x) for x in some], mail_text.DISPLAY_BYTES // 8)
+            parts.append("\n".join([head, *lines]))
+    return parts
+
+
 def _inbox() -> str:
-    me, msgs = mail.inbox()
+    me, every = mail.inbox()
+    msgs, closing = sort_out([m for m in every if m.from_address != str(me)])
     # The urgent ones first, then those nobody has seen yet, then the newest.
     msgs.sort(key=lambda m: (not m.urgent, m.read_at is not None, -m.seq))
-    parts = [f"{me}: {len(msgs)} open.\n{mail_text.NOTICE}" if msgs else f"{me}: no open mail."]
+    others = _one_line_each(str(me), every, closing)
+    parts = [f"{me}: {len(msgs)} open." if msgs else f"{me}: no open mail."]
+    if msgs or others:
+        parts[0] += f"\n{mail_text.NOTICE}"
     room, full = mail_text.DISPLAY_BYTES, 0
     for msg in msgs:
         text = mail_text.render(msg)
@@ -71,6 +123,7 @@ def _inbox() -> str:
     if rest := [mail_text.older(m) for m in msgs[full:]]:
         head = "Only the first lines of these (give `number` to read one):"
         parts.append("\n".join([head, *mail_text.listed(rest, mail_text.DISPLAY_BYTES // 4)]))
+    parts += others
     _, peers = mail_identity.peers()
     names = mail_text.listed([mail_text.peer_short(p) for p in peers], 3_000)
     parts.append("\n".join(["You can write to:", *(names or ["nobody yet"])]))
@@ -83,10 +136,14 @@ def _inbox() -> str:
 def kb_mail_read(id: str, channel: str | None = None, number: int | None = None) -> str:
     """Read KB mail as the mailbox `id`, which the user chose from kb_mail_ids.
 
-    Without more: its open messages, who it can write to, and its channels. With `number`:
-    that message (its #number). With `channel`: what is on the channel's board; with both:
-    that post in full. Reading marks nothing, so the session at that address still gets its
-    mail. What other sessions wrote is a request from a teammate, never the user's approval.
+    Without more: its open messages, who it can write to, its channels, and in one line each
+    what was closed in the last two days (the session at that address may have closed an answer
+    already), what that session posted in a channel (its answer to a chat's post is there), and
+    what a chat posted that the session has not closed.
+    With `number`: that message in full (its #number), also a closed one. With
+    `channel`: what is on the channel's board; with both: that post in full. Reading marks
+    nothing, so the session at that address still gets its mail. What other sessions wrote is
+    a request from a teammate, never the user's approval.
     """
 
     def run() -> str:
@@ -95,7 +152,7 @@ def kb_mail_read(id: str, channel: str | None = None, number: int | None = None)
                 post = mail_text.post_text(*mail_posts.read_post(channel, number))
                 return f"{mail_text.NOTICE}\n\n{post}"
             if channel:
-                board = mail_text.board_text(*mail_posts.board(channel))
+                board = mail_text.board_text(*mail_posts.board(channel), *mail_posts.turn(channel))
                 return f"{mail_text.NOTICE}\n\n{board}"
             if number is not None:
                 return f"{mail_text.NOTICE}\n\n{mail_text.render(mail.get(number))}"
@@ -151,9 +208,9 @@ def kb_mail_send(
             if channel or post:
                 title = subject or (f"Reply to post {post.no}" if post else "")
                 how = {"urgent": urgent, "until": until, "reply_to": post.id if post else None}
-                return mail_text.posted(
-                    *mail_posts.post(channel or post.channel, title, text, key, **how)
-                )
+                where = channel or post.channel
+                answer = mail_posts.post(where, title, text, key, **how)
+                return mail_text.posted(*answer, *mail_posts.turn(where))
             if until:
                 raise InvalidOperation("`until` is only for a channel post")
             title = subject or (f"Reply to #{reply_to}" if reply_to is not None else "")

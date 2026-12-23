@@ -10,6 +10,9 @@ stays near DISPLAY_BYTES, and its line ``@mail ids=…``, which the script does 
 names only the messages it contains. One message that is too long by itself is cut, and
 says so. Urgent messages are named in the first line whether or not they fit.
 
+A message that closes itself (a booking that is over, a notice of the KB) is shown as one line.
+Its text is not shown, so it does not count as read: the same ``ids`` close it (kbcore.mail.mark).
+
 How a message looks is in kbcore.mail_text; all rules are in kbcore.mail.
 """
 
@@ -24,6 +27,7 @@ from fastapi.responses import PlainTextResponse
 from kbcore import mail, mail_identity, mail_posts, setup_manifest
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation, NotFound
+from kbcore.mail_message import sort_out
 from kbcore.mail_text import (
     DISPLAY_BYTES,
     MAX_LINES,
@@ -43,6 +47,7 @@ from kbcore.mail_text import (
 from kbrest.mail_http import b64, guarded, new_router
 
 CLIENT = setup_manifest.SETUP_ASSETS / "kb-mail.sh"
+HOW_TO_ANSWER = 'To answer one: reply ID -m "Text". Nothing left to do for it: done ID.'
 NO_PURPOSE = (
     'This session has not said what it is there for. Do it once: register "What I do". '
     "The others see it."
@@ -96,20 +101,34 @@ def api_unread(project: str = "", label: str = "", hold: int = 0) -> PlainTextRe
     return guarded(run)
 
 
+def _one_line_each(title: str, msgs: list[mail.Message], room: int) -> tuple[str, int]:
+    """The list, as far as there is room, and how many messages it shows."""
+    lines = fit([older(m) for m in msgs], room)
+    more = [f"... and {len(msgs) - len(lines)} more"] if len(msgs) > len(lines) else []
+    return "\n".join([title, *lines, *more]), len(lines)
+
+
 @router.get("/inbox")
 def api_inbox(project: str = "", label: str = "") -> PlainTextResponse:
-    """New messages in full, then one line for each older one that is not done yet."""
+    """New messages in full, then one line for each one that closes itself, and one for each
+    older one that is not done yet."""
 
     def run() -> str:
-        me, msgs = mail.inbox(project, label)
+        me, every = mail.inbox(project, label)
+        unread = sum(1 for m in every if not m.read_at)
+        first = f"{me}: {unread} new, {len(every) - unread} older and not done."
+        msgs, closing = sort_out(every)
         new = [m for m in msgs if not m.read_at]
         # A session that has just restarted needs the urgent ones first, then the newest.
         old = sorted((m for m in msgs if m.read_at), key=lambda m: (not m.urgent, -m.seq))
-        first = f"{me}: {len(new)} new, {len(old)} older and not done."
-        urgent = [f"#{m.id}" for m in msgs if m.urgent]
+        urgent = [f"#{m.id}" for m in every if m.urgent and not m.over]
         if urgent:
             first = f"URGENT and not done: {', '.join(urgent[:MAX_LINES])}. {first}"
-        parts = [f"{first}\n{NOTICE}"] if msgs else [f"{me}: no open messages."]
+        if closing:
+            first += f" {len(closing)} of these need no 'done'."
+        parts = [f"{first}\n{NOTICE}"] if every else [f"{me}: no open messages."]
+        if msgs:
+            parts[0] += f"\n{HOW_TO_ANSWER}"
         parts += elsewhere(project, label)
         if not mail_identity.purpose_of(me):
             parts.append(NO_PURPOSE)
@@ -123,16 +142,21 @@ def api_inbox(project: str = "", label: str = "") -> PlainTextResponse:
             room -= size(text)
         left = new[len(shown) :]
         if left:
-            note = f"{len(left)} more NEW messages are not shown. Run 'inbox' again to see them."
-            rush = [f"#{m.id}" for m in left if m.urgent]
+            waiting = len(left) + sum(1 for m in closing if not m.read_at)
+            note = f"{waiting} more NEW messages are not shown. Run 'inbox' again to see them."
+            rush = [f"#{m.id}" for m in left + closing if m.urgent and not m.over]
             if rush:
                 note += f" URGENT among them: {', '.join(rush[:MAX_LINES])} ('show ID' prints one)."
             parts.append(note)
-        elif old:
-            lines = fit([older(m) for m in old], room)
-            more = [f"... and {len(old) - len(lines)} more"] if len(old) > len(lines) else []
+        if closing and not left:
+            title = "Bookings that are over, and notices of the KB ('show ID' prints one in full):"
+            text, count = _one_line_each(title, closing, room)
+            parts.append(text)
+            shown += closing[:count]
+            room -= size(text)
+        if old and not left:
             title = "Shown before and not done yet ('show ID' prints one, 'done ID' closes it):"
-            parts.append("\n".join([title, *lines, *more]))
+            parts.append(_one_line_each(title, old, room)[0])
         return "\n\n".join(parts) + f"\n@mail ids={','.join(str(m.id) for m in shown)}"
 
     return guarded(run)
@@ -171,7 +195,8 @@ def api_send(
             # to all of them.
             text = subject or f"Reply to post {post.no}", body, client_id
             how = {"urgent": urgent, "reply_to": post.id}
-            return posted(*mail_posts.post(post.channel, *text, **how, **me))
+            answer = mail_posts.post(post.channel, *text, **how, **me)
+            return posted(*answer, *mail_posts.turn(post.channel, **me))
         if reply_to and not subject:
             subject = f"Reply to #{reply_to}"
         msg, again = mail.send(to, subject, body, client_id, urgent=urgent, reply_to=reply_to, **me)

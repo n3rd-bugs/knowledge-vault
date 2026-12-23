@@ -239,20 +239,23 @@ def peers(project: str | None = None, label: str = "") -> tuple[Address, list[Pe
 
 
 def overview() -> list[Peer]:
-    """Every mailbox with how many messages are not done yet (owner only, no contents).
-    Includes one that has mail but has never been used: that mail is waiting unseen."""
+    """Every mailbox with how many messages somebody still has to deal with (owner only, no
+    contents). Includes one that has mail but has never been used: that mail is waiting unseen."""
+    from kbcore.mail_message import CLOSES_ITSELF  # here, because it imports this module
+
     scope.require_owner("the mailbox overview")
     with connect() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT a.address, b.last_seen_at, COALESCE(b.listening_until > now(), false),
                    COALESCE(b.hold_seconds, 0), count(m.id), COALESCE(b.purpose, '')
               FROM (SELECT address FROM mail_boxes
                     UNION SELECT to_address FROM mail_messages WHERE done_at IS NULL) a
               LEFT JOIN mail_boxes b ON b.address = a.address
               LEFT JOIN mail_messages m ON m.to_address = a.address AND m.done_at IS NULL
+                                       AND NOT {CLOSES_ITSELF}
              GROUP BY a.address, b.last_seen_at, b.listening_until, b.hold_seconds, b.purpose
              ORDER BY a.address
-            """
+            """  # noqa: S608 — constant fragment
         ).fetchall()
     return [Peer(*r) for r in rows]

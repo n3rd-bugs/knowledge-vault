@@ -34,15 +34,21 @@ def _count(number: int, what: str) -> str:
 
 
 def _mail_lines(msgs: list[mail.Message]) -> list[str]:
-    if not msgs:
-        return ["No new messages."]
+    """A session is sent to its inbox at once only for what is new or urgent, and not because a
+    booking is over: if that makes it the next in line, it has another notice."""
+    total, msgs = len(msgs), [m for m in msgs if not m.only_an_end]
+    ends = total - len(msgs)
     new = sum(1 for m in msgs if not m.read_at)
     old = len(msgs) - new
     counts = [_count(new, "new message")] if new else []
     counts += [_count(old, "older message") + " not done yet"] if old else []
     urgent = [f"#{m.id}" for m in msgs if m.urgent]
     rush = f" URGENT: {', '.join(urgent[:MAX_LINES])}." if urgent else ""
-    return [f"You have mail: {' and '.join(counts)}.{rush} Read it now with 'inbox'."]
+    act = "Read it now with 'inbox'." if new or urgent else "See 'inbox'."
+    lines = [f"You have mail: {' and '.join(counts)}.{rush} {act}" if msgs else "No new messages."]
+    if ends:
+        lines.append(f"Messages about bookings that are over: {ends}. 'inbox' lists them once.")
+    return lines
 
 
 def _peer_lines(others: list[mail_identity.Peer]) -> list[str]:
@@ -63,14 +69,21 @@ def _channel_lines(channels: list[mail_channels.Channel], me: str) -> list[str]:
     ]
 
 
-def _how(me: mail_identity.Address) -> list[str]:
+def _how(me: mail_identity.Address, channels: bool) -> list[str]:
     name = f" --as {me.label}" if me.label else ""
+    # Also for a session that is in no channel yet: the notice that lets it in does not say how.
+    board = [
+        "  board CHANNEL                in a channel: what is on its board now, and who is next",
+        '  post CHANNEL "Subject" -m "Text" --until 2h   book a place there, and tell the others',
+        "  take-down CHANNEL NO         you are finished before that time",
+    ]
     return [
         f"How: bash ~/.claude/hooks/kb-mail.sh --project {me.project}{name} COMMAND",
         "  inbox                        read your mail",
         '  send TO "Subject" -m "Text"  write to one of these addresses',
         '  join CHANNEL "Why"           ask for a place in a channel. Only the owner lets you in:',
         "                               give your user the web address that this prints",
+        *(board if channels else []),
         "  wait                         if you expect mail, run this in the background: it ends",
         "                               when mail arrives",
         "  --help                       everything else",
@@ -98,7 +111,7 @@ def api_note(project: str = "", label: str = "") -> PlainTextResponse:
                 *aside,
                 *_peer_lines(others),
                 *_channel_lines(channels, str(me)),
-                *_how(me),
+                *_how(me, bool(channels)),
             ]
         )
 

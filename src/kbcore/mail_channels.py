@@ -24,6 +24,7 @@ import psycopg
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
+from kbcore.mail_board import ON_BOARD, WORTH_WAITING
 from kbcore.mail_identity import Address, parse_address, touch, whoami
 from kbcore.mail_notice import lock_sending
 from kbcore.scrub import scrub
@@ -59,6 +60,9 @@ class Channel:
     name: str
     purpose: str
     created_at: datetime
+    on_board: int = 0  # posts on its board now: only for those who are in it
+    board_until: datetime | None = None  # when the last of them ends
+    day_until: datetime | None = None  # the same, without those that stay for more than a day
     members: tuple[Member, ...] = field(default_factory=tuple)
     asking: tuple[Member, ...] = field(default_factory=tuple)
 
@@ -91,9 +95,15 @@ def web_address(channel_id: int) -> str:
 def load(conn: psycopg.Connection, where: str = "true", args: tuple = ()) -> list[Channel]:
     """Open channels with their members and requests, by name."""
     rows = conn.execute(
-        "SELECT id, name, purpose, created_at FROM mail_channels "
-        f"WHERE closed_at IS NULL AND {where} ORDER BY name",  # noqa: S608 — constant fragments
-        args,
+        f"""
+        SELECT id, name, purpose, created_at, count(p.until_at), max(p.until_at),
+               max(p.until_at) FILTER (WHERE p.until_at <= now() + %s)
+          FROM mail_channels
+          LEFT JOIN LATERAL (SELECT p.until_at FROM mail_posts p
+                              WHERE p.channel_id = mail_channels.id AND {ON_BOARD}) p ON true
+         WHERE closed_at IS NULL AND {where} GROUP BY id ORDER BY name
+        """,  # noqa: S608 — constant fragments
+        (WORTH_WAITING, *args),
     ).fetchall()
     people = conn.execute(
         """

@@ -4,6 +4,11 @@ THE BOARD shows the posts that were given an end time and have not reached it, f
 "I use the CPU until 18:30Z" or "the new prices are ready, for a week". Posts are numbered
 without gaps in each channel, so everyone sees who was first. Who may post, read and take
 down is in :mod:`kbcore.mail_posts`.
+
+NOTHING RUNS AT THE MOMENT WHEN A TIME ENDS. Whoever looks at the board or posts next is told
+(:func:`ended`). The session next in line is told at its next look at its mail, also if the one
+before it was taken down (:func:`tell_next`). One that waits with ``kb-mail.sh wait`` looks
+every few seconds.
 """
 
 from __future__ import annotations
@@ -15,9 +20,15 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 
 from kbcore.errors import InvalidOperation
-from kbcore.mail_identity import APP_MARK, over_app, parse_address
+from kbcore.mail_identity import APP_MARK, Address, over_app, parse_address
+from kbcore.mail_notice import KB_ADDRESS, deliver
 
 MAX_BOARD_DAYS = 31
+ENDED_HOURS = 24  # how long the board goes on saying that a post's time has ended
+MAX_ENDED = 3
+# A post that stays for longer than this is an announcement, as a rule. Nobody waits for its end,
+# so it does not hold up those behind it.
+WORTH_WAITING = timedelta(days=1)
 ON_BOARD = "p.until_at > now() AND p.taken_down_at IS NULL"
 
 _DURATION_RE = re.compile(r"(\d{1,5})([mhd])")
@@ -72,6 +83,79 @@ def before(conn: psycopg.Connection, mine: Post) -> list[Post]:
     if not mine.on_board:
         return []
     return [p for p in on_the_board(conn, mine.channel_id) if p.no < mine.no]
+
+
+def ended(conn: psycopg.Connection, channel_id: int) -> list[Post]:
+    """What lately left the board because its time was over, the last one first."""
+    return select(
+        conn,
+        "p.channel_id = %s AND p.taken_down_at IS NULL AND p.until_at <= now() "
+        "AND p.until_at > now() - make_interval(hours => %s) ORDER BY p.until_at DESC LIMIT %s",
+        (channel_id, ENDED_HOURS, MAX_ENDED),
+    )
+
+
+def next_in_line(now: list[Post]) -> Post | None:
+    """Whose turn it is on the board: the first post that does not stay for long."""
+    soon = datetime.now(UTC) + WORTH_WAITING
+    return next((p for p in now if p.until_at <= soon), None)
+
+
+def not_counting(before: list[Post]) -> str:
+    """Names the posts that stay for long. One of them may be a booking of several days after all,
+    and only the reader can judge that."""
+    numbers = ", ".join(str(p.no) for p in before)
+    return f", not counting what stays longer (post {numbers})" if before else ""
+
+
+def tell_next(conn: psycopg.Connection, me: Address) -> None:
+    """Put an urgent notice into this mailbox if a post of its own is now the first on a board,
+    because the last one that it had to wait for has left it. Once for each post, and only while
+    it is in the channel. Not if that one was its own too; what a claude.ai chat posted from this
+    address is somebody else's.
+
+    Call it before anything else in the transaction: it may take the lock of everything that
+    sends."""
+    due = conn.execute(
+        f"""
+        SELECT mine.id, last.id
+          FROM mail_posts mine JOIN mail_channels c ON c.id = mine.channel_id
+          JOIN mail_members m ON m.channel_id = c.id AND m.address = mine.from_address
+                             AND m.approved_at IS NOT NULL AND m.ended_at IS NULL
+         CROSS JOIN LATERAL (
+               SELECT p.id, p.from_address, p.sent_by, LEAST(p.until_at, p.taken_down_at) AS left_at
+                 FROM mail_posts p
+                WHERE p.channel_id = mine.channel_id AND p.seq < mine.seq
+                  AND p.until_at <= mine.created_at + %(long)s
+                  AND LEAST(p.until_at, p.taken_down_at) > mine.created_at
+                ORDER BY left_at DESC, p.seq DESC LIMIT 1) last
+         WHERE mine.from_address = %(me)s AND mine.until_at > now()
+           AND mine.taken_down_at IS NULL AND c.closed_at IS NULL
+           AND mine.created_at > now() - make_interval(days => %(days)s)
+           AND last.left_at <= now()
+           AND (last.from_address <> %(me)s OR {over_app("last.sent_by")})
+           AND NOT EXISTS (SELECT 1 FROM mail_messages WHERE from_address = %(kb)s
+                                                         AND client_id = 'first-' || mine.id)
+        """,  # noqa: S608 — constant fragment
+        {"me": str(me), "long": WORTH_WAITING, "days": MAX_BOARD_DAYS, "kb": KB_ADDRESS},
+    ).fetchall()
+    for mine_id, last_id in due:
+        (mine,), (last,) = (select(conn, "p.id = %s", (i,)) for i in (mine_id, last_id))
+        that = f"post {last.no} from {last.who}"
+        why = f"{that} was taken down"
+        if not last.taken_down_at:  # the warning stands in the subject: nobody is shown more
+            why = f"the time of {that} is over, but the KB cannot tell whether its work is finished"
+        deliver(
+            conn,
+            str(me),
+            f"Your post {mine.no} is now the first on the board of {mine.channel}"
+            f"{not_counting(before(conn, mine))}: {why}",
+            f"Post {last.no} from {last.who} was to stay there until "
+            f"{last.until_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC. "
+            f"'board {mine.channel}' shows what is on the board now.",
+            urgent=True,  # so that a `wait --hold` ends too: the time of its own post is running
+            once=f"first-{mine.id}",
+        )
 
 
 def parse_until(text: str, now: datetime | None = None) -> datetime:

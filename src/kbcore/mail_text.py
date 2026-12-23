@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from kbcore import mail, mail_board, mail_channels, mail_identity
+from kbcore import mail, mail_board, mail_channels, mail_identity, mail_push
 from kbcore.mail_notice import KB_ADDRESS
 
 # Of a command's output above 30,000 characters, Claude Code shows the first 2 KB only.
@@ -77,6 +77,7 @@ def brief(msg: mail.Message) -> str:
         proven, claimed = who.verified, who.label or "-"
     place = "via=claude.ai " if msg.over_app else ""
     place += f"channel={msg.channel} " if msg.channel else ""
+    place += "over=yes " if msg.over else ""
     return (
         f"mail #{msg.id} no.{msg.seq} verified={proven} claimed={claimed} {place}"
         f"urgent={'yes' if msg.urgent else 'no'} subject={one_line(msg.subject)}"
@@ -84,11 +85,12 @@ def brief(msg: mail.Message) -> str:
 
 
 def older(msg: mail.Message) -> str:
-    """One line for a message that was shown before and is not done yet."""
-    mark = " · URGENT" if msg.urgent else ""
+    """One line for a message that was shown before, or that closes itself."""
+    mark = f" · closed {stamp(msg.done_at)}" if msg.done_at else ""
+    mark += " · URGENT" if msg.urgent else ""
     return (
         f"#{msg.id} (no. {msg.seq}) from {sender(msg)}{_place(msg)} · "
-        f"{stamp(msg.created_at)}{mark}: {one_line(msg.subject)}"
+        f"{stamp(msg.created_at)}{_until(msg)}{mark}: {one_line(msg.subject)}"
     )
 
 
@@ -99,12 +101,15 @@ def _place(msg: mail.Message) -> str:
 def _until(post: mail.Message | mail_board.Post) -> str:
     if post.taken_down_at:
         return f" · taken off the board {stamp(post.taken_down_at)}"
-    return f" · on the board until {stamp(post.until_at)}" if post.until_at else ""
+    if not post.until_at:
+        return ""
+    over = post.until_at <= datetime.now(UTC)
+    return f" · {'its time ended' if over else 'on the board until'} {stamp(post.until_at)}"
 
 
 def _head(msg: mail.Message) -> str:
     head = f"#{msg.id} (no. {msg.seq}) from {sender(msg)}{_place(msg)} · {stamp(msg.created_at)}"
-    head += "" if msg.read_at else " · NEW"
+    head += "" if msg.read_at or msg.done_at else " · NEW"
     head += " · URGENT" if msg.urgent else ""
     head += _until(msg)
     head += f" · reply to #{msg.reply_to}" if msg.reply_to else ""
@@ -123,6 +128,12 @@ def render(msg: mail.Message) -> str:
 def presence(peer: mail_identity.Peer | None) -> str:
     if peer is None or peer.last_seen_at is None:
         return "It has not used its mail yet."
+    if not peer.listening and peer.address == mail_identity.hub():
+        rings = " The owner's phone announces new mail." if mail_push.always(peer.address) else ""
+        return (
+            "It has no session: it is there for claude.ai chats and the phone "
+            f"(last seen {stamp(peer.last_seen_at)}).{rings}"
+        )
     if not peer.listening:
         return f"It is not waiting for mail now (last seen {stamp(peer.last_seen_at)})."
     if peer.hold_seconds:
@@ -138,6 +149,9 @@ def peer_short(peer: mail_identity.Peer) -> str:
     if peer.last_seen_at is None:
         return f"{peer.address} (has not used its mail yet)"
     here = "waiting for mail" if peer.listening else f"last seen {stamp(peer.last_seen_at)}"
+    if not peer.listening and peer.address == mail_identity.hub():
+        rings = "; the owner's phone announces its mail" if mail_push.always(peer.address) else ""
+        here = f"for claude.ai chats and the phone, {here}{rings}"
     return f"{peer.address} ({here})"
 
 
@@ -152,18 +166,66 @@ def peer_line(peer: mail_identity.Peer) -> str:
 def post_line(post: mail_board.Post) -> str:
     mark = " · URGENT" if post.urgent else ""
     return (
-        f"post {post.no} from {sender(post)} · until {stamp(post.until_at)}{mark}: "
-        f"{one_line(post.subject)}"
+        f"post {post.no} from {sender(post)} · until {stamp(post.until_at)} "
+        f"({left(post.until_at)} left){mark}: {one_line(post.subject)}"
     )
 
 
+def _turn(ended: list[mail_board.Post], now: list[mail_board.Post], mine: int = 0) -> list[str]:
+    """Whose time has ended, and who is next. Nobody was told that when it happened."""
+    lines = [
+        f"The time of post {p.no} from {sender(p)} ended {stamp(p.until_at)}: {one_line(p.subject)}"
+        for p in ended
+        if p.no != mine
+    ]
+    if not lines:
+        return []
+    lines.append("The KB knows only the times, not whether the work is finished.")
+    first = mail_board.next_in_line(now)
+    longer = mail_board.not_counting([p for p in now if first is None or p.no < first.no])
+    if first is None:
+        return [*lines, f"Nobody is next in line{longer}."]
+    who = "yours" if first.no == mine else f"post {first.no} from {sender(first)}"
+    return [*lines, f"Next in line, and first on the board now{longer}: {who}."]
+
+
+def _how_to_wait(post: mail_board.Post, earlier: list[mail_board.Post]) -> list[str]:
+    """The command that wakes a session when the others before it are finished. A chat has none."""
+    others = [p for p in earlier if p.from_address != post.from_address or p.over_app]
+    ends = [p.until_at for p in others if p.until_at <= post.created_at + mail_board.WORTH_WAITING]
+    if post.over_app or not ends:
+        return []
+    until = max(ends)
+    # The KB's own notice (mail_board.tell_next) ends any `wait`, but it comes only if this post is
+    # still on the board then. The time given here is a little longer, so that it comes first.
+    late, unless = ", after your own time is over", ""
+    if post.until_at > until:
+        late, unless = "", ", unless a 'wait' of yours is running"
+    the = "The" if len(ends) == len(others) else "Not counting what stays longer, the"
+    minutes = int((until - datetime.now(UTC)).total_seconds() // 60) + 2
+    return [
+        f"{the} last one before yours ends in {left(until)}{late}. To be woken then, or if it "
+        f"finishes earlier, run this in the background{unless}: wait --for {minutes}m"
+    ]
+
+
 def posted(
-    post: mail_board.Post, again: bool, receivers: int, earlier: list[mail_board.Post]
+    post: mail_board.Post,
+    again: bool,
+    receivers: int,
+    earlier: list[mail_board.Post],
+    ended: list[mail_board.Post],
+    now: list[mail_board.Post],
+    no_end: str = "",
 ) -> str:
+    """The answer to a post: :func:`mail_posts.post`, and then :func:`mail_posts.turn`. ``no_end``
+    is what to say about one that was given no end time."""
     who = "nobody else is in it yet" if not receivers else f"sent to {receivers} other session(s)"
     lines = [f"Post {post.no} in {post.channel}: {who}."]
     if again:
         lines = [f"Post {post.no} in {post.channel} was already sent; nothing was sent twice."]
+    elif post.over_app:
+        lines.append(f"The session at {post.from_address} gets a copy too.")
     if post.on_board:
         lines.append(
             f"It stays on the board for {left(post.until_at)}, until {stamp(post.until_at)}."
@@ -172,12 +234,14 @@ def posted(
         lines.append(f"It is NOT on the board: it was taken down {stamp(post.taken_down_at)}.")
     elif post.until_at:
         lines.append(f"It is NOT on the board any more: its time ended {stamp(post.until_at)}.")
+    elif no_end:
+        lines.append(no_end)
     if earlier:
         shown = fit([post_line(p) for p in earlier], 8_000)
         lines += ["On the board before yours:", *shown]
         if len(earlier) > len(shown):
             lines.append(f"... and {len(earlier) - len(shown)} more: 'board {post.channel}'")
-    return "\n".join(lines)
+    return "\n".join([*lines, *_turn(ended, now, post.no), *_how_to_wait(post, earlier)])
 
 
 def channel_text(channel: mail_channels.Channel, me: str, most: int) -> str:
@@ -186,9 +250,15 @@ def channel_text(channel: mail_channels.Channel, me: str, most: int) -> str:
     people = ", ".join(m.address for m in channel.members[:most]) or "nobody yet"
     if len(channel.members) > most:
         people += f" and {len(channel.members) - most} more ('channels {channel.name}')"
+    now = ""
+    if channel.on_board and channel.state(me) == "member":
+        now = f"\n  On its board now: {channel.on_board}, the last one until "
+        now += f"{stamp(channel.board_until)} ({left(channel.board_until)} left)"
+        if (soon := channel.day_until) and soon != channel.board_until:
+            now += f"; the last one that ends within a day until {stamp(soon)} ({left(soon)} left)"
     return (
         f"{channel.name}{state.get(channel.state(me), '')}\n"
-        f"  Purpose: {one_line(channel.purpose)}\n  In it: {people}"
+        f"  Purpose: {one_line(channel.purpose)}\n  In it: {people}{now}"
     )
 
 
@@ -199,7 +269,13 @@ def listed(lines: list[str], room: int, how: str = "") -> list[str]:
     return [*shown, f"... and {missing} more{how}"] if missing else shown
 
 
-def board_text(channel: mail_channels.Channel, posts: list[mail_board.Post]) -> str:
+def board_text(
+    channel: mail_channels.Channel,
+    posts: list[mail_board.Post],
+    ended: list[mail_board.Post],
+    now: list[mail_board.Post],
+) -> str:
+    """The board: :func:`mail_posts.board`, and then :func:`mail_posts.turn`."""
     lines = listed([post_line(p) for p in posts], DISPLAY_BYTES // 2)
     people = [
         f"  {m.address}: {one_line(m.purpose) or 'no purpose given'}" for m in channel.members
@@ -208,6 +284,7 @@ def board_text(channel: mail_channels.Channel, posts: list[mail_board.Post]) -> 
         [
             f"{channel.name}: {one_line(channel.purpose)}",
             *(lines or ["Nothing is on the board."]),
+            *_turn(ended, now),
             "In the channel, and what each says it is there for:",
             *listed(people, DISPLAY_BYTES // 3),
         ]

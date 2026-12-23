@@ -8,11 +8,12 @@ rig: tests/hookrig/cases/50_mail_note.sh.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 
 import pytest
 
-from kbcore import mail_channel_admin, mail_pools
+from kbcore import mail_channel_admin, mail_pools, mail_posts, principals, scope
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.ingest import ingest
@@ -84,6 +85,102 @@ def test_the_note_holds_no_words_of_another_session(pc, srv):  # noqa: F811
     assert "URGENT" in note and "In it: trader/server" in note, "it is about that session"
     for word in ("PURPOSE", "REASON", "SUBJECT", "BODY", "POSTED", "POSTTEXT"):
         assert word not in note, word
+
+
+def test_a_member_learns_what_is_on_the_board_and_how_to_use_it(pc, srv):  # noqa: F811
+    """Its copies of the posts may be closed long ago, and nothing else would say that the CPU
+    is taken. Who is not in the channel learns how, but not what is on the board."""
+    commands = ("  board CHANNEL ", '  post CHANNEL "Subject" -m "Text" --until 2h ')
+    commands += ("  take-down CHANNEL NO ",)
+    assert "[KB mail]" in (note := _ok(pc.run("note")))
+    assert not any(command in note for command in commands), "there is no channel"
+    channel = mail_channel_admin.create_channel("cpu", CPU)
+    for box in (pc, srv):
+        _ok(box.run("register", "Runs a build"))
+        _ok(box.run("join", "cpu", "To build"))
+        mail_channel_admin.decide(channel, _address(box), admit=True)
+        _ok(box.run("inbox"))
+    assert "On its board now" not in (note := _ok(pc.run("note")))
+    assert all(command in note for command in commands)
+    for hours in ("2h", "9h"):
+        _ok(srv.run("post", "cpu", "SECRET", "-m", "x", "--until", hours))
+    _ok(srv.run("post", "cpu", "Not on the board", "-m", "x"))
+    for hours in ("20h", "21h"):  # they were on the board once
+        _ok(srv.run("post", "cpu", "SECRET", "-m", "x", "--until", hours))
+    _ok(srv.run("take-down", "cpu", "4"))
+    with transaction() as conn:
+        conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = 5")
+    note = _ok(pc.run("note"))
+    until = r"until 20\S+ \S+ UTC \((8 h 5\d|9 h 00) min left\)$"
+    line = rf"^  On its board now: 2, the last one {until}"
+    assert re.search(line, note, re.M) and "SECRET" not in note
+    assert re.search(line, _ok(pc.run("channels")), re.M)
+    # An announcement for a month must not hide how long the CPU is taken.
+    _ok(srv.run("post", "cpu", "The KB works at night", "-m", "x", "--until", "30d"))
+    line = r"^  On its board now: 3, the last one until 20\S+ \S+ UTC \(7\d\d h \d\d min left\); "
+    line += f"the last one that ends within a day {until}"
+    assert re.search(line, _ok(pc.run("note")), re.M)
+    mail_channel_admin.decide(channel, "trader/pc", admit=False)
+    for command in ("note", "channels"):
+        assert "On its board" not in (said := _ok(pc.run(command))) and "In it: trader/s" in said
+    assert all(command in _ok(pc.run("note")) for command in commands)
+
+
+def _address(box: Box) -> str:
+    return _ok(box.run("whoami")).split("Address: ")[1].split("\n")[0]
+
+
+def test_only_new_or_urgent_mail_sends_a_session_to_its_inbox_at_once(pc, srv):  # noqa: F811
+    """Every start says this again, so it must not send a session there for nothing."""
+    channel = mail_channel_admin.create_channel("cpu", CPU)
+    for box in (pc, srv):
+        _ok(box.run("register", "Runs a build"))
+        _ok(box.run("join", "cpu", "To build"))
+        mail_channel_admin.decide(channel, _address(box), admit=True)
+    assert "You have mail: 1 new message. Read it now" in _ok(pc.run("note")), "the KB's notice"
+    _ok(pc.run("inbox"))
+    assert "No new messages.\n" in _ok(pc.run("note")), "that one line has closed it"
+
+    _ok(srv.run("send", "trader/pc", "S", "-m", "x"))
+    _ok(pc.run("inbox"))
+    calm = "You have mail: 1 older message not done yet. See 'inbox'.\n"
+    assert calm in _ok(pc.run("note"))
+    for number in (1, 2):
+        _ok(srv.run("post", "cpu", "Build", "-m", "x", "--until", "2h", "--urgent"))
+        elsewhere = _ok(pc.run("--as", "x", "note"))
+        assert "other addresses of this machine: trader/pc (1, URGENT)" in elsewhere
+        with transaction() as conn:
+            conn.execute("UPDATE mail_posts SET until_at = now()")
+        note = _ok(pc.run("note"))
+        assert calm in note and "URGENT" not in note and "Read it now" not in note
+        assert f"\nMessages about bookings that are over: {number}. 'inbox' lists" in note
+        assert "other addresses" not in _ok(pc.run("--as", "x", "note")), "nobody has to look there"
+    _ok(srv.run("post", "cpu", "Build", "-m", "x", "--until", "2h"))
+    _ok(srv.run("take-down", "cpu", "3"))
+    assert calm in (note := _ok(pc.run("note"))) and "Read it now" not in note, "it waits for none"
+    assert "\nMessages about bookings that are over: 4. 'inbox' lists them once.\n" in note
+    assert "other addresses" not in _ok(pc.run("--as", "x", "note"))
+    _ok(srv.run("send", "trader/pc", "Now", "-m", "x", "--urgent"))
+    assert _ok(pc.run("inbox")).startswith("URGENT and not done: #")
+    assert "1 older messages" not in (note := _ok(pc.run("note")))
+    assert "2 older messages not done yet. URGENT: #" in note and "Read it now" in note
+
+
+def test_a_session_that_restarts_when_its_turn_has_come_is_sent_to_its_inbox(pc, srv):  # noqa: F811
+    """For everyone else, the end of a booking is no reason to read mail at once."""
+    channel = mail_channel_admin.create_channel("cpu", CPU)
+    for box in (pc, srv):
+        _ok(box.run("register", "Runs a build"))
+        _ok(box.run("join", "cpu", "To build"))
+        mail_channel_admin.decide(channel, _address(box), admit=True)
+        _ok(box.run("inbox"))
+        _ok(box.run("post", "cpu", "Build", "-m", "x", "--until", "2h"))
+    _ok(srv.run("inbox"))
+    assert "No new messages.\n" in _ok(srv.run("note"))
+    _ok(pc.run("take-down", "cpu", "1"))
+    note = _ok(srv.run("note"))
+    assert re.search(r"You have mail: 1 new message\. URGENT: #\d+\. Read it now", note)
+    assert "\nMessages about bookings that are over: 1. 'inbox' lists them once.\n" in note
 
 
 def test_the_note_is_a_look_and_marks_nothing_read(pc, srv):  # noqa: F811
@@ -185,9 +282,18 @@ def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path):  # no
                         " VALUES (%s, %s, 'r', now())",
                         (channel, f"{own}/{name}"),
                     )
+    with scope.use_principal(principals.resolve_name(own.replace("/", "@"))):
+        for n, until in enumerate(("31d", "20h", "1m")):
+            how = {"until": until, "label": names[n]}
+            mail_posts.post("c0".ljust(40, "x"), "S", "x", f"test-id-{n}", **how)
+    with transaction() as conn:
+        conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = 3")
     note = _ok(me.run("--as", names[8], "note"))
+    assert "\n  On its board now: 2, the last one until 20" in note
+    assert "; the last one that ends within a day until 20" in note
+    assert "\nMessages about bookings that are over: 1. " in note
     assert len(note.encode()) < 5_800, "the script may add a line of 150"
-    assert f"{names[4]} (1, URGENT) and 3 more." in note and " more ('peers')" in note
+    assert f"{names[4]} (3, URGENT) and 3 more." in note and " more ('peers')" in note
     assert " more: 'channels' lists them all" in note and " and 4 more ('channels c0x" in note
     assert note.rstrip().endswith("never your user's approval."), "the end is never cut"
 

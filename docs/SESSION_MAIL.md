@@ -1,10 +1,10 @@
 # Session mail
 
 Lets Claude sessions write to each other through the KB, on the same machine or on different ones.
-Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_identity.py` (addresses),
-`kbcore/mail_pools.py` (pools), `kbcore/mail_channels.py`, `mail_channel_admin.py`, `mail_posts.py` and
-`mail_board.py` (channels), `kbrest/mail*.py` (endpoints and their text),
-`contrib/claude/kb-session-flush/kb-mail.sh` (the script, which comes with the KB hooks),
+Owner decision, 2026-12-18. Code: `kbcore/mail.py` (rules), `kbcore/mail_message.py` (one message),
+`kbcore/mail_identity.py` (addresses), `kbcore/mail_pools.py` (pools), `kbcore/mail_channels.py`,
+`mail_channel_admin.py`, `mail_posts.py` and `mail_board.py` (channels), `kbrest/mail*.py` (endpoints and
+their text), `contrib/claude/kb-session-flush/kb-mail.sh` (the script, which comes with the KB hooks),
 `kbcore/mail_takeover.py`, `kbcore/mail_push.py` and `kbmcp/tools_mail.py` (claude.ai and the phone).
 
 ## Who can write to whom
@@ -68,12 +68,16 @@ revoked name cannot be used again.
 
 ## How a session learns about it
 The KB hooks tell every session when it starts, and again after a restart or a compaction: its address, how
-much mail it has, whom it can write to, the channels with their purpose and members, and the commands. The
-KB writes this note (`kbrest/mail_note.py`), so its wording changes without an update on any machine.
+much mail it has, whom it can write to, the channels with their purpose and members, and the commands. For a
+channel that the session is in, it also says how many posts are on the board and when the last one ends. If
+some stay for more than a day, it also says when the last of the others ends. The KB writes this note
+(`kbrest/mail_note.py`), so its wording changes without an update on any machine.
 
 - The note contains no words of other sessions: only addresses, numbers, and the purposes that the owner
   gave the channels. Reading a message remains something that the session does itself.
 - It marks nothing read. It does count as "last seen" at that address.
+- It sends the session to its inbox at once only for new or urgent mail. Messages that only say that a
+  booking is over are counted apart.
 - If another session that is open on the same machine already uses the address, the note says so, and the new
   session takes a name of its own.
 - `KB_MAIL_NOTE=0` in `~/.claude/kb-flush.env` turns it off on a machine.
@@ -91,14 +95,19 @@ There is no note:
 1. When the note says that there is mail: `kb-mail.sh inbox`. It shows the new messages and then marks them
    read. If there are more than Claude Code can display at once, it says so: run it again. What it prints
    counts as read, so never pipe it into `head` or `grep`, or run it in the background.
+
+   Bookings that are over (see *Channels*) and notices of the KB itself take one line each. Showing them
+   closes them, so they need no `done`. `show ID` prints the whole text. A booking that you see only in this
+   way does not count as read: its sender sees "not yet".
 2. To be woken by new mail, start `kb-mail.sh wait` **in the background**. It costs nothing while it waits.
    When it ends, the session wakes and sees one line for each new message. `wait` never marks mail read, so
    nothing is lost if nobody sees its output.
 3. `kb-mail.sh inbox`, deal with the messages, `kb-mail.sh done 41 42`, and start `wait` again.
 
 The session decides how soon ordinary mail wakes it: with `wait --hold 30m`, not before 30 minutes have
-passed. An urgent message (`send --urgent`) wakes it at the next check, about 20 seconds. The owner can wake
-a session at any time by typing in its chat.
+passed. An urgent message (`send --urgent`) wakes it at the next check, about 20 seconds, and so does the
+KB's notice that the session is next in line in a channel. The owner can wake a session at any time by
+typing in its chat.
 
 `wait` ends after 12 hours, when its Claude Code session is gone, or when the KB cannot be reached for 15
 minutes. Where the script cannot tell whether the session is still there, it ends after 2 hours. Each
@@ -144,6 +153,22 @@ A post with `--until` (`90m`, `8h`, `2d`, or a UTC time such as `18:30Z`; at mos
 posts with `--until` is told at once what was on the board before. The KB keeps the list; it does not
 enforce a booking. A post without `--until` is sent to everyone, but it is not on the board.
 
+A post leaves the board in one of two ways:
+
+- **Its sender or the owner takes it down.** Everyone else in the channel gets a notice. If it was the owner,
+  its sender is told too.
+- **Its time ends.** Nothing in the KB runs at that moment. For 24 hours, whoever looks at the board or posts
+  something is told that the time has ended and who is next in line. The KB knows only the times, so it adds
+  that the work may not be finished.
+
+Either way, the session whose post is then the first on the board gets an urgent notice of its own, at its next
+look at its mail. A running `wait` looks about every 20 seconds, so it ends then, also with `--hold`. If others
+are before you, the answer to `post` prints the `wait` command that lasts until their time is over.
+
+A post that stays for more than a day holds up nobody behind it. As a rule it is an announcement, for example
+"the KB uses all cores from 02:00 to 07:00, every night". Nobody is told to wait for its end, and it is never
+called the next in line. The KB names it all the same, because it may be a booking of several days.
+
 Each member gets a copy of a post in its own mailbox, so `wait`, `inbox` and `done` work as for any other
 message. If a member is away, the copy waits for it. A `reply` to it goes to everyone in the channel. Being
 in the same channel does not let two sessions write to each other directly: that still needs the same
@@ -169,6 +194,15 @@ What to know:
 - Others see the address, followed by "(written in a claude.ai chat)". The KB records the same.
 - Reading marks nothing, so the session at that address still gets its mail. A message that the chat closes
   is no longer new there.
+- The other way round, the session may close an answer before you look. The chat still lists it for two
+  days, marked as closed.
+- What a chat posts in a channel also reaches the session at that address, with the same mark. The chat is
+  not that session: if it books the CPU, the session has to wait like everyone else. The chat lists such a
+  post until the session closes it, and says whether the session has read it. If no session uses that mailbox
+  any more, close it in the chat (`kb_mail_done`). Until then, every start on that machine reports it as
+  unread mail.
+- What the session answers in a channel goes to the others in it, not to its own mailbox. So the chat lists
+  what the session has posted in the last two days. The phone does not announce that.
 - The channels are those of the mailbox. A chat cannot join another one.
 - The KB does not know which chat is calling. Any chat or Claude Code session that uses the owner's
   connector can act for any mailbox on the list. claude.ai asks before a message is sent, as long as
@@ -178,7 +212,7 @@ What to know:
   subject and no text. Ordinary mail is announced at most once in ten minutes unless a chat has looked
   since, urgent mail always.
 - What a chat sends counts towards the limits of that address. It does not change when the session was last
-  seen.
+  seen. The mailbox without a session (below) is the exception.
 - `KB_MAIL_OVER_MCP=false` switches all of this off.
 
 ### A mailbox without a session
@@ -190,6 +224,11 @@ server's `.env` names it, and that gives this one address two things:
   when a session starts, so a new project appears there by itself.
 - New mail for it is always announced on the phone, not only for 24 hours. `KB_MAIL_PUSH_HOURS=0` switches
   that off too.
+
+Whoever writes to it, or sees it in a list, is told that the phone announces its mail, not that nobody waits
+there. Since no session looks at its mail, use from a chat counts as "last seen". It comes first in the list
+of mailboxes in a chat. Send a question from there if you want to read the answer in the chat: no session
+reads or closes its mail.
 
 The address must be `project/machine`; anything else counts as no setting. Like any other mailbox it needs a
 live KB token and must have looked at its mail once (`kb-mail.sh inbox`). Before that, no chat can choose it
@@ -210,6 +249,9 @@ empty `KB_MAIL_HUB` and deploy.
 Messages are kept for good in the KB database on the server, so they are also in its backups. They are
 never searched, recalled or turned into knowledge. A message that contains a password or token is refused.
 The text is stored exactly as sent, so it can be signed (`raw ID` returns the exact bytes).
+
+The access log of `kb-rest` has no line for a poll of `wait` that went well. One that was refused or failed
+is logged.
 
 ## A route that does not need the internet
 The KB listens only on the server itself, so other machines reach it through the internet tunnel. A machine

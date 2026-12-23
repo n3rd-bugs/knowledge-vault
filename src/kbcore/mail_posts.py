@@ -2,7 +2,8 @@
 
 * A POST GOES TO EVERYONE in the channel. Each member gets its own copy in its mailbox, so
   waiting, reading and "done" work as they do for a direct message. A member whose token is
-  not valid at that moment gets its copy too, and reads it when it is back.
+  not valid at that moment gets its copy too, and reads it when it is back. The sender gets
+  none, but if a claude.ai chat posts for a session, that session has to hear it as well.
 * With an end time, a post is also on the channel's BOARD (:mod:`kbcore.mail_board`). Its
   sender, or the owner, can take it down earlier, and then everyone gets a notice.
 
@@ -19,10 +20,10 @@ from kbcore import mail, mail_push, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.mail_board import ON_BOARD, Post, before, on_the_board, parse_until, select
-from kbcore.mail_channels import Channel, by_name, clean_name
-from kbcore.mail_identity import Address, touch, whoami
-from kbcore.mail_notice import deliver, lock_sending
+from kbcore.mail_board import ON_BOARD, Post, before, ended, on_the_board, parse_until, select
+from kbcore.mail_channels import Channel, by_name, clean_name, load
+from kbcore.mail_identity import STAND_IN, Address, touch, whoami
+from kbcore.mail_notice import OFF_BOARD, deliver, lock_sending
 
 OWNER_RECENT = 20
 
@@ -121,11 +122,12 @@ def post(
         ).fetchone()
         receivers = [m.address for m in channel.members if m.address != str(me)]
         copy = {"sender": str(me), "sent_by": scope.current().name, "urgent": urgent}
-        for address in receivers:
+        own = [str(me)] if scope.current().kind == STAND_IN else []
+        for address in receivers + own:
             deliver(conn, address, subject, body, post_id=row[0], **copy)
         new = _one(conn, row[0])
         answer = new, False, len(receivers), before(conn, new)
-        tell = mail_push.due(conn, receivers, urgent)
+        tell = mail_push.due(conn, receivers, urgent)  # not `own`: the phone wrote that itself
     mail_push.push(tell, urgent)
     return answer
 
@@ -154,6 +156,20 @@ def board(
     with connect() as conn:
         channel = _member_channel(conn, me, channel_name)
         return channel, on_the_board(conn, channel.id)
+
+
+def turn(
+    channel_name: str, project: str | None = None, label: str = ""
+) -> tuple[list[Post], list[Post]]:
+    """``(posts whose time ended lately, what is on the board now)``. Nobody is told at the
+    moment when a time ends, so whoever looks at the board or posts next is. Empty, and never an
+    error, outside the channel: the post before this call is stored, whatever has happened since."""
+    me = whoami(project, label)
+    with connect() as conn:
+        for channel in load(conn, "name = %s", (clean_name(channel_name),)):
+            if channel.state(str(me)) == "member":
+                return ended(conn, channel.id), on_the_board(conn, channel.id)
+    return [], []
 
 
 def read_post(
@@ -215,12 +231,12 @@ def _take_down(conn: psycopg.Connection, channel: Channel, post: Post, *, by_own
     if changed:
         # The notice comes from the KB, so a session's own words never go into its subject. In the
         # text they come last, on a line of their own: nothing in them can end the quotation.
-        subject = f"Off the board of {channel.name}: post {post.no} from {post.who}"
+        subject = f"{OFF_BOARD} {channel.name}: post {post.no} from {post.who}"
         who = "The owner" if by_owner else "Its sender"
         body = f"{who} took it down. Its subject, in the words of its sender:\n> {post.subject}"
-        told = {m.address for m in channel.members} - {post.from_address}
-        if by_owner:
-            told.add(post.from_address)  # also if it has left the channel
-        for address in sorted(told):
+        for address in sorted({m.address for m in channel.members} - {post.from_address}):
             deliver(conn, address, subject[: mail.MAX_SUBJECT_CHARS], body)
+        if by_owner:  # its sender has to stop, and must see who says so; also if it has left
+            subject = f"The owner took your post {post.no} off the board of {channel.name}"
+            deliver(conn, post.from_address, subject, body)
     return _one(conn, post.id)

@@ -7,22 +7,25 @@ it). A stub in front of curl stands in for the network.
 
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import socket
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import httpx
 import pytest
 import uvicorn
 from starlette.testclient import TestClient
 
-from kbcore import mail, principals, scope
+from kbcore import mail, mail_notice, principals, scope
 from kbcore.config import settings
-from kbcore.db import connect
+from kbcore.db import connect, transaction
 from kbcore.ingest import ingest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -49,8 +52,14 @@ def app(kb, monkeypatch):
 @pytest.fixture()
 def server(app):
     """The REST app on a real port, for curl."""
+    with _serving(app) as url:
+        yield url
+
+
+@contextmanager
+def _serving(app, log_level: str = "warning"):
     port = _free_port()
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level=log_level))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 15
@@ -160,6 +169,19 @@ def test_a_conversation_from_start_to_finish(pc, srv):
     assert "done not yet" not in sent and "Relay ready" in sent
     answer = _ok(srv.run("--as", "orchestrator", "inbox"))
     assert "| All hashes match." in answer and f"reply to #{number}" in answer
+
+
+def test_the_inbox_says_how_to_answer_a_message_and_how_to_close_it(pc, srv):
+    hint = 'To answer one: reply ID -m "Text". Nothing left to do for it: done ID.\n'
+    assert hint not in _ok(pc.run("inbox")), "there is none"
+    _ok(srv.run("send", "trader/pc", "S", "-m", "x"))
+    for state in ("1 new", "1 older"):
+        text = _ok(pc.run("inbox"))
+        assert state in text and hint in text.split("\n#")[0], "before the first message"
+    number = text.split("\n#")[1].split(" ")[0]
+    _ok(pc.run("reply", number, "-m", "Yes."))  # the two commands exactly as it names them
+    _ok(pc.run("done", number))
+    assert hint not in _ok(pc.run("inbox"))
 
 
 def test_whoami_shows_what_is_proven_what_is_claimed_and_what_is_left(pc, srv):
@@ -275,6 +297,12 @@ def test_old_mail_never_makes_the_answer_too_long_to_show(pc, srv, monkeypatch):
     text = _ok(pc.run("inbox"))
     assert "n" * 16_000 in text and len(text.encode()) < 25_000
     assert "... and 2" in text, "what does not fit is counted"
+    with transaction() as conn:  # and what needs no `done` takes its part of the same room
+        for _ in range(30):
+            mail_notice.deliver(conn, "trader/pc", wide, "x")
+    text = _ok(pc.run("inbox"))
+    assert "notices of the KB ('show ID'" in text and "Shown before and not done yet" in text
+    assert len(text.encode()) < 25_000
 
 
 def test_an_urgent_message_keeps_its_mark_until_it_is_done(pc, srv, monkeypatch):
@@ -875,6 +903,37 @@ def test_every_endpoint_needs_a_project_token(app):
     for path in paths[:-1]:
         r = client.get(f"/api/mail/{path}", headers=owner, params={"project": "trader"})
         assert r.status_code == 400 and "master token" in r.text, path
+
+
+def test_a_poll_leaves_a_line_in_the_log_only_if_it_failed(app):
+    """Every waiting session asks three times a minute. What was refused must not drown in that."""
+    _pid, token = principals.create_principal("trader@pc", kind="token", role="contributor")
+    principals.grant("trader@pc", "trader", rw=True)
+    lines = []
+    keep = logging.Handler()
+    keep.emit = lambda record: lines.append(record.getMessage().split(" - ")[1])
+    log = logging.getLogger("uvicorn.access")
+    with _serving(app, "info") as url:  # as kbrest.server.main does it
+        log.addHandler(keep)
+        try:
+            for path, bearer, status in (
+                ("unread?project=trader&label=&hold=0", token, 200),
+                ("unread", token, 200),
+                ("unread?hold=0", "kbg_" + "0" * 40, 401),
+                ("unread?project=trader", settings.kb_token, 400),
+                ("unread?hold=soon", token, 400),
+                ("whoami", token, 200),
+            ):
+                to = {"Authorization": f"Bearer {bearer}"}
+                assert httpx.get(f"{url}/api/mail/{path}", headers=to).status_code == status, path
+        finally:
+            log.removeHandler(keep)
+    assert lines == [
+        '"GET /api/mail/unread?hold=0 HTTP/1.1" 401',
+        '"GET /api/mail/unread?project=trader HTTP/1.1" 400',
+        '"GET /api/mail/unread?hold=soon HTTP/1.1" 400',
+        '"GET /api/mail/whoami HTTP/1.1" 200',
+    ]
 
 
 def test_a_machine_can_fetch_the_script_with_its_own_token(app):

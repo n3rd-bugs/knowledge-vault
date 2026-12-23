@@ -27,7 +27,21 @@ from kbcore import mail_channels, scope
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
-from kbcore.mail_identity import STAND_IN, VIA_APP, Address, Peer, has_mailbox, parse_address
+from kbcore.mail_board import Post, select
+from kbcore.mail_identity import (
+    STAND_IN,
+    VIA_APP,
+    Address,
+    Peer,
+    has_mailbox,
+    hub,
+    over_app,
+    parse_address,
+    whoami,
+)
+from kbcore.mail_message import CLOSES_ITSELF, COLS, Message
+
+RECENT_DAYS = 2  # how long a chat still sees what the session here has closed or posted
 
 
 def _require_owner_sign_in() -> None:
@@ -42,19 +56,21 @@ def _require_owner_sign_in() -> None:
 
 
 def available() -> list[tuple[Peer, list[str]]]:
-    """Every mailbox a chat can act for, with its channels, the one used last first.
-    ``waiting`` is how many of its messages are not done yet."""
+    """Every mailbox a chat can act for, with its channels: the hub, which is there for chats, and
+    then the one used last. ``waiting`` is how many of its messages somebody still has to close."""
     _require_owner_sign_in()
     with connect() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT b.address, b.last_seen_at, COALESCE(b.listening_until > now(), false),
                    b.hold_seconds, count(m.id), b.purpose
               FROM mail_boxes b
               LEFT JOIN mail_messages m ON m.to_address = b.address AND m.done_at IS NULL
+                                       AND m.from_address <> b.address AND NOT {CLOSES_ITSELF}
              GROUP BY b.address, b.last_seen_at, b.listening_until, b.hold_seconds, b.purpose
-             ORDER BY b.last_seen_at DESC NULLS LAST, b.address
-            """
+             ORDER BY (b.address = %s) DESC, b.last_seen_at DESC NULLS LAST, b.address
+            """,  # noqa: S608 — constant fragment
+            (hub(),),
         ).fetchall()
         boxes = [p for p in (Peer(*r) for r in rows) if has_mailbox(conn, parse_address(p.address))]
         channels = mail_channels.load(conn)
@@ -63,22 +79,54 @@ def available() -> list[tuple[Peer, list[str]]]:
 
 @contextmanager
 def acting_as(address: str) -> Iterator[Address]:
-    """Use ``address`` for the calls inside: kbcore.mail and the channels see it as the caller."""
+    """Use ``address`` for the calls inside: kbcore.mail and the channels see it as the caller.
+
+    That does not make its session look present (:func:`mail_identity.touch`). The hub has no
+    session, so for the hub this is what counts as "last seen"."""
     _require_owner_sign_in()
     me = parse_address(address)
     with transaction() as conn:
         known = (
             has_mailbox(conn, me)
             and conn.execute(
-                "UPDATE mail_boxes SET app_seen_at = now(), app_pushed_at = NULL "
+                "UPDATE mail_boxes SET app_seen_at = now(), app_pushed_at = NULL, "
+                "last_seen_at = CASE WHEN address = %s THEN now() ELSE last_seen_at END "
                 "WHERE address = %s RETURNING 1",
-                (str(me),),
+                (hub(), str(me)),
             ).fetchone()
         )
     if not known:
         raise NotFound(f"there is no mailbox {me}. kb_mail_ids lists those there are.")
     with scope.use_principal(scope.Principal(name=f"{me}{VIA_APP}", kind=STAND_IN, role="mail")):
         yield me
+
+
+def closed_lately() -> list[Message]:
+    """What was closed at this mailbox in the last days, the last one first. The session there may
+    have closed an answer before the chat that asked for it could look."""
+    me = whoami()
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT {COLS} FROM mail_messages WHERE to_address = %s AND from_address <> %s "  # noqa: S608 — constant fragments
+            f"AND done_at > now() - make_interval(days => %s) AND NOT {CLOSES_ITSELF} "
+            "ORDER BY done_at DESC, id DESC",
+            (str(me), str(me), RECENT_DAYS),
+        ).fetchall()
+    return [Message(*r) for r in rows]
+
+
+def posted_lately() -> list[Post]:
+    """What the session at this mailbox posted in open channels in the last days, the last one
+    first. Its answer to a chat's post goes to the others in the channel, so without this list the
+    chat would never hear of it."""
+    me = whoami()
+    with connect() as conn:
+        return select(
+            conn,
+            f"p.from_address = %s AND NOT {over_app('p.sent_by')} AND c.closed_at IS NULL "
+            "AND p.created_at > now() - make_interval(days => %s) ORDER BY p.id DESC",
+            (str(me), RECENT_DAYS),
+        )
 
 
 def _now() -> datetime:

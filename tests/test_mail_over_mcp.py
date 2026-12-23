@@ -7,6 +7,7 @@ Who may do that, what it can reach, how its words are marked, and the push to th
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -210,6 +211,104 @@ def test_its_post_is_marked_for_the_channel_and_for_the_owner(boxes):
     assert "(written in a claude.ai chat)" in mail_text.post_line(post)
 
 
+def test_its_post_reaches_the_session_whose_address_it_used(boxes, public, pushes):
+    """The chat is not that session. Without a copy it would go on using the CPU."""
+    with as_("trader@server"):
+        mail_channels.ask("cpu", "me too")
+    mail_channel_admin.decide(mail_channel_admin.overview()[0].id, SERVER, admit=True)
+    say = {"channel": "cpu", "subject": "Keep it free", "text": "Until noon.", "urgent": True}
+    answer = call("kb_mail_send", id=PC, **say)
+    assert "sent to 1 other session(s)" in answer
+    assert "The session at trader/pc gets a copy too." in answer
+    for name in ("trader@pc", "trader@server"):
+        with as_(name):
+            copy = mail.inbox(only_unread=True)[1][-1]
+        assert (copy.channel, copy.post_no, copy.urgent) == ("cpu", 1, True), name
+        text = mail_text.render(copy)
+        assert "from trader/pc (written in a claude.ai chat) in the channel cpu, post 1" in text
+        assert "| Until noon." in text
+    assert pushes == [], "the phone does not announce what was written on it"
+    # In the chat it is not mail that waits for an answer.
+    assert "no open mail" in call("kb_mail_read", id=PC)
+    assert "0 open. Channels: cpu." in call("kb_mail_ids")
+    with as_("trader@pc"):
+        mine = mail.inbox()[1][-1]
+        assert mail_posts.post_behind(mine.id).no == 1, "a reply to it goes to the channel"
+        mail_posts.post("cpu", "Own words", "x", "test-id-1")
+        assert mail.inbox()[1][-1].id == mine.id, "a session gets no copy of its own post"
+    assert "trader/pc not yet" in call("kb_mail_read", id=PC, channel="cpu", number=1)
+
+
+def test_the_session_waits_for_what_a_chat_booked_from_its_address(boxes, public, pushes):
+    """That booking is the owner's, so it is not one of its own."""
+    call("kb_mail_send", id=PC, channel="cpu", subject="Keep it free", text="x", until="4h")
+    with as_("trader@pc"):
+        behind = mail_posts.post("cpu", "The gate", "x", "test-id-1", until="10h")
+        said = mail_text.posted(*behind, *mail_posts.turn("cpu"))
+        assert re.search(r"The last one before yours ends in [34] h .*: wait --for 24\dm$", said)
+        with connect() as conn:
+            conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = 1")
+        (told,) = [m.subject for m in mail.inbox()[1] if m.from_address == "kb"]
+    assert told.startswith("Your post 2 is now the first on the board of cpu: the time of post 1 ")
+    assert "from trader/pc (written in a claude.ai chat) is over" in told
+
+
+def _list(text: str, head: str) -> list[str]:
+    """The lines below that heading in the answer of kb_mail_read."""
+    return next((p.splitlines()[1:] for p in text.split("\n\n") if p.startswith(head)), [])
+
+
+def test_a_chat_sees_what_the_session_answered_in_a_channel(boxes, public, pushes):
+    """The answer goes to the others in the channel, not to the mailbox that the two share."""
+    call("kb_mail_send", id=PC, channel="cpu", subject="Still building?", text="Please say.")
+    with as_("trader@pc"):
+        asked = mail.inbox()[1][-1].id
+        reply_to = mail_posts.post_behind(asked).id
+        mail_posts.post("cpu", "Reply to post 1", "Not any more.", "test-id-1", reply_to=reply_to)
+        mail.mark([asked], done=True)
+
+    def answers(address: str = PC) -> list[str]:
+        seen = call("kb_mail_read", id=address)
+        return _list(seen, "Posted in a channel by the session here, in the last 2 days:")
+
+    (line,) = answers()  # and not the question
+    assert re.fullmatch(r"cpu, post 2 · 20\d\d-.* UTC: Reply to post 1", line)
+    assert mail_text.NOTICE in call("kb_mail_read", id=PC), "these are words of a session"
+    assert "| Not any more." in call("kb_mail_read", id=PC, channel="cpu", number=2)
+    assert answers(SERVER) == [], "nobody else's"
+    with connect() as conn:
+        conn.execute("UPDATE mail_posts SET created_at = now() - interval '49 hours'")
+    assert answers() == []
+    with connect() as conn:
+        conn.execute("UPDATE mail_posts SET created_at = now()")
+    assert len(answers()) == 1
+    # Its number would open another post once there is a new channel of that name.
+    mail_channel_admin.close_channel(mail_channel_admin.overview()[0].id)
+    assert answers() == []
+
+
+def test_a_chat_can_close_what_waits_for_a_session_that_is_gone(boxes, public, pushes):
+    """Otherwise every start on that machine would report it, and nobody would know its number."""
+    for subject, until in (("A remark", ""), ("A booking", "1h")):
+        call("kb_mail_send", id=PC, channel="cpu", subject=subject, text="x", until=until)
+    with connect() as conn:
+        conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = 2")  # closes itself
+        sql = "SELECT id FROM mail_messages WHERE post_id IS NOT NULL ORDER BY id"
+        number = conn.execute(sql).fetchone()[0]
+
+    def waiting() -> list[str]:
+        return _list(call("kb_mail_read", id=PC), "Posted from a chat and still open")
+
+    (line,) = waiting()
+    assert re.fullmatch(rf"#{number}: cpu, post 1 · 20.* UTC · read not yet: A remark", line)
+    with as_("trader@pc"):
+        assert mail.unread_elsewhere(label="new") == [(PC, 1, False)]
+        mail.mark([number])
+    assert re.search(r" · read 20\d\d-.* UTC: A remark$", waiting()[0]), "somebody is there"
+    assert call("kb_mail_done", id=PC, numbers=[number]) == f"Done: #{number}."
+    assert waiting() == []
+
+
 def test_channels_follow_the_mailbox(boxes):
     with signed_in(), mail_takeover.acting_as(SERVER):
         with pytest.raises(InvalidOperation):
@@ -334,6 +433,92 @@ def test_a_chat_picks_reads_answers_and_closes(boxes, public, pushes):
     )
     assert "no open mail" in call("kb_mail_read", id=PC)
     assert "| Please check." in call("kb_mail_read", id=PC, number=msg.id)
+
+
+def test_a_chat_that_posts_behind_others_is_not_told_to_wait(boxes, public, pushes):
+    """Nothing can wake it. That command is for a session."""
+    with as_("trader@server"):
+        mail_channels.ask("cpu", "me too")
+    mail_channel_admin.decide(mail_channel_admin.overview()[0].id, SERVER, admit=True)
+    with as_("trader@server"):
+        mail_posts.post("cpu", "The gate", "x", "test-id-1", until="1h")
+    with as_("trader@pc"):
+        behind = mail_posts.post("cpu", "Build", "x", "test-id-2", until="2h")
+        assert "wait --for" in mail_text.posted(*behind, *mail_posts.turn("cpu"))
+    said = call("kb_mail_send", id=PC, channel="cpu", subject="Me", text="x", until="3h")
+    assert "On the board before yours:" in said and "wait" not in said
+
+
+def test_a_chat_is_told_too_when_a_time_has_ended(boxes, public, pushes):
+    with as_("trader@pc"):
+        mail_posts.post("cpu", "The gate", "x", "test-id-1", until="1h")
+    with connect() as conn:
+        conn.execute("UPDATE mail_posts SET until_at = now()")
+    ended = "\nThe time of post 1 from trader/pc ended 20"
+    look = call("kb_mail_read", id=PC, channel="cpu")
+    assert ended in look and "\nNobody is next in line.\n" in look
+    said = call("kb_mail_send", id=PC, channel="cpu", subject="Me", text="x", until="3h")
+    assert ended in said and said.endswith("\nNext in line, and first on the board now: yours.")
+
+
+def test_an_answer_that_the_session_closed_stays_visible_for_two_days(boxes, public, pushes):
+    asked = call("kb_mail_send", id=PC, to=SERVER, subject="Is it ready?", text="Please say.")
+    question = int(asked.split()[0][1:])
+    with as_("trader@server"):
+        answer, _ = mail.send(None, "It is", "All 12 files.", "test-id-1", reply_to=question)
+        other, _ = mail.send(PC, "Still open", "x", "test-id-2")
+    with as_("trader@pc"):  # its `wait` ended, and it dealt with the answer before the chat looked
+        mail.mark([answer.id], done=True)
+    seen = call("kb_mail_read", id=PC)
+    assert "trader/pc: 1 open." in seen and "Subject: Still open" in seen
+    (line,) = [ln for ln in seen.splitlines() if ln.startswith(f"#{answer.id} ")]
+    assert " from trader/server · 20" in line and " · closed 20" in line
+    assert line.endswith(": It is"), "what the session wrote stands last"
+    assert "Closed in the last 2 days" in seen
+    assert "| All 12 files." in call("kb_mail_read", id=PC, number=answer.id)
+    call("kb_mail_send", id=PC, channel="cpu", subject="From a chat", text="x")
+    with as_("trader@pc"):
+        copy = mail.inbox()[1][-1]
+        mail.mark([other.id, copy.id], done=True)
+    assert "no open mail" in (seen := call("kb_mail_read", id=PC)) and f"#{answer.id} " in seen
+    assert copy.subject == "From a chat" and copy.subject not in seen, "that was no answer"
+    assert mail_text.NOTICE in seen, "these are words of other sessions too"
+    assert f"#{answer.id} " not in call("kb_mail_read", id=SERVER), "nobody else's mail"
+    with connect() as conn:
+        conn.execute("UPDATE mail_messages SET done_at = now() - interval '49 hours'")
+    assert "Closed in the last" not in call("kb_mail_read", id=PC)
+
+
+def test_a_long_list_of_closed_mail_says_how_many_are_missing(boxes, public, pushes, monkeypatch):
+    """Who looks for an answer must not conclude that it never came."""
+    monkeypatch.setattr(settings, "kb_mail_hourly_limit", 500)
+    with as_("trader@server"):
+        ids = [mail.send(PC, f"Answer {n}.", "x", f"test-id-{n}")[0].id for n in range(60)]
+    with as_("trader@pc"):
+        mail.mark(ids, done=True)
+    *shown, rest = _list(call("kb_mail_read", id=PC), "Closed in the last 2 days")
+    assert shown[0].endswith(": Answer 59.") and 10 < len(shown) < 60
+    assert rest == f"... and {60 - len(shown)} more"
+
+
+def test_a_chat_sees_what_is_over_in_one_line_and_leaves_it_for_the_session(boxes, public, pushes):
+    channel = mail_channel_admin.overview()[0].id
+    with as_("trader@server"):
+        mail_channels.ask("cpu", "me too")
+    mail_channel_admin.decide(channel, SERVER, admit=True)
+    with as_("trader@server"):
+        mail_posts.post("cpu", "All cores", "A long text.", "test-id-1", until="1h")
+        mail_posts.take_down("cpu", 1)
+    for _ in range(2):  # a look changes nothing
+        seen = call("kb_mail_read", id=PC)
+        assert "trader/pc: no open mail." in seen and "A long text." not in seen
+        lines = [ln for ln in seen.splitlines() if ln.startswith("#")]
+        assert " from the KB itself · " in lines[0] and "Off the board of cpu: post 1" in lines[0]
+        assert " · taken off the board 20" in lines[1] and lines[1].endswith(": All cores")
+        assert len(lines) == 2
+        assert "0 open. Channels: cpu." in call("kb_mail_ids")
+    with as_("trader@pc"):
+        assert len(mail.inbox(only_unread=True)[1]) == 2
 
 
 def test_a_chat_posts_and_reads_a_board(boxes, public, pushes):

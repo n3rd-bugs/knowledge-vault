@@ -465,6 +465,254 @@ def test_taking_a_post_down_tells_the_others(cpu):
         ), "a quotation mark ends nothing: the quotation is the last line"
 
 
+def _end(no: int) -> None:
+    """The clock passes the end of that post."""
+    with connect() as conn, conn.transaction():
+        conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = %s", (no,))
+
+
+def _turns(name: str) -> list[str]:
+    """What the KB says to that session about its turn, as its ``wait`` would see it."""
+    with as_(name):
+        msgs = mail.inbox(only_unread=True, hold_seconds=0)[1]
+    return [m.subject for m in msgs if m.from_address == "kb" and "first on the board" in m.subject]
+
+
+def test_the_session_next_in_line_is_told_once_when_the_time_before_it_ends(cpu):
+    """Nothing runs at that moment, so its next look at its mail has to notice."""
+    names = ("trader@pc", "ax3@server", "acme@server")
+    for hours, name in enumerate(names, start=2):
+        _join(name, cpu)
+        with as_(name):
+            _post(subject=f"SECRET {name}", until=f"{hours}h")
+    assert [_turns(name) for name in names] == [[], [], []]
+    _end(1)
+    for _ in range(2):  # every look asks again, and nothing is said twice
+        assert _turns("acme@server") == [], "two were before it, and one still is"
+        assert _turns("ax3@server") == [
+            "Your post 2 is now the first on the board of cpu: the time of post 1 from trader/pc "
+            "is over, but the KB cannot tell whether its work is finished"
+        ]
+    with as_("ax3@server"):
+        notice = mail.inbox()[1][-1]
+        assert notice.urgent, "a session that holds its mail is woken too"
+        assert "Post 1 from trader/pc was to stay there until 20" in notice.body
+        assert "SECRET" not in notice.subject + notice.body, "no words of another session"
+    _end(2)
+    assert [len(_turns(name)) for name in names] == [0, 1, 1]
+    assert "the time of post 2 from ax3/server is over" in _turns("acme@server")[0]
+
+
+def test_the_session_next_in_line_is_told_apart_when_the_one_before_it_is_taken_down(cpu):
+    """What everyone gets then is ordinary mail, and does not say whose turn it is."""
+    names = ("trader@pc", "ax3@server", "acme@server")
+    for hours, name in enumerate(names, start=2):
+        _join(name, cpu)
+        with as_(name):
+            _post(until=f"{hours}h")
+    with as_("trader@pc"):
+        mail_posts.take_down("cpu", 1)
+    ax3 = ["Your post 2 is now the first on the board of cpu: post 1 from trader/pc was taken down"]
+    assert (_turns("ax3@server"), _turns("acme@server")) == (ax3, []), "one is still before it"
+    for name in names[1:]:
+        with as_(name):
+            told = [m for m in mail.inbox()[1] if m.subject.startswith("Off the board of cpu")]
+        assert [m.urgent for m in told] == [False], name
+    with as_("ax3@server"):
+        mail_posts.take_down("cpu", 2)
+    acme = [
+        "Your post 3 is now the first on the board of cpu: post 2 from ax3/server was taken down"
+    ]
+    for _ in range(2):
+        assert (_turns("ax3@server"), _turns("acme@server")) == (ax3, acme)
+        _end(1), _end(2)  # the ends that they had been given pass, and nobody hears more
+
+
+def test_a_post_that_stays_for_long_holds_up_nobody(cpu):
+    """Behind an announcement, nobody would be the first for weeks."""
+    for name in ("trader@pc", "ax3@server"):
+        _join(name, cpu)
+    with as_("trader@pc"):
+        _post(subject="The KB works at night", until="30d")
+        _post(subject="Gate", until="2h")
+    with as_("ax3@server"):
+        _post(subject="Build", until="6h")
+        assert _turns("ax3@server") == []
+    _end(2)
+    (told,) = _turns("ax3@server")
+    assert told.startswith(
+        "Your post 3 is now the first on the board of cpu, not counting what stays longer "
+        "(post 1): the time of post 2 from trader/pc is over"
+    )
+
+
+def test_the_end_of_an_announcement_is_nobodys_turn(cpu):
+    """Nobody had been told to wait for it, and an urgent notice would wake a session for it."""
+    for name in ("trader@pc", "ax3@server"):
+        _join(name, cpu)
+        with as_(name):
+            _post(subject="New data", until="7d" if name == "trader@pc" else "20d")
+    with connect() as conn, conn.transaction():
+        conn.execute(
+            "UPDATE mail_posts SET created_at = created_at - interval '8 days', "
+            "until_at = until_at - interval '8 days'"
+        )
+    with as_("ax3@server"):
+        ended, now = mail_posts.turn("cpu")
+        assert ([p.no for p in ended], [p.no for p in now]) == ([], [2]), "a day ago"
+    assert _turns("ax3@server") == []
+
+
+@pytest.mark.parametrize(
+    ("hours_left", "is_next"),
+    [([6, 9], 1), ([24, 9], 1), ([720, 6, 1], 2), ([720, 48], None), ([], None)],
+)
+def test_the_next_in_line_is_the_first_that_does_not_stay_for_long(hours_left, is_next):
+    now = datetime.now(UTC)
+    on_board = [
+        mail_board.Post(n, 1, "cpu", None, n, "trader/pc", "S", "x", False, now, now + left, None)
+        for n, left in enumerate((timedelta(hours=h) for h in hours_left), start=1)
+    ]
+    found = mail_board.next_in_line(on_board)
+    assert (found.no if found else None) == is_next
+
+
+def test_the_board_reports_the_last_three_that_ended_by_the_clock(cpu):
+    _join("trader@pc", cpu)
+    with as_("trader@pc"):
+        for _ in range(6):
+            _post(until="1h")
+        ended, now = mail_posts.turn("cpu")
+        assert (ended, [p.no for p in now]) == ([], [1, 2, 3, 4, 5, 6])
+        mail_posts.take_down("cpu", 6)
+        for no in (1, 2, 3, 4, 6):  # the end that number 6 had been given passes as well
+            _end(no)
+        ended, now = mail_posts.turn("cpu")
+        assert ([p.no for p in ended], [p.no for p in now]) == ([4, 3, 2], [5])
+    with as_("ax3@server"):
+        assert mail_posts.turn("cpu") == ([], []), "what is said in a channel is for its members"
+    mail_channel_admin.close_channel(cpu)
+    with as_("trader@pc"):
+        assert mail_posts.turn("cpu") == ([], []), "a post that was stored gets no error after it"
+
+
+def test_nobody_is_told_that_it_is_next_when_it_is_not(cpu):
+    for name in ("trader@pc", "ax3@server"):
+        _join(name, cpu)
+
+    def book(name: str, until: str = "3h") -> int:
+        with as_(name):
+            return _post(until=until)[0].no
+
+    own, more = book("ax3@server"), book("ax3@server")
+    _end(own)
+    assert _turns("ax3@server") == [], "the one before it was its own"
+    _end(more)
+    gone = book("trader@pc")
+    _end(gone)
+    late = book("ax3@server")
+    assert _turns("ax3@server") == [], "it came after that time was over"
+    _end(late)
+    ahead, short = book("trader@pc"), book("ax3@server")
+    _end(short)
+    _end(ahead)
+    assert _turns("ax3@server") == [], "its own time is over too"
+    ahead, _ = book("trader@pc"), book("ax3@server")
+    _end(ahead)
+    mail_channel_admin.decide(cpu, "ax3/server", admit=False)
+    assert _turns("ax3@server") == [], "the owner has removed it"
+    _join("ax3@server", cpu)
+    mail_channel_admin.close_channel(cpu)
+    assert _turns("ax3@server") == [], "a closed channel has no board"
+
+
+def test_a_notice_with_a_name_arrives_once_and_leaves_no_gap(cpu):
+    """Two looks at the same moment may both find that it is due."""
+    for once in ("first-1", "first-1", "first-2"):
+        with transaction() as conn:
+            mail_notice.deliver(conn, "ax3/server", once, "x", once=once)
+    with as_("ax3@server"):
+        assert [(m.seq, m.subject) for m in mail.inbox()[1]] == [(1, "first-1"), (2, "first-2")]
+
+
+def test_a_look_that_brings_such_a_notice_blocks_nobody_who_is_sending(cpu):
+    """Whoever sends has the lock and then changes the receiver's row. A look that held that row
+    while it waits for the lock would make the two wait for each other."""
+    for name in ("trader@pc", "ax3@server"):
+        _join(name, cpu)
+        with as_(name):
+            _post(until="1h")
+    _end(1)
+    found = []
+    thread = threading.Thread(target=lambda: found.extend(_turns("ax3@server")))
+    with transaction() as conn:
+        mail_notice.lock_sending(conn)
+        thread.start()
+        thread.join(1)
+        assert thread.is_alive(), "it did not wait"
+        conn.execute("SET LOCAL lock_timeout = '2s'")
+        conn.execute("UPDATE mail_boxes SET app_pushed_at = now() WHERE address = 'ax3/server'")
+    thread.join(10)
+    assert len(found) == 1
+
+
+def test_a_booking_that_is_over_is_closed_when_it_was_shown_but_not_read(cpu):
+    """``mark`` without ``done`` is what the script says after it has printed the messages."""
+    for name in ("trader@pc", "ax3@server"):
+        _join(name, cpu)
+    with as_("trader@pc"):
+        for subject in ("Ends by time", "Taken down", "Still on", "Was read before"):
+            _post(subject=subject, until="1h")
+        _post(subject="Never on the board")
+        mail_posts.take_down("cpu", 2)
+    with as_("ax3@server"):
+        copies = {m.subject: m for m in mail.inbox()[1]}
+        mail.mark([copies["Was read before"].id])
+        assert copies["Was read before"].id in [m.id for m in mail.inbox()[1]], "still open"
+        _end(1), _end(4)
+        assert {m.subject for m in mail.inbox()[1] if m.closes_itself} == {
+            "You are now in the channel cpu",
+            "Ends by time",
+            "Taken down",
+            "Was read before",
+            "Off the board of cpu: post 2 from trader/pc",
+        }
+        mail.mark([copies["Taken down"].id], done=True)  # by hand, after a look with `show`
+        everything = [m.id for m in mail.inbox()[1]]
+        assert mail.mark(everything) == everything
+        assert [m.subject for m in mail.inbox()[1]] == ["Still on", "Never on the board"]
+        state = {s: mail.get(m.id) for s, m in copies.items()}
+    assert state["Taken down"].done_at and state["Taken down"].read_at
+    assert state["Ends by time"].done_at and not state["Ends by time"].read_at
+    assert state["Still on"].read_at and not state["Still on"].done_at
+    with as_("trader@pc"):
+        read = [mail_posts.read_post("cpu", no)[1] for no in (1, 3, 4)]
+    assert [bool(at) for ((_, at),) in read] == [False, True, True], "its text was not shown"
+
+
+def test_a_mailbox_that_nobody_uses_any_more_does_not_count_what_is_over(cpu):
+    """Every take-down leaves a notice in it, and each start on its machine would report them."""
+    _join("trader@pc", cpu, label="old")
+    _join("ax3@server", cpu)
+    with as_("trader@pc"):
+        mail.mark([m.id for m in mail.inbox(label="old")[1]], done=True, label="old")
+
+    def counted() -> tuple[list, int]:
+        page = {box.address: box.waiting for box in mail_identity.overview()}
+        with as_("trader@pc"):
+            return mail.unread_elsewhere(), page["trader/pc/old"]
+
+    with as_("ax3@server"):
+        for _ in range(2):
+            _post(until="1h")
+    assert counted() == ([("trader/pc/old", 2, False)], 2)
+    with as_("ax3@server"):
+        mail_posts.take_down("cpu", 1)
+    assert counted() == ([("trader/pc/old", 1, False)], 1)
+    _end(2)
+    assert counted() == ([], 0)
+
+
 def test_the_owner_can_take_any_post_down(cpu):
     _join("trader@pc", cpu)
     with as_("trader@pc"):
@@ -479,7 +727,10 @@ def test_the_owner_can_take_any_post_down(cpu):
     with pytest.raises(NotFound):
         mail_posts.take_down_for_owner(cpu, 99)
     with as_("trader@pc"):
-        assert mail.inbox()[1][-1].body.startswith("The owner took it down.")
+        told = mail.inbox()[1][-1]
+        assert told.subject == "The owner took your post 1 off the board of cpu"
+        assert told.body.startswith("The owner took it down.")
+        assert not told.only_an_end, "its start note has to send it to its inbox"
         _post(subject="Left behind", until="1h")
         mail_channels.leave("cpu")
     mail_posts.take_down_for_owner(cpu, 3)

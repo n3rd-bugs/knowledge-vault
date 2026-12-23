@@ -106,7 +106,7 @@ def api_post(
     label: str = Form(""),
 ) -> PlainTextResponse:
     def run() -> str:
-        post, *rest = mail_posts.post(
+        answer = mail_posts.post(
             channel,
             b64(subject_b64, "subject"),
             b64(body_b64, "message"),
@@ -116,10 +116,9 @@ def api_post(
             urgent=urgent,
             until=until,
         )
-        text = posted(post, *rest)
-        if not post.until_at:  # the others in the channel look at the board, not at old mail
-            text += "\nIt is not on the board, because it was sent without --until."
-        return text
+        # The others in the channel look at the board, not at old mail.
+        no_end = "It is not on the board, because it was sent without --until."
+        return posted(*answer, *mail_posts.turn(channel, project, label), no_end)
 
     return guarded(run)
 
@@ -133,7 +132,8 @@ def api_board(
     def run() -> str:
         if number:
             return post_text(*mail_posts.read_post(channel, number, project, label))
-        return board_text(*mail_posts.board(channel, project, label))
+        me = project, label
+        return board_text(*mail_posts.board(channel, *me), *mail_posts.turn(channel, *me))
 
     return guarded(run)
 

@@ -1,7 +1,8 @@
 """kbcore.mail_notice — putting a message into a mailbox for somebody else: a member's copy of
 a channel post, and short notices from the KB itself.
 
-Notices say what the owner decided about a channel, and that a post was taken off a board.
+Notices say what the owner decided about a channel, that a post was taken off a board, and that a
+session's own post is now the first on one. The last kind is urgent.
 Their sender is the word ``kb``. No session can have that address: every real one contains a
 slash.
 """
@@ -13,6 +14,7 @@ from uuid import uuid4
 import psycopg
 
 KB_ADDRESS = "kb"
+OFF_BOARD = "Off the board of"  # how the subject of a notice about a post taken down begins
 
 
 def lock_sending(conn: psycopg.Connection) -> None:
@@ -32,8 +34,10 @@ def deliver(
     sent_by: str = KB_ADDRESS,
     urgent: bool = False,
     post_id: int | None = None,
+    once: str = "",
 ) -> None:
-    """One message into one mailbox, with the receiver's next number."""
+    """One message into one mailbox, with the receiver's next number. ``once`` names a message
+    that must not arrive twice: under a name that was used before, nothing is stored."""
     lock_sending(conn)
     conn.execute(
         """
@@ -42,9 +46,10 @@ def deliver(
         VALUES (%(id)s, %(from)s, split_part(%(from)s, '/', 1), %(by)s, %(to)s,
                 split_part(%(to)s, '/', 1), %(subject)s, %(body)s, %(urgent)s, %(post)s,
                 (SELECT COALESCE(max(seq), 0) + 1 FROM mail_messages WHERE to_address = %(to)s))
+        ON CONFLICT (from_address, client_id) DO NOTHING
         """,
         {
-            "id": uuid4().hex,
+            "id": once or uuid4().hex,
             "from": sender,
             "by": sent_by,
             "to": address,

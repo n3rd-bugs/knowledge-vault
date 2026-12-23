@@ -340,9 +340,9 @@ uv run kb principal revoke NAME     # you had revoked it after the dump: it work
 uv run kb principal rotate NAME     # it was replaced after the dump: the old secret works again, the new one does not
 ```
 
-Do not revoke a token that was only replaced: a revoked name cannot be issued again. `rotate` ends the old secret and
-prints a new one, once. It goes into `~/.claude/kb-tokens.env` on that machine. A share that you had taken back is
-there again too: `uv run kb principal ungrant NAME PROJECT`.
+Do not revoke a token that was only replaced: nothing is issued under a revoked name until `kb principal restore`.
+`rotate` ends the old secret and prints a new one, once. It goes into `~/.claude/kb-tokens.env` on that machine. A
+share that you had taken back is there again too: `uv run kb principal ungrant NAME PROJECT`.
 
 ### 9.7 How far each session is stored
 

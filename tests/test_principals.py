@@ -10,12 +10,13 @@ DB in kb_test; Ollama mocked by conftest.
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from kbcore import db, principals, scope
 from kbcore.config import settings
-from kbcore.errors import InvalidOperation
+from kbcore.errors import InvalidOperation, NotFound
 from kbcore.ingest import ingest
 from kbcore.items import get_item, set_project
 from kbcore.search import search
@@ -121,6 +122,50 @@ def test_rotate_rejects_google_and_revoked():
     principals.revoke("rev")
     with pytest.raises(InvalidOperation):
         principals.rotate("rev")
+
+
+def test_a_revoked_machine_comes_back_with_a_new_secret():
+    """Nobody who was revoked could ever come back under the same name."""
+    _pid, old = principals.create_principal("heidi", kind="token", role="contributor")
+    principals.grant("heidi", "proj-a", rw=True)
+    principals.revoke("heidi")
+    assert principals.resolve_token(old) is None
+
+    new = principals.restore("heidi")
+    assert new and new != old
+    assert principals.resolve_token(old) is None, "it may be why the machine was revoked"
+    back = principals.resolve_token(new)
+    assert back is not None and back.write_projects == frozenset({"proj-a"})
+    with pytest.raises(InvalidOperation, match="not revoked"):
+        principals.restore("heidi")
+    with pytest.raises(NotFound):
+        principals.restore("nobody")
+
+
+def test_a_revoked_person_comes_back_with_the_same_address():
+    yesterday = datetime.now(UTC) - timedelta(days=1)
+    principals.create_principal(
+        "ivan", kind="google", email="ivan@example.com", expires_at=yesterday
+    )
+    principals.grant("ivan", "proj-a")
+    principals.revoke("ivan")
+    assert principals.restore("ivan") is None, "there is no secret to show"
+    back = principals.resolve_email("ivan@example.com")
+    assert back is not None and back.read_projects == frozenset({"proj-a"})
+
+
+def test_the_command_shows_what_it_opens_again():
+    from typer.testing import CliRunner
+
+    from kbcli.main import app
+
+    principals.create_principal("judy", kind="token")
+    principals.grant("judy", "proj-a")
+    principals.revoke("judy")
+    done = CliRunner().invoke(app, ["principal", "restore", "judy"])
+    assert done.exit_code == 0 and "grants: proj-a" in done.output and "kbg_" in done.output
+    again = CliRunner().invoke(app, ["principal", "restore", "judy"])
+    assert again.exit_code == 1
 
 
 def test_google_principal_resolution_and_owner_precedence(monkeypatch):

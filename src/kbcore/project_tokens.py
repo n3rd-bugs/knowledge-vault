@@ -135,7 +135,8 @@ def issue(
         if row is not None and row[1] is not None:
             raise InvalidOperation(
                 f"{name} was revoked, and a revoked name is not used again. KB_MACHINE on that "
-                "machine gives it another name"
+                "machine gives it another name, or the owner lets this one in again on the "
+                f"server: kb principal restore {name}"
             )
         if row is not None and not me.is_owner and me.name != name:
             raise InvalidOperation(f"{name} already exists; only the KB owner can replace it")

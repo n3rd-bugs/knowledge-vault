@@ -176,6 +176,7 @@ to an empty-grant identity: no data is visible and nothing leaks.
 
 ```bash
 kb principal revoke alice          # kill the credential entirely
+kb principal restore alice         # let a revoked one in again
 kb principal rotate ci-reporter    # new kbg_ secret; old one dies immediately
 kb principal ungrant alice acme-infra   # remove one project, keep the rest
 ```
@@ -186,10 +187,14 @@ kb principal ungrant alice acme-infra   # remove one project, keep the rest
   cookie dies at once), and **within the token cache TTL** for `kbg_` bearers
   (`KB_PRINCIPAL_CACHE_TTL`, default 60 s — only successful resolutions are
   cached). Revocation also flushes the cache in the process that ran it.
+- **`restore`** lets a revoked grantee in again, with the grants it had, and shows
+  them. A `token` grantee gets a new secret, printed once: the old one may be why
+  it was revoked. An end date that has passed is dropped. Nothing else uses a
+  revoked name again: set-up on that machine is refused and says so.
 - **`rotate`** mints a new secret for a `token` grantee and prints it once; the
   old hash is overwritten so the old token dies immediately. Grants, name, and
   audit history are preserved (same row). Rejected for `google` grantees
-  (nothing to rotate) and for revoked ones (create a new principal instead).
+  (nothing to rotate) and for revoked ones (`restore` does it).
 - **`ungrant`** removes a single project grant; the de-scoped project stops
   being readable on the next request (grant changes flush the token cache
   too). Re-running `grant` is an idempotent upsert — it updates the `--rw`

@@ -223,9 +223,37 @@ def rotate(name: str) -> str:
         if kind != "token":
             raise InvalidOperation(f"principal {name!r} is a {kind} identity — nothing to rotate")
         if revoked_at is not None:
-            raise InvalidOperation(f"principal {name!r} is revoked; create a new one instead")
+            raise InvalidOperation(f"principal {name!r} is revoked; restore it instead")
         token = mint_token()
         conn.execute("UPDATE principals SET secret_hash = %s WHERE id = %s", (_hash(token), pid))
+    _clear_cache()
+    return token
+
+
+def restore(name: str) -> str | None:
+    """Let a revoked principal in again, with the grants it had. The owner's decision, so only
+    the command line offers it. An end date that has passed is dropped.
+
+    Returns the new secret of a token principal (shown once). The old one stays dead: it may
+    be why the principal was revoked. A google principal signs in as before (None)."""
+    with transaction() as conn:
+        row = conn.execute(
+            "SELECT id, kind, revoked_at FROM principals WHERE name = %s FOR UPDATE", (name,)
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"principal {name!r} does not exist")
+        pid, kind, revoked_at = row
+        if revoked_at is None:
+            raise InvalidOperation(f"principal {name!r} is not revoked")
+        if "#revoked-" in name:  # project_tokens.issue set it aside for its successor
+            raise InvalidOperation(f"{name!r} was replaced by a newer token of the same machine")
+        token = mint_token() if kind == "token" else None
+        conn.execute(
+            "UPDATE principals SET revoked_at = NULL, "
+            "secret_hash = COALESCE(%s, secret_hash), "
+            "expires_at = CASE WHEN expires_at > now() THEN expires_at END WHERE id = %s",
+            (_hash(token) if token else None, pid),
+        )
     _clear_cache()
     return token
 

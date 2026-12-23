@@ -1,10 +1,10 @@
 """kbcli.principal_cmds — owner-local management of grantee credentials.
 
-`kb principal create|grant|revoke|rotate|list` — the ops surface for per-project
+`kb principal create|grant|revoke|restore|rotate|list` — the ops surface for per-project
 sharing (migration 011). Owner-invoked on the host under the owner's ``.env`` (the
 CLI defaults to the OWNER scope). All DB work goes through
 :mod:`kbcore.principals` service functions (Invariant 2); SECRETS are printed
-exactly once, at create/rotate, and NEVER by ``list`` (CLAUDE.md hygiene).
+exactly once, at create/rotate/restore, and NEVER by ``list`` (CLAUDE.md hygiene).
 """
 
 from __future__ import annotations
@@ -120,6 +120,22 @@ def revoke_cmd(name: str = typer.Argument(...)) -> None:
     except (KBError, ValueError) as e:
         _fail(e)
     typer.echo(f"revoked {name}")
+
+
+@principal_app.command("restore")
+def restore_cmd(name: str = typer.Argument(...)) -> None:
+    """Let a revoked grantee in again, with the grants it had. A token grantee gets a new
+    token; the old one stays dead."""
+    try:
+        secret = principals.restore(name)
+    except (KBError, ValueError) as e:
+        _fail(e)
+    (info,) = [p for p in principals.list_principals() if p.name == name]
+    grants = ", ".join(f"{proj}{'(rw)' if rw else ''}" for proj, rw in info.grants)
+    typer.echo(f"restored {name}  role={info.role}  grants: {grants or '(no grants)'}")
+    if secret:
+        typer.echo("new token (shown ONCE):")
+        typer.echo(secret)
 
 
 @principal_app.command("rotate")

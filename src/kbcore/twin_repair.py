@@ -56,7 +56,7 @@ DEFAULT_MAX_DIST = 0.02
 #: A gateway copy read this recently is in active use — never retired.
 ACCESS_WINDOW_DAYS = 30
 #: Consolidation OUTPUT is not source knowledge; excluded on both sides exactly
-#: as ``consolidation._lead_pairs`` excludes it from the nightly dedupe.
+#: as ``lead_pairs`` excludes it from the nightly dedupe.
 EXCLUDED_TYPES = ("summary", "report")
 
 OK = "ok"

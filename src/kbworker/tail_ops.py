@@ -259,8 +259,8 @@ def _contradictions_all(
     consume the whole GPU window; each run starts with the project after the last
     one the previous run reached (:mod:`kbworker.contradiction_walk`), so what is
     not reached comes first next time (nothing is lost).
-    ``stop`` is asked before each project's candidate query: the query alone ran
-    for 25 minutes on a night that had already passed its deadline (12-21).
+    ``stop`` is asked before each project's scan for candidates, so that a run past its
+    deadline starts none.
     The default budget is day-aware (:func:`_contradiction_pair_cap`); an
     explicit ``cap`` overrides it, and ``cap`` of 0 is the kill switch — no pair
     is judged at all.

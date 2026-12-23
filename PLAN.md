@@ -271,8 +271,10 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    limit. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads
    only the others, also when the session grew. After a failed window the session's later windows wait too.
 2. Newer revisions of repository documents replace the older ones; near-duplicates are marked.
-   Before each project the duplicate scan, like the contradiction scan in step 5, asks whether the run must stop;
-   a project it does not reach is scanned on the next night.
+   Every note is compared with every other one of its project: numpy multiplies all their vectors and proposes
+   the near pairs, and Postgres decides about each (`lead_pairs.py`; 15 seconds for 34,000 notes, where the same
+   comparison inside Postgres took half an hour). The contradiction scan in step 5 finds its pairs the same way.
+   Before each project both scans ask whether the run must stop; what they do not reach comes on the next night.
 3. Review queue: close what no longer applies, suggest keep or reject, apply rejections after a waiting time,
    let old rows expire. All of it can be undone. Neither side of an open contradiction is retired this way, nor
    the copy that one of them was folded into. The suggestions go first to items that the second judge found

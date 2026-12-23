@@ -46,11 +46,11 @@ def _dedupe(project: str) -> int:
 
 
 def dedupe_all(projects: list[str], stop: Callable[[], str | None] | None = None) -> int:
-    """Step 1 over every project, asking ``stop`` before each project's pair query.
+    """Step 1 over every project, asking ``stop`` before each project's scan.
 
-    The pair query is a same-project self-join that took 17-57 minutes a night in
-    December 2026, so a run past its deadline must not start it. A project that is
-    not reached is scanned on the next run. ``stop=None`` (an explicit run) scans all."""
+    The scan grows with the square of the project (kbcore.lead_pairs: 15 seconds for the
+    largest one in December 2026), so a run past its deadline must not start it. A project
+    that is not reached is scanned on the next run. ``stop=None`` (an explicit run) scans all."""
     marked = 0
     for index, project in enumerate(projects):
         if stop is not None and (reason := stop()):

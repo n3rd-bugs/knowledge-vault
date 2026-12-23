@@ -1,10 +1,10 @@
 """kbcore.consolidation — service functions for the nightly refinement pass (§7.3).
 
-All SQL for dedupe / summary / staleness / contradiction lives here; the worker
+The SQL for dedupe / summary / staleness / contradiction lives here; the worker
 (kbworker.consolidate) only orchestrates. Every write honors the invariants:
 raw item bodies are never edited (Invariant 1), automation only flips ``status``
-and never deletes rows (Invariant 5), and lead-chunk cosine is computed in SQL
-with pgvector (``<=>`` is cosine distance, so similarity = ``1 - distance``).
+and never deletes rows (Invariant 5). Which items are near each other is found in
+:mod:`kbcore.lead_pairs`.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import NotFound
 from kbcore.ingest import ingest_in
+from kbcore.lead_pairs import lead_pairs
 from kbcore.review import queue_review_in
 from kbcore.summary_need import (  # noqa: F401 — which topics: the step reaches it from here
     SUMMARY_EXCLUDING_META,
@@ -78,77 +79,9 @@ def previous_eval_metrics() -> dict[str, float] | None:
     return None
 
 
-def _lead_pairs(
-    project: str,
-    low: float,
-    high: float,
-    *,
-    skip_judged: bool = False,
-    limit: int | None = None,
-) -> list[tuple[int, int, float]]:
-    """Active-item pairs whose lead-chunk cosine is in ``[low, high)`` (pass ``high``
-    >= 1.0 for no upper bound). Only current-model embeddings compared (DATA-3).
-
-    Consolidation OUTPUT (``summary``/``report``) is excluded on both sides — it
-    is not source knowledge to be re-consolidated. Otherwise nightly reports
-    (near-identical boilerplate, ~0.98 cosine on real embeddings) would dedup
-    each other and collapse the audit trail; this matches the summary/staleness
-    steps, which already exclude those types (review finding).
-
-    ``skip_judged`` drops pairs already recorded in ``contradiction_judgements``
-    AT THE CURRENT EMBED MODEL (migration 017) — the contradiction step is one
-    LLM call per pair and was re-paying for the same negatives every night. Only
-    that step passes it: dedupe is pure SQL and costs nothing to redo.
-    ``limit`` bounds the returned pairs; the ``sim DESC`` order means a capped
-    run spends its budget on the closest (most likely) pairs first.
-    """
-    sql = [
-        """
-        SELECT ia.id, ib.id, 1 - (ca.embedding <=> cb.embedding) AS sim
-        FROM items ia
-        JOIN chunks ca ON ca.item_id = ia.id AND ca.ord = 0
-        JOIN items ib ON ib.project = ia.project AND ib.id > ia.id AND ib.status = 'active'
-        JOIN chunks cb ON cb.item_id = ib.id AND cb.ord = 0
-        WHERE ia.project = %(project)s AND ia.status = 'active'
-          AND ia.type NOT IN ('summary', 'report')
-          AND ib.type NOT IN ('summary', 'report')
-          AND ca.embedding IS NOT NULL AND cb.embedding IS NOT NULL
-          AND ca.embed_model = %(model)s AND cb.embed_model = %(model)s
-          AND (1 - (ca.embedding <=> cb.embedding)) >= %(low)s
-          AND (1 - (ca.embedding <=> cb.embedding)) < %(high)s
-        """
-    ]
-    params: dict[str, Any] = {
-        "project": project,
-        "model": settings.kb_embed_model,
-        "low": low,
-        "high": high,
-    }
-    if skip_judged:
-        # ib.id > ia.id above, so the stored pair is always (smaller, larger) —
-        # record_pair_judgement normalizes to the same order. Matching on
-        # embed_model is what makes a re-embed re-open every pair: judgements
-        # written under the previous model simply stop matching (migration 017).
-        sql.append(
-            """
-          AND NOT EXISTS (
-              SELECT 1 FROM contradiction_judgements cj
-              WHERE cj.a_id = ia.id AND cj.b_id = ib.id AND cj.embed_model = %(model)s
-          )
-            """
-        )
-    sql.append("ORDER BY sim DESC, ia.id, ib.id")
-    if limit is not None:
-        sql.append("LIMIT %(limit)s")
-        params["limit"] = max(0, int(limit))
-    with connect() as conn:
-        rows = conn.execute("\n".join(sql), params).fetchall()
-    return [(a, b, float(s)) for a, b, s in rows]
-
-
 def duplicate_pairs(project: str, threshold: float) -> list[tuple[int, int, float]]:
     """Active-item pairs with lead-chunk cosine >= ``threshold`` (dedupe candidates)."""
-    return _lead_pairs(project, threshold, 2.0)  # 2.0 ⇒ no upper bound (cosine ≤ 1)
+    return lead_pairs(project, threshold, 2.0)  # 2.0 ⇒ no upper bound (cosine ≤ 1)
 
 
 def contradiction_pairs(
@@ -159,7 +92,7 @@ def contradiction_pairs(
 
     ``limit`` is the caller's remaining per-night judging budget.
     """
-    return _lead_pairs(project, low, high, skip_judged=True, limit=limit)
+    return lead_pairs(project, low, high, skip_judged=True, limit=limit)
 
 
 def record_pair_judgement(a_id: int, b_id: int, verdict: bool) -> bool:

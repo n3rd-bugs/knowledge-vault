@@ -212,6 +212,23 @@ def test_a_document_that_can_never_be_stored_does_not_stop_the_hiding(
     assert (summary.errors, summary.gone) == (1, 1)
 
 
+def test_a_document_that_can_never_be_stored_does_not_end_the_waiting_either(
+    kb, tmp_path, monkeypatch
+):
+    text = "It has two lines."
+    repo = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": text})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+
+    def answer(texts, **_kw):
+        raise ExtractionFailed("400") if "bad" in texts[0] else EmbedderUnavailable("no host")
+
+    monkeypatch.setattr(embed, "embed_texts", answer)
+    _write(repo, {"docs/bus.md": None, "docs/a-bus.md": text, "docs/bad.md": "Too long."})
+    (summary,) = reposcan.scan_all()
+    assert (summary.errors, summary.gone) == (2, 0)
+
+
 def test_a_document_that_returns_with_an_older_text_is_right_the_same_day(
     kb, tmp_path, monkeypatch
 ):
@@ -252,6 +269,11 @@ def lookalikes(monkeypatch):
         return [x / norm for x in v]
 
     monkeypatch.setattr(embed, "embed_texts", lambda texts, **kw: [vector(t) for t in texts])
+
+
+def _document(path: str) -> int:
+    with db.connect() as conn:
+        return conn.execute("SELECT id FROM items WHERE title = %s", (path,)).fetchone()[0]
 
 
 def _status(item_id: int) -> str:
@@ -318,6 +340,39 @@ def test_an_edit_does_not_give_way_to_an_older_copy(folded, where):
     _quiet_days({where: text})
 
 
+@pytest.mark.parametrize(
+    "note",
+    [
+        {"kind": "session", "trust": "unverified"},  # a model read it out of a transcript
+        {"kind": "chat", "type": "report"},
+        {"kind": "chat", "project": "acme"},
+    ],
+    ids=["of a model", "a report", "of another project"],
+)
+def test_a_document_does_not_give_way_to_a_note(folded, note):
+    """Its original is gone. The night would not fold it into one of these, nor does the scan."""
+    ingest(**({"project": "web", "type": "note", "title": "The bus", "body": COPY} | note))
+    _write(folded, {"docs/bus.md": None})
+    reposcan.scan_all()
+    assert _shown("web")["docs/bus-uk.md"] == COPY
+
+
+def test_a_row_of_near_equal_documents_stays_folded(kb, tmp_path, monkeypatch):
+    """The third is near the second and the second near the first, so the night folds both into
+    the first. That one is visible, and no scan shows the third again to have it folded again."""
+
+    def vector(text: str) -> list[float]:
+        angle = math.radians(12 * int(text.split("step ")[1][0]))
+        return [math.cos(angle), math.sin(angle), *[0.0] * (len(fake_vector("")) - 2)]
+
+    monkeypatch.setattr(embed, "embed_texts", lambda texts, **kw: [vector(t) for t in texts])
+    repo = _repo(tmp_path / "web", {f"docs/{n}.md": f"Up to step {n}." for n in range(3)})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    dedupe._dedupe("web")
+    _quiet_days({"docs/0.md": "Up to step 0."})
+
+
 def test_a_correction_does_not_give_way_to_the_document_it_corrects(
     kb, tmp_path, monkeypatch, lookalikes
 ):
@@ -327,9 +382,12 @@ def test_a_correction_does_not_give_way_to_the_document_it_corrects(
     reposcan.scan_all()
     dedupe._dedupe("web")
     right = "A twin: it runs at 10 MHz, we measured it."
-    supersede(note, new_body=right, reason="wrong")
+    correction = supersede(note, new_body=right, reason="wrong")
     reposcan.scan_all()
     _quiet_days({"The bus": right})
+    with db.connect() as conn:
+        newest = "SELECT dst_id FROM relations WHERE rel = 'derived_from' ORDER BY id DESC LIMIT 1"
+        assert conn.execute(newest).fetchone() == (correction,), "kb_trace names what stands for it"
 
 
 def test_documents_that_moved_before_this_version_are_not_hidden(
@@ -398,9 +456,10 @@ def test_a_document_that_was_scanned_by_hand_outlives_its_twin_too(
     kb, tmp_path, monkeypatch, lookalikes
 ):
     """No daily scan reads its repository, so nothing else would show it again. Only the newest
-    text of it comes back."""
-    listed = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": BUS})
-    by_hand = _repo(tmp_path / "boards", {"docs/bus.md": COPY, "docs/old.md": BUS})
+    text of it comes back, and nothing of the listed repository, where all is deleted."""
+    files = {"README.md": "A shop.", "docs/bus.md": BUS, "docs/bus-uk.md": COPY}
+    listed = _repo(tmp_path / "web", files)
+    by_hand = _repo(tmp_path / "boards", {"docs/bus.md": COPY, "docs/adapter.md": BUS})
     set_project("web", repos=[str(listed), str(by_hand)])
     _listed(monkeypatch, listed)
     reposcan.scan_all()
@@ -409,37 +468,56 @@ def test_a_document_that_was_scanned_by_hand_outlives_its_twin_too(
     with db.connect() as conn:
         uris = "SELECT s.uri FROM items i JOIN sources s ON s.id = i.source_id WHERE i.status = %s"
         assert {uri for (uri,) in conn.execute(uris, ("duplicate",))} == {
+            "boards:docs/adapter.md",
             "boards:docs/bus.md",
-            "boards:docs/old.md",
+            "web:docs/bus.md",
         }
-        _write(by_hand, {"docs/old.md": "Now about fuses."})
+        _write(by_hand, {"docs/adapter.md": "Now about fuses."})
         scan_repo(by_hand)
-        _write(listed, {"docs/bus.md": None})
+        _write(listed, {"docs/bus.md": None, "docs/bus-uk.md": None})
         for _day in range(2):
             reposcan.scan_all()
             assert sorted(uri for (uri,) in conn.execute(uris, ("active",))) == [
+                "boards:docs/adapter.md",
                 "boards:docs/bus.md",
-                "boards:docs/old.md",
                 "web:README.md",
             ]
 
 
+def test_a_note_follows_the_last_document_it_was_folded_into(kb, tmp_path, monkeypatch, lookalikes):
+    """The first one is deleted and the scan folds the note into another that says the same. When
+    the owner archives that one, the note stays hidden with it."""
+    repo = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": BUS})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    note = ingest("web", "decision", "Two lines", BUS, kind="chat")
+    dedupe._dedupe("web")
+    _write(repo, {"docs/bus.md": None, "docs/bus-uk.md": COPY})
+    reposcan.scan_all()
+    assert _shown("web") == {"README.md": "A shop.", "docs/bus-uk.md": COPY}
+    archive_item(_document("docs/bus-uk.md"), reason="noise")
+    reposcan.scan_all()
+    assert _status(note) == "duplicate"
+
+
+@pytest.mark.parametrize("in_git", [False, True], ids=["a note", "a document"])
 def test_what_the_owner_replaced_or_archived_does_not_come_back(
-    kb, tmp_path, monkeypatch, lookalikes
+    kb, tmp_path, monkeypatch, lookalikes, in_git
 ):
     """A note was wrong and had a copy. The owner corrected it, the night folded the correction
     into the document that says the same, and that one is deleted: only the correction returns."""
-    wrong = ingest("web", "decision", "The bus", "A twin: it has two lines.")
+    text = "A twin: it has two lines."
+    files = {"docs/bus.md": "Three lines.", "README.md": "A shop."}
+    repo = _repo(tmp_path / "web", files | ({"docs/old.md": text} if in_git else {}))
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    wrong = _document("docs/old.md") if in_git else ingest("web", "decision", "The bus", text)
     copy = ingest("web", "note", "The bus again", "A twin: it has two lines!")
     archived = ingest("web", "note", "Old", "Another thing.")
     dedupe._dedupe("web")
     assert _status(copy) == "duplicate"
-    repo = _repo(tmp_path / "web", {"docs/bus.md": "Three lines.", "README.md": "A shop."})
-    _listed(monkeypatch, repo)
-    reposcan.scan_all()
     right = supersede(wrong, new_body="Three lines now.", reason="wrong")
-    with db.connect() as conn:
-        document = conn.execute("SELECT id FROM items WHERE title = 'docs/bus.md'").fetchone()[0]
+    document = _document("docs/bus.md")
     consolidation.mark_duplicate(right, document)
     consolidation.mark_duplicate(archived, right)
     archive_item(document, reason="noise")
@@ -462,8 +540,7 @@ def test_a_question_about_a_document_returns_with_it(kb, tmp_path, monkeypatch):
     reposcan.scan_all()
     note = ingest("web", "note", "The bus", "It has five lines.")
     with db.connect() as conn:
-        document = conn.execute("SELECT id FROM items WHERE title = 'docs/bus.md'").fetchone()[0]
-        consolidation.record_contradiction(document, note)
+        consolidation.record_contradiction(_document("docs/bus.md"), note)
         open_rows = "SELECT count(*) FROM review_queue WHERE NOT resolved"
         _write(repo, {"docs/bus.md": None})
         reposcan.scan_all()

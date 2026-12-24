@@ -32,7 +32,7 @@ _NEGATION = re.compile(
 )
 _NUMBER = re.compile(r"0x[0-9a-f]+|\d+(?:[.:]\d+)*", re.IGNORECASE)
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-_LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d+[.)][ \t]+")
+_LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d{1,2}[.)][ \t]+")  # a longer one can be a port or a year
 # Where a sentence, a paragraph or a list entry begins. A new line alone can be a wrapped one.
 _BEGIN = re.compile(r"\A|[.!?:;][^\w\s]*\s+|\n\s*\n\s*|\n[ \t]*(?=(?:[-*+]|\d{1,2}[.)])[ \t])")
 # How a model says that the passage goes on: no word of it, and nothing that it changed.

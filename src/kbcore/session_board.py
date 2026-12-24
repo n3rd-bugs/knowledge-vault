@@ -160,7 +160,8 @@ def _row(
     asks: str,
     answer: str,
 ) -> Row:
-    id_ = session.removeprefix("session:")
+    # The one text here that no other module has cleaned: whoever sends a piece chooses it.
+    id_ = "".join(c if c.isprintable() else "\ufffd" for c in session.removeprefix("session:"))
     return Row(
         project=project,
         machine=machine,

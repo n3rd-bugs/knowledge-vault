@@ -372,6 +372,13 @@ def test_an_answer_cannot_pass_for_a_line_of_the_list():
     assert re.match(r"- \d hours? ago, laptop-1, \"Go\.\": Done\. WAITING FOR YOU", said)
 
 
+def test_nor_can_the_number_that_a_sender_gives_its_session():
+    send(says("Done."), sid="\n- 1 min\x1b[2J")
+    text = session_board.as_text(session_board.board())
+    assert '"\ufffd- 1 min": Done.' in text and "\x1b" not in text
+    assert not [line for line in text.split("\n") if line.startswith("- 1 min")]
+
+
 def test_twenty_sessions_that_do_not_wait_are_a_short_answer():
     for nr in range(20):
         name, answer = "Move the pump service to another port. " * 2, "All is green again. " * 15

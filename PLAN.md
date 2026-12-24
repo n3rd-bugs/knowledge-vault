@@ -368,8 +368,10 @@ only he answers there. It is empty by default, and then nothing is read.
   like a confirmed note (§5.4). In a project that has one, a starting session is told to look for an earlier answer
   before it asks its user to decide something, and that such an answer approves nothing new (`kbrest/mail_note.py`).
 - A resumed or forked session sends its dialogs again. They count once, because the call keeps its id.
-- There is no note of an answer that holds a secret or was typed to a question for one, of a bare "yes" or "go on"
-  whose option has no description, of fewer than three letters, and of one that a program gave.
+- There is no note of a bare "yes" or "go on" whose option has no description, of fewer than three letters, of an
+  answer whose record does not say that a person gave it, and of one that may hold a secret: if the filter (§5.3) finds
+  one in it, or if somebody typed it and the question or their own words speak of a password, a token, a login or the
+  like.
 
 `kb answers` lists the answers of the last 14 days (`--days`, `--project`) with day, project, machine and the number of
 the note, or why there is none; it changes nothing and works with the empty setting too. `kb archive $(kb answers

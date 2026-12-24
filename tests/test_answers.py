@@ -49,13 +49,18 @@ def dialog(*asked, call: str = "toolu_1", at: str = SAID_AT, **more) -> dict:
     """The record of a dialog. Each question: ``(question, answer, (label, description), ...)``."""
     result = {
         "questions": [
-            {"question": q, "options": [{"label": lb, "description": d} for lb, d in options]}
+            {
+                "question": q,
+                "options": [{"label": lb, "description": d} for lb, d in options],
+                "multiSelect": False,
+            }
             for q, _answer, *options in asked
         ],
         "answers": {q: answer for q, answer, *_options in asked},
     }
     record = tool_result("Your questions have been answered.", toolUseResult=result)
     record["message"]["content"][0]["tool_use_id"] = call
+    record["permissionDecision"] = {"decision": "accept", "source": "user_temporary"}
     return record | {"timestamp": at, "uuid": f"uuid-{next(_n)}"} | more
 
 
@@ -123,6 +128,10 @@ def test_an_answer_is_read_from_the_queue_with_its_day_project_and_machine(kb):
         (("What is the password of the test account?", "in the drawer of the desk"), "SECRET"),
         (("What is the password of the test account?", "correct-horse-7"), "SECRET"),
         (("Which token?", "ghp_" + "0" * 36), "SECRET"),
+        (("Which PIN opens the test phone?", "4711"), "SECRET"),
+        (("What is the login of the test machine?", "acme horse7"), "SECRET"),
+        (("What is the one-time code?", "123456"), "SECRET"),
+        (("Which user shall I test with?", "acme, his password is horse7"), "SECRET"),
         (("Shall I go on?", "yes"), "GO_AHEAD"),
         (("Shall I go on?", "OK, go ahead."), "GO_AHEAD"),
         (("Shall I go on?", "Continue", ("Continue", ""), ("Stop", "")), "GO_AHEAD"),
@@ -135,6 +144,8 @@ def test_an_answer_is_read_from_the_queue_with_its_day_project_and_machine(kb):
         (("Encrypt the backup?", "Encrypt", ("Encrypt", "")), ""),
         (("Encrypt the backup?", "yes, but with a second key"), ""),
         (("What is the password for?", "Backup", ("Backup", "It opens the backup")), ""),
+        (("Which key is the primary one?", "id", ("id", "A number of its own")), ""),
+        (("How are the pages spinning?", "slowly, on purpose"), ""),
     ],
 )
 def test_what_is_worth_a_note_and_what_is_not(kb, asked, why):
@@ -159,23 +170,42 @@ def test_what_was_typed_beside_an_answer_counts(kb):
     assert "horse" not in refused.quote
 
 
+def test_what_was_typed_beside_a_chosen_option_can_be_a_password_too(kb):
+    drawer = ("In the drawer", "Of the desk")
+    records = [
+        dialog(("Where is the password?", answer, drawer), call=call)
+        for call, answer in (("a", "In the drawer"), ("b", "In the drawer, horse7"))
+    ]
+    for record in records:
+        record["toolUseResult"]["questions"][0]["multiSelect"] = True
+    sent(*records)
+    kept, refused = answers.arrived(14)
+    assert (kept.no_note, refused.no_note) == ("", answers.SECRET)
+    assert "horse7" not in refused.quote
+
+
+@pytest.mark.parametrize("source", ["user_temporary", "user_permanent"])
+def test_an_answer_counts_if_its_record_says_that_a_person_gave_it(kb, source):
+    sent(postgres(permissionDecision={"decision": "accept", "source": source}))
+    assert the_only(answers.arrived(14)).no_note == ""
+
+
 @pytest.mark.parametrize(
     "more",
     [
         {"permissionDecision": {"decision": "accept", "source": "hook"}},
-        {"permissionDecision": {"decision": "accept", "source": "config"}},
+        {"permissionDecision": {"decision": "accept", "source": "userSettings"}},
+        {"permissionDecision": {"decision": "accept", "source": None}},
+        {"permissionDecision": {}},
+        {"permissionDecision": "user_temporary"},
+        {"permissionDecision": None},
         {"isSidechain": True},
+        {"origin": {"kind": "peer"}},
     ],
 )
-def test_an_answer_that_no_person_gave_is_not_worth_a_note(kb, more):
+def test_an_answer_that_perhaps_no_person_gave_is_not_worth_a_note(kb, more):
     sent(postgres(**more))
     assert the_only(answers.arrived(14)).no_note == answers.NOBODY
-
-
-@pytest.mark.parametrize("allowed", [None, "yes", {"source": "user_temporary"}, {"source": None}])
-def test_an_answer_counts_as_a_person_s_unless_its_record_says_otherwise(kb, allowed):
-    sent(postgres(permissionDecision=allowed))
-    assert the_only(answers.arrived(14)).no_note == ""
 
 
 def test_an_answer_is_known_by_the_id_of_its_call_or_else_of_its_record(kb):
@@ -184,7 +214,8 @@ def test_an_answer_is_known_by_the_id_of_its_call_or_else_of_its_record(kb):
     del bare["message"]["content"][0]["tool_use_id"]
     nameless["message"] = None
     endless = postgres(uuid="u-2", call="x" * 3000)  # more than an index of the database takes
-    sent(two, bare, nameless, endless)
+    odd = postgres(uuid="u-3", call="no text\x00 of a database")
+    sent(two, bare, nameless, endless, odd)
     found = [(a.uri, a.no_note) for a in answers.arrived(14)]
     assert found == [
         ("dialog:toolu_1#1", ""),
@@ -192,6 +223,7 @@ def test_an_answer_is_known_by_the_id_of_its_call_or_else_of_its_record(kb):
         ("dialog:u-1#1", ""),
         ("", answers.NO_ID),
         ("dialog:u-2#1", ""),
+        ("dialog:u-3#1", ""),
     ]
 
 
@@ -702,7 +734,7 @@ def test_the_command_lists_the_answers_and_changes_nothing(kb, tmp_path):
     text = kb_answers()
     assert text.startswith(
         "5 answers in 5 dialogs of the sessions that arrived in the last 14 days\n"
-        "     2  no note: it holds a secret\n"
+        "     2  no note: it may hold a secret\n"
         "     1  no note: KB_ANSWER_MACHINES does not name desk\n"
         "     1  no note: it only says yes or go on\n"
         "     1  no note: KB_ANSWER_MACHINES does not name their machine\n"
@@ -719,7 +751,7 @@ def test_the_command_lists_the_answers_and_changes_nothing(kb, tmp_path):
         "2026-12-22  globex  pipeline (no machine)  "
         "[no note: KB_ANSWER_MACHINES does not name their machine]\n"
     )
-    assert "acme  owner  [no note: it holds a secret]" in text
+    assert "acme  owner  [no note: it may hold a secret]" in text
     assert "drawer" not in text and secret not in text
     assert (everything(), sorted(tmp_path.rglob("*"))) == (before, files)
 
@@ -735,7 +767,7 @@ def test_the_command_can_look_at_one_project_and_further_back(kb):
 
 def test_an_answer_that_was_stored_before_a_rule_existed_is_masked(kb):
     """The queue holds a text as the rules of its day left it."""
-    qid = sent(dialog(("Which token?", "take PLACEHOLDER of the bot", ("x", "y"))))
+    qid = sent(dialog(("Which one?", "take PLACEHOLDER of the bot", ("x", "y"))))
     with db.transaction() as conn:
         conn.execute(
             "UPDATE ingest_queue SET content = replace(content, 'PLACEHOLDER', %s) WHERE id = %s",
@@ -743,7 +775,7 @@ def test_an_answer_that_was_stored_before_a_rule_existed_is_masked(kb):
         )
     text = kb_answers()
     assert "0" * 36 not in text
-    assert "[no note: it holds a secret]" in text
+    assert "[no note: it may hold a secret]" in text
 
 
 def test_the_command_says_what_became_of_each_answer(desk):

@@ -40,10 +40,10 @@ OVERLAP = 50
 TITLE_CHARS = 160
 
 #: Why an answer gives no note.
-SECRET = "it holds a secret"
+SECRET = "it may hold a secret"
 GO_AHEAD = "it only says yes or go on"
 TOO_SHORT = "it is too short"
-NOBODY = "no person gave it"
+NOBODY = "its record does not say that a person gave it"
 NO_ID = "its record has no id"
 
 #: An answer of nothing but these words says that the work goes on, not what was decided.
@@ -51,6 +51,15 @@ _GO_AHEAD = frozenset(
     "yes yep yeah sure ok okay fine good right correct agreed please thanks "
     "continue proceed go ahead on do it that now".split()
 )
+#: Beside what :func:`asks_secret` knows. Whoever types an answer to such a question may type a
+#: PIN or a login, which nothing but the question tells from other words.
+_MAY_ASK_SECRET = re.compile(
+    r"\b(?:tokens?|(?:pass)?keys?|credentials?|log-?ins?|sign[ -]?in|pins?|pwd|passwd|psk|otp|2fa"
+    r"|(?:one-?time|verification|security|access) codes?)\b",
+    re.IGNORECASE,
+)
+#: What an id of a record looks like. Another one may not fit into an index of the database.
+_ID = re.compile(r"[\w-]{1,200}", re.ASCII)
 _MASTER = "owner"  # the name of the master token; it belongs to no machine
 
 
@@ -192,8 +201,7 @@ def _call(record: dict[str, Any]) -> str:
     blocks = message.get("content") if isinstance(message, dict) else None
     calls = [b.get("tool_use_id") for b in blocks if isinstance(b, dict)] if blocks else []
     for value in (*calls, record.get("uuid")):
-        # An index of the database takes no text of any length, and an id has 36 characters.
-        if isinstance(value, str) and 0 < len(value) <= 200:
+        if isinstance(value, str) and _ID.fullmatch(value):
             return value
     return ""
 
@@ -210,17 +218,16 @@ def _given_at(record: dict[str, Any], arrived_at: datetime) -> datetime:
 
 def _by_a_person(record: dict[str, Any]) -> bool:
     """Claude Code notes who allowed the call of a tool, and in a dialog that is who answered:
-    ``user_temporary`` for a person, another word for a hook or a rule of the settings."""
+    ``user_temporary`` for a person, another word for a hook or a rule of the settings
+    (``userSettings``). Where no such word stands, nobody knows who it was."""
     allowed = record.get("permissionDecision")
     source = allowed.get("source") if isinstance(allowed, dict) else None
-    named = isinstance(source, str) and not source.startswith("user")
-    return not named and speaker(record) == PERSON
+    return isinstance(source, str) and source.startswith("user_") and speaker(record) == PERSON
 
 
 def _judged(a: Answered) -> tuple[str, str]:
     """The passage as it may be shown, and why it is not worth a note (empty if it is)."""
-    if (a.typed or a.note) and asks_secret(a.question):
-        # The scrubber knows a password by the word before it, and that stands in the question.
+    if (a.typed or a.note) and _about_a_secret(a):
         return scrub(clean(f"Question: {a.question}\nAnswer: [REDACTED:answer]"))[0], SECRET
     quote = scrub(clean(a.text))[0]
     if "[REDACTED:" in quote:
@@ -230,6 +237,14 @@ def _judged(a: Answered) -> tuple[str, str]:
     if _GO_AHEAD.issuperset(re.findall(r"\w+", a.answer.lower())):
         return quote, GO_AHEAD
     return quote, TOO_SHORT if sum(map(str.isalnum, a.answer)) < 3 else ""
+
+
+def _about_a_secret(a: Answered) -> bool:
+    """Whether the words that somebody typed may be a credential. The scrubber knows one by its
+    form or by the word right before it, and here that word may stand in the question."""
+    return _MAY_ASK_SECRET.search(a.question) is not None or asks_secret(
+        f"{a.question}\n{a.answer}\n{a.note}"
+    )
 
 
 def _note(a: Answered) -> dict[str, str]:

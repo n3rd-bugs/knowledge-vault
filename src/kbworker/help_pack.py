@@ -68,16 +68,16 @@ def write_pack(folder: Path, found: Found, drawn: Drawn, own: str = "") -> None:
     cases = [case_text(name, shown) for name, shown in zip(names, drawn.cases, strict=True)]
     for first in range(0, len(cases), CASES_PER_FILE):
         some = cases[first : first + CASES_PER_FILE]
-        _write(folder / f"cases_{first // CASES_PER_FILE + 1}.md", _page(some, "cases"))
+        write_private(folder / f"cases_{first // CASES_PER_FILE + 1}.md", _page(some, "cases"))
     numbers = [f"n{number:02}" for number in range(1, len(drawn.notes) + 1)]
     notes = [note_text(name, note) for name, note in zip(numbers, drawn.notes, strict=True)]
-    _write(folder / "notes.md", _page(notes, "notes"))
+    write_private(folder / "notes.md", _page(notes, "notes"))
     keys = [_key(name, shown) for name, shown in zip(names, drawn.cases, strict=True)]
     keys += [
         {"note": name, "id": note["id"], "project": note["project"]}
         for name, note in zip(numbers, drawn.notes, strict=True)
     ]
-    _write(folder / "key.jsonl", "".join(f"{_json(key)}\n" for key in keys))
+    write_private(folder / "key.jsonl", "".join(f"{_json(key)}\n" for key in keys))
     meta = {
         "period": found.days,
         "own": own,
@@ -88,7 +88,7 @@ def write_pack(folder: Path, found: Found, drawn: Drawn, own: str = "") -> None:
         "notes": len(notes),
         "left_out": drawn.left_out,
     }
-    _write(folder / "meta.json", json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+    write_private(folder / "meta.json", json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
 
 
 def case_text(name: str, shown: Shown) -> str:
@@ -181,7 +181,9 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _write(path: Path, text: str) -> None:
+def write_private(path: Path, text: str) -> None:
+    """A file that only its owner can read, in place of the one that may be there."""
+    path.unlink(missing_ok=True)
     new = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(new, "wb") as file:
         file.write(text.encode("utf-8", "replace"))  # half a pair of an emoji has no UTF-8

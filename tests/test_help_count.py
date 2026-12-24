@@ -1,4 +1,4 @@
-"""The count by hand: did the notes that the KB showed help? (`kb eval help-draw`)
+"""The count by hand: did the notes that the KB showed help? (`kb eval help-draw`, `help-score`)
 
 Everything is invented. The transcripts, the log and the notes stand in kb_test, the files in a
 temporary folder; no model is asked.
@@ -11,6 +11,7 @@ import random
 import re
 import stat
 from collections import Counter
+from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from kbcore import db, recall_log
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
-from kbworker import help_draw, help_pack
+from kbworker import help_draw, help_marks, help_pack, help_score
 from kbworker.recall_after import Shown
 from kbworker.recall_join import MESSAGE, PROVEN, TYPED, Note, Prompt, Proof
 from tests.test_recall_join import DAY, PUMP, T0, Chat, log, old_text, rows, store
@@ -361,6 +362,17 @@ def test_the_folder_of_a_count(stored, golden, tmp_path):
     assert "drawn: 22 typed cases from 1 projects, 1 other cases, 1 notes" in result.output
     assert "typed cases of kb: 0" in result.output
     assert "a question of the search test 2" in result.output
+    # One order for each agent, the pilot first, and none for a file that does not exist.
+    orders = [ln for ln in result.output.splitlines() if ln.startswith("You are judge")]
+    assert orders[1] == (
+        f"You are judge b. Read {help_score.ORDER} to its end. Your cases: {out}/cases_1.md. "
+        f"Write {out}/marks/b_1.json. Use no other file, no search, no tool of the knowledge base. "
+        "Return only the number of answers."
+    )
+    assert orders[4].startswith(f"You are judge a. Read {help_score.ORDER}, part two. Your notes: ")
+    assert [re.search(r"marks/(\S+)\.json", ln)[1] for ln in orders] == [
+        "a_1", "b_1", "a_2", "b_2", "notes_a", "notes_b"
+    ]  # fmt: skip
 
     again = tmp_path / "count2"
     assert draw(again, golden, "--own", "kb").exit_code == 0
@@ -387,3 +399,326 @@ def test_nothing_is_written_if_the_count_is_refused(stored, golden, tmp_path, mo
         )
     refused = draw(out, golden)
     assert refused.exit_code == 1 and "only 88.0 %" in refused.output and not out.exists()
+
+
+# ------------------------------------------------------------------ the marks
+
+USED, STATED = "I take 1.0.26 now", "needs libusb 1.0.26"  # what a judge copies: from AFTER, SHOWN
+PROOFS = {1: USED, 2: USED, 3: STATED, 4: STATED, 5: ""}
+EXAMPLE = [2] * 18 + [4] * 17 + [5] * 33 + [1] * 5 + [3] * 7  # the typed cases of one count
+OTHERS = [2] * 3 + [4] * 4 + [5] * 9 + [3] * 4
+
+
+@pytest.fixture
+def count(tmp_path) -> Path:
+    """The folder of a count: 80 typed cases, every tenth of them of the KB's own project, 20
+    others and 4 notes. Every text holds the word MARK."""
+    cases = [
+        case(
+            n,
+            "kb" if n % 10 == 0 else "acme",
+            kind=TYPED if n < 80 else MESSAGE,
+            steps=[("says", f"MARK {USED}.")],
+            last="MARK done.",
+            taken=["1.0.26"] if n < 11 or n in (30, 40) else [],
+            signals={"opened": {7}} if n in (1, 2, 50) else {},
+        )
+        for n in range(100)
+    ]
+    note = {"type": "note", "project": "acme", "day": "2026-12-22", "tags": [], "anchor": ""}
+    notes = [note | {"id": n, "title": f"MARK {n}", "body": "MARK"} for n in range(4)]
+    drawn = help_draw.Drawn(cases, notes, {})
+    help_pack.write_pack(tmp_path / "count", found(*cases), drawn, "kb")
+    return tmp_path / "count"
+
+
+def write(count: Path, name: str, answers: list[dict], **more) -> None:
+    content = {"judge": name[0], "model": "claude-x 1", "answers": answers} | more
+    (count / "marks" / f"{name}.json").write_text(json.dumps(content))
+
+
+def judge(count: Path, name: str, answers: list[int], change: Callable | None = None) -> None:
+    """All files of judge a or b. ``answers`` are for c001 and on, the rest gets a 5."""
+    for file in range(5):
+        given = []
+        for n in range(20 * file, 20 * file + 20):
+            answer = answers[n] if n < len(answers) else 5
+            one = {"case": f"c{n + 1:03}", "answer": answer, "note": int(answer != 5)}
+            one |= {"proof": PROOFS[answer], "program": False}
+            given.append(one | (change(n) or {} if change else {}))
+        write(count, f"{name}_{file + 1}", given)
+    notes = [("n01", True, "always"), ("n02", True, "until"), ("n03", True, "now")]
+    notes.append(("n04", False, "always"))
+    write(count, f"notes_{name}", [{"note": n, "clear": c, "holds": h} for n, c, h in notes])
+
+
+def run(count: Path, *more: str):
+    return CliRunner().invoke(app, ["eval", "help-score", str(count), *more])
+
+
+def result(count: Path) -> dict:
+    return json.loads((count / "result.json").read_text())
+
+
+def test_the_order_for_the_judges_and_the_code_say_the_same():
+    order = help_score.ORDER.read_text()
+    counted = re.findall(r"^(\d)\. \*\*.*\(counts as: (\w+)\)$", order, re.M)
+    assert {int(number): mark for number, mark in counted} == help_marks.MARKS
+    parts = re.findall(r"^\| ([A-Z ]+) \|", order, re.M)
+    text = help_pack.case_text("c021", case(1, signals={"linked": {7}}))
+    assert parts == ["BEFORE", "PROMPT", "SHOWN", "AFTER", "LAST ANSWER", "NEXT PROMPT", "KB"]
+    assert [re.match("[A-Z ]*[A-Z]", line)[0] for line in text.splitlines()[1:]] == parts
+    assert all(f"`{word}` =" in order for word in help_marks.HOLDS)
+    for signal in help_pack.SIGNALS:
+        assert signal in re.search(r"^\| KB \| (.*) \|$", order, re.M)[1]
+    # The forms that a judge copies are read as they stand there.
+    forms = re.findall(r"^    (\{\"judge.*?\]\})$", order, re.M | re.S)
+    answer, note = (json.loads(form)["answers"][0] for form in forms)
+    assert help_marks._answer("c021", "AFTER says: I go back to 1.0.26", answer).stands
+    assert help_marks._note_answer("n07", note).lasts
+
+
+def test_the_result_of_a_count(count, monkeypatch):
+    judge(count, "a", EXAMPLE + OTHERS)
+    judge(count, "b", EXAMPLE + OTHERS)
+    monkeypatch.setattr(db, "connect", None)  # the score asks no database
+
+    done = run(count)
+
+    assert done.exit_code == 0, done.output
+    found = result(count)
+    assert found["typed"] == {
+        "n": 80,
+        "helped": [18, 22.5, 14.7, 32.8],
+        "harmless": [17, 21.2, 13.7, 31.4],
+        "wasted": [33, 41.2, 31.1, 52.2],
+        "misleading": [12, 15.0, 8.8, 24.4],
+    }
+    # Of the 8 typed cases of the KB itself 2 helped (c001, c011), 2 did no harm.
+    assert found["typed_without_own_project"]["n"] == 72
+    assert found["typed_without_own_project"]["helped"][0] == 16
+    assert found["automatic"] == {"n": 20, "helped": 3, "harmless": 4, "wasted": 9, "misleading": 4}
+    assert (found["equal"], found["kappa"], found["usable"]) == (100, 1.0, True)
+    assert found["period"] == ["2026-12-15", "2026-12-24"] and len(found["order"]) == 12
+    assert found["models"] == {"a": "claude-x 1", "b": "claude-x 1", "c": ""}
+    assert (found["texts"], found["typed_prompts"], found["typed_with_notes"]) == (100, 100, 80)
+    assert found["helped_per_100_typed_prompts"] == 18.0  # 22.5 of 100, and 80 of 100 had notes
+    assert found["notes"]["clear"][0] == found["notes"]["holds"][0] == 3
+    assert (found["notes"]["n"], found["notes"]["good"][:2]) == (4, [2, 50.0])
+    assert found["signals"][:2] == [
+        {"name": "taken words", "in_helped": [11, 18], "in_others": [2, 62]},
+        {"name": "opened", "in_helped": [2, 18], "in_others": [1, 62]},
+    ]
+
+    assert (
+        "Of 80 typed prompts with notes, the notes helped in 18, did no harm in 17, wasted space "
+        "in 33 and misled in 12." in done.output
+    )
+    assert "| helped | 18 (22.5 %) | 14.7 to 32.8 % | 16 (22.2 %) | 18 (22.5 %) |" in done.output
+    assert "| taken words | 11 of 18 | 2 of 62 |" in done.output
+    assert "Not usable" not in done.output and "MARK" not in done.output
+    assert "acme" not in done.output and "Without kb (72)" in done.output
+    assert (count / "result.md").read_text().strip() == done.output.strip()
+    assert stat.S_IMODE((count / "result.md").stat().st_mode) == 0o600
+    assert not (count / "open.md").exists()
+    assert run(count, "--own", "acme").output.count("Without acme (8)") == 1
+
+
+def test_one_file_is_enough_for_the_pilot(count):
+    judge(count, "a", EXAMPLE)
+    judge(count, "b", [4, 4, 5] + EXAMPLE[3:])
+    for path in (count / "marks").iterdir():
+        if path.name not in ("a_1.json", "b_1.json"):
+            path.unlink()
+
+    first = run(count)
+
+    assert first.exit_code == 2
+    assert "equal marks: 17 of 20 cases that both judges have read\n" in first.output
+    assert "mixed up: helped / harmless 2, helped / wasted 1" in first.output
+    for name in ("a_2.json", "b_5.json", "notes_a.json"):
+        assert f"  {name}: missing" in first.output
+    assert "a_1.json" not in first.output and not (count / "result.md").exists()
+
+    judge(count, "b", [5] * 20)
+    (count / "marks" / "b_2.json").unlink()
+    assert "equal marks: 0 of 40" not in run(count).output  # a has read one file only
+    assert "equal marks: 0 of 20 cases that both judges have read. Under 70%" in run(count).output
+
+
+def test_judge_c_decides_what_is_open(count):
+    judge(count, "a", EXAMPLE + OTHERS)
+    lost = {5: {"proof": "words that are not in the case"}}
+    judge(count, "b", [4, 1, *EXAMPLE[2:], *OTHERS], change=lost.get)
+    write(
+        count,
+        "notes_b",
+        [
+            {"note": "n01", "clear": True, "holds": "until"},  # both say that it lasts
+            {"note": "n02", "clear": False, "holds": "until"},
+            {"note": "n03", "clear": True, "holds": "always"},
+            {"note": "n04", "clear": False, "holds": "always"},
+        ],
+    )
+
+    waiting = run(count)
+
+    assert waiting.exit_code == 2 and not (count / "result.json").exists()
+    assert "open: 3 cases and 2 notes" in waiting.output and "c.json: missing" in waiting.output
+    assert "proofs that do not stand in the case: judge a 0, judge b 1" in waiting.output
+    assert waiting.output.splitlines()[-1] == (
+        f"You are judge c. Read {help_score.ORDER} to its end. Your cases: {count}/open.md. Write "
+        f"{count}/marks/c.json, and {count}/marks/notes_c.json if open.md holds notes. Use no "
+        "other file, no search, no tool of the knowledge base. Return only the number of answers."
+    )
+    assert "MARK" not in waiting.output
+    page = (count / "open.md").read_text()
+    assert re.findall(r"^## ([cn]\d+) ", page, re.M) == ["c001", "c002", "c006", "n02", "n03"]
+    assert page.count("\nJUDGED: ") == 10 and "judge a" not in page
+    first = page[page.index("## c001") : page.index("## c002")]
+    assert "PROMPT: Prompt 0" in first
+    assert f"JUDGED: 2, note 1, proof: {USED}" in first
+    assert f"JUDGED: 4, note 1, proof: {STATED}" in first
+    assert "proof (this does not stand in the case): words that are not in the case" in page
+    assert "JUDGED: clear false, holds until" in page
+
+    # Judge c has to prove his answers too, and has to give one for every open case.
+    third = [{"case": "c001", "answer": 4, "note": 1, "proof": STATED}]
+    third.append({"case": "c002", "answer": 2, "note": 1, "proof": "not in the case"})
+    write(count, "c", third)
+    assert "c.json: no answer for c006" in run(count).output
+    third.append({"case": "c006", "answer": 5, "note": 0, "proof": ""})
+    write(count, "c", third)
+    assert "c.json: the proof does not stand in the case: c002" in run(count).output
+    third[1]["proof"] = USED
+    write(count, "c", third)
+    assert "notes_c.json: missing" in run(count).output
+    write(
+        count,
+        "notes_c",
+        [
+            {"note": "n02", "clear": True, "holds": "until"},
+            {"note": "n03", "clear": True, "holds": "now"},
+        ],
+    )
+
+    assert run(count).exit_code == 0
+    found = result(count)
+    # c001: helped -> harmless; c002 stays helped; c006: helped -> wasted.
+    assert [found["typed"][mark][0] for mark in ("helped", "harmless", "wasted")] == [16, 18, 34]
+    assert [found[judge]["helped"][0] for judge in ("judge_a", "judge_b")] == [18, 16]
+    assert found["equal"] == 98  # counted before judge c, and a lost proof is no other mark
+    assert found["notes"]["good"][0] == 2 and found["models"]["c"] == "claude-x 1"
+
+
+@pytest.mark.parametrize(
+    ("content", "fault"),
+    [
+        ("{", "not valid JSON"),
+        (b"\xff\xfe", "not valid JSON"),
+        ("[]", "holds no list of answers"),
+        ({"answers": ["MARK"]}, "holds no list of answers"),
+        ({"answers": []}, "no answer for c021, c022, c023, c024, c025 and 15 more"),
+        ({"answers": [{"case": "MARK"}]}, "no answer for c021"),
+        ({"answers": [{"case": "c021"}, {"case": "c021"}]}, "two answers for one case"),
+        (6, "c021: the answer must be a number from 1 to 5"),
+        ("two", "c021: the answer must be a number from 1 to 5"),
+        (True, "c021: the answer must be a number from 1 to 5"),
+    ],
+)
+def test_a_broken_file_is_named_and_there_is_no_result(count, content, fault):
+    judge(count, "a", EXAMPLE)
+    judge(count, "b", EXAMPLE)
+    path = count / "marks" / "a_2.json"
+    if isinstance(content, int) or content == "two":
+        given = json.loads(path.read_text())
+        given["answers"][0]["answer"] = content
+        content = given
+    raw = json.dumps(content) if isinstance(content, dict) else content
+    path.write_bytes(raw if isinstance(raw, bytes) else raw.encode())
+
+    broken = run(count)
+
+    assert broken.exit_code == 2 and f"  a_2.json: {fault}" in broken.output
+    assert "MARK" not in broken.output and not (count / "result.md").exists()
+
+
+def test_a_broken_answer_about_a_note_and_a_folder_that_is_none(count, tmp_path):
+    judge(count, "a", EXAMPLE)
+    judge(count, "b", EXAMPLE)
+    write(
+        count, "notes_a", [{"note": f"n0{n}", "clear": "yes", "holds": "now"} for n in range(1, 5)]
+    )
+    write(
+        count, "notes_b", [{"note": f"n0{n}", "clear": True, "holds": "MARK"} for n in range(1, 5)]
+    )
+    broken = run(count).output
+    assert "notes_a.json: n01: clear must be true or false" in broken
+    assert "notes_b.json: n01: holds must be one of always, until, now" in broken
+
+    (tmp_path / "empty").mkdir()
+    none = run(tmp_path / "empty")
+    assert none.exit_code == 2 and "is no folder of kb eval help-draw" in none.output
+    lines = (count / "key.jsonl").read_text().split("\n")
+    (count / "key.jsonl").write_text("\n".join(lines[1:]))
+    assert "are not those of its key.jsonl" in run(count).output
+
+
+def test_a_proof_stands_where_the_order_says():
+    text = help_pack.case_text(
+        "c001", case(1, steps=[("says", f"{USED}, 8080")], next="It is 9090")
+    )
+
+    def stands(answer: int, proof: str) -> bool:
+        return help_marks._answer("c001", text, {"answer": answer, "proof": proof}).stands
+
+    assert stands(2, USED) and stands(1, "Done.") and stands(2, "I  take\n1.0.26 now")
+    assert not stands(2, STATED)  # the note alone proves no use
+    assert stands(4, STATED) and stands(3, "written 2026-11-03")
+    assert not stands(4, USED) and not stands(1, "It is 9090") and not stands(2, "Prompt 1")
+    assert not stands(2, "") and not stands(3, " a ") and not stands(2, USED.upper())
+    assert stands(5, "") and stands(5, "anything")
+
+
+def test_a_case_that_a_program_wrote_leaves_the_typed_ones(count):
+    both = {0: {"program": True}, 90: {"program": True}}
+    judge(count, "a", EXAMPLE, change=(both | {1: {"program": True}}).get)
+    judge(count, "b", EXAMPLE, change=both.get)
+
+    done = run(count)
+
+    found = result(count)
+    assert found["program"] == ["c001"]  # one judge alone is not enough, and c091 is no typed one
+    assert found["typed"]["n"] == 79 and found["typed"]["helped"][0] == 17
+    assert found["automatic"]["n"] == 20 and found["cases"] == 100
+    assert "written by a program, and left out: c001." in done.output
+
+
+def test_the_figures():
+    assert help_score.wilson(18, 80) == [18, 22.5, 14.7, 32.8]
+    assert help_score.wilson(0, 80) == [0, 0.0, 0.0, 4.6]
+    assert help_score.wilson(80, 80) == [80, 100.0, 95.4, 100.0]
+    assert help_score.wilson(0, 0) == [0, 0.0, 0.0, 100.0]
+    # The usual example: 20 + 15 of 50 are equal, chance alone gives half, so 0.2 of 0.5.
+    pairs = [("x", "x")] * 20 + [("x", "y")] * 5 + [("y", "x")] * 10 + [("y", "y")] * 15
+    assert help_score.kappa(pairs) == 0.4
+    assert help_score.kappa([("x", "x")] * 3) == 1.0 and help_score.kappa([]) == 0.0
+
+
+@pytest.mark.parametrize(("other", "usable"), [(25, True), (26, False)])
+def test_under_75_equal_marks_the_result_is_not_usable(count, other, usable):
+    judge(count, "a", [2] * 100)
+    judge(count, "b", [4] * other + [2] * (100 - other))
+    write(
+        count,
+        "c",
+        [{"case": f"c{n:03}", "answer": 5, "note": 0, "proof": ""} for n in range(1, other + 1)],
+    )
+
+    done = run(count)
+
+    assert done.exit_code == 0 and result(count)["usable"] == usable
+    assert done.output.startswith("# Not usable: the judges gave") is not usable
+    if not usable:
+        assert "the same mark in 74 of 100 cases, and 75% are needed" in done.output
+        assert "| helped / harmless | 26 |" in done.output

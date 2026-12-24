@@ -487,6 +487,14 @@ Changes to search, models or prompts are measured on it first. `make eval` print
 number; `make eval EVAL_FLAGS=--compare` lists the cases whose rank or verdict changed since the newest clean nightly
 report of the same questions, also when that night had another embedder.
 
+**Does a shown note help?** `kb eval help-draw` takes 100 real cases (80 typed prompts, 20 automatic ones) and 40 new
+notes out of the stored transcripts into a private folder; two judges mark them by `eval/help_order.md`, a third
+decides where they differ, and `kb eval help-score` gives the shares with their 95 % ranges. A recall text is joined
+with its prompt over the parents of its record, and only pairs whose searched words `access_log` confirms are drawn
+(`recall_join.py`). It is run by hand, only reads the database, and asks no local model. It must be drawn within 90
+days, because then the searched words leave the log. `--check` instead of a folder prints how many texts find their
+prompt, and how often a session opened, named, replaced, linked or rejected a note or took a word from it.
+
 ## 9. Operation
 
 | Unit | When | What |

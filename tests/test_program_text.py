@@ -328,6 +328,12 @@ def test_a_note_about_anything_else_is_not(title, body):
         "can you test and simplify that?",
         "fix it and deploy",
         "add and commit",
+        "fix it with codex please",  # what it is was said before
+        "fix this and save tokens",
+        "ok add it, option 2",
+        "test everything again before the release",
+        "test it, then commit and push the release",
+        "explain current status",
         "ok",
         "x",
         "... !?",
@@ -351,6 +357,9 @@ def test_a_prompt_that_only_steers_names_no_topic(prompt):
         "please fix the deploy",  # the thing itself, not a command
         "can you explain the merge?",
         "remove codex from the release",
+        "please fix deploy",
+        "fix the last commit",
+        "explain what the deploy does",
         "how do we test this",
         "remove row 512",
         "پمپ کی حالت کیا ہے",

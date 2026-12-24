@@ -36,11 +36,13 @@ DO = frozenset(
     """fix fixed explain explained add added remove removed change changed rename simplify refactor
     improve test tested""".split()
 )
-#: The words of STEER that are the thing itself beside one of DO: "fix the deploy". What can be a
-#: command as well needs its article: "fix it and deploy" only steers.
-_THING = re.compile(
-    r"\b(?:(?:the|an?|this|that|our|my|your)\s+(?:push|commit|merge|deploy|release|reboot|restart)"
-    r"|tokens?|codex|claude|sessions?|status|state|checkpoint|option)\b"
+#: One of DO and, behind it, a word of STEER that is the thing itself: "fix the deploy", "explain
+#: what the last commit does". Not where the thing was named before, or where the next step begins:
+#: "fix it with codex", "test this before the release".
+_DONE_TO = re.compile(
+    rf"\b(?:{'|'.join(sorted(DO))})(?:\s+(?!(?:it|them|everything|and|or|but|so|then|with|before"
+    r"|after|until|now|current|currently)\b)\w+){0,3}\s+(?:push|commit|merge|deploy|release|reboot"
+    r"|restart|tokens?|codex|claude|sessions?|status|state|checkpoint|option)\b"
 )
 #: Whoever asks how or why wants to know something, also with no other word: "how do we deploy".
 ASKING = frozenset({"how", "why"})
@@ -52,10 +54,7 @@ _APOSTROPHES = str.maketrans("", "", "'’")
 def has_topic(text: str) -> bool:
     """Whether one word of ``text`` can name a thing."""
     text = text.lower().translate(_APOSTROPHES)
-    words = _WORD.findall(text)
-    if any(map(_names, words)):
-        return True
-    return not DO.isdisjoint(words) and _THING.search(text) is not None
+    return any(map(_names, _WORD.findall(text))) or _DONE_TO.search(text) is not None
 
 
 def _names(word: str) -> bool:

@@ -436,10 +436,12 @@ A daily scan of `KB_GIT_REPOS` and `kb ingest-repo` read README and CHANGELOG fi
 refused (invariant 9). A document is known by the name of the folder and its path, `web:docs/setup.md`; where the
 filter for secrets would take that for a setting, as in a folder named `service-token`, a slash stands between them.
 
-A document whose change was taken back is stored again with today's date, so the KB shows what git has. The daily
-scan archives the documents that a repository no longer has, and shows them again when they come back. Two listed
-repositories whose folders have the same name share their addresses, so both are left out for them. `kb ingest-repo`
-archives nothing. It refuses a repository whose folder has the name of a listed one of the same project, because the
+A document whose change was taken back is stored again with today's date, so the KB shows what git has. When all
+repositories are read, the daily scan archives the documents that one of them no longer has, and shows them again
+when they come back. While no embedder answers it archives nothing in a project where a document could not be stored:
+if that one was moved, its old address is all that shows it. Two listed repositories whose folders have the same name
+share their addresses, so for them no old text is stored again and nothing is archived. `kb ingest-repo` archives
+nothing either. It refuses a repository whose folder has the name of a listed one of the same project, because the
 daily scan would archive its documents.
 
 ## 8. Search quality

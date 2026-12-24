@@ -3,7 +3,8 @@
 The scan calls :func:`supersede_doc_refresh` for each document it stores again, and the nightly
 sweep takes the pairs that coexist all the same from :func:`same_uri_active_pairs`. A text that
 the KB has seen before stores nothing, so the scan asks :func:`shows_another_text` when a change
-was taken back. :func:`follow_git` hides the documents that are gone.
+was taken back. When everything is stored, :func:`hide_gone` hides the documents that are gone,
+and :func:`show_again` shows those that are back.
 """
 
 from __future__ import annotations
@@ -77,46 +78,55 @@ def supersede_doc_refresh(new_item_id: int) -> list[int]:
 
 
 def shows_another_text(project: str, uri: str, text: str) -> bool:
-    """Whether the KB shows a text of this document, and not this one."""
+    """Whether the newest text that the KB has of this document is another one, and this one is
+    not shown beside it (with the refresh switched off, two of them can be)."""
     with connect() as conn:
-        shown = conn.execute(
-            "SELECT i.body FROM items i JOIN sources s ON s.id = i.source_id "
-            "WHERE s.kind = 'git' AND s.uri = %s AND i.project = %s AND i.status = 'active'",
-            (uri, project),
+        revisions = conn.execute(
+            "SELECT i.body = %s, i.status = 'active' FROM items i "
+            "JOIN sources s ON s.id = i.source_id "
+            "WHERE s.kind = 'git' AND s.uri = %s AND i.project = %s ORDER BY i.id DESC",
+            (scrub(normalize(text))[0], uri, project),
         ).fetchall()
-    return bool(shown) and scrub(normalize(text))[0] not in {body for (body,) in shown}
+    return bool(revisions) and not revisions[0][0] and (True, True) not in revisions
 
 
-def follow_git(project: str, repo: str, tracked: set[str]) -> tuple[list[int], list[int]]:
-    """Archive the documents of ``repo`` that are not in ``tracked`` (paths in git), and show
-    those again that are back. Returns the ids of both; a status flip each way.
+def hide_gone(project: str, repo: str, here: set[str]) -> list[int]:
+    """Archive the documents of the folder ``repo`` whose :func:`address` is not in ``here``,
+    those that git has. Returns their ids; a status flip.
 
     A branch without the documents hides them until the next scan of one that has them. A
     repository without any document is more likely a broken one: nothing happens."""
-    if not tracked:
-        return [], []
+    if not here:
+        return []
     with connect() as conn:
-        rows = conn.execute(
-            "SELECT i.id, s.uri, i.status FROM items i JOIN sources s ON s.id = i.source_id "
-            "WHERE s.kind = 'git' AND i.project = %s "
-            "AND (starts_with(s.uri, %s) OR starts_with(s.uri, %s)) AND (i.status = 'active' "
-            "OR i.status = 'archived' AND i.meta->'archived'->>'reason' = %s) ORDER BY i.id",
-            (project, f"{repo}:", f"{repo}/", GONE),
+        shown = conn.execute(
+            "SELECT i.id, s.uri FROM items i JOIN sources s ON s.id = i.source_id "
+            "WHERE s.kind = 'git' AND i.project = %s AND i.status = 'active' "
+            "AND (starts_with(s.uri, %s) OR starts_with(s.uri, %s)) ORDER BY i.id",
+            (project, f"{repo}:", f"{repo}/"),
         ).fetchall()
-    here = {scrub(address(repo, path))[0] for path in tracked}  # as ingest stores it
-    shown = {uri for _id, uri, status in rows if status == "active"}
-    gone = [id_ for id_, uri, status in rows if status == "active" and uri not in here]
-    for id_ in gone:
-        archive_item(id_, reason=GONE)
-    newest = {uri: id_ for id_, uri, status in rows if status == "archived"}
-    back = [id_ for uri, id_ in newest.items() if uri in here - shown]
+    stored = {scrub(uri)[0] for uri in here}
+    return [id_ for id_, uri in shown if uri not in stored and archive_item(id_, reason=GONE)]
+
+
+def show_again(project: str, here: set[str]) -> list[int]:
+    """Show the documents of these addresses that :func:`hide_gone` hid. Returns their ids."""
     with transaction() as conn:
-        conn.execute(
-            "UPDATE items SET status = 'active', updated_at = now(), meta = meta - 'archived' "
-            "WHERE id = ANY(%s) AND status = 'archived'",
-            (back,),
-        )
-    return gone, back
+        rows = conn.execute(
+            """
+            WITH newest AS (
+                SELECT DISTINCT ON (s.uri) i.id, i.meta->'archived'->>'reason' AS reason
+                FROM items i JOIN sources s ON s.id = i.source_id
+                WHERE s.kind = 'git' AND i.project = %s AND s.uri = ANY(%s)
+                ORDER BY s.uri, i.status = 'active' DESC, i.id DESC
+            )
+            UPDATE items i SET status = 'active', updated_at = now(), meta = meta - 'archived'
+            FROM newest n WHERE i.id = n.id AND i.status = 'archived' AND n.reason = %s
+            RETURNING i.id
+            """,
+            (project, [scrub(uri)[0] for uri in here], GONE),
+        ).fetchall()
+    return [id_ for (id_,) in rows]
 
 
 def same_uri_active_pairs(project: str) -> list[tuple[int, int]]:

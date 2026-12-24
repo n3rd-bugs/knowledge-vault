@@ -280,9 +280,10 @@ def _run_reposcan() -> None:
         logger.exception("repo docs scan failed")
         return
     for s in summaries:
-        moved = f", {s.gone} gone, {s.back} back" if s.gone or s.back else ""
+        more = f", {s.errors} not stored" if s.errors else ""
+        more += f", {s.gone} gone, {s.back} back" if s.gone or s.back else ""
         logger.info(
-            "reposcan %s: %s docs ingested%s (project=%s)", s.repo, s.saved, moved, s.project
+            "reposcan %s: %s docs ingested%s (project=%s)", s.repo, s.saved, more, s.project
         )
 
 

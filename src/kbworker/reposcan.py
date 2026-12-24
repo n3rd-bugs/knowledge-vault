@@ -14,15 +14,17 @@ import subprocess
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from kbcore.config import settings
 from kbcore.doc_revisions import (
     address,
-    follow_git,
+    hide_gone,
+    show_again,
     shows_another_text,
     supersede_doc_refresh,
 )
-from kbcore.errors import InvalidOperation, KBError
+from kbcore.errors import EmbedderUnavailable, InvalidOperation, KBError
 from kbcore.ingest import ingest
 from kbcore.items import project_for_repo
 from kbcore.models import RepoScanSummary
@@ -203,38 +205,49 @@ def _namesakes(repo: Path) -> list[Path]:
     return sorted(path for path in listed if path.name == repo.name and path != repo)
 
 
-def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
-    """Ingest git-tracked docs from one repo. Returns which paths were ingested.
+class _Scan(NamedTuple):
+    repo: Path
+    summary: RepoScanSummary
+    here: set[str]  # the addresses of its documents
+    no_embedder: bool  # answered for one of them, so the KB may not have that one
 
-    ``follow`` also archives the documents that the repo no longer has. The daily scan asks
-    for it; a scan by hand can be of any copy of a repository. It is refused for one whose
-    documents the daily scan would hide again, because it knows another folder of that name."""
+
+def scan_repo(path: str | Path) -> RepoScanSummary:
+    """Ingest git-tracked docs from one repo by hand. Returns which paths were ingested.
+
+    This hides nothing, because it can be of any copy of a repository. It is refused for one
+    whose documents the daily scan would hide: it knows another folder of that name."""
     repo = Path(path).expanduser().resolve()
     if not (repo / ".git").exists():
         raise KBError(f"{repo} is not a git repository (no .git)")
-    repo_name = repo.name
-    project = _project(repo)
-    namesakes = _namesakes(repo)
     if repo not in [listed.resolve() for listed in settings.git_repos]:
-        for other in namesakes:
-            if _project(other) == project:
+        for other in _namesakes(repo):
+            if _project(other) == _project(repo):
                 raise InvalidOperation(
                     f"KB_GIT_REPOS lists {other}, a folder of the same name in the same project. "
                     f"Its daily scan would hide what only {repo} has. Rename the folder"
                 )
+    scan = _store_docs(repo)
+    scan.summary.back = len(show_again(scan.summary.project, scan.here))
+    return scan.summary
+
+
+def _store_docs(repo: Path) -> _Scan:
+    repo_name = repo.name
+    project = _project(repo)
+    namesakes = _namesakes(repo)
     commit = _short_head(repo)
 
     ingested: list[str] = []
     skipped = 0
     errors = 0
     superseded = 0
-    docs = [rel for rel in _tracked_files(repo) if is_doc_path(rel)]
-    gone, back = follow_git(project, repo_name, set(docs)) if follow else ([], [])
-    for rel in docs:
+    no_embedder = False
+    docs = {rel: address(repo_name, rel) for rel in _tracked_files(repo) if is_doc_path(rel)}
+    for rel, uri in docs.items():
         file_path = _safe_repo_file(repo, rel)
         if file_path is None:
             continue
-        uri = address(repo_name, rel)
         try:
             raw = file_path.read_bytes()
             text = raw.decode("utf-8", errors="replace")
@@ -263,15 +276,16 @@ def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
             # as errors without aborting the scan.
             if item_id is not None and settings.kb_auto_supersede_doc_refresh:
                 superseded += len(supersede_doc_refresh(item_id))
-        except Exception:  # noqa: BLE001 — one bad doc must not abort the scan
+        except Exception as e:  # noqa: BLE001 — one bad doc must not abort the scan
             logger.exception("failed to ingest %s:%s", repo_name, rel)
             errors += 1
+            no_embedder = no_embedder or isinstance(e, EmbedderUnavailable)
             continue
         if item_id is None:
             skipped += 1
         else:
             ingested.append(uri)
-    return RepoScanSummary(
+    summary = RepoScanSummary(
         repo=str(repo),
         project=project,
         commit=commit,
@@ -279,20 +293,31 @@ def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
         skipped_dupes=skipped,
         errors=errors,
         superseded=superseded,
-        gone=len(gone),
-        back=len(back),
     )
+    return _Scan(repo, summary, set(docs.values()), no_embedder)
 
 
 def scan_all() -> list[RepoScanSummary]:
-    """Scan every repo in ``KB_GIT_REPOS`` (the daily worker pass, §7.5)."""
-    summaries: list[RepoScanSummary] = []
+    """Scan every repo in ``KB_GIT_REPOS`` (the daily worker pass, §7.5).
+
+    Everything is stored before anything is hidden, because a document can have moved, also to
+    another repository. In a project where one could not be stored, as no embedder answered,
+    nothing is hidden until the next scan: the old address may be all that still shows it."""
+    scans: list[_Scan] = []
     for repo in settings.git_repos:
         if not (repo / ".git").exists():
             logger.warning("skipping %s: not a git repository", repo)
             continue
         try:
-            summaries.append(scan_repo(repo, follow=not _namesakes(repo.resolve())))
+            scans.append(_store_docs(repo.resolve()))
         except KBError:
             logger.exception("repo docs scan failed for %s", repo)
-    return summaries
+    waiting = {scan.summary.project for scan in scans if scan.no_embedder}
+    for repo, summary, here, _no_embedder in scans:
+        if summary.project in waiting:
+            logger.warning("no embedder answered: what is gone from %s stays visible", repo)
+        elif not _namesakes(repo):
+            summary.gone = len(hide_gone(summary.project, repo.name, here))
+    for _repo, summary, here, _no_embedder in scans:
+        summary.back = len(show_again(summary.project, here))
+    return [scan.summary for scan in scans]

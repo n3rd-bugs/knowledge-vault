@@ -8,10 +8,11 @@ import pytest
 from typer.testing import CliRunner
 
 from kbcli.main import app
-from kbcore import db
+from kbcore import db, embed
 from kbcore.config import settings
+from kbcore.errors import EmbedderUnavailable, ExtractionFailed
 from kbcore.items import set_project
-from kbworker import reposcan
+from kbworker import reposcan, watcher
 from kbworker.reposcan import scan_repo
 from tests.test_phase3_reposcan import _commit, _init_bare_git
 
@@ -103,3 +104,100 @@ def test_by_hand_the_folder_name_of_a_listed_repository_is_refused(kb, tmp_path,
     assert scan_repo(other).saved == 2
     assert [s.gone for s in reposcan.scan_all()] == [0]
     assert set(_shown("acme")) == {"README.md", "docs/x.md"}
+
+
+@pytest.fixture()
+def embedder(monkeypatch):
+    """The stand-in for the model server: ``embedder["fails"]`` is what it answers with."""
+    works, state = embed.embed_texts, {"fails": None}
+
+    def answer(texts, **kw):
+        if state["fails"] is not None:
+            raise state["fails"]
+        return works(texts, **kw)
+
+    monkeypatch.setattr(embed, "embed_texts", answer)
+    return state
+
+
+def test_a_document_that_moved_stays_visible_while_no_embedder_answers(
+    kb, tmp_path, monkeypatch, embedder, caplog
+):
+    """The path is part of what is embedded, so a moved document needs new vectors. The scan hid
+    the old path first and could not store the new one: no search found the document."""
+    text = "It has two lines."
+    repo = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": text})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    _write(repo, {"docs/bus.md": None, "docs/hardware/bus.md": text})
+    embedder["fails"] = EmbedderUnavailable("no embed host answered")
+    for _day in range(2):
+        with caplog.at_level("INFO"):
+            watcher._run_reposcan()
+        assert _shown("web") == {"README.md": "A shop.", "docs/bus.md": text}
+    assert "0 docs ingested, 1 not stored" in caplog.text
+    embedder["fails"] = None
+    (summary,) = reposcan.scan_all()
+    assert (summary.saved, summary.gone) == (1, 1)
+    assert _shown("web") == {"README.md": "A shop.", "docs/hardware/bus.md": text}
+
+
+def test_a_document_that_moved_to_another_repository_stays_visible_too(
+    kb, tmp_path, monkeypatch, embedder
+):
+    text = "It has two lines."
+    old = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": text})
+    new = _repo(tmp_path / "hardware", {"README.md": "The boards."})
+    away = _repo(tmp_path / "blog", {"README.md": "Old posts.", "docs/post.md": "One."})
+    set_project("acme", repos=[str(old), str(new)])
+    _listed(monkeypatch, old, new, away)
+    reposcan.scan_all()
+    _write(old, {"docs/bus.md": None})
+    _write(new, {"docs/shop-bus.md": text})
+    _write(away, {"docs/post.md": None})
+    embedder["fails"] = EmbedderUnavailable("no embed host answered")
+    assert [s.gone for s in reposcan.scan_all()] == [0, 0, 1], "another project does not wait"
+    with db.connect() as conn:
+        query = "SELECT title FROM items WHERE body = %s AND status = 'active'"
+        assert conn.execute(query, (text,)).fetchall() == [("docs/bus.md",)]
+        embedder["fails"] = None
+        assert [s.gone for s in reposcan.scan_all()] == [1, 0, 0]
+        assert conn.execute(query, (text,)).fetchall() == [("docs/shop-bus.md",)]
+
+
+def test_a_document_that_can_never_be_stored_does_not_stop_the_hiding(
+    kb, tmp_path, monkeypatch, embedder
+):
+    repo = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": "It has two lines."})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    _write(repo, {"docs/bus.md": None, "docs/bad.md": "The embedder refuses this one."})
+    embedder["fails"] = ExtractionFailed("400: input is too long")
+    (summary,) = reposcan.scan_all()
+    assert (summary.errors, summary.gone) == (1, 1)
+
+
+def test_a_document_that_returns_with_an_older_text_is_right_the_same_day(
+    kb, tmp_path, monkeypatch
+):
+    first, second = "It has two lines.", "It has three lines."
+    repo = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": first})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    for text in (second, None, first):
+        _write(repo, {"docs/bus.md": text})
+        reposcan.scan_all()
+        assert _shown("web").get("docs/bus.md") == text
+    (quiet,) = reposcan.scan_all()
+    assert (quiet.saved, quiet.gone, quiet.back) == (0, 0, 0)
+
+
+def test_an_older_text_that_is_still_shown_is_not_stored_again(kb, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "kb_auto_supersede_doc_refresh", False)
+    repo = _repo(tmp_path / "web", {"docs/bus.md": "It has two lines."})
+    _listed(monkeypatch, repo)
+    saved = []
+    for text in ("It has two lines.", "It has three lines.", "It has two lines."):
+        (repo / "docs" / "bus.md").write_text(text)
+        saved.append(reposcan.scan_all()[0].saved)
+    assert saved == [1, 1, 0]

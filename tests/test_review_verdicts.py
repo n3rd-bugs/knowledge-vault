@@ -134,6 +134,26 @@ def test_a_line_that_cannot_be_used_leaves_only_its_own_row_open():
     assert all("verdict" not in stamps(code)[i] for i, s in stamps(code).items() if 2 <= s["n"] < 7)
 
 
+def test_small_slips_in_the_form_are_read():
+    for n in range(6):
+        note(f"n{n}")
+    code = _batch()
+    text = [f"Batch: {code}:", "1. keep", "2: noise: empty", "3) old - is over"]
+    text += ["4 WRONG \u2014 q says no", "5 keep :", "6  confirm:the only one"]
+    found = review_verdicts.check("\n".join(text), code)
+    assert [tuple(found.said[n])[:2] for n in range(1, 7)] == [
+        ("keep", ""),
+        ("noise", "empty"),
+        ("old", "is over"),
+        ("wrong", "q says no"),
+        ("keep", ""),
+        ("confirm", "the only one"),
+    ]
+    for line in ("1 old-fashioned", "1 noisekeep", "1, keep", "1-6 keep", "1 keep it"):
+        with pytest.raises(InvalidOperation, match="1 of the 1 lines cannot be used"):
+            review_verdicts.check(f"batch {code}\n{line}")
+
+
 def test_an_answer_for_something_else_or_without_sense_changes_nothing():
     for n in range(9):
         note(f"n{n}")

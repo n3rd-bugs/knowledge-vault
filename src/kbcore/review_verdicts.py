@@ -51,8 +51,12 @@ GATE_SHARE, GATE_MIN = 0.30, 5
 #: ... or when more than one line in ten says nothing usable.
 UNUSABLE_ONE_IN = 10
 
-_FIRST = re.compile(r"batch ([0-9a-f]{6})", re.IGNORECASE)
-_LINE = re.compile(r"\d+\s+(keep|noise|wrong|old|confirm|dup [ab])\s*(?::\s*(.*))?", re.IGNORECASE)
+_FIRST = re.compile(r"batch:?\s+([0-9a-f]{6})[.:]?", re.IGNORECASE)
+#: "12. keep" and "12 old - over" are read as well: a refused answer costs a whole batch of tokens.
+_LINE = re.compile(
+    r"\d+[.:)]?\s+(keep|noise|wrong|old|confirm|dup [ab])(?:(?:\s*:|\s+[-\u2013\u2014])\s*(.*))?",
+    re.IGNORECASE,
+)
 _JUDGE = re.compile(r"[a-z0-9._-]{1,40}")
 
 

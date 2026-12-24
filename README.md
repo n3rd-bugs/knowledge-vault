@@ -220,10 +220,11 @@ running the installer — an existing config is never overwritten.
 
 **Which project a session files under.** The **git root's** directory name, slugified — so a
 session started in a subdirectory files under the repo, not the subdirectory. A workspace can name
-itself instead by putting one line in a `.kbproject` file at the repo root:
+itself instead by putting one line in a `.kbproject` file at the repo root. This makes a checkout file
+under `wonka`:
 
 ```bash
-echo 'wonka' > .kbproject     # this checkout files under 'wonka'
+echo 'wonka' > .kbproject
 ```
 
 Useful when the folder and the project are not the same thing: a clone or worktree under a

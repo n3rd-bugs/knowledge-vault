@@ -331,12 +331,14 @@ transcript is gone from the box. `install.sh` writes
 keeps it). A transcript with no checkpoint whose first record is older than the
 stamp was captured by a pre-wave-C hook that deleted its checkpoint, so the hook
 refuses to send it from 0 (`unseeded`, once a day in `flush-session.log`; the
-completion ping reads `kb ?/<size> unseeded`) until the owner seeds it:
+completion ping reads `kb ?/<size> unseeded`) until the owner seeds it. The first command prints the
+table per transcript; the second says that the KB has the session up to now, the third up to a byte
+(snapped to a line end):
 
 ```bash
-~/.claude/hooks/kb-flush-backfill.sh                         # the table per transcript
-~/.claude/hooks/kb-flush-backfill.sh --seed <sid> current    # already in the KB up to now
-~/.claude/hooks/kb-flush-backfill.sh --seed <sid> <bytes>    # captured up to here (snapped to a line end)
+~/.claude/hooks/kb-flush-backfill.sh
+~/.claude/hooks/kb-flush-backfill.sh --seed <sid> current
+~/.claude/hooks/kb-flush-backfill.sh --seed <sid> <bytes>
 ```
 
 A corrupt or empty checkpoint file takes the same refusal (`unseeded: … (offset

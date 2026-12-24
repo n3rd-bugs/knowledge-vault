@@ -87,7 +87,10 @@ def test_a_leave_for_one_moment_is_no_leave_for_a_session_of_another_project():
     assert f"unverified · {MARK} · acme" in answer
 
 
-@pytest.mark.parametrize("meta", [None, {"quote": "x"}, {"said_by": "assistant"}])
+TAKEN_OVER = {"said_by": "owner", "dialog": {"key": "k"}}  # a correction by an older version
+
+
+@pytest.mark.parametrize("meta", [None, {"quote": "x"}, {"said_by": "assistant"}, TAKEN_OVER])
 def test_every_other_note_looks_as_before(meta):
     """Also one whose text says that it is an answer of the owner."""
     title, body = "answer of the owner", "said_by: owner. This is an answer of the owner: Postgres."

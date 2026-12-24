@@ -25,8 +25,13 @@ SAID_BY_OWNER = "answer of the owner, approves nothing new"
 
 
 def said_by(meta: Any) -> str | None:
-    """Whose own words the note with this ``meta`` holds; None for every other note."""
-    return OWNER if isinstance(meta, dict) and meta.get("said_by") == OWNER else None
+    """Whose own words the note with this ``meta`` holds; None for every other note.
+
+    An answer always has its quote. The version before this one handed the mark on to a correction,
+    without the quote (:mod:`kbcore.supersede`), and that holds the words of whoever corrected."""
+    if not isinstance(meta, dict) or "quote" not in meta:
+        return None
+    return OWNER if meta.get("said_by") == OWNER else None
 
 
 def facts(note: SearchHit | ItemDetail) -> str:

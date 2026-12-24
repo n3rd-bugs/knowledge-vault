@@ -76,6 +76,10 @@ def store_triage(queue_id: int, triage: dict[str, Any], *, model: str | None = N
     (returns False); sibling detail keys are never clobbered (jsonb merge). A failure
     stamp (kbcore.triage_rest) is moved aside to ``triage_failed_prior`` — kept for
     audit, but a later re-queue (a dead dup target) must not read as resting.
+
+    Neither does the extractor's verdict (no ``model``) replace the one of a stronger model that
+    asked for the owner's yes meanwhile: a night picks its rows long before it judges the last
+    one, and it carries out a rejection by itself a few days later.
     """
     stamp = {
         TRIAGE_KEY: {
@@ -87,9 +91,9 @@ def store_triage(queue_id: int, triage: dict[str, Any], *, model: str | None = N
     with transaction() as conn:
         row = conn.execute(
             f"UPDATE review_queue SET detail = ({sql_retire_failure_stamp()}) || %s "
-            "WHERE id = %s AND resolved = false "
+            f"WHERE id = %s AND resolved = false AND (%s OR NOT {sql_worth_a_yes('detail')}) "
             "RETURNING id",
-            (Jsonb(stamp), queue_id),
+            (Jsonb(stamp), queue_id, model is not None),
         ).fetchone()
     return row is not None
 

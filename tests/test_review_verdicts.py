@@ -11,12 +11,14 @@ import pytest
 from kbcore import (
     consolidation,
     db,
+    llm,
     review,
     review_apply,
     review_apply_rails,
     review_apply_rows,
     review_batch,
     review_expire,
+    review_rejects,
     review_triage,
     review_verdicts,
     scope,
@@ -575,6 +577,32 @@ def test_a_note_worth_a_yes_does_not_expire():
         conn.execute("UPDATE review_queue SET created_at = now() - interval '90 days'")
     assert review_expire.expire_quiet_rows(30)["expired"] == 1
     assert row(q_other)[0] and not row(q_yes)[0]
+
+
+def test_the_night_does_not_write_over_a_note_worth_a_yes(monkeypatch):
+    """It picks hundreds of rows at once and judges for an hour. The answer of a batch comes in
+    between, and the night then archived the note that the owner should have been asked about."""
+    notes = dict(note(f"n{n}") for n in range(2))
+    seen: list[int] = []
+
+    def judge(item, *_a):
+        if not seen:  # the other row waits its turn while the owner's batch comes back
+            (yes,) = set(notes) - {item["id"]}
+            assert carried_out(answer(_batch(), {yes: "confirm: a real find"})) == 0
+            seen.append(yes)
+        return {"action": "reject_noise", "dup_of": None, "rationale": "small talk"}
+
+    monkeypatch.setattr(llm, "triage_extraction", judge)
+    review_triage.run_triage(10)
+    (yes,) = seen
+    resolved, detail = row(notes[yes])
+    assert not resolved and detail["confirm"]["why"] == "a real find"
+    assert detail["triage"]["action"] == "keep"
+    monkeypatch.setattr(settings, "kb_auto_apply_enabled", True)
+    monkeypatch.setattr(settings, "kb_auto_apply_cooling_days", 0)
+    assert review_apply.auto_apply_rejects()["applied_noise"] == 0
+    assert review_rejects.list_suggested_rejects() == [], "nor does the owner's bulk run"
+    assert status(yes)[0] == "active"
 
 
 def test_a_note_worth_a_yes_is_closed_only_by_its_number():

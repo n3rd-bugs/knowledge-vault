@@ -72,27 +72,27 @@ def test_no_advantage_lifts_a_note_that_does_not_fit(notes, monkeypatch):
 
 @pytest.fixture
 def answered(notes):
-    """``notes``, and what the owner answered in a dialog: unverified, with his mark."""
+    """``notes``, and what the owner answered in a dialog: unverified, with the mark."""
     question, said = "Which port has the pump?", "Answer: 9090"
     mark = {"said_by": "owner", "quote": f"Question: {question}\n{said}"}
-    his = ingest("acme", "decision", question, said, trust="unverified", meta=mark)
-    return {**notes, "his answer": his}
+    own = ingest("acme", "decision", question, said, trust="unverified", meta=mark)
+    return {**notes, "the answer": own}
 
 
 def test_an_answer_of_the_owner_counts_like_a_confirmed_note(answered, monkeypatch):
-    scores = {"extracted": AS_GOOD, "his answer": GOOD}
-    assert _order(answered, scores) == ["extracted", "his answer"], "0: relevance alone"
+    scores = {"extracted": AS_GOOD, "the answer": GOOD}
+    assert _order(answered, scores) == ["extracted", "the answer"], "0: relevance alone"
     monkeypatch.setattr(settings, "kb_rerank_prior_verified", 1.0)
-    assert _order(answered, scores) == ["his answer", "extracted"]
+    assert _order(answered, scores) == ["the answer", "extracted"]
     # Beside a confirmed one, relevance decides again, in both directions.
-    for first, second in (("his answer", "confirmed"), ("confirmed", "his answer")):
+    for first, second in (("the answer", "confirmed"), ("confirmed", "the answer")):
         assert _order(answered, {second: GOOD, first: AS_GOOD}) == [first, second]
 
 
 def test_an_answer_of_the_owner_that_does_not_fit_is_not_lifted(answered, monkeypatch):
     monkeypatch.setattr(settings, "kb_rerank_prior_verified", 1.0)
-    scores = {"his answer": WEAK, "extracted": GOOD}
-    assert _order(answered, scores) == ["extracted", "his answer"]
+    scores = {"the answer": WEAK, "extracted": GOOD}
+    assert _order(answered, scores) == ["extracted", "the answer"]
 
 
 def test_only_the_mark_of_the_owner_counts(notes, monkeypatch):

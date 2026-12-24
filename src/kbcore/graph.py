@@ -333,7 +333,7 @@ def similar(
     Excludes the item itself and any duplicate/superseded/archived item (only
     ``status='active'``). The "have I hit this bug before?" primitive — for a
     bug, its fix should surface near the top. ``same_project`` keeps to the project of
-    the item, ``without_answers`` leaves out what the owner said himself (kbcore.answers).
+    the item, ``without_answers`` leaves out the owner's own words (kbcore.answers).
     """
     with connect() as conn:
         # Validate existence first so a stale/guessed id raises a clean NotFound

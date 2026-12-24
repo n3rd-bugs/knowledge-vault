@@ -2,7 +2,7 @@
 ``kb_get`` (PLAN.md §5.4).
 
 `unverified · acme · 2026-12-22 · id 42`: how far it can be trusted, whose it is and how old. An
-answer of the owner (:mod:`kbcore.answers`) is named as one, with the day on which he gave it:
+answer of the owner (:mod:`kbcore.answers`) is named as one, with the day on which it was given:
 
 `unverified · answer of the owner · acme · 2026-12-22 · id 42`
 

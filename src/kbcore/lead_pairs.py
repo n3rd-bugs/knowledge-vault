@@ -71,8 +71,8 @@ def lead_pairs(
 
     Consolidation OUTPUT (``summary``/``report``) is excluded: it is not source knowledge to be
     re-consolidated, and nightly reports, near-identical boilerplate at ~0.98 cosine, would
-    collapse into each other and take the audit trail with them. So is what the owner said
-    himself (``meta.said_by``, :mod:`kbcore.answers`): no model folds or retires his words.
+    collapse into each other and take the audit trail with them. So are the owner's own
+    words (``meta.said_by``, :mod:`kbcore.answers`): no model folds or retires them.
 
     ``skip_judged`` drops pairs already recorded in ``contradiction_judgements`` at the current
     embed model: the contradiction step pays one model call per pair. ``limit`` bounds the

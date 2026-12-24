@@ -86,8 +86,8 @@ def refuse_owners_machine(machine: str) -> None:
     (kbworker.answers), so nobody else takes its name, on purpose or by chance."""
     if machine.lower() in settings.answer_machines:
         raise InvalidOperation(
-            f"{machine} is the name of a machine at which only the KB owner works, so only he can "
-            "set it up. KB_MACHINE on this machine gives it another name"
+            f"{machine} is the name of a machine at which only the KB owner works, so nobody else "
+            "can set it up. KB_MACHINE on this machine gives it another name"
         )
 
 

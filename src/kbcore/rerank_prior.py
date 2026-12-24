@@ -10,7 +10,7 @@ fitting note gets 0.999, another one 0.00003, twenty points apart), so an advant
 point changes the order among good answers and never lifts a note that does not fit.
 
 What the owner answered in a dialog (:mod:`kbcore.answers`) counts like a confirmed note here,
-although its trust is ``unverified``: a machine wrote it down, but he said it.
+although its trust is ``unverified``: a machine wrote it down, but the owner said it.
 """
 
 from __future__ import annotations

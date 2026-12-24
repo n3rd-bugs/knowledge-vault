@@ -129,7 +129,7 @@ class SearchHit(BaseModel):
     collapsed: list[int] = Field(default_factory=list)
     # Set when the search ran without its vector leg (kbcore.search_text_only).
     search_note: str | None = None
-    # 'owner': his own words (kbcore.badge). As JSON it is there for such a note only.
+    # 'owner': the owner's own words (kbcore.badge). As JSON it is there for such a note only.
     said_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def provenance_header(self) -> str:

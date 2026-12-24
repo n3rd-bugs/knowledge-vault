@@ -30,7 +30,7 @@ from kbcore.db import connect
 from kbcore.errors import InvalidOperation
 
 #: Consolidation OUTPUT is not source knowledge; excluded exactly as the dedupe excludes it.
-#: So is what the owner said himself (``meta.said_by``, kbcore.answers), in both queries below:
+#: So are the owner's own words (``meta.said_by``, kbcore.answers), in both queries below:
 #: an answer holds for its own project, and one of two linked notes can hide the other.
 EXCLUDED_TYPES = ("summary", "report")
 

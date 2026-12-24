@@ -11,8 +11,8 @@ candidates, for its report; no message asks the owner for them).
 
 Consolidation output (``summary`` / ``report`` items) is excluded from the
 candidate surface: it is derived from source knowledge, not source knowledge,
-so "verifying" it says nothing a human meant to say. So is what the owner said
-himself (``meta.said_by``, kbcore.answers): there is nothing to confirm.
+so "verifying" it says nothing a human meant to say. So are the owner's own
+words (``meta.said_by``, kbcore.answers): there is nothing to confirm.
 
 STEERING RESISTANCE (review #4 P1 — access_log is written by ANY grantee's
 searches, and this surface feeds the OWNER's promote decisions):

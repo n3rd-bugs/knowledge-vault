@@ -131,7 +131,7 @@ def test_an_answer_is_read_from_the_queue_with_its_day_project_and_machine(kb):
         (("Which PIN opens the test phone?", "4711"), "SECRET"),
         (("What is the login of the test machine?", "acme horse7"), "SECRET"),
         (("What is the one-time code?", "123456"), "SECRET"),
-        (("Which user shall I test with?", "acme, his password is horse7"), "SECRET"),
+        (("Which user shall I test with?", "acme, the password is horse7"), "SECRET"),
         (("Shall I go on?", "yes"), "GO_AHEAD"),
         (("Shall I go on?", "OK, go ahead."), "GO_AHEAD"),
         (("Shall I go on?", "Continue", ("Continue", ""), ("Stop", "")), "GO_AHEAD"),
@@ -842,7 +842,7 @@ def test_an_answer_that_was_stored_before_a_rule_existed_is_masked(kb):
 
 
 def test_the_command_shows_no_character_that_a_terminal_obeys(kb):
-    """Any machine may send a text, and the owner reads it in his terminal."""
+    """Any machine may send a text, and the owner reads it in a terminal."""
     sent(dialog(("Which one?", "\x1b]0;title\x07red\rgreen\tblue\x9b2J\r\nand more")))
     assert "Answer: \ufffd]0;title\ufffdred\ufffdgreen\tblue\ufffd2J\nand more\n" in kb_answers()
 

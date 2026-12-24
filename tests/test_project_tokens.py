@@ -70,8 +70,8 @@ def test_only_the_owner_sets_up_a_machine_whose_answers_count_as_his(kb, as_owne
         with pytest.raises(InvalidOperation, match="KB_MACHINE on this machine gives it another"):
             project_tokens.issue("alpha", machine="Laptop")
         assert project_tokens.issue("alpha", machine="alice-box").name == "alpha@alice-box"
-    his = project_tokens.issue("alpha", machine="laptop")
-    with scope.use_principal(principals.resolve_name(his.name)):
+    own = project_tokens.issue("alpha", machine="laptop")
+    with scope.use_principal(principals.resolve_name(own.name)):
         assert project_tokens.issue("alpha", machine="laptop").replaced, "it renews itself"
 
 

@@ -104,7 +104,7 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
     of all duplicate verdicts named an item of another project, which nothing may apply, and
     a title written there must not talk the judge into dropping a note here. Nor is an answer of
     the owner among them (kbcore.answers): of a cluster of duplicates the oldest is kept, and a
-    model's verdict would fold his words into an older note. Per-row taxonomy
+    model's verdict would fold the answer into an older note. Per-row taxonomy
     mirrors the ingest-queue drain: ExtractorUnavailable / EmbedderUnavailable stop the batch
     early (rows stay pending for the next night, no penalty); a row that stores nothing — the
     judge's two draws unparseable (ExtractionFailed) or a validation-rejected verdict — RESTS

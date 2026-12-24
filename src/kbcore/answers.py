@@ -12,8 +12,8 @@ Whoever reads it is told whose words it holds (:mod:`kbcore.badge`).
 
 WHAT THE MARK PROVES: from which machine the answer came. No client can write the meta of an item,
 but whoever holds the token of a machine can send a transcript with a dialog that never was. That
-nobody else works at the machines in ``KB_ANSWER_MACHINES`` is the owner's own statement, and a
-token with such a name comes only from him, or with a code that he made
+nobody else works at the machines in ``KB_ANSWER_MACHINES`` is the owner's own statement, and only
+the owner, or a code that the owner made, gives a token such a name
 (:func:`kbcore.project_tokens.refuse_owners_machine`).
 """
 

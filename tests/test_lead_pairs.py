@@ -169,15 +169,15 @@ def test_an_item_that_retires_during_the_scan_is_not_offered(notes, monkeypatch)
 
 
 def test_what_the_owner_said_is_in_no_pair(notes):
-    """No verdict of a model may fold or retire his words (kbcore.answers). All other pairs stay
-    as they are, in their order."""
-    his = notes[3]
+    """No verdict of a model may fold or retire the owner's words (kbcore.answers). All other
+    pairs stay as they are, in their order."""
+    own = notes[3]
     everything = _reference(0.5, 2.0)
     with db.transaction() as conn:
         conn.execute(
-            'UPDATE items SET meta = meta || \'{"said_by": "owner"}\' WHERE id = %s', (his,)
+            'UPDATE items SET meta = meta || \'{"said_by": "owner"}\' WHERE id = %s', (own,)
         )
-    others = [pair for pair in everything if his not in pair[:2]]
+    others = [pair for pair in everything if own not in pair[:2]]
     assert len(everything) - len(others) > 3
     assert lead_pairs.lead_pairs(PROJECT, 0.5, 2.0) == others
 

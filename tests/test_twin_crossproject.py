@@ -162,10 +162,10 @@ def test_what_the_owner_said_is_no_candidate(kb):
     first, _other = _pair("which database", "Answer: Postgres", sim=0.99)
     _other, second = _pair("who may deploy", "Answer: only the owner", sim=0.98)
     assert len(twin_crossproject.enumerate_candidates()) == 2
-    for his in (first, second):
+    for own in (first, second):
         with db.transaction() as conn:
             conn.execute(
-                'UPDATE items SET meta = meta || \'{"said_by": "owner"}\' WHERE id = %s', (his,)
+                'UPDATE items SET meta = meta || \'{"said_by": "owner"}\' WHERE id = %s', (own,)
             )
     pairs, coverage = twin_crossproject.probe_candidates()
     assert (pairs, coverage.eligible) == ([], 2)

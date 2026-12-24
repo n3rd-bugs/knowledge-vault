@@ -658,7 +658,7 @@ def test_while_the_embedder_is_away_the_answers_wait(desk, monkeypatch, caplog):
         m.setattr(embed, "embed_texts", away)
         with caplog.at_level(logging.WARNING, logger="kbworker.watcher"):
             assert answers.collect() == 1
-    assert len(calls) == 2, "it does not ask for each answer"
+    assert len(calls) == 3, "it asks once more whether anybody is there, not for each answer"
     assert [r.levelname for r in caplog.records] == ["WARNING"]
     assert not marker().exists()
     assert answers.collect() == 2
@@ -692,6 +692,28 @@ def test_a_text_that_the_embedder_refuses_costs_one_warning(desk, monkeypatch, c
     with caplog.at_level(logging.WARNING, logger="kbworker.watcher"):
         assert answers.collect() == 2
     assert [r.getMessage() for r in caplog.records] == ["no note of the answer dialog:two#1"]
+    assert marker().exists()
+
+
+def test_a_text_on_which_the_embedder_always_fails_holds_up_no_other_answer(
+    desk, monkeypatch, caplog
+):
+    """A model server can answer 500 to one text and serve all others. That it is away for a
+    moment costs no answer."""
+    sent(asked("one"), asked("two"), asked("three"), asked("four"))
+    real, away = embed.embed_texts, iter([True])
+
+    def fails(texts, **_kw):
+        text = "".join(texts)
+        if "two" in text or ("four" in text and next(away, False)):
+            raise EmbedderUnavailable("HTTP 500")
+        return real(texts)
+
+    monkeypatch.setattr(embed, "embed_texts", fails)
+    with caplog.at_level(logging.WARNING, logger="kbworker.watcher"):
+        assert [answers.collect(), answers.collect()] == [3, 0]
+    assert [n["title"] for n in notes()] == ["Which one?", "Which three?", "Which four?"]
+    assert {r.getMessage() for r in caplog.records} == {"no note of the answer dialog:two#1"}
     assert marker().exists()
 
 

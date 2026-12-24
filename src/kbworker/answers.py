@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kbcore import answers
+from kbcore import answers, embed
 from kbcore.answers import Answer, Row
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable, EmbedderUnavailable
@@ -107,13 +107,19 @@ def _stored(answer: Answer) -> bool:
     """Whether a note was made. An answer that cannot be stored costs one warning."""
     if answer.no_note or machine(answer.sent_by) not in settings.answer_machines:
         return False
-    try:
-        return answers.store(answer) is not None
-    except (EmbedderUnavailable, DatabaseUnavailable):
-        raise
-    except Exception:  # noqa: BLE001 — a text that the embedder refuses must not stop the others
-        logger.warning("no note of the answer %s", answer.uri, exc_info=True)
-        return False
+    for again in (True, False):
+        try:
+            return answers.store(answer) is not None
+        except DatabaseUnavailable:
+            raise
+        except Exception as e:  # noqa: BLE001 — one text must not stop the others
+            if isinstance(e, EmbedderUnavailable):
+                embed.embed_one("Is anybody there?")  # raises when not: then all answers wait
+                if again:
+                    continue  # it was away for a moment
+            logger.warning("no note of the answer %s", answer.uri, exc_info=True)
+            break
+    return False
 
 
 def _path() -> Path:

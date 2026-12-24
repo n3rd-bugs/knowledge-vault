@@ -323,10 +323,11 @@ what arrives meanwhile can be found when the pass is over. A passage has a time,
 speaker: `person` (whoever typed there), `claude`, `agent` (a report), `session` (a message from another session),
 `summary` (written at a compaction) or `unknown` (plain text, which is what a session on this server sends; its time
 is that of its arrival). A person's message stands alone, with the end of what was said before it, so that a bare
-"yes" is found by its question. The output of tools, notices and the program's own text stay out, and session mail
-with them. Today's scrub rules run before the text is cut. A row that cannot be cut is marked, and the log names its
-number. `kb said build` does all of it at once, `kb said status` counts, and `kb said clear` removes the passages:
-they are copies, and the queue keeps every word.
+"yes" is found by its question. The output of tools, notices and the program's own text stay out, session mail with
+them, and what a fork took over from its original (§7.2): that is found where it was said. Today's scrub rules run
+before the text is cut. A row that cannot be cut is marked, and the log names its number. `kb said build` does all of
+it at once, `kb said status` counts, and `kb said clear` removes the passages: they are copies, and the queue keeps
+every word.
 
 ### 7.2 Sessions (`sessions.py`, `recall.py`, `contrib/claude/kb-session-flush`)
 

@@ -24,6 +24,15 @@ from kbcore.config import Settings, settings
 from kbcore.errors import InvalidOperation
 from kbworker import container_watch, said_build, silence_watch, watcher
 from kbworker.consolidate import ADVISORY_KEY
+from tests.test_program_text import (
+    AS_DATA,
+    CONTINUED,
+    FROM_A_SESSION,
+    MARKER,
+    RESUME,
+    TRANSCRIPT,
+    _message,
+)
 from tests.test_session_records import (
     DIALOG,
     REPORT,
@@ -175,6 +184,48 @@ def test_nothing_of_the_machinery_becomes_a_passage():
     assert passages() == [
         ("s1", "claude", "", "I look at it."),
         ("s1", "person", "I look at it.", "why is this wrong?"),
+    ]
+
+
+def test_the_sentences_that_the_program_puts_around_words_are_in_no_passage():
+    story = "The pump test was left out."
+    sent = f"Another Claude session sent a message:\n{_message('The bench is free.')}"
+    queue(
+        said_at(
+            0,
+            summary(f"{CONTINUED}\n\n{story}\n\n{TRANSCRIPT}\n{RESUME}"),
+            while_working(f"{sent}\n{FROM_A_SESSION}", "prompt", "peer"),
+            user(f"{MARKER}\n{AS_DATA}"),
+            user("Then start phase 2."),
+        )
+    )
+    build()
+    assert [(who, text) for _session, who, _before, text in passages()] == [
+        ("summary", story),
+        ("session", "The bench is free."),
+        ("person", "Then start phase 2."),
+    ]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_what_a_fork_copied_stands_where_it_was_said(known):
+    """A fork begins with a copy of all that was said before (kbcore.session_copies)."""
+    spoken = said_at(0, user("Which pump leaks?"), assistant("Pump 3 leaks."))
+    copies = jsonl(
+        *(
+            json.loads(line) | {"forkedFrom": {"sessionId": "s1", "messageUuid": f"m{n}"}}
+            for n, line in enumerate(spoken.splitlines())
+        )
+    )
+    if known:
+        queue(spoken, "session:s1")
+    queue(copies + said_at(9, user("And pump 4?")), "session:s2")
+    build()
+    first = "s1" if known else "s2"  # nobody else has the words of a session that never came
+    assert [(session, text) for session, _who, _before, text in passages()] == [
+        (first, "Which pump leaks?"),
+        (first, "Pump 3 leaks."),
+        ("s2", "And pump 4?"),
     ]
 
 

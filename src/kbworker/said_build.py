@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 import psycopg
 
-from kbcore import said
+from kbcore import program_text, said, session_copies
 from kbcore.config import settings
 from kbcore.db import connect, fail_fast, lock_is_held
 from kbcore.queue_groups import normalise_source_uri
@@ -155,15 +155,17 @@ def passages(row: said.Row) -> list[said.Piece]:
 
 
 def _said(row: said.Row) -> list[tuple[datetime, str, str]]:
-    """Time, speaker and words of everything that was said in the row."""
-    found = list(records(row.content.encode()))
-    lines = sum(1 for line in row.content.split("\n") if line.strip())
+    """Time, speaker and words of everything that was said in the row, without what a fork took
+    over from its original: that is found where it was said."""
+    content = session_copies.own_text(row.content, normalise_source_uri(row.uri) or "")
+    found = list(records(content.encode()))
+    lines = sum(1 for line in content.split("\n") if line.strip())
     # Of a piece of a transcript at most two lines do not parse, the first and the last: parts
     # of a record that was cut, usually the output of a tool. More than that, and most of the
     # lines, is plain text.
     odd = lines - len(found)
     if (odd > 2 and odd * 2 > lines) or _LOCAL.fullmatch((row.uri or "").strip()):
-        text = _storable(row.content)
+        text = _storable(content)
         return [(row.created_at, said.UNKNOWN, text)] if text else []
     out = []
     for record in found:
@@ -174,9 +176,10 @@ def _said(row: said.Row) -> list[tuple[datetime, str, str]]:
 
 
 def _storable(text: str) -> str:
-    """``text`` without the program's blocks, without characters that Postgres refuses and
-    without secrets. The scrub comes before the cut: half a secret has no form that a rule knows."""
-    return scrub(clean(_without_blocks(text)))[0].strip()
+    """``text`` without the program's blocks and sentences, without characters that Postgres
+    refuses and without secrets. The scrub comes before the cut: half a secret has no form that a
+    rule knows."""
+    return scrub(clean(program_text.inner(_without_blocks(text))))[0].strip()
 
 
 def _without_blocks(text: str) -> str:

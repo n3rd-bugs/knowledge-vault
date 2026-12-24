@@ -247,15 +247,20 @@ def search_test() -> None:
         row("failed", "search test", "", reason)
         return
     pairs = re.findall(r"^(hit@5|MRR): ([\d.]+) -> ([\d.]+)$", done.stdout, re.M)
+    changed = re.findall(r"^  (#\d+: .*)$", done.stdout, re.M)
     if not pairs:
-        alone = re.search(r"^hit@5: [\d.]+", done.stdout, re.M)
-        what = f"{alone.group()}, nothing to compare with" if alone else "no questions"
+        alone = re.search(r"^(hit@5: [\d.]+) +(MRR: [\d.]+)$", done.stdout, re.M)
+        what = f"{alone[1]}, {alone[2]}, nothing to compare with" if alone else "no questions"
         row("skipped", "search test", "", what)
+        changed = [f"#{n}: FAIL" for n in re.findall(r"^ *(\d+) +\S+ +FAIL\b", done.stdout, re.M)]
     for name, then, now in pairs:
         fell = round(float(then) - float(now), 4) > SEARCH_DROP
         row("failed" if fell else "ok", f"search test, {name}", then, now)
-    for line in re.findall(r"^  (#\d+: .*)$", done.stdout, re.M):
+    for line in changed:
         note(f"question {line}")
+    tally = re.search(r"^rerank: active (\d+) / fallback (\d+) / off (\d+)$", done.stdout, re.M)
+    if tally and (without := int(tally[2]) + int(tally[3])):
+        note(f"{without} of {without + int(tally[1])} questions had no reranker, which costs hits")
 
 
 def short_night(minutes: int) -> None:

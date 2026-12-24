@@ -79,7 +79,7 @@ def test_an_error_is_told_by_its_class_and_place_only():
         ),
         (
             "hit@5: 0.9100   MRR: 0.8000\n",
-            ["skipped|search test||hit@5: 0.9100, nothing to compare with"],
+            ["skipped|search test||hit@5: 0.9100, MRR: 0.8000, nothing to compare with"],
         ),
         ("golden set is empty\n", ["skipped|search test||no questions"]),
     ],
@@ -88,6 +88,48 @@ def test_the_search_test_fails_only_when_it_fell_far(monkeypatch, printed, out, 
     _program(monkeypatch, (0, out, ""))
     checks.search_test()
     assert printed() == expected
+
+
+ALONE = """\
+case  rank  status
+   1  1     ok
+   2  -     ok
+  67  MISS  FAIL (expected)
+ 104  3     FAIL (absent; top)
+hit@5: 0.9100   MRR: 0.8000
+rerank: active {active} / fallback {fallback} / off {off}
+no clean nightly report of these questions to compare with
+"""
+
+
+@pytest.mark.parametrize(
+    ("active", "fallback", "off", "said"),
+    [
+        (104, 0, 0, []),
+        (100, 3, 1, ["  4 of 104 questions had no reranker, which costs hits"]),
+        (0, 0, 104, ["  104 of 104 questions had no reranker, which costs hits"]),
+    ],
+)
+def test_a_search_test_without_a_report_names_what_failed(
+    monkeypatch, capsys, active, fallback, off, said
+):
+    out = ALONE.format(active=active, fallback=fallback, off=off)
+    _program(monkeypatch, (0, out, ""))
+    checks.search_test()
+    shown = capsys.readouterr().err.splitlines()
+    assert shown == [
+        "  running the search test",
+        "  question #67: FAIL",
+        "  question #104: FAIL",
+        *said,
+    ]
+
+
+def test_with_a_report_only_the_changed_questions_are_named(monkeypatch, capsys):
+    changed = "  #67: MISS -> 4, FAIL -> ok\nhit@5: 0.9100 -> 0.9200\nMRR: 0.8000 -> 0.8100\n"
+    _program(monkeypatch, (0, ALONE.format(active=104, fallback=0, off=0) + changed, ""))
+    checks.search_test()
+    assert capsys.readouterr().err.splitlines()[1:] == ["  question #67: MISS -> 4, FAIL -> ok"]
 
 
 def test_a_search_test_that_ends_with_an_error(monkeypatch, printed):

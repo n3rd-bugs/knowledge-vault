@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -312,6 +313,27 @@ def test_the_report_names_its_alerts_in_the_words_of_the_morning_push(monkeypatc
     ]
     assert set(meta["alerts"]) <= set(digest.digest_lines(counts))
     assert kb_line()[1].endswith(f"4 alerts, first: {QUIET.removeprefix('ALERT: ')}")
+
+
+def test_a_night_is_not_good_when_the_account_for_the_copies_is_full(monkeypatch, tmp_path):
+    """Every line of the morning push that begins with ALERT also stands in the report."""
+    monkeypatch.setattr(settings, "kb_drive_alert_weeks", 4)
+    monkeypatch.setattr(settings, "kb_state_dir", tmp_path)
+    now, gb = datetime.now(UTC).isoformat(), 2**30
+    drive = {"at": now, "total": 200 * gb, "used": 188 * gb, "free": 12 * gb, "weeks": 0.4}
+    backup = {"ended_at": now, "last_dump_at": now, "result": "ok", "dump_bytes": 5 * gb}
+    backup |= {"offsite_enabled": True, "last_offsite_at": now, "drive": drive}
+    (tmp_path / "backup-last.json").write_text(json.dumps(backup))
+    (tmp_path / "restore-drill.json").write_text(json.dumps({"time": now, "result": "pass"}))
+    counts = {"queued_drained": 3}
+    _body, meta = _written(counts)
+    full = "Drive has no room for 3 more nights, 12.0 GB free"
+    assert meta["alerts"] == [ln for ln in digest.digest_lines(counts) if ln.startswith("ALERT: ")]
+    assert meta["alerts"] == [f"ALERT: {full}"]
+    assert kb_line()[1:] == (
+        f"The last nightly report, less than a minute ago: 1 alert, first: {full}",
+        True,
+    )
 
 
 def test_the_body_of_the_report_and_the_morning_push_are_as_before(monkeypatch):

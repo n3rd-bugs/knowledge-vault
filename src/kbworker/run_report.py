@@ -33,6 +33,7 @@ from kbcore.db import check_lock, lock_retaken
 from kbcore.ingest import ingest
 from kbworker import ensemble_yield
 from kbworker.digest_backup_lines import backup_alert_lines
+from kbworker.digest_drive_lines import drive_alert_lines
 from kbworker.digest_health_lines import disk_lines, health_alert_lines
 from kbworker.digest_lines import _eval_red_line
 
@@ -209,7 +210,8 @@ def _note_alerts(counts: dict[str, Any]) -> None:
     page (kbcore.session_board). A list, so meta only and for the owner alone. No test question
     is in it: of a red search test it has the line with the numbers."""
     try:
-        alerts = health_alert_lines(counts) + backup_alert_lines(counts) + disk_lines(counts)
+        alerts = health_alert_lines(counts) + backup_alert_lines(counts)
+        alerts += disk_lines(counts) + drive_alert_lines(counts)
         if counts.get("eval_regression") or counts.get("eval_regression_open"):
             alerts.append(_eval_red_line(counts))
     except Exception:  # noqa: BLE001 — a report without them is still written

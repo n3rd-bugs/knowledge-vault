@@ -174,10 +174,13 @@ def test_a_folder_that_the_caller_holds_open_does_not_come_along(home):
 def test_the_python_environment_runs_inside_and_cannot_be_changed(home):
     venv = Path(sys.prefix)
     code = "import psycopg, sys; print(sys.prefix); open(sys.prefix + '/written', 'w')"
-    seen = _box(home, "--python", str(venv), "--", "python", "-c", code)
+    try:
+        seen = _box(home, "--python", str(venv), "--", "python", "-c", code)
+        assert not (venv / "written").exists()
+    finally:  # or one fault would fail every later run in this environment
+        (venv / "written").unlink(missing_ok=True)
     assert seen.stdout == f"{venv.resolve()}\n", seen.stderr
     assert "Read-only file system" in seen.stderr
-    assert not (venv / "written").exists()
 
 
 @sealed

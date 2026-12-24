@@ -34,7 +34,7 @@ _LISTED = """
        AND i.type NOT IN ('summary', 'report')
        AND (%(project)s::text IS NULL OR i.project = %(project)s)
        AND (i.id = ANY(%(named)s)
-            OR (length(i.body) <= %(short)s AND i.meta->>'said_by' IS NULL))
+            OR (length(i.body) <= %(short)s AND NOT (i.meta ? 'said_by')))
      ORDER BY i.id
 """
 

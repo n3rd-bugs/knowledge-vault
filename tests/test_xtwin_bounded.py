@@ -16,11 +16,12 @@ with tests/test_twin_crossproject.py; the 14B judge (llm.chat) is the only mock.
 
 from __future__ import annotations
 
+import psycopg
 import pytest
 from typer.testing import CliRunner
 
 from kbcli.main import app
-from kbcore import llm, twin_crossproject
+from kbcore import db, graph, llm, twin_crossproject
 from tests.test_twin_crossproject import PA, PB, _judge_yes, _pair
 
 runner = CliRunner()
@@ -106,6 +107,33 @@ def test_knn_parameter_plumbs_through(kb):
     pairs, _cov = twin_crossproject.probe_candidates(threshold=0.93, knn=1)
 
     assert [{p.a.item_id, p.b.item_id} for p in pairs] == [set(pair)]
+
+
+@pytest.mark.parametrize(
+    "search",
+    [
+        lambda note: twin_crossproject.probe_candidates(probe_limit=1),
+        lambda note: graph.similar(note, same_project=True, without_answers=True),
+    ],
+)
+def test_leaving_out_the_answers_does_not_hide_the_notes_from_the_planner(kb, monkeypatch, search):
+    """Postgres knows nothing about ``meta->>'said_by' IS NULL`` and supposes that it holds for one
+    note in 200. For so few it left the vector index: at 30,000 notes 170 ms a question, not 5."""
+    note = [_pair(f"note {n}", "says something", sim=0.5) for n in range(40)][0][0]
+    with db.transaction() as conn:
+        conn.execute("ANALYZE items")
+        conn.execute("ANALYZE chunks")
+    execute, expected = psycopg.Connection.execute, []
+
+    def spy(conn, query, params=None, **kwargs):
+        if "ORDER BY" in str(query) and "<=>" in str(query):
+            ((plan,),) = execute(conn, f"EXPLAIN (FORMAT JSON) {query}", params).fetchall()
+            expected.append(plan[0]["Plan"]["Plans"][0]["Plan Rows"])  # what goes into the LIMIT
+        return execute(conn, query, params, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", spy)
+    search(note)
+    assert len(expected) == 1 and expected[0] >= 20, expected  # there are 40
 
 
 # --- the CLI coverage line ---------------------------------------------------

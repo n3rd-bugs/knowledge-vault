@@ -32,7 +32,7 @@ _LEADS = """
 SELECT i.id, vector_send(c.embedding)
 FROM items i JOIN chunks c ON c.item_id = i.id AND c.ord = 0
 WHERE i.project = %(project)s AND i.status = 'active' AND i.type NOT IN ('summary', 'report')
-  AND i.meta->>'said_by' IS NULL
+  AND NOT (i.meta ? 'said_by')
   AND c.embedding IS NOT NULL AND c.embed_model = %(model)s
 ORDER BY i.id
 """

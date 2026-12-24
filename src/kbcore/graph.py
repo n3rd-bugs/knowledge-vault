@@ -360,7 +360,8 @@ def similar(
             vis_where += " AND i.project = %(own)s"
             vis_named = {**vis_named, "own": anchor[0]}
         if without_answers:
-            vis_where += " AND i.meta->>'said_by' IS NULL"
+            # Not ->> ... IS NULL: Postgres takes that for one note in 200 and leaves the index.
+            vis_where += " AND NOT (i.meta ? 'said_by')"
         _tune_vector_scan(conn)  # the rows left out must not use up the first window
         rows = conn.execute(
             f"""

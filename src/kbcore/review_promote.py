@@ -73,7 +73,7 @@ _CANDIDATE_FROM = """
     WHERE i.status = 'active'
       AND s.trust = 'unverified'
       AND i.type <> ALL(%(excluded)s)
-      AND i.meta->>'said_by' IS NULL
+      AND NOT (i.meta ? 'said_by')
       AND COALESCE(al.recalls, 0) >= %(min_recalls)s
       AND (%(project)s::text IS NULL OR i.project = %(project)s)
       AND (%(item_type)s::text IS NULL OR i.type = %(item_type)s)

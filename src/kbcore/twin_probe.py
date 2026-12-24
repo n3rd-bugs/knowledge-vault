@@ -79,7 +79,7 @@ FROM items ia
 JOIN chunks ca ON ca.item_id = ia.id AND ca.ord = 0
 WHERE ia.status = 'active'
   AND ia.type <> ALL(%(skip_types)s)
-  AND ia.meta->>'said_by' IS NULL
+  AND NOT (ia.meta ? 'said_by')
   AND ca.embedding IS NOT NULL AND ca.embed_model = %(model)s
   {probe_filter}
 """
@@ -94,7 +94,7 @@ FROM chunks cb
 JOIN items ib ON ib.id = cb.item_id
 WHERE cb.ord = 0 AND cb.embed_model = %(model)s AND cb.embedding IS NOT NULL
   AND ib.status = 'active' AND ib.type <> ALL(%(skip_types)s)
-  AND ib.meta->>'said_by' IS NULL
+  AND NOT (ib.meta ? 'said_by')
   AND ib.project <> %(pproj)s
   {nb_filter}
 ORDER BY cb.embedding <=> %(v)s::vector

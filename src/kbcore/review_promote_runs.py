@@ -36,7 +36,7 @@ _RUNS_SQL = """
            array_agg(DISTINCT i.project ORDER BY i.project) AS projects
       FROM sources s
       JOIN items i ON i.source_id = s.id
-     WHERE s.kind = 'session' AND i.meta->>'said_by' IS NULL
+     WHERE s.kind = 'session' AND NOT (i.meta ? 'said_by')
        AND s.ingested_at >= now() - make_interval(days => %(days)s)
      GROUP BY s.uri
     HAVING count(*) FILTER (WHERE i.status = 'active' AND s.trust = 'unverified'

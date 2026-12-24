@@ -256,7 +256,9 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # --- how a person writes a login down -------------------------------------------------
 #
 # The value does not follow its label directly. What is written ABOUT passwords looks much the
-# same, so a rule here also wants to see where the value ends: with its line or its quotes.
+# same, so a rule here also wants to see where the value ends: with its line, its quotes or its
+# cell. And two places where a rule can begin never share a value, or the time grows with the
+# square: 80 KB of `**Password:**x1` took three minutes until a blank had to follow the label.
 
 _BREAK = r"(?: \r?\n | (?: \\{1,7}r )? \\{1,7}n )"
 # On a line below: up to two empty ones between, each with the number that a listing gives it.
@@ -274,14 +276,34 @@ _NOR = rf"""(?!
   | (?i: u?int\d | base\d | sha-?\d | argon2 | pbkdf2 | oauth | jwt )
 )"""
 
+
+def _cell_with(some: str) -> str:
+    """A cell of a table that has one of ``some`` characters."""
+    return rf"(?= [^{_NO}|\"'`\\{some}]{{0,40}}+ [{some}] )"
+
+
 SECRET_PATTERNS += [
-    # `Password:` and the value on a line below.
+    # `Password:` and the value on a line below; `**Password:** …` and `**Token**: …`.
     (
         "credential",
         _rule(
-            rf"""( {_KEY} `? \*{{0,3}} {_GAP} [=:] \*{{0,3}}+ {_GAP} {_BELOW}
+            rf"""( {_KEY} `? (?: \*{{0,3}} {_GAP} [=:] \*{{0,3}}+ {_GAP} {_BELOW}
+                             | (?: \*{{1,3}} {_GAP} [=:] | {_GAP} [=:] \*{{1,3}} ) {_B}++ )
                    (?: {_OPEN} (?! [,:}}\]] ) )? )
                  {_NOR} {_NO_WORD} {_NOT_A_SECRET} (?> {_value(6)} ) {_ALONE}"""
+        ),
+    ),
+    # `| Password | … |`. Commits, dates and versions stand behind such a word too, so the value
+    # must look random: a digit beside both cases of letters, or 16 letters and digits in a run.
+    (
+        "credential",
+        _rule(
+            rf"""( \| (?<!\|\|) [\w./@\x20*`-]{{0,40}}? (?i: passw(?:or)?d | passphrase | secret
+                     | token | (?:api|access|secret)[\x20_-]?key )
+                   [*`]{{0,3}} {_GAP} \| (?!\|) {_GAP} [*`]{{0,3}} )
+                 {_NOR} {_cell_with("0-9")} (?: {_cell_with("a-z")} {_cell_with("A-Z")}
+                   | {_cell_with("A-Za-z")} (?= [^{_NO}|\"'`\\]{{0,20}}? [A-Za-z0-9]{{16}} ) )
+                 {_NOT_A_SECRET} [^{_NO}|\"'`\\]{{8,128}}+ (?= [*`]{{0,3}} {_GAP} \| )"""
         ),
     ),
 ]

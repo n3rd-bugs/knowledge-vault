@@ -137,6 +137,14 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "below, short and simple": ("Password:\n%s\n", "hunter2", "credential"),
     "below a bold label": ("**Password:**\n%s\n", PW, "credential"),
     "below, in a numbered listing": ("     8→Password:\n     9→%s\n", PW, "credential"),
+    # Markdown, as Claude writes a login down.
+    "a bold label": ("**Password:** %s\n", PW, "credential"),
+    "a bold label, the colon outside": ("* **DB password**: %s\n", PW, "credential"),
+    "a bold label and backticks": ("- **Token:** `%s` (change it)", PW, "credential"),
+    "a bold name of a setting": ("**`KB_TOKEN`**: `%s`", PW, "credential"),
+    "a row of a table": ("| Password | %s |", PW, "credential"),
+    "a row of a table, marked up": ("| **Admin password** | `%s` | once |", PW, "credential"),
+    "a token in a table": ("|API token|%s|", API, "credential"),
 }
 # What can stand directly before it. In a row the first five end in a letter.
 LEADS = {
@@ -201,6 +209,7 @@ def test_a_row_and_its_text_are_scrubbed_alike():
     rng = random.Random(20261223)
     names = ["password", "DB_PASSWORD", '"password"', "'token'", "api_key", "SMTP_PASS", "--token"]
     names += ["-u admin", "https://u", "Authorization", "the secret", "sk-", "tk_", "word"]
+    names += ["**Password:**", "**Token**"]
     signs = "=|: |:| = |:\t| |\t|=>|==|:\u00a0|: Bearer |\n|: \x1b[32m|:\n|:\r\n\r\n  ".split("|")
     between = " |\n|\t||\\|, | don't |C:\\new|@h/x |}|\"|\x1b[0m|\x07".split("|")
     changed = 0
@@ -398,6 +407,19 @@ LEFT_ALONE = [
     "password:\n  ${DB_PASSWORD2}",
     "if token:\n    self.count+=1",
     '{"label":"Password:\\n","id2222222":5}',
+    # Markdown about passwords
+    "- **Token:** RS256-signed, valid for 15 minutes",
+    "**Token**: uint32_t",
+    "- **Password:** argon2id",
+    "**Token:** 2026-12-24",
+    "**Password:** `${DB_PASSWORD_2}`",
+    "| Token | 15 minutes | 2026-12-24 |",
+    "| Fix the token | f344e57abc | done |",
+    "| Session token | 01234567-89ab-4cde-8f01-23456789abcd |",
+    "| Secret | acme-tls-2026 | k8s/acme-tls-2026/db |",
+    "| `password` | `String(128)` | not null |",
+    "if(e.username||e.password||e.apiKey2Value||null)",
+    "re.compile(r'(password|passwd|secret|token|api_key2)')",
 ]
 
 
@@ -501,6 +523,9 @@ SLOW = [
     "-u=",
     "token:\n",
     'token:\\n\\\\"→Pwd=A|',
+    "**Password:**x1",
+    "**Password:** x1",
+    "\n| Token | **a1B2|x1",
     "-----BEGIN PRIVATE KEY-----",
     "-----BEGIN PRIVATE KEY-----" + "A" * 39 + " ",
     "-----BEGIN PRIVATE KEY-----" + "A" * 40 + "\\n" + "A" * 20 + " ",

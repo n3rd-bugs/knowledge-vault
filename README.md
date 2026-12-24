@@ -254,6 +254,8 @@ Light and dark theme.
 - **Statistics** (`/stats`): tiles and bar charts by type, project, status and trust.
 - **Review** (`/review`): what only you can settle, with the text of both notes, the evidence and the suggested
   resolution; tabs lead to the rest of the queue. A tap on the morning push opens this page.
+- **Status** (`/status`, for the owner): where every Claude session stands, those that wait for you on top. Made
+  for a phone; off until `KB_STATUS_DAYS` is set.
 - **Session mail** (`/mail`): mailboxes, pools and channels ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)).
 - **Setup** (`/setup`): how to connect a client or a machine.
 

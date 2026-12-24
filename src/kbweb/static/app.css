@@ -240,6 +240,15 @@ details.filters .grid { display: grid; grid-template-columns: repeat(auto-fit, m
                         gap: .5rem .8rem; padding: .6rem 0 .2rem; }
 label.f { display: flex; flex-direction: column; gap: .2rem; font-size: .78rem; color: var(--muted); }
 
+/* --- status: where every session stands ---------------------------------- */
+article.session { overflow-wrap: anywhere; }
+article.session b { font-size: .86rem; margin-right: .3rem; }
+article.session .asks { margin: .4rem 0 0; }
+/* nothing new for a day */
+article.session.stale :is(b, h3, .asks, .snippet) { color: var(--muted); }
+details.older { margin-top: 1.3rem; }
+details.older summary { cursor: pointer; color: var(--ink-2); }
+
 /* --- timeline ------------------------------------------------------------ */
 .tl { padding: .45rem .2rem; border-bottom: 1px solid var(--border); font-size: .92rem; }
 .tl time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: .4rem; }

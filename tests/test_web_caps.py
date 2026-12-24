@@ -212,6 +212,10 @@ READ_ALLOWLIST = {
     "search.search",
     # The note a page shows above text-only results: a pure read of a finished hit list.
     "search_text_only.note",
+    # The owner's page /status: where every Claude session stands (read only, owner only), and
+    # the sentence that says how late its text is.
+    "session_board.ARRIVES",
+    "session_board.board",
     "stats.stats",
     # Phase 3: access_log-derived analytics for the owner-only /stats section —
     # a require_owner-walled pure read over access_log (never grantee-visible).

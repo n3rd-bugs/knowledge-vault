@@ -52,6 +52,10 @@
     </div>
   </details>
 </form>
+{%- if not q and nav["/status"] %}
+
+<p><a href="/status">Status: where every project stands</a></p>
+{%- endif %}
 
 {% if submitted_empty %}
 {% if nav["/projects"] %}

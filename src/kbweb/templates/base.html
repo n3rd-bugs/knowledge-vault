@@ -27,6 +27,8 @@
     </div>
     <nav>
       <div class="nav-group">
+        {%- if nav["/status"] %}
+        <a href="/status">status</a>{% endif %}
         {% if nav["/"] %}<a href="/">search</a>{% endif %}
         {% if nav["/projects"] %}<a href="/projects">projects</a>{% endif %}
         {% if nav["/timeline"] %}<a href="/timeline">timeline</a>{% endif %}

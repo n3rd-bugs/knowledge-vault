@@ -102,7 +102,7 @@ def _identity_ctx(request: Request) -> dict[str, object]:
     links. Display-only: route AUTHORIZATION stays in SessionAuthMiddleware +
     the in-view guards, never these flags (tiered access, PLAN.md §10).
     """
-    from kbweb.server import ROUTE_CAPS  # runtime import: server imports ui at load
+    from kbweb.server import ROUTE_CAPS, switched_off  # runtime: server imports ui at load
 
     p = getattr(request.state, "principal", None)
     return {
@@ -115,7 +115,10 @@ def _identity_ctx(request: Request) -> dict[str, object]:
         # shows "owner" for it instead of a count.
         "role": p.role if p is not None else None,
         "read_project_count": len(p.read_projects) if p is not None else 0,
-        "nav": {zone: p is not None and p.has_cap(cap) for zone, cap in ROUTE_CAPS.items()},
+        "nav": {
+            zone: p is not None and p.has_cap(cap) and not switched_off(zone)
+            for zone, cap in ROUTE_CAPS.items()
+        },
     }
 
 

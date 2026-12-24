@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Status · Knowledge Vault{% endblock %}
+{% block content %}
+{% macro session(row, place=True) %}
+<article class="hit session{% if row.stale %} stale{% endif %}">
+  <div class="hit-badges">
+    <b>{{ row.age }} ago</b>
+    {% if place %}<span class="tag">{{ row.project }}</span>{% endif %}
+    {% if row.machine %}<span class="tag">{{ row.machine }}</span>{% endif %}
+  </div>
+  <h3>{{ row.name }}</h3>
+  {% if row.asks %}<p class="asks">asks: {{ row.asks }}</p>
+  {% else %}<p class="snippet">{{ row.answer or "No answer yet." }}</p>{% endif %}
+</article>
+{% endmacro %}
+
+<h2>Status</h2>
+<p class="prov">Made {{ board.made_at.strftime("%Y-%m-%d %H:%M") }} UTC. {{ arrives }}</p>
+<div class="callout{% if board.kb.trouble %} danger{% endif %}">The KB: {{ board.kb.queue }} {{ board.kb.night }}</div>
+
+<h3>Waits for you ({{ board.waiting | length }})</h3>
+{% for row in board.waiting %}{{ session(row) }}{% else %}
+<p>No session waits for you.</p>
+{% endfor %}
+
+{% for group in board.projects %}
+<h3>{{ group.project }}</h3>
+{% for row in group.rows %}{{ session(row, place=False) }}{% endfor %}
+{% endfor %}
+
+{% if board.older %}
+<details class="older">
+  <summary>Quiet for more than {{ board.days }} day{{ 's' if board.days != 1 }}: {{ board.older_count }}{%
+    if board.older_count > board.older | length %}, the newest {{ board.older | length }} of them{% endif %}</summary>
+  {% for row in board.older %}{{ session(row) }}{% endfor %}
+</details>
+{% endif %}
+{% endblock %}

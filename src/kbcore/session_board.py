@@ -26,7 +26,10 @@ STALE = timedelta(hours=24)
 #: In the plain text, for a list of all projects and for one of a single project.
 _TEXT_MAX, _TEXT_MAX_ONE = 160, 300
 _NAME_MAX = 60
-ARRIVES = "The text of a session arrives 5 to 35 minutes after it falls quiet."
+ARRIVES = (
+    "The text of a session arrives 5 to 35 minutes after it falls quiet, "
+    "so one that you have just answered may still wait here."
+)
 
 
 class Row(BaseModel):

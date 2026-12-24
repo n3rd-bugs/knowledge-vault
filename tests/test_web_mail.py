@@ -290,7 +290,7 @@ def test_a_decision_that_has_to_wait_does_not_stop_the_other_pages(owner, app, m
         assert anyio.run(run, path, form) < 4, path
 
 
-def test_signing_in_leads_back_to_the_channel_page_and_nowhere_else(app, monkeypatch):
+def test_signing_in_leads_back_to_two_kinds_of_page_and_nowhere_else(app, monkeypatch):
     channel = mail_channel_admin.create_channel("cpu", "Who uses the CPU")
     page = f"/mail/channel/{channel}"
 
@@ -303,17 +303,30 @@ def test_signing_in_leads_back_to_the_channel_page_and_nowhere_else(app, monkeyp
         return there
 
     assert sign_in(page) == page
+    assert sign_in("/status") == "/", "the page of the sessions is switched off"
+    monkeypatch.setattr(settings, "kb_status_days", 3)
+    assert sign_in("/status") == sign_in("/status?next=//evil.example") == "/status"
     for other in (
         "/mail",
         "/stats",
+        "/status/",
+        "/status/x",
+        "https://testserver//evil.example/status",
         f"{page}/x",
         "/mail/channel/x",
     ):
         assert sign_in(other) == "/", other
     _pid, token = principals.create_principal("guest", kind="token", role="reader")
-    assert sign_in(page, token) == "/", "only the owner can open it"
+    assert sign_in(page, token) == sign_in("/status", token) == "/", "only the owner can open it"
 
-    for forged in ("https://evil.example/", "//evil.example", "/mail/channel/1\r\nX: y"):
+    for forged in (
+        "https://evil.example/",
+        "//evil.example",
+        "//evil.example/status",
+        "/status?next=//evil.example",
+        "/status/../mail",
+        "/mail/channel/1\r\nX: y",
+    ):
         c = TestClient(app, base_url="https://testserver")
         r = c.post(
             "/login",

@@ -52,6 +52,7 @@ from kbweb import (
     views_mail,
     views_meta,
     views_search,
+    views_status,
     views_write,
 )
 from kbweb.ui import STATIC_DIR, code_css, templates
@@ -96,6 +97,7 @@ ROUTE_CAPS: dict[str, str] = {
     # never knowledge. Same owner-only byte-404 wall as /admin.
     "/backups": OWNER_ONLY,
     "/mail": OWNER_ONLY,  # A11-4/5: session-mail pools and channels, authz like /admin
+    "/status": OWNER_ONLY,  # the sessions of all projects (kbcore.session_board), read only
     # Worker jobs run under implicit OWNER scope and their
     # result JSONB carries whole-KB synthesis — owner-cap at launch.
     "/jobs": OWNER_ONLY,
@@ -115,6 +117,11 @@ PUBLIC_ZONES = frozenset({"/login", "/static", "/auth", "/welcome"})
 def _zone(path: str) -> str:
     """The leading path segment ('/', '/tags', …) — the ROUTE_CAPS key."""
     return path if path == "/" else "/" + path.split("/", 2)[1]
+
+
+def switched_off(zone: str) -> bool:
+    """A page whose setting is off is a path that never existed, for the owner as well."""
+    return zone == "/status" and settings.kb_status_days <= 0
 
 
 def assert_route_caps_total(routes) -> None:
@@ -180,8 +187,9 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
             if auth.next_page(path):  # the owner comes back to it after signing in
                 _set_cookie(resp, auth.NEXT_COOKIE, path, auth.STATE_MAX_AGE)
             return resp
-        required = ROUTE_CAPS.get(_zone(path))
-        if required is not None and not principal.has_cap(required):
+        zone = _zone(path)
+        required = ROUTE_CAPS.get(zone)
+        if switched_off(zone) or (required is not None and not principal.has_cap(required)):
             # A walled feature zone must be INDISTINGUISHABLE from a nonexistent
             # path for an under-capped principal: answered BEFORE routing so no
             # method probe can elicit a 405, byte-identical to the router's own
@@ -236,7 +244,7 @@ def _set_cookie(resp: Response, name: str, value: str, max_age: int) -> None:
 
 
 def _signed_in(request, identity: str) -> RedirectResponse:
-    """Into the UI after either login; the owner back to the channel page they came for."""
+    """Into the UI after either login; the owner back to the page they came for."""
     owner = identity == auth.OWNER_IDENTITY
     wanted = auth.next_page(request.cookies.get(auth.NEXT_COOKIE)) if owner else None
     resp = _issue_session(wanted or "/", identity)
@@ -374,6 +382,7 @@ ROUTES = [
     # never knowledge; secrets write-only, age private key shown once, never stored.
     *views_backup.ROUTES,
     *views_mail.ROUTES,
+    *views_status.ROUTES,
 ]
 
 

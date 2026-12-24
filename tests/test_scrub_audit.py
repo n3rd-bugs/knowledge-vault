@@ -49,6 +49,15 @@ def _queue(content: str, **columns: object) -> int:
     )
 
 
+def _project(name: str, **columns: object) -> None:
+    names, marks = ", ".join(["name", *columns]), ", ".join(["%s"] * (1 + len(columns)))
+    with db.transaction() as conn:
+        conn.execute(
+            f"INSERT INTO projects ({names}) VALUES ({marks})",  # noqa: S608 — test columns
+            (name, *columns.values()),
+        )
+
+
 def _reports(*args: object, **kw: object) -> dict[str, scrub_audit.StoreReport]:
     return {r.store: r for r in scrub_audit.audit(*args, **kw)}
 
@@ -87,6 +96,8 @@ def test_it_names_store_rule_and_rows_and_reads_every_store():
         "INSERT INTO access_log (item_id, tool, query) VALUES (%s, 'cli', %s)", in_body, LOGIN
     )
     miss = _add("INSERT INTO search_misses (query, tool) VALUES (%s, 'cli')", LOGIN)
+    _project("acme", guide=LOGIN, guide_at="now")
+    _project("globex", description=f"was {GHO}")
 
     found = {name: (r.rows, r.hits, r.ids) for name, r in _reports().items()}
     assert found == {
@@ -108,6 +119,12 @@ def test_it_names_store_rule_and_rows_and_reads_every_store():
         "deep_search_jobs": (1, {"credential": 1}, {"credential": [job]}),
         "access_log": (1, {"credential": 1}, {"credential": [read]}),
         "search_misses": (1, {"credential": 1}, {"credential": [miss]}),
+        # What names a project is its name, so that is what the report gives.
+        "projects": (
+            2,
+            {"credential": 1, "github_token": 1},
+            {"credential": ["acme"], "github_token": ["globex"]},
+        ),
     }
     assert tuple(found) == scrub_audit.STORE_NAMES
 
@@ -139,10 +156,14 @@ def test_days_leaves_older_rows_out():
     new = _queue(LOGIN + " again")
     old_item = _item(body=LOGIN, created_at=old)
     _add(CHUNK, old_item, 0, LOGIN)
+    _project("acme", guide=LOGIN, created_at=old, guide_at="now")
+    _project("globex", guide=LOGIN, created_at=old, guide_at=old)
     last_week = _reports(days=7)
     assert last_week["ingest_queue"].ids == {"credential": [new]}
     assert last_week["items"].rows == last_week["chunks"].rows == 0
+    assert last_week["projects"].ids == {"credential": ["acme"]}, "an old project, a new guide"
     assert _reports()["chunks"].ids == {"credential": [old_item]}
+    assert _reports()["projects"].ids == {"credential": ["acme", "globex"]}
     with pytest.raises(InvalidOperation):
         _reports(days=0)
 

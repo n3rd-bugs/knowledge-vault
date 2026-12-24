@@ -180,11 +180,11 @@ Code, names, placeholders, web addresses and paths stay on purpose (`token = min
 scrubbed value by value (`scrub_lines.py`).
 
 A new rule does not reach what is stored, because that is never rewritten. So the rules run again on what a reader
-gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search (`read_mask.py`). The
-marker there is `[HIDDEN:label]`; in stored text it is `[REDACTED:label]`. The database, the dumps, `~/kb/raw` with
-`kb_read_raw`, and session mail still show the value. `kb scrub-audit` counts what is left, per table and rule, with
-row ids and never a value. A new kind of credential needs a rule here first. The rules before it move to
-`scrub_previous.py`, so that a chunk stored under them is still recognised when it is sent again.
+gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search, a project's guide
+(`read_mask.py`). The marker there is `[HIDDEN:label]`; in stored text it is `[REDACTED:label]`. The database, the
+dumps, `~/kb/raw` with `kb_read_raw`, and session mail still show the value. `kb scrub-audit` counts what is left, per
+table and rule, with row ids and never a value. A new kind of credential needs a rule here first. The rules before it
+move to `scrub_previous.py`, so that a chunk stored under them is still recognised when it is sent again.
 
 ### 5.4 Search (`search.py`)
 

@@ -40,7 +40,8 @@ class Store:
 
 
 # Also what was stored without a scrub until now (supersede_reason, deep_search_jobs), and the
-# searches that are logged. A chunk is named by its item, because that is what `kb get` takes.
+# searches that are logged. A chunk is named by its item, because that is what `kb get` takes,
+# and a project by its name.
 STORES: tuple[Store, ...] = (
     Store("items", "title, body, tags::text, supersede_reason, meta::text", "created_at"),
     Store(
@@ -59,6 +60,13 @@ STORES: tuple[Store, ...] = (
     Store("deep_search_jobs", "question, result::text", "requested_at"),
     Store("access_log", "query", "ts"),
     Store("search_misses", "query", "at"),
+    Store(
+        "projects",
+        "description, guide",
+        "GREATEST(created_at, guide_at)",
+        source="(SELECT row_number() OVER (ORDER BY name) AS id, * FROM projects) AS p",
+        shown_id="name",
+    ),
 )
 STORE_NAMES = tuple(store.name for store in STORES)
 
@@ -70,7 +78,7 @@ class StoreReport:
     store: str
     rows: int = 0
     hits: dict[str, int] = field(default_factory=dict)
-    ids: dict[str, list[int]] = field(default_factory=dict)
+    ids: dict[str, list[int | str]] = field(default_factory=dict)
 
 
 def audit(days: int | None = None, stores: Iterable[str] = ()) -> Iterator[StoreReport]:

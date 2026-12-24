@@ -614,6 +614,12 @@ def test_two_sessions_at_one_address_are_told(pc):
         # The number of a closed session can go to another program, above all after a restart.
         assert not warned("inbox", "--as", "third", **other_program)
         assert not warned("inbox", "--as", "third", **a)
+        # The same chat in a new window, after a change of account: the old one is still open.
+        chat = {"CLAUDE_CODE_SESSION_ID": "chat-1"}
+        assert not warned("inbox", **a, **chat) and not warned("inbox", **b, **chat)
+        assert not warned("wait", "--for", "0s", **a, **chat)
+        assert warned("inbox", CLAUDE_CODE_SESSION_ID="chat-2", **b)
+        assert warned("inbox", **a), "a session that does not say which chat it is"
         sessions[0].kill()
         sessions[0].wait()
         assert not warned("inbox", **b), "the other one is closed"

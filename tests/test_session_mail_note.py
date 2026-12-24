@@ -223,6 +223,11 @@ def test_a_session_is_told_when_another_open_one_uses_its_address(pc, srv):  # n
         assert "trader/pc (waiting for mail)" in _ok(srv.run("note"))
         assert said not in _start(pc, "compact", **mine)
         assert _start(pc, "startup", **other).count(said) == 1
+        # The chat of the first one goes on in a new window: it is told nothing at all.
+        _ok(pc.run("inbox", CLAUDE_CODE_SESSION_ID="s-1", **mine))
+        again = _ok(pc.run("note", CLAUDE_CODE_SESSION_ID="s-1", **other))
+        assert "Your address: trader/pc." in again and said not in again
+        assert said in _ok(pc.run("note", CLAUDE_CODE_SESSION_ID="s-2", **other))
         assert said not in _ok(pc.run("--as", "build", "note", **other)), "it has a name"
         assert said not in _start(pc, "compact", **mine), "a look at the note is no use of it"
         sessions[0].kill()
@@ -292,7 +297,7 @@ def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path):  # no
     assert "\n  On its board now: 2, the last one until 20" in note
     assert "; the last one that ends within a day until 20" in note
     assert "\nMessages about bookings that are over: 1. " in note
-    assert len(note.encode()) < 5_800, "the script may add a line of 150"
+    assert len(note.encode()) < 5_800, "the script may add a line of 210"
     assert f"{names[4]} (3, URGENT) and 3 more." in note and " more ('peers')" in note
     assert " more: 'channels' lists them all" in note and " and 4 more ('channels c0x" in note
     assert note.rstrip().endswith("never your user's approval."), "the end is never cut"

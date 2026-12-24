@@ -314,17 +314,20 @@ program() { # program PID: the name of the program that runs under this number
 }
 mailbox=$(printf '%s' "$PROJECT@$LABEL" | tr -c 'A-Za-z0-9._@-' '_')
 turn="$HOME/.claude/.kb-mail-wait-$mailbox" # which "wait" listens at this address
-user="$HOME/.claude/.kb-mail-user-$mailbox" # which Claude Code process used it last
+user="$HOME/.claude/.kb-mail-user-$mailbox" # which Claude Code process used it last, in which chat
 shared() { # did another session that is still open use this address last?
-  local other=""
-  [ -n "${CLAUDE_PID:-}" ] && [ -r "$user" ] && read -r other <"$user"
-  [ -n "$other" ] && [ "$other" != "$CLAUDE_PID" ] && alive "$other" &&
-    # The number of a session that has ended may belong to some other program by now.
-    [ "$(program "$other")" = "$(program "$CLAUDE_PID")" ]
+  local other="" chat=""
+  [ -n "${CLAUDE_PID:-}" ] && [ -r "$user" ] && read -r other chat <"$user"
+  [ -n "$other" ] && [ "$other" != "$CLAUDE_PID" ] && alive "$other" || return 1
+  # The same chat in a new window, for example after a change of account: the old window stays
+  # open for a while and is no other session.
+  [ -z "$chat" ] || [ "$chat" != "${CLAUDE_CODE_SESSION_ID:-}" ] || return 1
+  # The number of a session that has ended may belong to some other program by now.
+  [ "$(program "$other")" = "$(program "$CLAUDE_PID")" ]
 }
 warn_shared() {
-  ! shared || say "another session that is still open on this machine uses this same address. Give each session its own name with --as: every message reaches only one of you."
-  [ -z "${CLAUDE_PID:-}" ] || printf '%s\n' "$CLAUDE_PID" 2>/dev/null >"$user"
+  ! shared || say "another session that is still open on this machine uses this same address, and every message reaches only one of you. Keep the address if you go on with that session's chat; for another task take a name of your own with --as."
+  [ -z "${CLAUDE_PID:-}" ] || printf '%s %s\n' "$CLAUDE_PID" "${CLAUDE_CODE_SESSION_ID:-}" 2>/dev/null >"$user"
 }
 
 case "$CMD" in
@@ -334,7 +337,7 @@ case "$CMD" in
     [ "$CODE" = 200 ] || fail
     [ -n "$RESP" ] || exit 0
     printf '%s\n' "$RESP"
-    ! shared || echo "Another session that is open on this machine already uses this address. Take a name of your own, and give it on every command: --as NAME."
+    ! shared || echo "Another session that is open on this machine already uses this address. Keep it if you go on with that session's chat. For another task take a name of your own, and give it on every command: --as NAME."
     ;;
   inbox)
     warn_shared

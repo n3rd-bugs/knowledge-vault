@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from kbcore import principals, project_tokens, scope
+from kbcore.config import settings
 from kbcore.errors import InvalidOperation, KBError
 
 
@@ -57,6 +58,21 @@ def test_a_grantee_can_only_carry_access_it_already_has(kb, as_owner):
         for denied in ("readonly", "someone-elses", "brand-new"):
             with pytest.raises(InvalidOperation):
                 project_tokens.issue(denied, machine="alice-box")
+
+
+def test_only_the_owner_sets_up_a_machine_whose_answers_count_as_his(kb, as_owner, monkeypatch):
+    """What is answered at a machine in KB_ANSWER_MACHINES is stored as the owner's own words
+    (kbworker.answers), and a machine tells its name itself."""
+    principals.create_principal("alice", kind="token", role="contributor")
+    principals.grant("alice", "alpha", rw=True)
+    monkeypatch.setattr(settings, "kb_answer_machines", "desk, laptop")
+    with scope.use_principal(principals.resolve_name("alice")):
+        with pytest.raises(InvalidOperation, match="KB_MACHINE on this machine gives it another"):
+            project_tokens.issue("alpha", machine="Laptop")
+        assert project_tokens.issue("alpha", machine="alice-box").name == "alpha@alice-box"
+    his = project_tokens.issue("alpha", machine="laptop")
+    with scope.use_principal(principals.resolve_name(his.name)):
+        assert project_tokens.issue("alpha", machine="laptop").replaced, "it renews itself"
 
 
 def test_reissuing_revokes_the_previous_token_for_that_machine(kb, as_owner):

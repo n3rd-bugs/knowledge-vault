@@ -1,12 +1,13 @@
-"""kbcore.badge — what stands in front of a note wherever it is shown (PLAN.md §5.4).
+"""kbcore.badge — what stands in front of a note in a search result, in a recalled line and in
+``kb_get`` (PLAN.md §5.4).
 
 `unverified · acme · 2026-12-22 · id 42`: how far it can be trusted, whose it is and how old. An
 answer of the owner (:mod:`kbcore.answers`) is named as one, with the day on which he gave it:
 
 `unverified · answer of the owner · acme · 2026-12-22 · id 42`
 
-Only the mark in ``meta`` counts. No client can write it, and what a text says about itself is
-never read.
+Only the mark in ``meta`` counts, which no client can write (what it proves:
+:mod:`kbcore.answers`). What a text says about itself is never read.
 """
 
 from __future__ import annotations

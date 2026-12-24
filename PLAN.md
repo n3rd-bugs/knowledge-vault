@@ -357,11 +357,13 @@ it on. Every look is counted (`kb tools`: `web.status`, `cli.status`, `kb_status
 model (`answers.py` in `kbcore` and `kbworker`). Every ten minutes kb-worker reads what is new in the queue. An answer
 from a machine in `KB_ANSWER_MACHINES` is stored as a `decision` of its project: the question is the title, the answer
 and the meaning of the chosen option are the text, the day is that of the answer, and the passage stands word for word
-in `meta.quote`. The KB knows the machine by its token, but not who sits at it: the setting is the owner's word that
-only he answers there. It is empty by default, and then nothing is read.
+in `meta.quote`. The setting is empty by default, and then nothing is read.
 
 - Such a note is `unverified` like every automatic one, and `meta.said_by` marks it as the owner's own words. No
   verdict of a model folds or retires it, it waits in no review list, and a correction does not inherit the mark.
+- The mark proves the machine, not the person. The KB knows a machine by its token: whoever sits at it, or sends a
+  made-up transcript with that token, passes for the owner. So the setting is his own statement that nobody else works
+  there, and nobody else gets a token with the name of such a machine (§10).
 - The same question with the same options, asked again in the same project, has one answer in use, the latest. A
   confirmed answer is not replaced. Other words or options are another question: both answers stand, with their days.
 - Search results, recalled lines and `kb_get` call it an answer of the owner, with the day he gave it, and it ranks
@@ -687,7 +689,8 @@ A machine's token is called `<project>@<machine>`. The project is spelled as the
 (`kbcore/hook_names.py`), before a code is made and before one is used up: they could never use a token for
 another spelling. A code that is refused because of a name stays valid. The machine's name is its host name
 or `KB_MACHINE`; when the owner replaces a live token, the answer says when that one was last used, because it
-may be another machine's with the same name. A person gets a code only for a project that they can write. It
+may be another machine's with the same name. Nobody else gets a token with the name of a machine in
+`KB_ANSWER_MACHINES` (§7.2). A person gets a code only for a project that they can write. It
 gives a token with that person's own access, called `<person>-<machine>`. Session mail does not take that one,
 so the installer never puts it in the place of a machine's own token that works.
 

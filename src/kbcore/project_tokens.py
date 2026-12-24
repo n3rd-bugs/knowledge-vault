@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from kbcore import hook_names, principal_activity, principals, scope
+from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 
@@ -77,6 +78,16 @@ def refuse_machine_token(me: scope.Principal) -> None:
         raise InvalidOperation(
             f"{me.name} is a machine's own project token. It can renew itself, but only the "
             "KB owner can set up another machine."
+        )
+
+
+def refuse_owners_machine(machine: str) -> None:
+    """What is answered at a machine in ``KB_ANSWER_MACHINES`` counts as the owner's own words
+    (kbworker.answers), so nobody else takes its name, on purpose or by chance."""
+    if machine.lower() in settings.answer_machines:
+        raise InvalidOperation(
+            f"{machine} is the name of a machine at which only the KB owner works, so only he can "
+            "set it up. KB_MACHINE on this machine gives it another name"
         )
 
 
@@ -123,6 +134,7 @@ def issue(
         refuse_unwritable(me, proj)
         if me.name != principal_name(proj, mach):
             refuse_machine_token(me)
+            refuse_owners_machine(mach)
 
     name = principal_name(proj, mach)
     expires_at = datetime.now(UTC) + timedelta(days=int(expires_days)) if expires_days else None

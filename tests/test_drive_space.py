@@ -377,14 +377,14 @@ def test_the_weekly_push_gets_one_line_and_stays_under_twenty(four_weeks, monkey
     def push(reports) -> list[str]:
         top = [("esp32", 3), ("pump", 2), ("valve", 1)]
         return weekly_render._push_lines(
-            NOW, reports, MISS_STATS, top, 5, 2, 42, typed_totals={"fixes": 3}, typed_diff={}
+            NOW, reports, MISS_STATS, top, 42, typed_totals={"fixes": 3}, typed_diff={}
         )
 
     lines = push(with_drive)
     where = next(n for n, line in enumerate(lines) if line.startswith("7d: ")) + 1
     assert lines[where] == "Drive: 100 GB free of 200, 8 GB in the trash, full in about 28 weeks"
     assert lines[:where] + lines[where + 1 :] == push(without)
-    assert len(lines) == 19 < weekly_render.PUSH_MAX_LINES and all(ln.isascii() for ln in lines)
+    assert len(lines) == 18 < weekly_render.PUSH_MAX_LINES and all(ln.isascii() for ln in lines)
     assert lines[-1] == "full table: kb-system item 42" and lines[-2].startswith("fleet: ")
     monkeypatch.setattr(settings, "kb_drive_alert_weeks", 0)
     assert push(with_drive) == push(without)

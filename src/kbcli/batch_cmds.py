@@ -185,7 +185,12 @@ def _batch_of(folder: Path, source: str) -> str:
         raise InvalidOperation(f"the answer cannot be read: {e}") from e
     code = review_verdicts.code_of(text)
     review_verdicts.rows_of(code, reader)
-    _write_private(_paths(folder, code)[1], text)
+    asked, answer, _refused = _paths(folder, code)
+    if asked.is_file() and text == asked.read_text("utf-8"):  # an answer may be there already
+        raise InvalidOperation(
+            f"that is the text of batch {code}. Its answer belongs into {answer}"
+        )
+    _write_private(answer, text)
     return code
 
 

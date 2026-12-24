@@ -150,6 +150,21 @@ def test_an_answer_may_come_from_a_file_or_from_the_command_before_it(tmp_path):
     )
 
 
+@pytest.mark.parametrize("on_stdin", [False, True])
+def test_the_text_of_a_batch_in_the_place_of_its_answer_costs_no_answer(on_stdin):
+    """The text begins with the line of the batch too, and two hundred verdicts are much work."""
+    item, _qid = note("one")
+    code, text, reply = _opened()
+    said = answer(code, {item: "old: is over"})
+    reply.write_text(said)
+    source, stdin = ("-", text.read_text()) if on_stdin else (str(text), None)
+    out = kb_review("verdicts", source, "--by", "sonnet", stdin=stdin, exit_code=1)
+    assert f"that is the text of batch {code}" in out and str(reply) in out
+    assert reply.read_text() == said and not reply.with_name(f"{code}.refused.txt").exists()
+    kb_review("verdicts", code, "--by", "sonnet", "--apply")
+    assert status(item)[0] == "archived"
+
+
 def test_a_refused_answer_makes_room_for_another_one():
     item, _qid = note("one")
     code, text, reply = _opened()

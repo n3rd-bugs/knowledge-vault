@@ -24,6 +24,16 @@ def _due(release: hook_release.Release) -> str:
     return _day(release.released + hook_release.WAIT_DAYS * hook_release.DAY)
 
 
+def _still_goes_out(one: hook_release.Release, than: hook_release.Release, now: float) -> None:
+    """``one`` reaches machines whatever becomes of ``than``: say so, and what would stop it."""
+    age = "older" if one.released < than.released else "newer"
+    when = "now" if one.is_due(hook_release.WAIT_DAYS, now) else f"on {_due(one)}"
+    typer.echo(
+        f"hooks: the {age} release {one.released} (version {one.version}) still goes out {when}. "
+        f"If it is bad: uv run kb hooks withdraw {one.released}"
+    )
+
+
 @hooks_app.command("release")
 def release_cmd(
     stable: bool = typer.Option(False, "--stable", help="machines install it at once"),
@@ -40,12 +50,10 @@ def release_cmd(
         return
     when = "at once" if stable else f"from {_due(done)}"
     typer.echo(f"hooks: released {done.released} (version {done.version}); machines install {when}")
-    for old in hook_release.waiting():
+    now = time.time()
+    for old in hook_release.waiting(now):
         if old.version != done.version:
-            typer.echo(
-                f"hooks: the older release {old.released} (version {old.version}) still goes out "
-                f"on {_due(old)}. If it is bad: uv run kb hooks withdraw {old.released}"
-            )
+            _still_goes_out(old, done, now)
 
 
 @hooks_app.command("list")
@@ -76,3 +84,11 @@ def withdraw_cmd(
     except KBError as e:
         _fail(e)
     typer.echo(f"hooks: {done.released} (version {done.version}) is withdrawn")
+    now = time.time()
+    for other in hook_release.waiting(now):
+        if other.released < done.released or other.version == done.version:
+            _still_goes_out(other, done, now)
+    # The same scripts may be there twice: `--stable` releases them once more.
+    offered = hook_release.offered(now=now)
+    if offered and offered.version == done.version:
+        _still_goes_out(offered, done, now)

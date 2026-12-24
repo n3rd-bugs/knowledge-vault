@@ -207,6 +207,41 @@ def _hooks(*args: str) -> str:
     return done.output
 
 
+def test_a_withdrawal_names_what_it_does_not_stop(deploy, monkeypatch):
+    """`--stable` releases the same scripts a second time. Without that one, the first goes on to
+    the machines on its own day, and so does whatever a stable release had overtaken."""
+
+    def withdrawn(day: float, number: int) -> list[str]:
+        monkeypatch.setattr(hook_release.time, "time", lambda: _at(day))
+        return _hooks("withdraw", str(number)).splitlines()[1:]
+
+    def goes_out(age: str, day: int, when: str) -> str:
+        version = next(r.version for r in hook_release.releases() if r.released == _at(day))
+        return (
+            f"hooks: the {age} release {_at(day)} (version {version}) still goes out {when}. "
+            f"If it is bad: uv run kb hooks withdraw {_at(day)}"
+        )
+
+    deploy(0, "good")
+    deploy(10, "bad")
+    deploy(11, "bad", "--stable")
+    assert withdrawn(12, _at(11)) == [goes_out("older", 10, "on 2027-02-01 08:00 UTC")]
+    assert hook_release.offered(now=_at(17)).released == _at(10), "it is right"
+    assert withdrawn(18, _at(10)) == [], "the good one is with the machines"
+    assert hook_release.offered(now=_at(18)).released == _at(0)
+
+    deploy(20, "bad again")
+    deploy(21, "no better", "--stable")
+    deploy(22, "repaired")
+    assert withdrawn(23, _at(21)) == [goes_out("older", 20, "on 2027-02-11 08:00 UTC")]
+    assert withdrawn(23, _at(20)) == [], "the repair is meant to go out"
+
+    deploy(30, "urgent")
+    deploy(31, "urgent", "--stable")
+    assert withdrawn(40, _at(30)) == [goes_out("newer", 31, "now")]
+    assert withdrawn(40, _at(31)) == []
+
+
 @pytest.mark.parametrize("ways_back", [0, 0.3])
 def test_every_change_that_lasts_a_week_arrives_and_no_other(shelf, ways_back):
     """A deploy every two or three days, and in the second run now and then one that goes back to

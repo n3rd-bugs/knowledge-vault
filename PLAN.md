@@ -330,8 +330,8 @@ that a starting session looks for a release, once a day and beside the session, 
 - takes nothing from the KB that this key has not signed, nothing older than the newest release that was ever here, and
   nothing that was released less than a week ago, unless it is marked as stable. In that week a bad release can be
   withdrawn. A newer one does not stop it: else no machine would get any while somebody deploys every few days. So the
-  deploy names the older releases that still go out, with the command. Only a release that goes back to earlier scripts
-  takes back what came in between;
+  deploy and `kb hooks withdraw` name the releases that still go out, with the command. Only a release that goes back to
+  earlier scripts takes back what came in between;
 - tries the scripts in an empty home folder (`kb-selftest.sh`) before it installs them, and puts the old ones back when
   the installation does not end well or was cut off;
 - leaves the reason behind when something went wrong. The next session tells it once, the morning push names the

@@ -135,9 +135,13 @@ def rows_of(code: str, reader: str = review_batch.CLAUDE) -> dict[int, Asked]:
             """,
             {"code": code},
         ).fetchall()
+        items = {row[1] for row in found}
+        readable = scope.readable_item_ids(conn, list(items))
     rows = {asked.stamp["n"]: asked for asked in (Asked(*row) for row in found)}
     if not rows:
         raise InvalidOperation(f"there is no batch {code}")
+    if readable != items:  # KB_PUBLIC_ONLY
+        raise InvalidOperation(f"batch {code} has notes of projects that this server does not show")
     if reader != review_batch.CLAUDE and rows[1].stamp["reader"] != reader:
         raise InvalidOperation(
             f"batch {code} was written for Claude and may name projects that Codex may not see"

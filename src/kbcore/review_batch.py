@@ -154,6 +154,12 @@ def _projects(project: str | None, reader: str) -> list[str] | None:
 # --- which rows ----------------------------------------------------------------
 
 
+def _wall() -> tuple[str, dict[str, Any]]:
+    """What a server for public projects only (KB_PUBLIC_ONLY) keeps even from its owner."""
+    visible, values = scope.project_predicate_named("i.project")
+    return (f"AND {visible}" if visible else ""), values
+
+
 def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Waiting]:
     """The open rows that a batch may take, in ``order``. Left out are the sides of an open
     contradiction (two texts do not settle it), rows that the nightly automation closes by
@@ -162,6 +168,7 @@ def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Wai
     if order not in ORDERS:
         raise InvalidOperation(f"the order is one of {', '.join(ORDERS)}, not {order!r}")
     now = datetime.now(UTC)
+    wall, visible = _wall()
     with connect() as conn:
         rows = conn.execute(
             f"""
@@ -172,13 +179,13 @@ def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Wai
             LEFT JOIN ({_SEEN}) seen ON seen.item_id = i.id
             WHERE rq.resolved = false AND rq.reason = 'unverified_extraction'
               AND i.status = 'active' AND COALESCE(s.trust, 'verified') = 'unverified'
-              AND (%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s))
+              AND (%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s)) {wall}
               AND NOT {sql_worth_a_yes()}
               AND NOT EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
                               WHERE (b.value->>'at')::timestamptz > %(reserved)s)
             ORDER BY {ORDERS[order]}
             """,  # noqa: S608 — constant fragments; every value is bound
-            {**_window(now), "projects": projects, "reserved": now - RESERVED},
+            {**_window(now), **visible, "projects": projects, "reserved": now - RESERVED},
         ).fetchall()
     at_night, contested = _closed_at_night(), contested_items()
     found = (Waiting(*row) for row in rows)
@@ -221,6 +228,7 @@ def _known(
     the reader would only be compared with its like."""
     if n < 1:
         return []
+    wall, visible = _wall()
     with connect() as conn:
         rows = conn.execute(
             f"""
@@ -235,7 +243,7 @@ def _known(
               JOIN (SELECT i.*, s.trust, COALESCE(i.meta, '{{}}'::jsonb) ? 'repair' AS repaired
                     FROM items i LEFT JOIN sources s ON s.id = i.source_id) i ON i.id = rq.item_id
               WHERE rq.resolved AND rq.reason = 'unverified_extraction' AND i.meta ? 'quote'
-                AND (%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s))
+                AND (%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s)) {wall}
                 AND NOT EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
                                 WHERE b.value ? 'verdict' AND NOT b.value ? 'expect')
             ), judged AS (
@@ -251,8 +259,13 @@ def _known(
               FROM judged) ranked
             WHERE place <= %(look)s ORDER BY verdict, place
             """,  # noqa: S608 — constant fragments; every value is bound
-            # a note that quotes the test is left out below: look at a few more
-            {"projects": projects, "here": sorted(here), "applied": APPLIED_NOTE, "look": 3 * n},
+            {
+                **visible,
+                "projects": projects,
+                "here": sorted(here),
+                "applied": APPLIED_NOTE,
+                "look": 3 * n,  # some are left out below, because they quote the test
+            },
         ).fetchall()
     notes = text_of.notes([r[1] for r in rows])
     found: dict[str, list[tuple[int, int, dict[str, str]]]] = {"keep": [], "reject": []}

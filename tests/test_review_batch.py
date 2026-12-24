@@ -24,6 +24,7 @@ from kbcore import (
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
+from kbcore.items import set_project
 from kbcore.supersede import supersede
 from kbcore.triage_sql import JUDGE_DOUBTED
 from tests.review_batch_notes import (
@@ -469,6 +470,27 @@ def test_codex_sees_only_the_projects_that_the_owner_named(monkeypatch):
     assert {s["reader"] for s in found.values()} == {"codex"}
     with pytest.raises(InvalidOperation, match="claude, codex"):
         review_batch.open_batch(reader="gemini")
+
+
+def test_a_server_for_public_projects_shows_its_owner_no_others(monkeypatch):
+    set_project("acme", public=True)
+    set_project("globex", public=False)
+    wanted = {note("open")[0]}
+    note("closed", project="globex")
+    for project in ("acme", "globex"):
+        item, qid = note(f"kept in {project}", project=project)
+        review.promote(qid)
+        wanted |= {item} if project == "acme" else set()
+    whole = review_batch.open_batch()
+    assert "## globex" in whole.text
+    handed_out(whole.code, hours_ago=25)
+
+    monkeypatch.setattr(settings, "kb_public_only", True)
+    batch = review_batch.open_batch(n=40)
+    assert set(stamps(batch.code)) == wanted and "globex" not in batch.text
+    assert carried_out(answer(batch.code)) == 0
+    with pytest.raises(InvalidOperation, match="projects that this server does not show"):
+        carried_out(answer(whole.code))
 
 
 def test_only_the_owner_opens_a_batch():

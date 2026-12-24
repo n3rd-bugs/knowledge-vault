@@ -12,6 +12,7 @@ import re
 import stat
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -25,7 +26,16 @@ from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbworker import help_draw, help_marks, help_pack, help_score
 from kbworker.recall_after import Shown
-from kbworker.recall_join import MESSAGE, PROVEN, TYPED, Note, Prompt, Proof
+from kbworker.recall_join import (
+    MESSAGE,
+    NOT_LOGGED,
+    PROVEN,
+    REFUTED,
+    TYPED,
+    Note,
+    Prompt,
+    Proof,
+)
 from tests.test_recall_join import DAY, PUMP, T0, Chat, log, old_text, rows, store
 
 QUESTION = "how long does the valve driver wait"
@@ -91,6 +101,12 @@ def test_each_project_gets_its_share_of_the_typed_prompts(no_notes):
     assert sorted(per(help_draw.draw(found(*even), []).cases).values()) == [26, 27, 27]
 
 
+def test_a_project_whose_sessions_ended_at_the_prompt_keeps_its_share(no_notes):
+    cases = [case(n, "acme", steps=[] if n < 50 else [("says", "Done.")]) for n in range(100)]
+    cases += [case(n, "pumps") for n in range(100, 200)]
+    assert per(help_draw.draw(found(*cases), []).cases) == {"acme": 40, "pumps": 40}
+
+
 def test_one_long_session_does_not_fill_the_count_and_the_kb_gets_nothing_extra(no_notes):
     cases = [case(n, "acme", session="long") for n in range(120)]
     cases += [case(n, "pumps") for n in range(120, 170)]
@@ -120,6 +136,18 @@ def test_the_other_cases_have_limits_of_their_own(no_notes):
     assert per(drawn.cases)["acme"] <= 10 and per(drawn.cases, "session")["long"] <= 3
 
 
+@pytest.mark.parametrize(
+    ("refuted", "unknown", "why"),
+    [(1, 9, ""), (2, 8, "the log refutes 2.0 %"), (1, 10, "only 89.0 %")],
+)
+def test_the_limits_themselves_are_good_enough(refuted, unknown, why):
+    cases = [case(n) for n in range(100)]
+    for n, shown in enumerate(cases[: refuted + unknown]):
+        shown.proof = Proof(REFUTED if n < refuted else NOT_LOGGED, shown.proof.prompt)
+    said = help_draw.refusal(found(*cases))
+    assert said.startswith(why) and bool(said) == bool(why)
+
+
 def test_what_is_never_drawn(no_notes):
     good, ended = case(1), case(2, steps=[], last="")
     copy = case(3, prompt="p1")  # the hook ran twice under one prompt
@@ -140,12 +168,31 @@ def test_what_is_never_drawn(no_notes):
     }
 
 
+def test_a_question_in_any_part_of_a_case_keeps_it_out(no_notes):
+    cases = [case(1, last=QUESTION), case(2, next=QUESTION), case(3), case(4), case(5), case(6)]
+    cases[2].notes = (Note("gotcha · acme · unverified", f"Pump — {QUESTION}", None),)
+    for shown, part in ((cases[3], "before"), (cases[4], "text")):
+        sent = replace(shown.proof.prompt, **{part: f"So {QUESTION}?"})
+        shown.proof = replace(shown.proof, prompt=sent)
+    assert [s.uuid for s in help_draw.draw(found(*cases), [QUESTION]).cases] == ["u6"]
+
+
 def test_a_question_is_found_in_whatever_way_it_is_written():
     question = 'what does "half duplex" mean on the bus?'
     call = json.dumps([{"old": "", "new": f"- q: '{question}'"}])  # each quote with a backslash
     for text in (call, "What does **half duplex**\nmean, on the bus", question.upper()):
         assert help_draw.holds_question(f"Edit edits: {text}", [question]), text
     assert not help_draw.holds_question("what does half duplex mean", [question, "????????????"])
+
+
+def test_forty_notes_are_drawn_although_some_hold_a_question(monkeypatch):
+    def new_notes(since, until, limit: int) -> list[dict]:
+        return [{"title": str(n), "body": QUESTION if n < 5 else "x"} for n in range(limit)]
+
+    monkeypatch.setattr(recall_log, "new_notes", new_notes)
+    drawn = help_draw.draw(found(), [QUESTION])
+    assert [note["title"] for note in drawn.notes] == [str(n) for n in range(5, 45)]
+    assert drawn.left_out["a question of the search test"] == 5
 
 
 def test_only_a_question_that_is_long_enough_is_compared(golden, tmp_path):
@@ -246,8 +293,10 @@ def test_a_credential_is_hidden_before_a_text_is_cut():
         assert "ghp_" not in shown and "000" not in shown
         shown = help_pack._end(f"and more {token}{start[: 300 - cut]}", 300)
         assert "ghp_" not in shown and "000" not in shown
-    raw = f"{'a ' * 100}{token}{' ' * 5000}"[: 300 + help_pack.MARGIN]
-    assert "ghp_" not in help_pack._start(raw, 300)
+    kept = 300 + help_pack.MARGIN  # so much of a text was kept, and it ends inside the token
+    gap = " " * (kept - len("word") - 12)
+    assert help_pack._start(f"word{gap}{token}"[:kept], 300) == "word"
+    assert help_pack._end(f"{token}{gap}word"[-kept:], 300) == "word"
     long = ("x" * 99 + " ") * 100
     assert help_pack._start(long, 300) == (long[:299] + " …")
     assert help_pack._end(long, 300) == ("… " + long.strip()[-300:].strip())
@@ -296,7 +345,8 @@ def test_a_folder_that_anything_could_take_along_is_refused(tmp_path, monkeypatc
     (tmp_path / "worktree" / ".git").write_text("gitdir: elsewhere")
     with pytest.raises(InvalidOperation, match="git repository"):
         help_pack.check_folder(tmp_path / "worktree" / "count1")
-    (tmp_path / "link").symlink_to(tmp_path / "repo")
+    (tmp_path / "repo" / "deep").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "repo" / "deep")
     with pytest.raises(InvalidOperation, match="git repository"):
         help_pack.check_folder(tmp_path / "link" / "count1")
     monkeypatch.setattr(settings, "kb_inbox", tmp_path / "inbox")
@@ -404,7 +454,20 @@ def test_the_folder_of_a_count(stored, golden, tmp_path):
     assert "not empty" in draw(out, golden).output
 
 
-def test_nothing_is_written_if_the_count_is_refused(stored, golden, tmp_path, monkeypatch):
+def test_the_command_holds_the_kb_to_its_share(golden, tmp_path, no_notes, monkeypatch):
+    names = ["acme"] * 120 + ["pumps"] * 50 + ["kb"] * 30
+    cases = [case(n, name, session="long" * (n < 120)) for n, name in enumerate(names)]
+    monkeypatch.setattr(help_draw, "collect", lambda *period: found(*cases))
+
+    assert "typed cases of kb: 12\n" in draw(tmp_path / "count1", golden, "--own", "kb").output
+    keys = (tmp_path / "count1" / "key.jsonl").read_text()
+    assert keys.count('"project":"kb"') == 12
+    draw(tmp_path / "count2", golden)  # without its name it is a project like the others
+    keys = (tmp_path / "count2" / "key.jsonl").read_text()
+    assert keys.count('"project":"kb"') > 12
+
+
+def test_nothing_is_written_if_the_count_is_refused(stored, golden, tmp_path):
     out = tmp_path / "count1"
     for more, why in (
         ((golden, "--check"), "choose one"),
@@ -563,10 +626,31 @@ def test_one_file_is_enough_for_the_pilot(count):
         assert f"  {name}: missing" in first.output
     assert "a_1.json" not in first.output and not (count / "result.md").exists()
 
+    judge(count, "b", [5] * 6 + EXAMPLE[6:])
+    assert "equal marks: 14 of 20 cases that both judges have read\n" in run(count).output
     judge(count, "b", [5] * 20)
     (count / "marks" / "b_2.json").unlink()
     assert "equal marks: 0 of 40" not in run(count).output  # a has read one file only
     assert "equal marks: 0 of 20 cases that both judges have read. Under 70%" in run(count).output
+
+
+def test_a_case_is_open_with_two_marks_or_a_lost_proof_of_either_judge():
+    def answer(number: int, stands: bool = True) -> help_marks.Answer:
+        return help_marks.Answer(number, 1, "x", False, stands)
+
+    a = {"c001": answer(2), "c002": answer(2, False), "c003": answer(2), "c004": answer(1)}
+    b = {"c001": answer(4), "c002": answer(2), "c003": answer(2, False), "c004": answer(3)}
+    # 1 and 3 are one mark: misleading.
+    open_cases = help_marks.open_cases(help_marks.Marks(a), help_marks.Marks(b))
+    assert open_cases == ["c001", "c002", "c003"]
+
+
+def test_the_page_for_judge_c_does_not_tell_whose_an_answer_is(count):
+    judge(count, "a", [2] * 100)
+    judge(count, "b", [4] * 100)
+    run(count)
+    first = re.findall(r"^JUDGED: (\d), .*\nJUDGED: ", (count / "open.md").read_text(), re.M)
+    assert len(first) == 100 and 30 < first.count("2") < 70
 
 
 def test_judge_c_decides_what_is_open(count):
@@ -637,7 +721,7 @@ def test_judge_c_decides_what_is_open(count):
 @pytest.mark.parametrize(
     ("content", "fault"),
     [
-        ("{", "not valid JSON"),
+        ('{"MARK', "not valid JSON"),
         (b"\xff\xfe", "not valid JSON"),
         ("[]", "holds no list of answers"),
         ({"answers": ["MARK"]}, "holds no list of answers"),

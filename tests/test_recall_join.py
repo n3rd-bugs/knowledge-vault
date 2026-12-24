@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
@@ -20,8 +21,9 @@ from kbcore import bench_pairs, db, ingest_queue, recall, recall_log, recall_tex
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.models import CodeRef, SearchHit
+from kbcore.read_mask import MARGIN
 from kbcore.recall_log import Asked
-from kbworker import help_draw
+from kbworker import help_draw, recall_after
 from kbworker.recall_after import Session, Shown, telling_words
 from kbworker.recall_join import (
     COMMAND,
@@ -241,6 +243,16 @@ def test_a_text_that_stands_under_no_prompt_is_counted_and_never_proven(last, wa
     assert shown.proof.verdict == (PROVEN if way == "attachment < prompt" else NO_PROMPT)
 
 
+def test_a_prompt_is_looked_for_over_30_parents_and_no_more():
+    for files, verdict in ((29, PROVEN), (30, NO_PROMPT)):
+        chat = Chat()
+        chat.typed("Why does the pump stop?")
+        for _ in range(files):
+            chat.attach("file")
+        chat.shown(old_text(f"{PUMP} — or it ends"))
+        assert only(chat, asked("Why does the pump stop?", PUMP)).proof.verdict == verdict
+
+
 def test_a_parent_that_was_never_sent_and_a_chain_without_end_are_no_prompt():
     chat = Chat()
     chat.typed("Why does the pump stop?")
@@ -315,11 +327,20 @@ def test_the_same_prompt_that_was_typed_twice_is_told_apart():
 
 
 def test_a_text_that_comes_too_late_is_not_from_this_prompt():
-    chat = Chat()
-    chat.typed("status of the pump")
-    chat.shown(old_text(f"{PUMP} — or it ends"), after=61)
+    for seconds, verdict in ((60, PROVEN), (61, REFUTED)):
+        chat = Chat()
+        chat.typed("status of the pump")
+        chat.shown(old_text(f"{PUMP} — or it ends"), after=seconds)
+        assert only(chat, asked("status of the pump", PUMP)).proof.verdict == verdict
 
-    assert only(chat, asked("status of the pump", PUMP)).proof.verdict == REFUTED
+
+def test_a_note_that_has_a_number_is_compared_by_it():
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(f"{HEAD}- [gotcha · unverified · acme · 2026-11-03 · id 12] {PUMP} — or it ends\n")
+    right = "Why does the pump service stop?"
+    assert only(chat, asked(right, "Its title today", first=12)).proof.verdict == PROVEN
+    assert only(chat, asked(right, PUMP, first=13)).proof.verdict == NOT_LOGGED
 
 
 def test_old_lines_are_split_where_a_note_begins():
@@ -396,17 +417,31 @@ def test_a_search_counts_up_to_five_minutes_before_and_after_the_text():
         assert only(chat, search_then).proof.verdict == verdict, (minutes, seconds)
 
 
-@pytest.mark.parametrize("year", ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "soon", None, 5])
-def test_a_transcript_can_name_any_time(year):
+@pytest.mark.parametrize(
+    ("time_", "verdict"),
+    [
+        ("0001-01-01T00:00:00Z", NOT_LOGGED),
+        ("9999-12-31T23:59:59Z", NOT_LOGGED),
+        ("soon", NOT_LOGGED),
+        (None, NOT_LOGGED),
+        (5, NOT_LOGGED),
+        ("2026-12-15T10:00:03", PROVEN),  # without a zone: UTC
+    ],
+)
+def test_a_transcript_can_name_any_time(time_, verdict):
     chat = Chat()
     chat.typed("Why does the pump service stop?")
     chat.shown(old_text(f"{PUMP} — or it ends"))
     for record in chat.records:
-        record["timestamp"] = year
-    assert only(chat, asked("Why does the pump service stop?", PUMP)).proof.verdict == NOT_LOGGED
+        record["timestamp"] = time_
+    assert only(chat, asked("Why does the pump service stop?", PUMP)).proof.verdict == verdict
 
 
-@pytest.mark.parametrize("odd", ["[" * 200_000, '{"a":' * 100_000, '{"n":' + "1" * 5_000 + "}"])
+@pytest.mark.parametrize(
+    "odd",
+    ["[" * 200_000, '{"a":' * 100_000, '{"n":' + "1" * 5_000 + "}"],
+    ids=["brackets", "objects", "digits"],
+)
 def test_a_line_that_cannot_be_read_is_passed_over(odd):
     chat = Chat()
     chat.typed("Why does the pump service stop?")
@@ -444,7 +479,8 @@ def test_a_session_goes_on_from_piece_to_piece():
         [first[:-1], "\n" + second],
         [first[:40], first[40:] + second],  # a line cut in two
         [first[:40], first[40:60], first[60:] + second],
-        [first + second[:9], first + second],  # a cut line that was sent again
+        [first + second[:9], second],  # a cut line that was sent again
+        [first + second[:9], first + second],
         [first, second, first + second],
     ):
         session = Session("chat", Log([asked("Why does the pump service stop?", PUMP)]))
@@ -556,6 +592,50 @@ def test_every_new_prompt_ends_the_steps(way):
     assert shown.steps == [("says", "One.")] and shown.next
 
 
+def test_the_steps_of_a_case_have_a_limit():
+    def steps(step: Callable[[Chat], str]) -> list[tuple[str, str]]:
+        chat = Chat()
+        chat.typed("Why does the pump service stop?")
+        chat.shown(old_text(f"{PUMP} — or it ends"))
+        for _ in range(12):
+            step(chat)
+        return only(chat, asked("Why does the pump service stop?", PUMP)).steps
+
+    # 2,000 characters are shown: 10 results of 200, or 600 of each thing it says and the rest.
+    assert len(steps(lambda c: c.gets("x" * 300))) == 10
+    says = steps(lambda c: c.says("x" * 9_000))
+    assert [len(text) for _, text in says] == [600 + MARGIN] * 4
+
+
+def test_of_a_long_answer_the_end_is_shown():
+    chat = Chat()
+    chat.says("x" * 9_000 + " Shall I start the pump?")
+    chat.typed("Yes, start the pump")
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    chat.says("x" * 9_000 + " It runs.")
+
+    shown = only(chat, asked("Yes, start the pump", PUMP))
+
+    before = shown.proof.prompt.before
+    assert before.endswith(" Shall I start the pump?") and len(before) == 800 + MARGIN
+    assert shown.last.endswith(" It runs.") and len(shown.last) == 500 + MARGIN
+
+
+def test_the_records_of_a_sub_agent_are_none_of_the_session():
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    chat.says("I ask an agent.")
+    chat.user("Look at the pump", isSidechain=True)
+    chat.assistant({"type": "text", "text": "It is libusb."}, isSidechain=True)
+    chat.says("Done.")
+
+    session = read(chat, asked("Why does the pump service stop?", PUMP))
+
+    assert session.shown[0].steps == [("says", "I ask an agent."), ("says", "Done.")]
+    assert len(session.typed) == 1
+
+
 def _signals(*steps) -> dict[str, set[int]]:
     """The signals for note 7 (of 7 and 8) if a session goes on with these steps."""
     chat = Chat()
@@ -623,6 +703,14 @@ def test_a_taken_word_stood_only_in_the_note_until_the_session_used_it():
     # A part of a longer word is no use of it, and neither is one after the next prompt.
     assert _taken([], [lambda c: c.says("19600 baud, GPIO_170")]) == []
     assert _taken([], [lambda c: c.typed("Go on"), *use]) == []
+
+
+def test_only_so_much_of_the_session_before_is_remembered(monkeypatch):
+    monkeypatch.setattr(recall_after, "KNOWN_CHARS", 3_000)
+    first, long = (lambda c: c.gets("GPIO_17 is free")), (lambda c: c.gets("x" * 1_000))
+    use = [lambda c: c.says("I take GPIO_17.")]
+    assert _taken([first, long], use) == []
+    assert _taken([first, long, long, long, long], use) == ["gpio_17"]
 
 
 def test_a_hook_that_runs_twice_does_not_hide_the_words_of_its_own_notes():
@@ -718,8 +806,8 @@ def test_a_real_search_of_either_kind_proves_its_text(kb):
     valve = ingest("acme", "gotcha", VALVE, "It is a value in valve.c.")
     chat = Chat()
     chat.typed("How is the relay of the pump wired?")
-    chat.shown(old_text("Pump — the relay — It needs", f"{VALVE} — It is"))
-    log("How is the relay of the pump wired?", note, valve, at=chat.at, folded=twin)
+    chat.shown(old_text(f"{VALVE} — It is", "Pump — the relay — It needs"))  # the best first
+    log("How is the relay of the pump wired?", valve, note, at=chat.at, folded=twin)
     chat.says("With pin 17.")
     chat.typed("And how long does the valve wait there?")
     chat.shown(new_text([note, valve]))
@@ -737,7 +825,7 @@ def test_a_real_search_of_either_kind_proves_its_text(kb):
     found = help_draw.collect(DAY, DAY + timedelta(days=2))
 
     assert [s.proof.verdict for s in found.shown] == [PROVEN, PROVEN]
-    assert [s.proof.ids for s in found.shown] == [(note, valve)] * 2
+    assert [s.proof.ids for s in found.shown] == [(valve, note), (note, valve)]
     today = datetime.now(UTC).date()
     assert abs((found.shown[0].proof.written[0] - today).days) <= 1
     assert (found.typed_prompts, found.typed_with_notes) == (2, 2)
@@ -787,37 +875,63 @@ def test_pieces_copies_and_days(kb):
     chat.shown(old_text(f"{PUMP} — Or it ends."))
     log("Why does the pump service stop?", note, at=chat.at)
     chat.says("I go back to 1.0.26.")
-    store(chat, (0, 1), (1, None), (0, None))  # the text in the next piece, and all of it again
+    early = Chat("s3", start=DAY - timedelta(minutes=3))
+    early.typed("Why did the pump service stop?")
+    early.shown(old_text(f"{PUMP} — Or it ends."))
+    log("Why did the pump service stop?", note, at=early.at)
+    store(chat, (0, 1))
+    store(early)  # another session sends in between
+    store(chat, (1, None), (0, None))  # the text in the next piece, and all of it again
     copy = Chat("s2")  # a session that was continued as a copy holds the same records
     copy.records = list(chat.records)
     copy.head, copy.at = chat.head, chat.at
     copy.typed("And the valve driver?")
     store(copy)
-    early = Chat("s3", start=DAY - timedelta(minutes=3))
-    early.typed("Why did the pump service stop?")
-    early.shown(old_text(f"{PUMP} — Or it ends."))
-    log("Why did the pump service stop?", note, at=early.at)
-    store(early)
-    with db.transaction() as conn:
+    late = Chat("s4", start=DAY + timedelta(days=1, seconds=-1))
+    late.typed("Why will the pump service stop?")  # at midnight: the first moment of the next day
+    late.shown(old_text(f"{PUMP} — Or it ends."))
+    log("Why will the pump service stop?", note, at=late.at)
+    store(late)
+    nameless = Chat("s5")
+    nameless.typed("Why does the valve driver wait?")
+    store(nameless, project="none")
+    with db.transaction() as conn:  # a row that does not say which session it is from
         conn.execute("UPDATE ingest_queue SET meta = '{}' WHERE project = 'none'")
 
     found = help_draw.collect(DAY, DAY + timedelta(days=1))
 
     assert [(s.session, s.proof.verdict) for s in found.shown] == [("s1", PROVEN)]
-    assert found.typed_prompts == 2  # the copy's own one counts, the text before midnight does not
+    assert found.typed_prompts == 2  # the copy's own one counts, those of other days do not
     assert [p.uri for p in recall_log.pieces(DAY, DAY + timedelta(days=1))] == [
         "session:s1",
         "session:s1",
         "session:s1",
         "session:s2",
         "session:s3",
+        "session:s4",
     ]
+
+
+def test_a_transcript_is_often_sent_a_day_later(kb):
+    note = ingest("acme", "gotcha", PUMP, "Or it ends.")
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(old_text(f"{PUMP} — Or it ends."))
+    log("Why does the pump service stop?", note, at=chat.at)
+    store(chat, (0, 1), (1, None))  # the prompt, and in the next piece the text under it
+    for days, proven in ((1, [PROVEN]), (2, [PROVEN]), (3, [])):
+        with db.transaction() as conn:
+            sent = chat.at + timedelta(days=days)
+            conn.execute("UPDATE ingest_queue SET created_at = %s", (sent,))
+        found = help_draw.collect(DAY, DAY + timedelta(days=1))
+        assert [shown.proof.verdict for shown in found.shown] == proven
 
 
 def test_check_prints_numbers_and_not_one_word_of_a_case(kb):
     note = ingest("acme-secret", "gotcha", "MARKTITLE pump", "MARKBODY")
     chat = Chat()
     chat.typed("MARKPROMPT why does it stop?")
+    chat.put({"type": "MARKTYPE of a later version"})
     chat.shown(old_text("MARKTITLE pump — MARKBODY"))
     log("MARKPROMPT why does it stop?", note, at=chat.at)
     chat.says("MARKANSWER")
@@ -832,7 +946,7 @@ def test_check_prints_numbers_and_not_one_word_of_a_case(kb):
     assert "2026-12-15 to 2026-12-16: 1 recall texts" in result.output
     assert "proven: 1 (100.0 %)" in result.output
     assert "typed prompts: 1, with notes: 1" in result.output
-    assert "way to the prompt: prompt 1" in result.output
+    assert "way to the prompt: unknown < prompt 1" in result.output
 
 
 def _many(texts: int, *, refuted: int = 0, unknown: int = 0) -> help_draw.Found:
@@ -902,8 +1016,11 @@ def test_the_count_reads_and_changes_nothing(kb, monkeypatch):
     assert help_draw.collect(DAY, DAY + timedelta(days=2)).typed_prompts == 3
     guest = scope.Principal(name="guest", is_owner=False)
     with scope.use_principal(guest):
-        for ask in (recall_log.asked, recall_log.pieces):
+        for ask in (
+            lambda: recall_log.asked(DAY, DAY + timedelta(days=1)),
+            lambda: recall_log.pieces(DAY, DAY + timedelta(days=1)),
+            lambda: list(recall_log.contents([])),
+            lambda: recall_log.new_notes(DAY, DAY + timedelta(days=1), 40),
+        ):
             with pytest.raises(InvalidOperation, match="owner only"):
-                ask(DAY, DAY + timedelta(days=1))
-        with pytest.raises(InvalidOperation, match="owner only"):
-            list(recall_log.contents([]))
+                ask()

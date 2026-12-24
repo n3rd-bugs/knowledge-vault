@@ -218,6 +218,8 @@ def test_archive_stale_respects_access_and_exempts_summaries(kb):
 
     assert archived == 1
     assert _status(old_unused) == "archived"
+    mark = get_item(old_unused).meta["archived"]
+    assert mark["reason"] == "auto: unused" and mark["at"], "for its age, nobody rejected it"
     assert _status(old_accessed) == "active", "recent access keeps it active"
     assert _status(fresh) == "active"
     assert _status(old_summary) == "active", "summaries are exempt from staleness"

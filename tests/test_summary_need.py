@@ -7,11 +7,12 @@ Real DB in kb_test: need is derived from what is stored.
 from __future__ import annotations
 
 import itertools
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import consolidation, db, items, search
+from kbcore import consolidation, db, items, review, search
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.search_rank import COLLAPSE_PARITY_SUFFIX
@@ -40,6 +41,25 @@ def summary(sources: list[int], tag: str = "hw:pump") -> int:
 def shown(item_id: int, tool: str) -> None:
     with db.transaction() as conn:
         conn.execute("INSERT INTO access_log (item_id, tool) VALUES (%s, %s)", (item_id, tool))
+
+
+def older(item_ids: list[int], days: int) -> None:
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE items SET created_at = created_at - %(age)s, updated_at = updated_at - %(age)s "
+            "WHERE id = ANY(%(ids)s)",
+            {"age": timedelta(days=days), "ids": item_ids},
+        )
+
+
+def archive() -> int:
+    """The step of the nightly pass that takes what nobody used for a long time."""
+    unused = timedelta(days=settings.kb_archive_after_days)
+    return consolidation.archive_stale(datetime.now(UTC) - unused)
+
+
+def reject(item_id: int) -> None:
+    review.reject(review.queue_review(item_id, "unverified_extraction"))
 
 
 def test_a_first_summary_waits_for_enough_notes():
@@ -93,6 +113,30 @@ def test_a_source_that_was_turned_down_is_a_change_and_a_duplicate_is_none():
     notes(1)
     for item_id in sources[3:5]:
         items.archive_item(item_id)
+    assert tags_needing_summary(None) == [("acme", "hw:pump", 3)]
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_what_the_archive_takes_for_its_age_is_no_change(monkeypatch, read):
+    """The notes of a finished project go one by one, and its summary is what is left of them."""
+    sources = notes(30)
+    written = summary(sources)
+    if read:
+        shown(written, "mcp.kb_get")
+    older(sources, 180)
+    assert archive() == 30
+    assert tags_needing_summary(None) == []
+    monkeypatch.setattr(settings, "kb_archive_after_days", 3650)  # how to stop the archive
+    assert tags_needing_summary(None) == []
+
+
+def test_an_old_note_that_is_turned_down_is_a_change_beside_those_the_archive_took():
+    sources = notes(30)
+    shown(summary(sources), "mcp.kb_get")
+    older(sources, 200)
+    for item_id in sources[:3]:
+        reject(item_id)
+    assert archive() == 27
     assert tags_needing_summary(None) == [("acme", "hw:pump", 3)]
 
 

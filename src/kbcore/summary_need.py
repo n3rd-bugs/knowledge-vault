@@ -7,7 +7,8 @@ notes changed a lot. A first summary was read by nobody, so it waits for enough 
 
 What counts as a change: a note that came after the summary, and one of its sources that was
 rejected or replaced since, because the summary still states what that note said. A source that
-turned out to be a duplicate lives on in its copy and is none.
+turned out to be a duplicate lives on in its copy and is none. Neither is one that the archive
+took for its age: the summary is what is left of it, and a new one could no longer tell it.
 """
 
 from __future__ import annotations
@@ -20,6 +21,9 @@ from kbcore.search_rank import COLLAPSE_PARITY_SUFFIX
 
 # meta keys that disqualify an item from FEEDING a summary (audit 2026-07-26).
 SUMMARY_EXCLUDING_META = ("unresolved_refs", "aspirational")
+#: Why :func:`kbcore.consolidation.archive_stale` took a note (``meta.archived.reason``). The
+#: status alone does not tell it from one that somebody rejected.
+UNUSED = "auto: unused"
 #: What the session hooks ask at every prompt. A summary that came up there was read by nobody.
 HOOK_TOOLS = ("rest.search", "rest.recall")
 
@@ -54,7 +58,8 @@ def tags_needing_summary(since: datetime | None, min_new: int = 3) -> list[tuple
                 SELECT last.id, count(*) AS n
                   FROM last, jsonb_array_elements_text(last.sources) AS src(id)
                   JOIN items i ON i.id = src.id::bigint
-                 WHERE i.status IN ('superseded', 'archived')
+                 WHERE i.status = 'superseded' OR (i.status = 'archived'
+                       AND i.meta->'archived'->>'reason' IS DISTINCT FROM %(unused)s)
                  GROUP BY last.id
             ), seen AS (
                 SELECT DISTINCT item_id FROM access_log
@@ -88,6 +93,7 @@ def tags_needing_summary(since: datetime | None, min_new: int = 3) -> list[tuple
             """,
             {
                 "min": min_new,
+                "unused": UNUSED,
                 "many": max(0, settings.kb_summary_new_notes),
                 "excl": list(SUMMARY_EXCLUDING_META),
                 "hooks": list(HOOK_TOOLS),

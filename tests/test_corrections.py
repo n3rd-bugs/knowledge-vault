@@ -16,7 +16,7 @@ from fastmcp import Client
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
-from kbcore import consolidation, db, graph, principals, retired, scope, web_write
+from kbcore import consolidation, db, graph, items, principals, retired, scope, web_write
 from kbcore.config import settings
 from kbcore.errors import AlreadySuperseded, InvalidOperation
 from kbcore.ingest import ingest
@@ -93,6 +93,14 @@ def test_a_correction_leaves_the_flags_of_the_old_text_behind(correct):
     assert (new.meta["branch"], new.meta["submitted_by"]) == ("main", "acme@laptop")
     assert new.code_ref.path == "src/serve.py" and new.tags == ["protocol:http"]
     assert set(MACHINE_FLAGS) <= set(get_item(old).meta), "the old item keeps its record"
+
+
+def test_a_correction_does_not_inherit_why_the_old_item_was_archived():
+    old = _api()
+    items.archive_item(old, reason="noise")
+    new = get_item(supersede(old, new_body="The API listens on port 9090.", reason="wrong port"))
+    assert new.status == "active" and "archived" not in new.meta
+    assert get_item(old).meta["archived"]["reason"] == "noise"
 
 
 def test_a_corrected_extraction_feeds_the_topic_summary_again():

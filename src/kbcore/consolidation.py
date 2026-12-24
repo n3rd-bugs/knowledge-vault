@@ -22,6 +22,7 @@ from kbcore.lead_pairs import lead_pairs
 from kbcore.review import queue_review_in
 from kbcore.summary_need import (  # noqa: F401 — which topics: the step reaches it from here
     SUMMARY_EXCLUDING_META,
+    UNUSED,
     tags_needing_summary,
 )
 from kbcore.supersede import supersede
@@ -334,12 +335,15 @@ def archive_stale(before: datetime) -> int:
 
     Stale = created_at AND updated_at predate ``before`` with no access_log entry
     at/after ``before``. Summary/report items are exempt (consolidation output,
-    not aging source knowledge). Only ``status`` changes (Invariant 1).
+    not aging source knowledge). Only ``status`` changes (Invariant 1), and
+    ``meta.archived`` says why, as :func:`kbcore.items.archive_item` does.
     """
     with transaction() as conn:
         rows = conn.execute(
             """
-            UPDATE items SET status = 'archived', updated_at = now()
+            UPDATE items SET status = 'archived', updated_at = now(),
+                   meta = meta || jsonb_build_object('archived', jsonb_build_object(
+                       'at', %(at)s::text, 'reason', %(why)s::text))
             WHERE status = 'active'
               AND type NOT IN ('summary', 'report')
               AND created_at < %(before)s AND updated_at < %(before)s
@@ -349,7 +353,7 @@ def archive_stale(before: datetime) -> int:
               )
             RETURNING id
             """,
-            {"before": before},
+            {"before": before, "at": datetime.now(UTC).isoformat(), "why": UNUSED},
         ).fetchall()
     return len(rows)
 

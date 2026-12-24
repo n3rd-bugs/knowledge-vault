@@ -18,6 +18,7 @@ from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.ingest import normalize
+from kbcore.render import one_line
 from kbcore.scrub import scrub
 from kbcore.summary_need import HOOK_TOOLS
 
@@ -43,6 +44,7 @@ class Guide(BaseModel):
 class UsedNote(BaseModel):
     item_id: int
     type: str
+    trust: str
     title: str
     text: str
     opened: int
@@ -127,13 +129,14 @@ def draft(project: str, limit: int = 40) -> list[UsedNote]:
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT i.id, i.type, i.title, i.body,
+            SELECT i.id, i.type, COALESCE(s.trust, 'verified'), i.title, i.body,
                    count(*) FILTER (WHERE a.tool = %(opened)s) AS opened,
                    count(*) FILTER (WHERE a.tool <> %(opened)s) AS shown
               FROM items i JOIN access_log a ON a.item_id = i.id AND a.tool = ANY(%(used)s)
+              LEFT JOIN sources s ON s.id = i.source_id
              WHERE i.project = %(project)s AND i.status = 'active'
                AND i.type NOT IN ('summary', 'report')
-             GROUP BY i.id
+             GROUP BY i.id, s.id
              ORDER BY opened DESC, shown DESC, i.id DESC
              LIMIT %(limit)s
             """,
@@ -141,10 +144,12 @@ def draft(project: str, limit: int = 40) -> list[UsedNote]:
         ).fetchall()
     notes = read_mask.hidden(
         [
-            UsedNote(item_id=id_, type=type_, title=title, text=body, opened=opened, shown=shown)
-            for id_, type_, title, body, opened, shown in rows
+            UsedNote(
+                item_id=id_, type=kind, trust=trust, title=title, text=body, opened=n, shown=seen
+            )
+            for id_, kind, trust, title, body, n, seen in rows
         ]
     )
     for note in notes:
-        note.text = " ".join(note.text.split())[:EXCERPT]
+        note.title, note.text = one_line(note.title), one_line(note.text)[:EXCERPT]
     return notes

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from kbcli.main import app
-from kbcore import db, embed
+from kbcore import consolidation, db, embed, review_moot
 from kbcore.config import settings
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed
-from kbcore.items import set_project
-from kbworker import reposcan, watcher
+from kbcore.ingest import ingest
+from kbcore.items import archive_item, set_project
+from kbcore.supersede import supersede
+from kbworker import dedupe, reposcan, watcher
 from kbworker.reposcan import scan_repo
+from tests.conftest import fake_vector
 from tests.test_phase3_reposcan import _commit, _init_bare_git
 
 pytestmark = pytest.mark.usefixtures("kb")
@@ -201,3 +205,208 @@ def test_an_older_text_that_is_still_shown_is_not_stored_again(kb, tmp_path, mon
         (repo / "docs" / "bus.md").write_text(text)
         saved.append(reposcan.scan_all()[0].saved)
     assert saved == [1, 1, 0]
+
+
+@pytest.fixture()
+def lookalikes(monkeypatch):
+    """What a real embedder does for texts that begin alike: two texts with the word "twin" in
+    them have nearly the same vector, so the night folds the younger one into the older."""
+
+    def vector(text: str) -> list[float]:
+        if "twin" not in text:
+            return fake_vector(text)
+        pair = zip(fake_vector("twin"), fake_vector(text), strict=True)
+        v = [same + 0.05 * own for same, own in pair]
+        norm = math.sqrt(sum(x * x for x in v))
+        return [x / norm for x in v]
+
+    monkeypatch.setattr(embed, "embed_texts", lambda texts, **kw: [vector(t) for t in texts])
+
+
+def _status(item_id: int) -> str:
+    with db.connect() as conn:
+        return conn.execute("SELECT status FROM items WHERE id = %s", (item_id,)).fetchone()[0]
+
+
+BUS, COPY = "A twin: the bus has two lines.", "A twin: the bus has two lines, in Britain three."
+
+
+@pytest.fixture()
+def folded(kb, tmp_path, monkeypatch, lookalikes):
+    """A repository with two documents, of which the night folded the younger into the older."""
+    repo = _repo(tmp_path / "web", {"docs/bus.md": BUS})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    _write(repo, {"docs/bus-uk.md": COPY})
+    reposcan.scan_all()
+    assert dedupe._dedupe("web") == 1
+    assert _shown("web") == {"docs/bus.md": BUS}
+    return repo
+
+
+def _quiet_days(expected: dict[str, str]) -> None:
+    """Two more days without a change in git: nothing is stored, hidden or shown again."""
+    for _day in range(2):
+        dedupe._dedupe("web")
+        assert _shown("web") == expected
+        (summary,) = reposcan.scan_all()
+        assert (summary.saved, summary.gone, summary.back) == (0, 0, 0)
+        assert _shown("web") == expected
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"docs/bus.md": None}, {"docs/bus-uk.md": COPY}),
+        (
+            {"docs/bus.md": "No bus any more."},
+            {"docs/bus.md": "No bus any more.", "docs/bus-uk.md": COPY},
+        ),
+    ],
+    ids=["deleted", "edited"],
+)
+def test_a_folded_document_is_shown_when_the_other_one_is_gone_or_says_something_else(
+    folded, change, expected
+):
+    """The night had folded it into the other one, and nothing ever showed it again, although
+    git still has it."""
+    _write(folded, change)
+    reposcan.scan_all()
+    assert _shown("web") == expected
+    _quiet_days(expected)
+
+
+@pytest.mark.parametrize("where", ["docs/bus.md", "docs/hardware/bus.md"])
+def test_an_edit_does_not_give_way_to_an_older_copy(folded, where):
+    """The night keeps the older one of two that say the same. If the copy were shown whenever
+    the text it was folded into is replaced, the night would hide what was just written."""
+    text = "A twin: the bus has two lines. We measured 10 MHz on it."
+    _write(folded, {"docs/bus.md": None, "docs/bus-uk.md": COPY, where: text})
+    reposcan.scan_all()
+    assert _shown("web") == {where: text}
+    _quiet_days({where: text})
+
+
+def test_a_correction_does_not_give_way_to_the_document_it_corrects(
+    kb, tmp_path, monkeypatch, lookalikes
+):
+    note = ingest("web", "decision", "The bus", "A twin: it runs at 8 MHz.")
+    repo = _repo(tmp_path / "web", {"docs/bus.md": "A twin: it runs at 8 MHz."})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    dedupe._dedupe("web")
+    right = "A twin: it runs at 10 MHz, we measured it."
+    supersede(note, new_body=right, reason="wrong")
+    reposcan.scan_all()
+    _quiet_days({"The bus": right})
+
+
+def test_documents_that_moved_before_this_version_are_not_hidden(
+    kb, tmp_path, monkeypatch, lookalikes
+):
+    """Until now nothing was ever hidden, so of a document that moved the old address is visible
+    and the new one folded into it. The first scan hides the old one."""
+    repo = _repo(tmp_path / "web", {"docs/bus.md": BUS, "README.md": "A shop."})
+    scan_repo(repo)
+    _write(repo, {"docs/bus.md": None, "docs/hardware/bus.md": BUS})
+    scan_repo(repo)
+    dedupe._dedupe("web")
+    _listed(monkeypatch, repo)
+    (first,) = reposcan.scan_all()
+    assert (first.saved, first.gone, first.back) == (0, 1, 1)
+    _quiet_days({"docs/hardware/bus.md": BUS, "README.md": "A shop."})
+
+
+def test_a_change_that_was_taken_back_while_the_later_text_was_folded(
+    kb, tmp_path, monkeypatch, lookalikes
+):
+    first = "The clock is slow."
+    repo = _repo(tmp_path / "web", {"docs/bus.md": BUS, "docs/clock.md": first})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    _write(repo, {"docs/clock.md": COPY})
+    reposcan.scan_all()
+    dedupe._dedupe("web")
+    assert _shown("web") == {"docs/bus.md": BUS}
+    _write(repo, {"docs/clock.md": first})
+    reposcan.scan_all()
+    _quiet_days({"docs/bus.md": BUS, "docs/clock.md": first})
+
+
+@pytest.mark.parametrize(
+    ("kind", "trust", "returns"),
+    [
+        ("chat", "verified", True),
+        ("chat", "unverified", True),  # kb_save with the token of a machine
+        ("file", "verified", True),
+        ("session", "verified", True),  # the owner confirmed it
+        ("session", "unverified", False),  # a model read it out of a transcript
+    ],
+)
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_saved_note_outlives_the_document_it_was_folded_into(
+    kb, tmp_path, monkeypatch, lookalikes, kind, trust, returns, edited
+):
+    repo = _repo(tmp_path / "web", {"adr/0007.md": BUS, "README.md": "A shop."})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    note = ingest("web", "decision", "Two lines", BUS, kind=kind, trust=trust)
+    dedupe._dedupe("web")
+    assert _status(note) == "duplicate"
+    if edited:
+        _write(repo, {"adr/0007.md": "Replaced by number 9."})
+        reposcan.scan_all()
+        assert _status(note) == "duplicate", "the new text of the document stands for it"
+    _write(repo, {"adr/0007.md": None})
+    reposcan.scan_all()
+    assert _status(note) == ("active" if returns else "duplicate")
+    _quiet_days({"README.md": "A shop."} | ({"Two lines": BUS} if returns else {}))
+
+
+def test_what_the_owner_replaced_or_archived_does_not_come_back(
+    kb, tmp_path, monkeypatch, lookalikes
+):
+    """A note was wrong and had a copy. The owner corrected it, the night folded the correction
+    into the document that says the same, and that one is deleted: only the correction returns."""
+    wrong = ingest("web", "decision", "The bus", "A twin: it has two lines.")
+    copy = ingest("web", "note", "The bus again", "A twin: it has two lines!")
+    archived = ingest("web", "note", "Old", "Another thing.")
+    dedupe._dedupe("web")
+    assert _status(copy) == "duplicate"
+    repo = _repo(tmp_path / "web", {"docs/bus.md": "Three lines.", "README.md": "A shop."})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    right = supersede(wrong, new_body="Three lines now.", reason="wrong")
+    with db.connect() as conn:
+        document = conn.execute("SELECT id FROM items WHERE title = 'docs/bus.md'").fetchone()[0]
+    consolidation.mark_duplicate(right, document)
+    consolidation.mark_duplicate(archived, right)
+    archive_item(document, reason="noise")
+    reposcan.scan_all()
+    assert _status(right) == "duplicate", "the owner archived that text"
+
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'active' WHERE id = %s", (document,))
+    _write(repo, {"docs/bus.md": None})
+    reposcan.scan_all()
+    assert (_status(right), _status(archived)) == ("active", "active")
+    assert (_status(wrong), _status(copy)) == ("superseded", "duplicate")
+
+
+def test_a_question_about_a_document_returns_with_it(kb, tmp_path, monkeypatch):
+    """The nightly sweep closes a contradiction when one side is hidden, and no scan would ever
+    ask about that pair again."""
+    repo = _repo(tmp_path / "web", {"docs/bus.md": BUS, "README.md": "A shop."})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    note = ingest("web", "note", "The bus", "It has five lines.")
+    with db.connect() as conn:
+        document = conn.execute("SELECT id FROM items WHERE title = 'docs/bus.md'").fetchone()[0]
+        consolidation.record_contradiction(document, note)
+        open_rows = "SELECT count(*) FROM review_queue WHERE NOT resolved"
+        _write(repo, {"docs/bus.md": None})
+        reposcan.scan_all()
+        assert review_moot.close_moot_contradictions() == 1
+        _write(repo, {"docs/bus.md": BUS})
+        reposcan.scan_all()
+        assert conn.execute(open_rows).fetchone()[0] == 1

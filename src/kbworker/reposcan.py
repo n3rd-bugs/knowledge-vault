@@ -21,6 +21,7 @@ from kbcore.doc_revisions import (
     address,
     hide_gone,
     show_again,
+    show_saved_notes,
     shows_another_text,
     supersede_doc_refresh,
 )
@@ -320,4 +321,7 @@ def scan_all() -> list[RepoScanSummary]:
             summary.gone = len(hide_gone(summary.project, repo.name, here))
     for _repo, summary, here, _no_embedder in scans:
         summary.back = len(show_again(summary.project, here))
+    for project in sorted({scan.summary.project for scan in scans}):
+        if notes := show_saved_notes(project):
+            logger.info("%s: shown again, as their document is gone: notes %s", project, notes)
     return [scan.summary for scan in scans]

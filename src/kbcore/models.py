@@ -262,7 +262,7 @@ class RepoScanSummary(BaseModel):
     errors: int = 0  # docs that failed to ingest (bad bytes etc.), logged + skipped
     superseded: int = 0  # stale revisions auto-superseded by re-ingested docs
     gone: int = 0  # archived: the repository no longer has them (the daily scan only)
-    back: int = 0  # shown again, because it has them again
+    back: int = 0  # shown again: it has them again, or nothing visible stood for them
 
     @property
     def saved(self) -> int:

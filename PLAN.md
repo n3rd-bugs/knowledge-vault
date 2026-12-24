@@ -444,6 +444,13 @@ share their addresses, so for them no old text is stored again and nothing is ar
 nothing either. It refuses a repository whose folder has the name of a listed one of the same project, because the
 daily scan would archive its documents.
 
+At night a document can be marked as the duplicate of a note that says nearly the same (§7.3). When that note is
+archived or its text replaced, the next scan looks for another visible one that says the same and marks the document
+as its duplicate, so a new text does not give way to an old copy of it. If there is none, the document is shown again.
+A note that somebody saved comes back in the same way when the document it was folded into is gone from git; what a
+model read out of a session stays hidden with the document. What the owner archived or replaced comes back only when
+the repository has another text of it.
+
 ## 8. Search quality
 
 `eval/golden.yaml` holds questions with known answers. It quotes the owner's knowledge, so it is private to each

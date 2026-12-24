@@ -256,13 +256,14 @@ def _about_a_secret(a: Answered) -> bool:
 
 
 def _note(a: Answered) -> dict[str, str]:
-    """The title is the question; one that is too long for it stands whole in the body too."""
+    """The title is the question. One that is too long for it stands whole in the body too, behind
+    the answer: a search result and a recalled line show only the beginning of a long body."""
     question, said = clean(a.question), clean(a.text[len(f"Question: {a.question}\n") :])
     line = _one_line(question)
     asked = [line.lower(), *sorted(_one_line(label).lower() for label in a.labels)]
     return {
         "title": _cut(line),
-        "body": said if len(line) <= TITLE_CHARS else f"{question}\n\n{said}",
+        "body": said if len(line) <= TITLE_CHARS else f"{said}\n\nQuestion: {question}",
         "key": hashlib.sha256(clean("\n".join(asked)).encode()).hexdigest(),
     }
 

@@ -21,6 +21,7 @@ from kbcore import (
     graph,
     ingest_queue,
     llm,
+    recall,
     review_auto,
     review_list,
     review_promote,
@@ -34,6 +35,7 @@ from kbcore.errors import EmbedderUnavailable, ExtractionFailed, InvalidOperatio
 from kbcore.ingest import ingest
 from kbcore.review import promote, queue_review
 from kbcore.supersede import supersede
+from kbmcp.server import kb_search
 from kbworker import answers, sessions, watcher
 from tests.test_session_records import jsonl, tool_result, user
 
@@ -402,7 +404,19 @@ def test_a_long_question_is_cut_at_a_word_and_stands_whole_in_the_body(desk, que
     (note,) = notes()
     assert note["title"] == title and len(title) <= 160
     answer = "Answer: Postgres\n(One server, backed up every night)"
-    assert note["body"] == (answer if "\u2026" not in title else f"{question}\n\n{answer}")
+    assert note["body"] == (
+        answer if "\u2026" not in title else f"{answer}\n\nQuestion: {question}"
+    )
+
+
+def test_who_finds_the_note_of_a_long_question_reads_the_answer_at_once(desk):
+    """Of a long body a search result and a recalled line show only the beginning."""
+    question = "The import of acme stops at a value without a unit. " * 9 + "What shall it do then?"
+    sent(dialog((question, "Take the last unit", ("Take the last unit", "The one before it"))))
+    assert answers.collect() == 1
+    said = "Answer: Take the last unit (The one before it)"
+    assert said in recall.recall("prompt", "import of acme without a unit", "acme").text
+    assert said in kb_search("import of acme without a unit")
 
 
 def test_the_copies_of_a_dialog_make_no_second_note(desk):

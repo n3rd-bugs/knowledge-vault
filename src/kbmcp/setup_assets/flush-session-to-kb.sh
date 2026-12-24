@@ -2474,13 +2474,14 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
     # undrained at SessionEnd are lost, not deferred. Saying "will resume" there
     # is the difference between a user re-ingesting the file and a user believing
     # the session was captured. Likewise the cap notice must name the cap that
-    # was ACTUALLY in force, not KB_CONNECTOR_MAX regardless of event.
+    # was ACTUALLY in force, not KB_CONNECTOR_MAX regardless of event. Where the hooks were
+    # stopped meanwhile nothing is lost: the sweep sends the rest once the file is back.
     if [ "$SENT" -gt 0 ] || [ "$SKIPPED" -gt 0 ]; then
       SKIPNOTE=""
       [ "$SKIPPED" -gt 0 ] && SKIPNOTE=" NOT CAPTURED $SKIPPED bytes"
       if [ "$OFFSET" -ge "$SIZE" ]; then
         echo "$(date +%FT%T%z) connector $PROJECT ok bytes=$SENT (offset $OFFSET/$SIZE)$SKIPNOTE ev=$EV sid=$SIDS"
-      elif [ "$EV" = "SessionEnd" ]; then
+      elif [ "$EV" = "SessionEnd" ] && [ -f "$CFG" ]; then
         echo "$(date +%FT%T%z) connector $PROJECT NOT CAPTURED $((SIZE-OFFSET)) bytes (offset $OFFSET/$SIZE)$SKIPNOTE — SessionEnd is the FINAL firing for this session, so these bytes will NOT resume. Re-ingest $T, or switch to a bearer transport in $CFG"
       else
         echo "$(date +%FT%T%z) connector $PROJECT partial bytes=$SENT (offset $OFFSET/$SIZE)$SKIPNOTE — will resume ev=$EV sid=$SIDS"

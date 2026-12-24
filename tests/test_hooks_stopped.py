@@ -147,8 +147,9 @@ def test_a_long_transfer_ends_before_its_next_piece(tmp_path: Path, mode: str):
         _fire(home, transcript, work, ev="SessionEnd", **pieces)
         assert sent() == 2, _log(home)
         assert 0 < int(_offset(home)) < transcript.stat().st_size
-        assert "FAILED" not in _log(home)
+        said = _log(home)
+        assert "will resume" in said and "FAILED" not in said and "NOT CAPTURED" not in said, said
         assert list(temp.iterdir()) == [], "text of the session is left behind"
         _start_again(home)
-        _fire(home, transcript, work, ev="SessionEnd", **pieces)
+        _fire(home, transcript, work, ev="Backfill", **pieces)  # as the sweep does
         assert sent() > 3 and _offset(home) == str(transcript.stat().st_size), _log(home)

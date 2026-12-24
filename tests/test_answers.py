@@ -635,7 +635,17 @@ def test_the_worker_goes_on_whatever_the_reading_meets(desk, monkeypatch, tmp_pa
     assert len(caplog.records) == 3
 
 
-@pytest.mark.parametrize("left", [None, "{half", "[]", '{"queue_id": null}', '{"queue_id": 10}'])
+@pytest.mark.parametrize(
+    "left",
+    [
+        None,
+        "{half",
+        "[]",
+        '{"queue_id": null}',
+        '{"queue_id": 1000000}',
+        '{"queue_id": 10, "machines": ["desk", "laptop"]}',
+    ],
+)
 def test_without_a_marker_the_last_fourteen_days_are_read_again(desk, left):
     """Also one from a database that has come back from an older copy (a number of the future),
     and one that is older than that."""
@@ -650,10 +660,23 @@ def test_without_a_marker_the_last_fourteen_days_are_read_again(desk, left):
     sent(asked("two"))
     assert answers.collect() == 1
     assert [n["title"] for n in notes()] == ["Which one?", "Which two?"]
-    marker().write_text(json.dumps({"queue_id": last + 10**6}))
+    marker().write_text(json.dumps({"queue_id": last + 10**6, "machines": ["desk", "laptop"]}))
     last = sent(asked("three"))
     assert answers.collect() == 1
     assert json.loads(marker().read_text())["queue_id"] == last
+
+
+def test_a_machine_that_is_named_later_brings_its_last_fourteen_days_too(kb, monkeypatch):
+    """Else the list would promise notes that never come."""
+    monkeypatch.setattr(answers, "OVERLAP", 0)
+    sent(asked("one"))
+    sent(asked("two"), by="acme@laptop")
+    made = []
+    for named in ("desk", "Laptop, desk", "laptop", "desk,laptop"):
+        monkeypatch.setattr(settings, "kb_answer_machines", named)
+        made.append(answers.collect())
+    assert made == [1, 1, 0, 0]
+    assert [n["title"] for n in notes()] == ["Which one?", "Which two?"]
 
 
 def test_a_row_that_appears_after_a_later_one_is_still_read(desk):

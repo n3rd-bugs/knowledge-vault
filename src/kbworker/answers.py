@@ -5,8 +5,9 @@ for word. This module says what each answer is, who gave it and whether it is wo
 Every ten minutes kb-worker makes notes of what came in from the machines in
 ``KB_ANSWER_MACHINES``, where only the owner answers.
 
-``$KB_STATE_DIR/answers.json`` holds the last queue number that was read. Without it the last
-14 days are read again: every answer has an address of its own, so no note is made twice.
+``$KB_STATE_DIR/answers.json`` holds the last queue number that was read, and the machines that
+were named then. Without it, and when another machine is named, the last 14 days are read again:
+every answer has an address of its own, so no note is made twice.
 """
 
 from __future__ import annotations
@@ -101,14 +102,17 @@ def _path() -> Path:
 
 
 def _last_read() -> int:
-    """The last queue number that was read; 0 if it is not known."""
+    """The last queue number that was read; 0 if it is not known, or if a machine is named now
+    whose answers were passed over then."""
     try:
-        return int(json.loads(_path().read_text(encoding="utf-8"))["queue_id"])
+        marker = json.loads(_path().read_text(encoding="utf-8"))
+        last, machines = int(marker["queue_id"]), set(marker["machines"])
     except FileNotFoundError:
         return 0
     except (OSError, ValueError, KeyError, TypeError):
         logger.warning("%s is unreadable; %s days of answers are read again", _path(), FIRST_DAYS)
         return 0
+    return last if machines.issuperset(settings.answer_machines) else 0
 
 
 def _behind(last: int) -> int:
@@ -124,8 +128,12 @@ def _remember(queue_id: int) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        at = datetime.now(UTC).isoformat()
-        tmp.write_text(json.dumps({"queue_id": queue_id, "at": at}), encoding="utf-8")
+        marker = {
+            "queue_id": queue_id,
+            "machines": settings.answer_machines,
+            "at": datetime.now(UTC).isoformat(),
+        }
+        tmp.write_text(json.dumps(marker), encoding="utf-8")
         tmp.replace(path)  # atomic on POSIX, like the other markers
     except OSError:
         logger.warning("%s is not writable; the next run reads the same rows again", path)

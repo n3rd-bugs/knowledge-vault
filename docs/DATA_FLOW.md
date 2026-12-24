@@ -121,10 +121,10 @@ rows behind its marker (`$KB_STATE_DIR/answers.json`), 500 numbers at a time, an
 each answer from a machine in `KB_ANSWER_MACHINES`: one search for its address
 (`dialog:<id of the call>#<place>`), one embedding call, one transaction, no language model. Each
 run starts 50 numbers further back, because a row can appear after one with a higher number.
-Without a marker it reads the last 14 days again, and the addresses keep copies out. When the
-embedder is away, the marker stays where it is. The night still reads the same dialogs, but it
-leaves these notes alone: neither the search for duplicates nor the one for contradictions sees
-them, and triage is not shown them.
+Without a marker, or when another machine is named, it reads the last 14 days again, and the
+addresses keep copies out. When the embedder is away, the marker stays where it is. The night still
+reads the same dialogs, but it leaves these notes alone: neither the search for duplicates nor the
+one for contradictions sees them, and triage is not shown them.
 
 ## 3 · Nightly
 

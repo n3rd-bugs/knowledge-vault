@@ -509,6 +509,50 @@ def test_an_installation_that_was_cut_off_is_taken_back(machine, shelf):
     assert machine.files() == before and not kept.exists()
 
 
+def test_copies_that_a_power_cut_left_empty_count_for_nothing(machine, shelf):
+    """With no KB at the next start they replaced the good scripts, and nothing on that machine
+    was left that could repair it."""
+    before = machine.files()
+    kept = machine.setup / "previous"
+    kept.mkdir()
+    (kept / "names").write_text("".join(f"{n}\n" for n in [*before, "new.sh", ".setup-version"]))
+    for name in [*before, ".setup-version"]:
+        (kept / name).touch()
+    (kept / "turn-start.sh").write_bytes(before["turn-start.sh"])  # this one had been written
+    (machine.hooks / "turn-start.sh").write_text("# of the new release\n")
+    (machine.hooks / "new.sh").write_text("# came with the new release\n")
+    version = machine.stamp()
+    machine.settings("KB_REST_URL=http://127.0.0.1:9")
+    machine.auto(again=False)
+    assert machine.files() == before and not kept.exists()
+    assert machine.stamp() == version
+
+
+@pytest.mark.parametrize("works", ["", "-d", "nothing"])
+def test_what_an_update_relies_on_is_on_the_disk_first(machine, shelf, monkeypatch, works):
+    """A file that was just written can be empty after a power cut. So the copies of the old
+    scripts are written through before they count, and the new scripts before the copies go.
+    (-d is not known everywhere, and without it some versions write the whole computer out.)"""
+    due = release(shelf, 8, monkeypatch, turn_start="# new")
+    machine.program(
+        "sync",
+        f"""#!/bin/sh
+[ "$1" = -d ] && {{ [ "{works}" = -d ] && shift || exit 1; }}
+[ "{works}" != nothing ] || exit 1
+[ -d "$HOME/.claude/kb-setup/previous" ] && when=after || when=before
+for file; do echo "$when ${{file##*/}} $(grep -c '^# new$' "$file")" >>"$HOME/on-disk"; done
+""",
+    )
+    assert machine.auto()["result"] == "ok" and machine.stamp() == due.version
+    if works == "nothing":
+        return
+    on_disk = set((machine.home / "on-disk").read_text().splitlines())
+    on_disk -= {"after jq 0"}  # the installer puts one beside the hooks, if it finds one
+    files = {*machine.files(), ".setup-version", ".setup-release"}
+    old = {f"before {name} 0" for name in files | {"names"}}
+    assert on_disk == old | {f"after {name} {int(name == 'turn-start.sh')}" for name in files}
+
+
 def test_what_is_put_back_is_there_as_a_whole_or_not_at_all(machine, shelf, monkeypatch):
     """A run that was killed while it deleted the old copies left some of them and the list of
     all, and the next start took the missing ones for scripts that are to go."""

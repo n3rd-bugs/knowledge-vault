@@ -223,8 +223,10 @@ later() { # <what happened>: the KB is not there. Again in an hour
 
 put_back() { # the scripts as they were before an installation that did not end well
   while read -r NAME; do
-    if [ -f "$OLD/$NAME" ]; then
+    if [ -s "$OLD/$NAME" ]; then
       cp -p "$OLD/$NAME" "$HOOKS/.old.$$" && mv -f "$HOOKS/.old.$$" "$HOOKS/$NAME" || return 1
+    elif [ -e "$OLD/$NAME" ]; then # the power failed before this copy was on the disk
+      echo "update.sh: the copy of $NAME is empty, so the installed one stays"
     elif [ -f "$HOOKS/$NAME" ]; then # it came with that installation
       mv -f "$HOOKS/$NAME" "$STAGE/" || return 1
     fi
@@ -467,6 +469,12 @@ if [ -f "$STAGE/kb-selftest.sh" ]; then # a KB from before it serves none
   fi
 fi
 
+# What was just written may be empty after a power cut. With -d these files are written through and
+# nothing else; without it the sync of the newest Ubuntu versions takes the whole computer. Where
+# -d does not work, plain sync does. It is a precaution: an update goes on when it fails.
+to_disk() { # <folder>
+  bounded 60 find "$1/" -maxdepth 1 -type f -exec sh -c 'sync -d "$@" || sync "$@"' sh {} + 2>/dev/null
+}
 keep_set() { # what is installed now also lies in ~/.claude/kb-setup
   while read -r NAME _; do mv -f "$STAGE/$NAME" "$SETUP/$NAME" || return 1; done <<<"$FILES"
 }
@@ -489,6 +497,7 @@ mkdir "$KEEP" && printf '%s\n' "$FILES" .setup-version .setup-release | cut -d' 
 while read -r NAME; do
   [ ! -f "$HOOKS/$NAME" ] || cp -p "$HOOKS/$NAME" "$KEEP/$NAME" || exit 1
 done <"$KEEP/names"
+to_disk "$KEEP"
 ours
 mv "$KEEP" "$OLD" || exit 1
 
@@ -503,6 +512,7 @@ if [ "$RC" != 0 ] || [ "$(cat "$HOOKS/.setup-version" 2>/dev/null)" != "$VERSION
   put_back || give_up failed "$RELEASED" "$WHAT could not be installed (install.sh ended with $RC), and the ones from before could not be put back into $HOOKS. They are in $OLD."
   give_up failed "$RELEASED" "$WHAT could not be installed on this machine (install.sh ended with $RC), so the ones from before are back."
 fi
+to_disk "$HOOKS"
 drop_old || exit 1
 keep_set
 is_here

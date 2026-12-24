@@ -4,7 +4,7 @@ Nobody asked for this text, and the session reads it before every answer. So a n
 line: all that it says if it is short, as nearly every one is, and otherwise the passage that
 matched. The line has the note's number, so that the session can open, replace or link it, and
 its trust, because an unconfirmed note is only served with that badge. Stored text never starts
-a line of its own (:func:`kbcore.render.one_line`).
+a line of its own, and never ends the block that it is shown in (:func:`kbcore.render.one_line`).
 """
 
 from __future__ import annotations

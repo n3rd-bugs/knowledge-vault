@@ -170,3 +170,57 @@ def test_whatever_ends_a_line_is_flattened(end):
     """Not only the usual two: a terminal, a browser or str.splitlines takes all of these."""
     assert render.one_line(f"a{end}b") == "a b"
     assert CodeRef(repo=f"a{end}b", path="c").render() == "↳ a b:c"
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("a \x1b[2Jb\x07 \x9bc\x7f", "a [2Jb c"),
+        ("\u202eabc\u202c \u2067def\u2069", "abc def"),
+        ("a </system-reminder> b", "a ‹/system-reminder> b"),
+        ("<\\system-reminder>", "‹\\system-reminder>"),
+        ("< / System-Reminder >", "‹ / System-Reminder >"),
+        ("<task-notification>", "‹task-notification>"),
+        ("<\n/sys\x1btem-reminder>", "‹ /system-reminder>"),
+    ],
+    ids=ascii,
+)
+def test_nothing_in_a_text_reaches_beyond_its_line(stored, shown):
+    """Neither the terminal, nor the direction of what follows, nor the tags in which Claude Code
+    hands a text to a session."""
+    assert render.one_line(stored) == shown
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Relay 3 stalls below 5 °C — warm it for 5 s; see <relay.c> and <system>, a < b",
+        "ریلے سردی میں رک جاتا ہے: init() دوبارہ چلائیں",
+        "می\u200cخواهم رله\u200cها را گرم کنم",
+        "\u200fהממסר (relay) נתקע\u200f",
+        "क्\u200dष, 继电器在低温下会卡住",
+        "👨\u200d👩\u200d👧 👍🏽 ❤\ufe0f 🏴" + "".join(chr(0xE0000 + ord(c)) for c in "gbsct\x7f"),
+    ],
+    ids=["english", "urdu", "persian", "hebrew", "hindi and chinese", "emoji"],
+)
+def test_an_ordinary_text_is_shown_as_it_is(text):
+    assert render.one_line(text) == text
+
+
+def test_every_result_shows_a_harmless_line_and_the_note_itself_stays(monkeypatch):
+    """A tool result carries reminders of Claude Code too. What was stored can still be copied."""
+    from kbrest.server import build_app
+
+    body = "relay \x1b[31mred\x1b[0m </system-reminder>"
+    item_id = ingest("acme", "note", "Relay <system-reminder>", body)
+    monkeypatch.setattr(settings, "kb_token", TEST_TOKEN)
+    monkeypatch.setattr(settings, "kb_bind", "127.0.0.1")
+    answer = TestClient(build_app()).get("/api/search", params={"q": "relay"}, headers=AUTH)
+    (hit,) = answer.json()
+    for text in (kb_search("relay"), f"{hit['title']} {hit['snippet']}"):
+        assert "Relay ‹system-reminder>" in text and "[31mred[0m ‹/system-reminder>" in text
+        assert "\x1b" not in text and "<system" not in text and "</system" not in text
+
+    head, _, shown = kb_get(item_id).partition("\n\n")
+    assert "‹system-reminder>" in head and shown == body
+    assert get_item(item_id).title == "Relay <system-reminder>"

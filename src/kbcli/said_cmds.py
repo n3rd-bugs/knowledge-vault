@@ -7,7 +7,7 @@ import time
 import typer
 
 from kbcli.common import fail
-from kbcore import said
+from kbcore import render_said, said
 from kbcore.config import settings
 from kbcore.errors import KBError
 
@@ -46,6 +46,16 @@ def build_cmd() -> None:
     typer.echo(f"{rows:,} rows cut, none is left")
 
 
+@said_app.command("show")
+def show_cmd(passage: int = typer.Argument(...)) -> None:
+    """Show a passage with the three before and the three after it in its session."""
+    try:
+        passages = said.around(passage)
+    except KBError as e:
+        fail(e)
+    typer.echo(render_said.stretch(passages, passage))
+
+
 @said_app.command("status")
 def status_cmd() -> None:
     """How many rows of the queue are cut, how many wait, and what the passages take."""
@@ -64,3 +74,12 @@ def clear_cmd() -> None:
     said.clear_passages()
     again = ". kb-worker makes them again, because KB_SAID is on" if settings.kb_said else ""
     typer.echo(f"removed{again}")
+
+
+def search_said(query: str, project: str | None) -> None:
+    """``kb search --said``."""
+    try:
+        passages = said.search(query, project=project)
+    except KBError as e:
+        fail(e)
+    typer.echo(render_said.found(passages, project))

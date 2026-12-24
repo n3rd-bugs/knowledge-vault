@@ -58,13 +58,13 @@ def _leg(conn: psycopg.Connection, query: str) -> list[int]:
 
 def _statistics_reads(conn: psycopg.Connection, monkeypatch) -> list[list[str]]:
     reads: list[list[str]] = []
-    real = search_words._common_words
+    real = search_words.common_words
 
     def spy(c, lexemes):
         reads.append(lexemes)
         return real(c, lexemes)
 
-    monkeypatch.setattr(search_words, "_common_words", spy)
+    monkeypatch.setattr(search_words, "common_words", spy)
     return reads
 
 
@@ -121,7 +121,7 @@ def test_common_words_beyond_the_places_are_not_counted_at_all():
 
 
 def test_with_no_statistics_the_longest_words_win(monkeypatch):
-    monkeypatch.setattr(search_words, "_common_words", lambda conn, lexemes: {})
+    monkeypatch.setattr(search_words, "common_words", lambda conn, lexemes: {})
     words = [f"w{n:02}" for n in range(30)]
     got = search_words.or_candidates(None, [*words, "zlongest", "zlonger"], MAX_OR_LEXEMES)
     assert got[:3] == ["zlongest", "zlonger", "w00"]
@@ -137,7 +137,7 @@ def test_a_log_full_of_unknown_names_does_not_push_out_the_words_that_occur():
         for n in range(30):
             _item(conn, f"filler{n}")
         conn.execute("ANALYZE chunks")
-        assert "zq" in search_words._common_words(conn, ["zq"]), "the premise: it is listed"
+        assert "zq" in search_words.common_words(conn, ["zq"]), "the premise: it is listed"
 
         assert set(_leg(conn, " ".join([*unknown, "zq"]))) == answers
 

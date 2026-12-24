@@ -90,8 +90,13 @@ def search_cmd(
         None, "--as-of", help="Valid-time filter: only facts true at this ISO date/timestamp"
     ),
     k: int = typer.Option(8, "-k"),
+    in_talk: bool = typer.Option(
+        False, "--said", help="Search the words of past conversations; only --project counts then"
+    ),
 ) -> None:
     """Hybrid search across all projects (default) — cross-domain recall is the point."""
+    if in_talk:
+        return said_cmds.search_said(query, project)
     try:
         hits = search.search(
             query,

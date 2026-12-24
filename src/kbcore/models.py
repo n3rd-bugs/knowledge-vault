@@ -139,6 +139,18 @@ class SearchHit(BaseModel):
         )
 
 
+class SaidPassage(BaseModel):
+    """Words of a past conversation (kbcore.said): a copy, and no knowledge."""
+
+    id: int
+    project: str
+    session_id: str
+    said_at: datetime
+    speaker: str  # person, claude, agent, session, summary or unknown
+    lead_in: str = ""  # the end of what was said before a person's words
+    text: str
+
+
 class ItemDetail(BaseModel):
     """Full item as returned by get_item (kb_get / kb get)."""
 

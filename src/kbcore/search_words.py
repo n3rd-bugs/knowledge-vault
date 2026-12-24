@@ -50,6 +50,11 @@ def _signs_kept(text: str) -> str:
     return _NEGATIVE.sub(lambda m: m[1] if "-" in m[1] else f'"{m[0]}"', text)
 
 
+def is_expression(query: str) -> bool:
+    """Whether a double quote or an upper-case OR shows that somebody wrote a search expression."""
+    return _ON_PURPOSE.search(query) is not None
+
+
 def strict_query(query: str) -> str:
     """``query`` for the ``websearch_to_tsquery`` of the pass that asks for ALL words.
 
@@ -60,7 +65,7 @@ def strict_query(query: str) -> str:
     the minus of a number or a dash that belongs to no word. Nothing else changes: a name or a
     date of several parts is still looked up as a phrase, which ``plainto_tsquery`` would give up.
     """
-    if _ON_PURPOSE.search(query):
+    if is_expression(query):
         parts = query.split('"')  # every second one is a phrase in quotes, and stays as it is
         parts[::2] = [_NO_WORD.sub(" ", _signs_kept(part)) for part in parts[::2]]
         return '"'.join(parts)
@@ -68,9 +73,9 @@ def strict_query(query: str) -> str:
     return _OR.sub(r'"\g<0>"', _DASHES.sub("", _signs_kept(query)))
 
 
-def _common_words(conn, lexemes: list[str]) -> dict[str, float]:
-    """The share of chunks holding each word, for those of ``lexemes`` that Postgres lists
-    as common in ``chunks.tsv``. Empty where the table was never analyzed.
+def common_words(conn, lexemes: list[str], table: str = "chunks") -> dict[str, float]:
+    """The share of the rows of ``table`` holding each word, for those of ``lexemes`` that
+    Postgres lists as common in its ``tsv``. Empty where the table was never analyzed.
 
     The frequency array ends with a few summary values that belong to no word; unnest
     pairs them with NULL, which the filter drops.
@@ -81,29 +86,34 @@ def _common_words(conn, lexemes: list[str]) -> dict[str, float]:
         FROM pg_stats s
         CROSS JOIN LATERAL unnest(s.most_common_elems::text::text[], s.most_common_elem_freqs)
              AS e(lexeme, freq)
-        WHERE s.schemaname = current_schema() AND s.tablename = 'chunks' AND s.attname = 'tsv'
+        WHERE s.schemaname = current_schema() AND s.tablename = %s AND s.attname = 'tsv'
               AND e.lexeme = ANY(%s)
         """,
-        (lexemes,),
+        (table, lexemes),
     ).fetchall()
     return {lexeme: float(freq) for lexeme, freq in rows}
 
 
-def or_candidates(conn, lexemes: list[str], places: int) -> list[str]:
-    """The words of a query worth counting, likely rarest first.
-
-    A query whose words all fit into ``places`` comes back untouched. Otherwise: words
-    outside the statistics first, then by rising frequency; among equals the longer word,
-    then the alphabet. With no statistics at all, the longest words win.
+def rarest(lexemes: list[str], common: dict[str, float], places: int) -> list[str]:
+    """``lexemes`` likely rarest first: words outside the statistics (``common``) first, then
+    by rising frequency; among equals the longer word, then the alphabet. With no statistics
+    at all, the longest words win.
 
     The rarest listed words always come along: they do occur, so a pasted log full of
     unknown names cannot leave the search with nothing. ``places`` of them fill every
     place, and the more frequent ones behind them (the costly counts) need no look.
     """
-    if len(lexemes) <= places:
-        return lexemes
-    common = _common_words(conn, lexemes)
     ranked = sorted(lexemes, key=lambda w: (common.get(w, 0.0), -len(w), w))
     unlisted = [w for w in ranked if w not in common]
     listed = [w for w in ranked if w in common]
     return unlisted[:MAX_UNLISTED] + listed[:places]
+
+
+def or_candidates(conn, lexemes: list[str], places: int) -> list[str]:
+    """The words of a query worth counting, likely rarest first (:func:`rarest`).
+
+    A query whose words all fit into ``places`` comes back untouched.
+    """
+    if len(lexemes) <= places:
+        return lexemes
+    return rarest(lexemes, common_words(conn, lexemes), places)

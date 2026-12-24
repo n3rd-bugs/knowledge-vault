@@ -174,7 +174,7 @@ class Answered(NamedTuple):
     labels: tuple[str, ...]  # of all options that were offered
     meanings: tuple[str, ...]  # what the chosen options stood for
     note: str  # typed beside the answer, or empty
-    typed: bool  # no option was chosen: the words are the person's own
+    typed: bool  # the answer holds words of the person's own, alone or beside a chosen option
     text: str  # all of it, as :func:`record_text` gives it
 
 
@@ -200,9 +200,12 @@ def answered(result: Any) -> list[Answered]:
         if not isinstance(answer, str) or not answer.strip():
             continue
         offered = asked.get("options")
-        options = [o for o in (offered if isinstance(offered, list) else []) if isinstance(o, dict)]
-        # Several choices come as one text, with commas.
-        chosen = [o for o in options if f", {o.get('label')}, " in f", {answer}, "]
+        options = [
+            option
+            for option in (offered if isinstance(offered, list) else [])
+            if isinstance(option, dict) and isinstance(option.get("label"), str)
+        ]
+        chosen, typed = _chosen(answer, options, asked.get("multiSelect") is not False)
         if not chosen and asks_secret(question) and re.fullmatch(r"\S{6,}", answer):
             answer = "[REDACTED:answer]"
         meanings = tuple(str(o["description"]) for o in chosen if o.get("description"))
@@ -211,10 +214,28 @@ def answered(result: Any) -> list[Answered]:
         note = note if note.strip() else ""
         lines = [f"Question: {question}", f"{_ANSWER}{answer}", *(f"({m})" for m in meanings)]
         lines += [f"Note: {note}"] if note else []
-        labels = tuple(o["label"] for o in options if isinstance(o.get("label"), str))
+        labels = tuple(o["label"] for o in options)
         text = "\n".join(lines)
-        out.append(Answered(place, question, answer, labels, meanings, note, not chosen, text))
+        out.append(Answered(place, question, answer, labels, meanings, note, typed, text))
     return out
+
+
+def _chosen(
+    answer: str, options: list[dict[str, Any]], several: bool
+) -> tuple[list[dict[str, Any]], bool]:
+    """The options that were chosen, and whether the answer holds other words too. One choice is
+    the label itself. Several come as one text with commas, in which the longest label is looked
+    for first: another one can stand in it ("Yes" in "Yes, and restart")."""
+    if not several:
+        chosen = [option for option in options if option["label"] == answer][:1]
+        return chosen, not chosen
+    rest, places = f", {answer}, ", []
+    for place in sorted(range(len(options)), key=lambda n: -len(options[n]["label"])):
+        label = f", {options[place]['label']}, "
+        if label in rest:
+            rest = rest.replace(label, ", ", 1)
+            places.append(place)
+    return [options[place] for place in sorted(places)], bool(rest.strip(", "))
 
 
 def _dialog(result: Any) -> str:

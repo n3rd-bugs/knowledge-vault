@@ -271,6 +271,38 @@ def test_each_answer_of_a_dialog_can_be_read_on_its_own():
     assert text == "\n\n".join(a.text for a in (first, second, third))
 
 
+@pytest.mark.parametrize(
+    ("several", "answer", "meanings", "typed"),
+    [
+        (False, "Yes", ("Go on",), False),
+        (False, "Yes, and restart", ("Go on and restart",), False),
+        (False, "Yes, but later", (), True),
+        (True, "Yes, and restart", ("Go on and restart",), False),
+        (True, "Yes, Yes, and restart", ("Go on", "Go on and restart"), False),
+        (True, "Tell me, Yes", ("Go on", "When it is done"), False),
+        (True, "Yes, only on Sunday", ("Go on",), True),
+        (True, "only on Sunday", (), True),
+        (None, "Yes, and restart", ("Go on and restart",), False),  # the record does not say
+    ],
+)
+def test_only_a_chosen_option_lends_its_meaning(several, answer, meanings, typed):
+    """One label can stand in another, and in what somebody typed. What stands beside a chosen
+    label is the person's own."""
+    asked = {
+        "question": "Shall I go on?",
+        "options": [
+            {"label": "Yes", "description": "Go on"},
+            {"label": "Yes, and restart", "description": "Go on and restart"},
+            {"label": "Tell me", "description": "When it is done"},
+        ],
+        "multiSelect": several,
+    }
+    (one,) = answered({"questions": [asked], "answers": {"Shall I go on?": answer}})
+    assert (one.meanings, one.typed) == (meanings, typed)
+    said = "".join(f"\n({meaning})" for meaning in meanings)
+    assert one.text == f"Question: Shall I go on?\nAnswer: {answer}{said}"
+
+
 def test_a_password_typed_as_an_answer_is_not_read():
     """The scrubber knows a password by the word before it, and that stands in the question."""
     question = "What is the password of the acme test account?"

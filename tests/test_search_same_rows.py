@@ -252,8 +252,28 @@ def test_a_short_name_in_one_project_does_not_cost_a_pass_over_all_texts():
     """It read every text of the KB and only then asked for the project, so the search of a
     machine that may read one small project took as long as a search over everything."""
     _corpus(random.Random(1))
-    plan = _plan(["S3"], *_filters("one", None, None, None, ["active"], None))
-    assert "Seq Scan on chunks" not in plan, plan
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET project = 'small' WHERE id % 50 = 0")
+        conn.execute("ANALYZE items")
+    where, params = _filters("small", None, None, None, ["active"], None)
+    with db.connect() as conn:
+        conn.execute("SET LOCAL enable_seqscan = off")
+        recording = _Recording(conn)
+        search_legs._id_match_rows(recording, [r"\mS3\M"], where, params, 1)
+        sql, args = recording.statement
+        ((explained,),) = conn.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", args).fetchall()
+        for table in ("chunks", "items"):
+            everything = conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            assert 0 < _rows_read(explained[0]["Plan"], table) < everything / 4, explained
+
+
+def _rows_read(plan: dict, table: str) -> int:
+    """How many rows of this table a statement looked at."""
+    rows = sum(_rows_read(step, table) for step in plan.get("Plans", []))
+    if plan.get("Relation Name") == table:
+        read = plan["Actual Rows"] + plan.get("Rows Removed by Filter", 0)
+        rows += read * plan["Actual Loops"]
+    return rows
 
 
 def test_no_test_schema_holds_the_extension_of_the_live_indexes():

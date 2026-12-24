@@ -449,6 +449,17 @@ def test_the_known_rows_follow_the_project_and_the_size():
     assert batch.rows == 1, "no row of another project"
 
 
+def test_a_known_row_comes_from_the_projects_of_the_batch_if_there_is_one():
+    for n in range(3):
+        review.promote(note(f"there {n}", project="globex")[1])
+    here, q_here = note("here", project="initech")
+    review.promote(q_here)
+    for n in range(4):  # one in four would be right by chance
+        note(f"open {n}", project="initech")
+        found = stamps(review_batch.open_batch(n=10).code)
+        assert [i for i, stamp in found.items() if "expect" in stamp] == [here]
+
+
 def test_what_a_batch_decided_is_no_known_answer():
     """The reader would only be compared with its like."""
     gone, _ = note("gone")
@@ -568,7 +579,8 @@ def test_the_command_drops_its_own_old_files():
     folder = settings.kb_state_dir / "triage"
     folder.mkdir(parents=True)
     week_ago = time.time() - 8 * 86400
-    for name in ("aaaaaa.txt", "aaaaaa.answer.txt", "notes of the owner.txt", "bbbbbb.txt"):
+    own = ("aaaaaa.txt", "aaaaaa.answer.txt", "aaaaaa.refused.txt", "bbbbbb.txt")
+    for name in (*own, "notes of the owner.txt"):
         (folder / name).write_text("x")
         if name != "bbbbbb.txt":
             os.utime(folder / name, (week_ago, week_ago))

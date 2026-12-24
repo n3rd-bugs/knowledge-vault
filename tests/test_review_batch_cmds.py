@@ -56,6 +56,7 @@ def _five_notes() -> dict[str, tuple[int, int]]:
     for name in ("useful", "copy"):
         close_to_x(notes[name][0], 1.0)
     shown(notes["empty"][0], times=3)
+    shown(notes["useful"][0], times=2)
     shown(notes["copy"][0])
     shown(ingest("acme", "note", "Other", "a note of the owner"), times=8)
     return notes
@@ -79,7 +80,7 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
     before = everything()
     assert kb_review("verdicts", code, "--by", "Sonnet").splitlines() == [
         f"batch {code}, judged by sonnet: 4 notes. Dry run, nothing is changed.",
-        "2 would go (noise 1, copies 1). They took 4 of the 12 places in the last 30 days (33.3%).",
+        "2 would go (noise 1, copies 1). They took 4 of the 14 places in the last 30 days (28.6%).",
         '  3x acme "note empty" noise: says nothing',
         f'  1x acme "note copy" copy of item {notes["useful"][0]}: the same in other words',
         "1 would be kept. Worth your yes: 1.",
@@ -93,7 +94,7 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
         f"batch {code} is done: sonnet read 4 notes.",
         "kept 1, turned down 2 (noise 1, copies 1), worth your yes 1.",
         "Worth your yes: kb review list --show confirm",
-        "The notes turned down took 4 of the 12 places in the last 30 days (33.3%).",
+        "The notes turned down took 4 of the 14 places in the last 30 days (28.6%).",
         "Known answers: a person's 1 of 1",
         "Left to judge: 0 notes, 0 of them shown in the last 30 days.",
         f"Take it back with: kb review undo-auto --batch {code}",
@@ -322,11 +323,11 @@ def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
 
     assert kb_review("batches").splitlines() == [
         f"{first}  {_day(first)}  sonnet read 4: kept 1, turned down 2 (noise 1, copies 1), "
-        "settled elsewhere 1; 33.3% of the places freed; known answers: a person's 0 of 1",
+        "settled elsewhere 1; 28.6% of the places freed; known answers: a person's 0 of 1",
         f"{second}  {_day(second)}  haiku read 1: kept 0, turned down 1 (wrong 1), still open 1; "
-        "40.0% of the places freed; known answers: none in this batch",
+        "36.4% of the places freed; known answers: none in this batch",
         f"{third}  {_day(third)}  1 notes, no answer yet",
-        "together: 5 notes read, 3 turned down, 73.3% of the places freed",
+        "together: 5 notes read, 3 turned down, 64.9% of the places freed",
         "take one back with: kb review undo-auto --batch CODE",
     ]
     assert not row(q_late)[0]
@@ -336,7 +337,7 @@ def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
         f"{first}  {_day(first)}  TAKEN BACK. sonnet read 4: kept 0, turned down 0, taken back 3, "
         "settled elsewhere 1; 0.0% of the places freed; known answers: a person's 0 of 1"
     )
-    assert table[3] == "together: 5 notes read, 1 turned down, 40.0% of the places freed"
+    assert table[3] == "together: 5 notes read, 1 turned down, 36.4% of the places freed"
 
 
 def test_codex_is_not_told_what_a_batch_for_claude_would_do(monkeypatch):

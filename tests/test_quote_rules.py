@@ -135,7 +135,7 @@ RULE = (
 )
 
 
-@pytest.mark.parametrize("head", ["Note: ", "The ", "Also, ", "Finding: "])
+@pytest.mark.parametrize("head", ["Note: ", "The ", "Also, ", "Finding: ", "README.md: "])
 @pytest.mark.parametrize(
     "before",
     [
@@ -168,10 +168,15 @@ def test_a_word_in_front_of_a_copy_does_not_reach_into_the_sentence_before(head,
         ("The pass runs ", "without\na worker", "only a worker", "a negation"),
         ("Restart it ", "never, the worker stops", "always the worker stops", "a negation"),
         ("Restart it ", "never. The worker stops", "always. The worker stops", "a negation"),
+        ("See this. It is ", "8431.\n\nThe worker stops", "several. The worker stops", "a number"),
+        ("See this. It is ", "none!\n\nThe worker stops", "all! The worker stops", "a negation"),
+        ("See this. Is it ", "none?\n\nThe worker stops", "all? The worker stops", "a negation"),
+        ("See this. The limit is ", 'never."\n\nThe worker', 'always." The worker', "a negation"),
         ("See this. ", "30 workers are started", "Many workers are started", "a number"),
         ("", "No. The worker is stopped", "Yes, the worker is stopped", "a negation"),
         ("", "wait(k=10)\n\n    stop the worker", "wait(k=) stop the worker", "a number"),
         ("Do this\n", "3. Stop the worker", "Step 3: Stop the worker", None),
+        ("It is chapter 11:\n", "The worker stops", "1. The worker stops", None),
     ],
 )
 def test_a_changed_start_of_the_passage_is_still_seen(before, source, quote, changed):

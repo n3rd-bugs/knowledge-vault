@@ -36,6 +36,7 @@ _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d{1,2}[.)][ \t]+")  # a longer one can be a port or a year
 # Where a sentence, a paragraph or a list entry begins. A new line alone can be a wrapped one.
 _BEGIN = re.compile(r"\A|[.!?:;][^\w\s]*\s+|\n\s*\n\s*|\n[ \t]*(?=(?:[-*+]|\d{1,2}[.)])[ \t])")
+_SENTENCE_END = re.compile(r"[^\W\d][.!?]\W*$")  # "1. " is the number of a list entry
 # How a model says that the passage goes on: no word of it, and nothing that it changed. "++" gives
 # nothing back: a row of 60 dots, as in a table of contents, can be divided in a billion ways.
 _DOTS = r"(?:\s++|\.{3,}+|…|\[(?:\.{3}|…)\])++"
@@ -98,8 +99,10 @@ def true_span(span: str, quote: str, text: str) -> str:
         start -= _inside_a_word(text, start)
         end += _inside_a_word(text, end)
     # In front it can also be a word of the model's own ("Note: "). The text before then has a
-    # few letters of it at most, and the passage does not begin in the sentence before.
-    if all(b.size <= _MIN_LETTERS for b in blocks[: blocks.index(first)]):
+    # few letters of it at most, and the passage does not begin in the sentence before. A front
+    # that ends like a sentence ("Always. ") is none: there the copy began in that one.
+    own = all(b.size <= _MIN_LETTERS for b in blocks[: blocks.index(first)])
+    if own and not _SENTENCE_END.search(quote[: first.b]):
         begins = (m.end() for m in _BEGIN.finditer(text, left, end))
         start = next((b for b in begins if start <= b <= copied + 1), start)
     return text[start:end]

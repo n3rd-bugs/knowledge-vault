@@ -36,6 +36,7 @@ from kbcore.config import settings
 from kbworker import digest_fleet_lines
 from kbworker.digest_backup_lines import _safe, backup_alert_lines, backup_fact_lines
 from kbworker.digest_capacity import capacity_lines
+from kbworker.digest_drive_lines import drive_alert_lines
 from kbworker.digest_health_lines import (
     disk_lines,
     drop_failed_counts,
@@ -81,6 +82,7 @@ def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     """The lines that must survive a truncated phone preview, rendered first."""
     lines: list[str] = health_alert_lines(counts) + backup_alert_lines(counts) + disk_lines(counts)
     lines += recall_lines(counts)
+    lines += drive_alert_lines(counts)  # like a full disk: no KB ALERT
     if counts.get("eval_regression") or counts.get("eval_regression_open"):  # + EVAL CASE lines
         lines += [_eval_red_line(counts), *eval_case_lines(counts)]
     if counts.get("eval_trust_status") == "watch":

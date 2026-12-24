@@ -10,6 +10,9 @@
 #   fetch <dest-dir>      pull the newest kb-*.sql.zst.age from the remote,
 #                         decrypt with the KB_AGE_IDENTITY key file, print the
 #                         decrypted dump's path on stdout (all logs on stderr).
+#   space                 print what the account behind the remote holds, as one
+#                         line of JSON: total, used, free and trashed bytes, as far
+#                         as the remote knows them.
 #
 # Config comes from .env like backup.sh: KB_OFFSITE_ENABLED, KB_RCLONE_REMOTE,
 # KB_AGE_RECIPIENT, KB_OFFSITE_KEEP, KB_AGE_IDENTITY (fetch only; keep the
@@ -223,6 +226,17 @@ cmd_fetch() {
   printf '%s\n' "${out}"
 }
 
+cmd_space() {
+  require_remote_config
+  command -v "${RCLONE_BIN}" >/dev/null 2>&1 || die "rclone not found"
+  local about
+  # Bounded: the nightly backup waits for this answer, which is no part of the backup.
+  about="$(timeout -k 5 60 "${RCLONE_BIN}" about --json "${KB_RCLONE_REMOTE}" | tr -d '[:space:]')" \
+    || die "rclone about failed: the free space is not known"
+  [[ "${about}" =~ ^\{(\"[a-z]+\":[0-9]+,?)+\}$ ]] || die "rclone about gave no numbers"
+  printf '%s\n' "${about}"
+}
+
 case "${1:-}" in
   push)
     [[ $# -eq 2 ]] || die "usage: offsite.sh push <dump.sql.zst>"
@@ -232,7 +246,11 @@ case "${1:-}" in
     [[ $# -ge 2 && $# -le 3 ]] || die "usage: offsite.sh fetch <dest-dir> [dump|raw]"
     cmd_fetch "$2" "${3:-dump}"
     ;;
+  space)
+    [[ $# -eq 1 ]] || die "usage: offsite.sh space"
+    cmd_space
+    ;;
   *)
-    die "usage: offsite.sh {push <artifact> | fetch <dest-dir> [dump|raw]}"
+    die "usage: offsite.sh {push <artifact> | fetch <dest-dir> [dump|raw] | space}"
     ;;
 esac

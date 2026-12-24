@@ -4,10 +4,15 @@
 import json
 import os
 import re
+import statistics
 import sys
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
+
+WINDOW = timedelta(days=15)  # how far back the growth of the offsite account is measured
+TRASH_DAYS = 30  # Google keeps a deleted copy this long, and it counts as used
 
 
 def read(path: Path) -> dict:
@@ -47,6 +52,64 @@ def fingerprint(recipient: str) -> str:
 def written_at(name: str) -> str:
     """When the dump itself was finished; this helper runs after the upload, hours later."""
     return datetime.fromtimestamp(Path(name).stat().st_mtime, UTC).isoformat()
+
+
+def daily_growth(points: dict[date, int]) -> float:
+    """Bytes a day over the WINDOW: the median of the steps, so that one night in which much
+    comes or goes (the trash is emptied) does not move it. 0 for fewer than four points."""
+    recent = sorted((day, n) for day, n in points.items() if max(points) - day < WINDOW)
+    if len(recent) < 4:
+        return 0.0
+    return statistics.median((b - a) / (to - at).days for (at, a), (to, b) in pairwise(recent))
+
+
+def weeks_left(
+    free: int, taken: dict[date, int], dumps: dict[date, int], nights: int
+) -> float | None:
+    """For how many weeks ``free`` bytes last; None when nothing grows.
+
+    The account grows by what its readings say or by what the dumps will bring, whichever is more:
+    each night's dump is a little larger, and the account holds ``nights`` of them. The readings
+    alone come too late when the dumps have just begun to grow faster.
+    """
+    growth = max(daily_growth(taken), daily_growth(dumps) * nights)
+    return round(free / growth / 7, 1) if growth > 0 else None
+
+
+def drive_record(space: dict, before: dict, dumps: list[Path], keep: str, now: datetime) -> dict:
+    """What `offsite.sh space` read now, with the readings of the days before and the weeks left."""
+    sizes = {key: space[key] for key in ("total", "used", "free", "trashed") if key in space}
+    # Photos and mail share the limit, and "used" leaves them out.
+    limited = "total" in sizes and "free" in sizes
+    taken = {now.date(): sizes["total"] - sizes["free"] if limited else sizes["used"]}
+    for day, size in before.get("readings", []):
+        if now.date() > (at := date.fromisoformat(day)) > now.date() - WINDOW:
+            taken[at] = size
+    record = {"at": now.isoformat(), **sizes}
+    record["readings"] = [[day.isoformat(), taken[day]] for day in sorted(taken)]
+    if limited:
+        sizes_of_dumps = {date.fromisoformat(d.name[3:13]): d.stat().st_size for d in dumps}
+        nights = int(keep or 30) + TRASH_DAYS
+        record["weeks"] = weeks_left(sizes["free"], taken, sizes_of_dumps, nights)
+    return record
+
+
+def drive_status(env: dict, previous: dict, dest: dict, dumps: list[Path]) -> dict:
+    """The room on the offsite account, {} when nobody asks for it. Without a reading in this run
+    the last one of the same account stays, with its own time."""
+    if not env.get("KB_DRIVE_ALERT_WEEKS", "").strip("0"):
+        return {}
+    was, before = previous.get("destination"), previous.get("drive")
+    same = isinstance(was, dict) and all(was.get(k) == dest[k] for k in ("remote", "account"))
+    before = before if same and isinstance(before, dict) else {}
+    if not env.get("DRIVE_SPACE"):
+        return before
+    try:
+        space = json.loads(env["DRIVE_SPACE"])
+        return drive_record(space, before, dumps, env.get("KB_OFFSITE_KEEP", ""), datetime.now(UTC))
+    except Exception as err:  # noqa: BLE001 — the status of the backup counts more than this
+        print(f"backup.sh: the offsite space is unclear: {type(err).__name__}", file=sys.stderr)
+        return before
 
 
 def main() -> None:
@@ -124,11 +187,13 @@ def main() -> None:
     elif previous.get("dest_changed_at") and previous.get("dest_previous"):
         record["dest_previous"] = previous["dest_previous"]
         record["dest_changed_at"] = previous["dest_changed_at"]
+    backups = Path(env.get("KB_BACKUPS") or "~/kb/backups").expanduser()
+    dumps = sorted(backups.glob("kb-????-??-??.sql.zst"))
+    if record["offsite_enabled"] and (drive := drive_status(env, previous, dest, dumps)):
+        record["drive"] = drive
     write(state, record)
     web_path = conf.parent / "backup-status.json"
     old_web = read(web_path)
-    backups = Path(env.get("KB_BACKUPS") or "~/kb/backups").expanduser()
-    dumps = sorted(backups.glob("kb-????-??-??.sql.zst"))
     last_dump = (
         datetime.fromtimestamp(dumps[-1].stat().st_mtime, UTC).isoformat() if dumps else None
     )

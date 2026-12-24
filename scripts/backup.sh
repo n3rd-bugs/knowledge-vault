@@ -99,13 +99,14 @@ ARCHIVE_STATE=skipped; ARCHIVE_SECONDS=0
 OFFSITE_STATE=skipped; OFFSITE_SECONDS=0
 SIDECAR_OK=false
 SUSPECT=""
-OUT=""; RAW_OUT=""
+OUT=""; RAW_OUT=""; DRIVE_SPACE=""
 backup_status() {
   local result=$?
   trap - EXIT
   export BACKUP_STARTED BACKUP_MODE SETTINGS_STATE SETTINGS_SECONDS ARCHIVE_STATE ARCHIVE_SECONDS
   export OFFSITE_STATE OFFSITE_SECONDS SIDECAR_OK SUSPECT OUT RAW_OUT KB_BACKUPS KB_OFFSITE_CONF
   export KB_AGE_RECIPIENT KB_RCLONE_REMOTE KB_RCLONE_CONF_DIR KB_STATE_DIR KB_OFFSITE_ENABLED KB_ARCHIVE_DIR
+  export KB_OFFSITE_KEEP KB_DRIVE_ALERT_WEEKS DRIVE_SPACE
   export KB_SECRETS_RECIPIENT="${KB_SECRETS_RECIPIENT:-}"
   python3 "${REPO_DIR}/scripts/backup_status.py" "${result}" || echo "backup.sh: could not write status" >&2
   exit "${result}"
@@ -456,6 +457,11 @@ if [[ "${KB_OFFSITE_ENABLED,,}" =~ ^(true|1|yes)$ ]]; then
   OFFSITE_SECONDS=$((SECONDS - offsite_start))
   (( offsite_fail != 0 )) || OFFSITE_STATE=ok
   echo "backup.sh: offsite leg took $((SECONDS - offsite_start))s in total"
+  # How much room is left there, for the weekly push and its alert (backup_status.py). It is no
+  # part of the backup: when it cannot be read, offsite.sh says so and nothing else changes.
+  if [[ "${KB_DRIVE_ALERT_WEEKS:-0}" =~ ^0*[1-9][0-9]*$ ]]; then
+    DRIVE_SPACE="$(bash "${REPO_DIR}/scripts/offsite.sh" space)" || DRIVE_SPACE=""
+  fi
   (( offsite_fail == 0 )) || exit 1
 fi
 # An archive failure fails the run (OnFailure pages) only now, so the offsite

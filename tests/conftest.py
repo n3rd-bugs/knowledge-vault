@@ -55,6 +55,7 @@ TEST_OVERRIDES = {
     "kb_summary_new_notes": 0,  # three notes are enough for a summary (tests/test_summary_need.py)
     "kb_drain_weekend_tail_hours": 0.0,  # else a drain test stops early on a Sunday afternoon
     "kb_disk_alert_pct": 0,  # how full the test machine is must not reach a push
+    "kb_drive_alert_weeks": 0,
     "kb_notify_url": "",
     "kb_notify_topic": "",
     "kb_notify_token": "",

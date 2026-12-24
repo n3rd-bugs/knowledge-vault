@@ -24,6 +24,7 @@ from typing import Any
 
 from kbcore import search_misses
 from kbworker import weekly_fleet
+from kbworker.digest_drive_lines import drive_line
 from kbworker.digest_lines import window_bounds
 from kbworker.eval_epoch_lines import epoch_clean, epoch_suffix, newest_eval_lines, top3_suffix
 from kbworker.weekly_instruments import (  # noqa: F401
@@ -121,6 +122,7 @@ def _push_lines(
             f"saved {_sum(reports, 'queued_items_saved')}, "
             f"triaged {_sum(reports, 'review_triaged')}"
         ),
+        *drive_line(reports[-1][1] if reports else {}, now),
         # Review #9a EV-1 + E1: the two primary-replay series read fallback-free
         # reports of the LATEST golden epoch only (kbworker.eval_epoch_lines); the
         # composition-pass lines below are clean by construction, unfiltered.

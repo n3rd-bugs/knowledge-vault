@@ -684,6 +684,13 @@ With `KB_PROGRAM_TEXT` (§7.2) a RECALL line names a note that took more than 5 
 sessions were shown unasked in the last 7 days (`recall_count.py`), by its number and never by its title. It is a hint
 to open that note and raises nothing either.
 
+With `KB_DRIVE_ALERT_WEEKS` above 0 the nightly backup also reads, after its uploads, how much room the offsite account
+has left (`scripts/offsite.sh space`), and works out for how many weeks it lasts. The growth is the larger of two daily
+figures, each a median over 15 days: what the account took, and what the dumps grew, times the nights that Drive holds
+(`KB_OFFSITE_KEEP` and 30 days of trash). The weekly push shows it in one line. The morning push gets one ALERT line,
+without raising the push, when the room lasts fewer weeks than the setting, or when three more nights do not fit. A
+reading that fails changes nothing about the backup; the last one stays, with its date.
+
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
 line each, when a step failed, when a model did not answer (windows not read, triage stopped, an extra model left out),
 when ten or more text windows gave hardly a note that was not there before (a session read twice), and when the search

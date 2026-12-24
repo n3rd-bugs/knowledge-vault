@@ -38,6 +38,10 @@ class FleetSettings(BaseSettings):
     # The morning push gets an ALERT line when the disk of KB_RAW, or of KB_BACKUPS where that
     # is another filesystem, is this full, in percent (kbworker.digest_health_lines). 0 = never.
     kb_disk_alert_pct: int = 80
+    # The backup reads how much room the offsite account has left, and the weekly push shows it.
+    # When it lasts fewer weeks than this, the morning push gets an ALERT line
+    # (kbworker.digest_drive_lines). 0 = it is not read, and there is no line.
+    kb_drive_alert_weeks: int = 0
     # A stamped session whose latest chunk ends below its transcript size for longer
     # than this is an OPEN TAIL (the flush stopped short and nothing resumed it).
     kb_fleet_tail_hours: int = 24

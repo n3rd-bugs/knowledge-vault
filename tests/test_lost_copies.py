@@ -280,6 +280,49 @@ def test_a_fact_that_only_a_link_keeps_off_the_list_is_shown_and_stays(kb):
     assert [(x.item_id, x.skip) for x in lost_copies.find()] == [(a, linked), (e, linked)]
 
 
+def test_a_link_hides_no_lost_fact_whatever_is_at_its_other_end(kb):
+    """The other end lives in another project, was noise or was replaced: that says nothing about
+    this fact. And a copy that the nightly folded keeps the link it had before."""
+    pairs = [_pair(f"end{n}") for n in range(4)]
+    far, _q = _note("a decision of another project", "other")
+    noise, q_noise = _note("noise")
+    _verdict(q_noise, "reject_noise")
+    was, _q = _note("was")
+    living, _q = _note("a decision about something else")
+    for (_a, (b, _qb)), end in zip(pairs, (far, noise, was, living), strict=True):
+        graph.link(b, "derived_from", end)
+    supersede(was, new_body="the newer version", reason="corrected")
+    (last, _q), (folded, _qf) = pairs[3]
+    assert consolidation.mark_duplicate(folded, last)
+    for qid in (q_noise, *(qa for (_a, qa), _b in pairs), *(qb for _a, (_b, qb) in pairs[:3])):
+        review.reject(qid)
+
+    linked = [(a, lost_copies.LINKED) for (a, _qa), _b in pairs]
+    assert [(c.item_id, c.skip) for c in lost_copies.find()] == linked
+    out = runner.invoke(app, ["repair", "lost-copies", "--apply"]).output
+    assert "4 left out" in out and "nothing to bring back" in out, out
+
+
+def test_two_facts_with_a_link_between_them_keep_their_own_copies_and_reasons(kb):
+    """--exclude with a copy of the second fact left out the first one as well."""
+    (a, b), (c, d) = _lost_pairs(2)
+    graph.link(b, "derived_from", c)
+    argv = ["repair", "lost-copies", "--exclude", f"{d}", "--apply"]
+    out = runner.invoke(app, argv, input="y\n")
+    assert out.exit_code == 0 and "1 fact(s)" in out.output, out.output
+    assert _state(a, b, c, d) == ["active", *["archived"] * 3]
+
+    (e, qe), (_f, qf) = _pair("noise")
+    _verdict(qf, "reject_noise")
+    graph.link(d, "derived_from", e)
+    review.reject(qe)
+    review.reject(qf)
+    assert [(x.item_id, x.skip, x.members) for x in lost_copies.find()] == [
+        (e, lost_copies.OTHER_REASON, (e,)),
+        (c, lost_copies.LINKED, (c, d)),
+    ]
+
+
 def test_a_stamp_from_before_the_damage_does_not_hide_it(kb):
     """Both rows carry the mark of an earlier undo, which `review.reject` leaves in place."""
     (a, qa), (b, qb) = _pair("stamped")

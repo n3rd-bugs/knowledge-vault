@@ -10,9 +10,10 @@ that were sent back for a new one because their target had died, and the ``deriv
 that a duplicate mark writes. It counts as lost in a project if a person archived one of the
 project's items as a duplicate and no item of the group is active there.
 
-A person can link two notes the same way (:func:`kbcore.graph.link`), and on an archived note the
-two edges look alike. So the link counts, and a fact that would be lost without it is listed with
-that reason, for a person to look at.
+A person can link two notes the same way (:func:`kbcore.graph.link`), and the two edges look
+alike. The newest edge of a note that is a duplicate now is taken for its mark. Any other one may
+be such a link: it counts as well, but a fact that would come back without it is listed with that
+reason, for a person to look at, whatever the note at the other end is.
 
 ONLY A DUPLICATE COMES BACK. An item that was archived for any other reason (noise, a note the
 owner rejected although triage wanted to keep it, one they had confirmed before, ``kb
@@ -85,18 +86,20 @@ def _graph(conn) -> tuple[list[set[int]], list[set[int]], set[int]]:
         """,  # noqa: S608 — constant triage-SQL fragments
     ).fetchall()
     # A summary is derived from its sources, a duplicate from its original: only the second
-    # is meant, so the source end must be a retired note.
+    # is meant, so the source end must be a retired note. The third column: it may be a person's
+    # link (of a duplicate, the newest edge is the mark: kbcore.retired follows that one too).
     folded = conn.execute(
         """
-        SELECT r.src_id, r.dst_id, i.status = 'archived'
+        SELECT r.src_id, r.dst_id,
+               i.status = 'archived' OR r.id < max(r.id) OVER (PARTITION BY r.src_id)
         FROM relations r JOIN items i ON i.id = r.src_id
         WHERE i.status IN ('duplicate', 'archived') AND i.type NOT IN ('summary', 'report')
           AND r.rel = 'derived_from' AND r.src_kind = 'item' AND r.dst_kind = 'item'
         """
     ).fetchall()
     said = [(i, int(d)) for i, d, _ in verdicts if d and d.isdigit()]
-    folds = [(a, b) for a, b, archived in folded if not archived]
-    links = [(a, b) for a, b, archived in folded if archived]  # a fold, or a person's link
+    folds = [(a, b) for a, b, unsure in folded if not unsure]
+    links = [(a, b) for a, b, unsure in folded if unsure]
     by_hand = {i for i, _d, hand in verdicts if hand}
 
     def lost(edges: list[tuple[int, int]]) -> list[set[int]]:
@@ -168,13 +171,13 @@ def find(project: str | None = None) -> list[LostCopy]:
     with connect() as conn:
         groups, unlinked, by_hand = _graph(conn)
         info = _items(conn, sorted(set().union(*groups)))
-    out = _choose(groups, by_hand, info, project)
-    listed = {c.item_id for c in out}
-    out += [
-        c._replace(skip=LINKED)
-        for c in _choose(unlinked, by_hand, info, project)
-        if c.skip is None and c.item_id not in listed
-    ]
+    # The links decide what comes back, but every fact is listed with its own copies and reason.
+    own = {c.item_id: c for c in _choose(unlinked, by_hand, info, project)}
+    out: list[LostCopy] = []
+    for c in _choose(groups, by_hand, info, project):
+        fact = own.pop(c.item_id, c)
+        out.append(fact._replace(skip=LINKED) if c.skip and not fact.skip else fact)
+    out += [fact._replace(skip=fact.skip or LINKED) for fact in own.values()]
     return sorted(out, key=lambda c: (c.skip or "", c.project, c.item_id))
 
 

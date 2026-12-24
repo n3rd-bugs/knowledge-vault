@@ -159,6 +159,22 @@ def test_a_refused_answer_makes_room_for_another_one():
     assert "there is no batch aaaaaa" in kb_review("verdicts", "aaaaaa", "--by", "x", exit_code=1)
 
 
+def test_a_refused_batch_does_not_come_back_by_itself():
+    """It would stand in the way of all others, each time that the owner wants to go on."""
+    item, _qid = note("one")
+    code, _text, reply = _opened()
+    reply.write_text(f"batch {code}\n1 perhaps")
+    kb_review("verdicts", code, "--by", "sonnet", exit_code=1)
+    handed_out(code, hours_ago=2)
+    assert kb_review("batch").startswith("nothing to judge")
+    handed_out(code, hours_ago=25)
+    assert set(stamps(_opened()[0])) == {item}, "its notes are in the next one"
+    reply.write_text(answer(code))  # a second judge did better, and then the day was over
+    assert kb_review("batch").startswith(f"batch {code}: it is judged")
+    kb_review("verdicts", code, "--by", "opus", "--apply")
+    assert not list(reply.parent.glob(f"{code}*"))
+
+
 def test_another_day_goes_on_with_an_answer_that_waits():
     item, _qid = note("one")
     code, text, reply = _opened()

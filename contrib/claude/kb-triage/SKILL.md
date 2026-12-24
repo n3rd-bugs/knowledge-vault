@@ -27,7 +27,8 @@ This runs on the KB's own server. Every command starts with `uv run --directory 
 4. Go on with the next batch.
 
 **Refused** means that nothing was changed. Let `kb-judge` judge the same text once more with the model opus, and use
-`--by opus`. If that is refused as well, stop and tell the user what the line says.
+`--by opus`. If that is refused as well, stop and tell the user what the line says. Its notes come back in another
+batch after a day.
 
 **Stop** when the user says so, when `kb review batch` has nothing to judge, or when the notes that a batch turned down
 took less than 1 % of the places: then it is enough for this week.

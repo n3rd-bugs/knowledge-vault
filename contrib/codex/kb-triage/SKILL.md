@@ -41,7 +41,7 @@ change that file yourself, and never use `--for claude`.
 4. Go on with the next batch.
 
 **Refused** means that nothing was changed. Judge the same text once more, with more care. If that is refused as well,
-stop and tell the user what the line says.
+stop and tell the user what the line says. Its notes come back in another batch after a day.
 
 **Stop** when the user says so, when `kb review batch --for codex` has nothing to judge, or when the notes that a batch
 turned down took less than 1 % of the places: then it is enough for this week.

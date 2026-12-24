@@ -90,14 +90,15 @@ def review_batch_cmd(
 
 def _go_on(folder: Path, reader: str) -> bool:
     """Go on with the oldest batch that was left: with its answer, if there is one, else with
-    its text."""
+    its text. A text whose answer was refused is not judged again unasked: it could stand in the
+    way of all others for ever."""
     for code, worth_reading in review_batch.unfinished(reader).items():
-        text, answer = _paths(folder, code)
+        text, answer, refused = _paths(folder, code)
         if answer.is_file():
             typer.echo(f"batch {code}: it is judged, but the answer was not carried out")
             _next_step(folder, code, reader, judged=True)
             return True
-        if worth_reading and text.is_file():
+        if worth_reading and text.is_file() and not refused.is_file():
             review_batch.hand_out_again(code)
             text.touch()  # its week begins again as well
             typer.echo(f"batch {code}: it was not finished, go on with it")
@@ -106,12 +107,13 @@ def _go_on(folder: Path, reader: str) -> bool:
     return False
 
 
-def _paths(folder: Path, code: str) -> tuple[Path, Path]:
-    return folder / f"{code}.txt", folder / f"{code}.answer.txt"
+def _paths(folder: Path, code: str) -> tuple[Path, Path, Path]:
+    """The text, its answer, and an answer that was refused."""
+    return tuple(folder / f"{code}{kind}.txt" for kind in ("", ".answer", ".refused"))
 
 
 def _next_step(folder: Path, code: str, reader: str, judged: bool = False) -> None:
-    text, answer = _paths(folder, code)
+    text, answer, _refused = _paths(folder, code)
     if not judged:
         typer.echo(f"text: {text}")
     typer.echo(f"answer: {answer}")
@@ -177,14 +179,14 @@ def _batch_of(folder: Path, source: str) -> str:
 def _plan(folder: Path, code: str, by: str) -> review_verdicts.Plan:
     """What the answer in the folder would do. A refused one makes room for the next: the text
     can be judged again."""
-    _text, answer = _paths(folder, code)
+    _text, answer, refused = _paths(folder, code)
     if not answer.is_file():
         raise InvalidOperation(f"batch {code} has no answer yet, it belongs into {answer}")
     try:
         said = review_verdicts.check(answer.read_text("utf-8", errors="replace"), code)
         return review_verdicts.plan(said, by)
     except InvalidOperation:
-        answer.replace(folder / f"{code}.refused.txt")
+        answer.replace(refused)
         raise
 
 

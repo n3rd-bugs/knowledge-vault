@@ -292,7 +292,8 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 end of a session, and during a long one once enough has piled up ([docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1). A
 session files under its repository's name, or under its folder's without one; the home folder's name holds only until
 something was sent. What the KB refuses stays in the hook's log in the KB's own words, and the next session is told,
-with the call to make when a token is missing or refused. The text is scrubbed and queued at once, without the
+with the call to make when a token is missing or refused. A machine without `~/.claude/kb-flush.env` sends nothing
+and asks for nothing, so moving that file away stops all of it. The text is scrubbed and queued at once, without the
 graphics card. At night language models extract items with a word-for-word quote. A quote too short to point at one
 passage is refused, and so is a repaired one that differs from the source in a number or a negation
 (`quote_rules.py`). An item that only an additional model found is stored only if the main model finds it in the text

@@ -1,6 +1,6 @@
 ---
 name: kb-session-flush
-description: Set up, check or repair the Claude Code hooks that connect a machine's sessions to the Knowledge Vault (KB) - they send the text of each session to the KB and bring notes from it into new sessions and prompts. Use when the user wants sessions saved to the KB, KB knowledge at the start of a session, these hooks on another machine or for one more project, or asks about a message of the hooks such as NEEDS TOKEN, NOT CONFIGURED, unseeded, OUT OF DATE or REFUSED an update.
+description: Set up, check, stop or repair the Claude Code hooks that connect a machine's sessions to the Knowledge Vault (KB) - they send the text of each session to the KB and bring notes from it into new sessions and prompts. Use when the user wants sessions saved to the KB, KB knowledge at the start of a session, these hooks on another machine or for one more project, or asks about a message of the hooks such as NEEDS TOKEN, NOT CONFIGURED, unseeded, OUT OF DATE or REFUSED an update.
 ---
 
 # The KB session hooks
@@ -72,8 +72,11 @@ are for the owner to say that the KB has all of a session, or has it up to a byt
 ~/.claude/hooks/kb-flush-backfill.sh --seed <sid> <bytes>
 ```
 
-Never delete or edit a file in `~/.claude/hooks/state/`: it holds how far each session was sent. To stop the
-hooks, remove the entries with `kb-hook-dispatch.sh` from `~/.claude/settings.json`.
+Never delete or edit a file in `~/.claude/hooks/state/`: it holds how far each session was sent.
+
+To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`. From then on
+nothing goes to the KB and nothing comes from it, neither in open sessions nor through the timer. Once the file is
+back, the text from in between is sent too.
 
 ## Which project a session files under
 

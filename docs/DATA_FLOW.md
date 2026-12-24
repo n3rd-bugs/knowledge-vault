@@ -66,8 +66,12 @@ whole text is stored. Before that the server takes out credentials in the forms 
 (PLAN.md §5.3); one in no such form is stored. A line stays valid JSON. Text from before a rule
 keeps what it held; that is hidden when the text is shown, and `kb scrub-audit` counts it.
 
-A machine without the hooks sends nothing, and neither does one that has no token for the project:
+A machine that was not set up sends nothing, and neither does one that has no token for the project:
 then the next session is told how to get one. The transcripts of sub-agents are not sent.
+
+To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`.
+From then on nothing goes to the KB and nothing comes from it, neither in open sessions nor through
+the timer. Once the file is back, the text from in between is sent too.
 
 The text goes over **REST**, or over **MCP** where a bearer is taken, in pieces of 700 KB that end at
 a line; a checkpoint per session says how far the KB has it. Two other ways send only before a

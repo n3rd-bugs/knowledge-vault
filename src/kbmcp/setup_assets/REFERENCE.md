@@ -255,8 +255,13 @@ the next session's pre-brief surfaces. A hook never dies silently.
 - `settings.json`: only the KB's own hooks are replaced, also where they share an entry
   with yours, and the file as it was stays as `settings.json.kb-bak`. A file that is not
   valid JSON is left alone, and the installer ends with an error that names the line.
-- To disable: remove the entries from `~/.claude/settings.json` `hooks`, or
-  delete `~/.claude/kb-flush.env` (the hooks no-op without config).
+- To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`. From then on
+  nothing goes to the KB and nothing comes from it, neither in open sessions nor through the timer. Once the file is
+  back, the text from in between is sent too. `kb-flush-backfill.sh --seed <sid> current`, run before that, keeps a
+  session out (not in LOCAL mode). It is not enough to remove the entries from `~/.claude/settings.json`: on Linux
+  the timer goes on. To take the hooks off a machine, do both, and there also
+  `systemctl --user disable --now kb-flush-sweep.timer`. The notice on the phone has its own settings,
+  `~/.claude/notify.env`.
 
 ## Offset checkpoints: never deleted, the trust stamp, seeding, the sweep
 

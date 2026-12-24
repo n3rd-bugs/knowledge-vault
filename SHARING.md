@@ -230,10 +230,15 @@ prints how far it moves the checkpoint.
 The sweep (`kb-flush-backfill.sh --auto`) sends what sessions without an end left behind. Any hook starts it, at
 most every 30 minutes, and on Linux also a timer of `systemd --user` that `install.sh` sets up (its line `sweep:`
 says so; `loginctl enable-linger` keeps it going after you log out). `KB_SWEEP_INTERVAL=0` in `kb-flush.env` turns
-it off, `KB_SWEEP_TIMER=0` only the timer. When it does not work, the notice on the phone and the start of the
-next session say so (`sweep:never`, `sweep:26h stale`, `sweep:STALLED n`, `[KB sweep]`). In LOCAL mode, on
-the KB's own server, whole transcripts go into the queue, and there is nothing to sweep. The details are in
-[REFERENCE.md](contrib/claude/kb-session-flush/REFERENCE.md) of the hooks.
+it off, `KB_SWEEP_TIMER=0` only the timer; a timer that runs already goes on until the next installation or update,
+or until `systemctl --user disable --now kb-flush-sweep.timer`. When the sweep does not work, the notice on the
+phone and the start of the next session say so (`sweep:never`, `sweep:26h stale`, `sweep:STALLED n`, `[KB sweep]`).
+In LOCAL mode, on the KB's own server, whole transcripts go into the queue, and there is nothing to sweep. The
+details are in [REFERENCE.md](contrib/claude/kb-session-flush/REFERENCE.md) of the hooks.
+
+To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`. From then on
+nothing goes to the KB and nothing comes from it, neither in open sessions nor through the timer. Once the file is
+back, the text from in between is sent too.
 
 **Windows (Git Bash)** has no such timer: what a killed session left behind waits until a hook runs again. If you
 want one, add a task that runs the sweep every 30 minutes while you are logged on. Run this from Git Bash,

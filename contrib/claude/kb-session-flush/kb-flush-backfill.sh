@@ -47,6 +47,7 @@
 #      chunk is REPORTED, never turned into a non-zero exit the timer would count
 #      as a unit failure every 30 min.
 #   1  usage / configuration: a bad flag, no JSON tool, no hook, no kb-flush.env
+#      (--auto: 0 without kb-flush.env; moving it away is how the hooks are stopped)
 #   2  refused: the hook-lineage TRIPWIRE, or a --seed the rules refuse
 #   3  the sweep lock (state/.sweep.lock) is held by another run -- SILENT
 #      under --auto, one line otherwise
@@ -1516,6 +1517,7 @@ if [ "$MODE" = push ] || [ "$MODE" = auto ]; then
     exit 1
   fi
   if [ ! -f "$BF_CFG" ]; then
+    [ "$MODE" = push ] || exit 0
     printf 'kb-flush-backfill: %s is missing, so the hook would exit 0 on every transcript and capture nothing. Run install.sh (or enrol this machine) first.\n' "$BF_CFG" >&2
     exit 1
   fi

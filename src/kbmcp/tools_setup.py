@@ -139,9 +139,8 @@ with a `[KB pre-brief · project …]` block.
 
 The **git root's** directory name, slugified: a session in a subdirectory files under the repo. To
 name a workspace explicitly, put one line in `.kbproject` at the repo root (e.g. `wonka`), or
-without git in the folder or one above it. Each project needs its own token
-(`kb_setup(project=...)` again), and the hooks say `NEEDS TOKEN` with the project's name when one
-is missing.
+without git in the folder or one above it. Each project needs its own token (`kb_setup(project=...)`
+again), and the hooks say `NEEDS TOKEN` with the project's name when one is missing.
 
 ## If it does not work
 
@@ -151,8 +150,7 @@ problem shows up**; the next session is told about it:
 - `NOT CONFIGURED: no transport in …`: no mode is set, and the session was **not** captured.
 - `NOT CONFIGURED: no JSON tool …`: neither jq nor python3 was found. Put a static `jq` into
   `~/.claude/hooks/`, or set `KB_JQ=/path/to/jq` in `~/.claude/kb-flush.env`. No sudo is needed.
-- `NEEDS TOKEN: …`: no token for that project, or the KB refused it (401). The line names the token
-  and the call to make.
+- `NEEDS TOKEN: …`: the project has no token, or a refused one (401). The line has the call to make.
 - `chunk FAILED (<code>: …)`: refused, in the KB's own words; `(000)`: not reached at all. In
   CONNECTOR mode: the KB connector is not enabled in the claude.ai account.
 - `NOT CAPTURED <n> bytes`: too large for CONNECTOR mode, and dropped. The line names the
@@ -161,7 +159,9 @@ problem shows up**; the next session is told about it:
 
 A piece that failed is sent again with the next firing, from exactly where it stopped.
 
-To stop the hooks, remove their entries from `~/.claude/settings.json`.
+To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`.
+From then on nothing goes to the KB and nothing comes from it, neither in open sessions nor through
+the timer. Once the file is back, the text from in between is sent too.
 """
 
 

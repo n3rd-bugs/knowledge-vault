@@ -473,6 +473,32 @@ def test_guide_documents_the_failure_signals():
         assert signal in FLUSH_HOOK, f"{signal!r} is documented but no longer emitted"
 
 
+def test_every_guide_stops_the_hooks_with_the_same_words():
+    """The guides said to remove the entries from settings.json. On Linux the timer of the sweep
+    went on, and sent every session of somebody who had asked for silence. The hook rig runs the
+    command as SKILL.md has it (tests/hookrig/cases/86_stop_the_hooks.sh)."""
+    words = (
+        "To stop the hooks, move their settings away: "
+        "`mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`. From then on nothing goes to the "
+        "KB and nothing comes from it, neither in open sessions nor through the timer. Once the "
+        "file is back, the text from in between is sent too."
+    )
+    repo = CONTRIB.parents[2]
+    guides = {
+        "kb_setup": tools_setup.build_setup_guide(),
+        **{
+            str(path.relative_to(repo)): path.read_text()
+            for path in (
+                CONTRIB / "SKILL.md",
+                CONTRIB / "REFERENCE.md",
+                repo / "SHARING.md",
+                repo / "docs" / "DATA_FLOW.md",
+            )
+        },
+    }
+    assert [name for name, text in guides.items() if words not in " ".join(text.split())] == []
+
+
 def test_installer_smoke_hint_matches_what_the_hook_emits():
     """install.sh prints its own verification hint — a third copy of the same
     claim, and it carried the same fiction (`mcp … ok | remote … http=202`).

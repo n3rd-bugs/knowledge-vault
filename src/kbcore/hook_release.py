@@ -110,6 +110,16 @@ def waiting(now: float | None = None) -> list[Release]:
     return list(takewhile(lambda r: not r.is_due(WAIT_DAYS, now), _going_out()))
 
 
+def arriving(now: float | None = None, days: int = 2) -> list[Release]:
+    """What the machines in use do not all have yet, the newest first: what waits, and the release
+    that they get now, until it has been due for ``days``, the time to install it."""
+    now = time.time() if now is None else now
+    found, offer = waiting(now), offered(now=now)
+    if offer and offer.released + ((0 if offer.stable else WAIT_DAYS) + days) * DAY > now:
+        found.append(offer)
+    return found
+
+
 def _going_out() -> list[Release]:
     return [r for r in releases() if not (r.withdrawn or r.taken_back)]
 

@@ -51,7 +51,7 @@ def release_cmd(
     when = "at once" if stable else f"from {_due(done)}"
     typer.echo(f"hooks: released {done.released} (version {done.version}); machines install {when}")
     now = time.time()
-    for old in hook_release.waiting(now):
+    for old in hook_release.arriving(now):
         if old.version != done.version:
             _still_goes_out(old, done, now)
 

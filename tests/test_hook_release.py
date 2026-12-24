@@ -165,6 +165,29 @@ def test_a_release_names_the_older_ones_that_still_go_out(deploy):
     assert hook_release.offered(now=_at(18)).released == _at(15) > good
 
 
+def test_a_repair_names_the_release_that_machines_are_just_installing(deploy):
+    """A fault often shows when the scripts reach the first machines, and a stable release reaches
+    all of them within a day. The others go on to get it until the repair is a week old."""
+
+    def goes_out_now(said: str, day: float) -> bool:
+        (row,) = [line for line in said.splitlines() if "still goes out" in line] or [""]
+        return f"older release {_at(day)} (" in row and row.endswith(
+            f" still goes out now. If it is bad: uv run kb hooks withdraw {_at(day)}"
+        )
+
+    deploy(0, "good")
+    deploy(10, "bad")
+    assert goes_out_now(deploy(17.5, "repaired"), 10)
+    assert hook_release.offered(now=_at(24)).released == _at(10), "it is right"
+    deploy(30, "urgent", "--stable")
+    assert goes_out_now(deploy(31.9, "and repaired"), 30)
+
+    deploy(50, "bad again")
+    assert not goes_out_now(deploy(59, "and better"), 50), "machines had two days to install it"
+    deploy(70, "urgent again", "--stable")
+    assert not goes_out_now(deploy(72, "and better still"), 70)
+
+
 def test_the_way_back_to_the_scripts_from_before_takes_back_what_came_between(deploy):
     deploy(0, "good")
     deploy(5, "bad")

@@ -98,11 +98,12 @@ def stale_hooks_line(counts: Mapping[str, Any]) -> str | None:
 
 
 def unsigned_hooks_line(stale: Any) -> str | None:
-    """The KB serves hook scripts that it has not signed: no machine updates itself to them. A
-    deploy that failed at its last checks leaves this behind."""
+    """No machine updates itself to the hook scripts of this checkout: they are not signed. A
+    deploy that failed at its last checks leaves this behind, or a merge that waits for one. Only
+    a deploy knows what is live: `kb hooks release` would sign these scripts in any case."""
     if not isinstance(stale, Mapping) or not stale.get("unsigned"):
         return None
-    return f"HOOKS NOT SIGNED: version {stale.get('server', '?')} (uv run kb hooks release)"
+    return f"HOOKS NOT SIGNED: version {stale.get('server', '?')} (make deploy)"
 
 
 def collapse_stale(boxes: Mapping[Any, Any]) -> list[str]:

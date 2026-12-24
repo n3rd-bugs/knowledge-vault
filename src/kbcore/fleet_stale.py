@@ -194,7 +194,7 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
     quiet before its machine was updated is not judged at all (module docstring).
     Returns ``{}`` when every group is current, else ``{"server": <version>,
     "boxes": {name: <its version> | "unversioned" | "unstamped"}}``. ``"unsigned": True`` is added
-    when the scripts that the KB serves are in no release: no machine gets them by itself then.
+    when the newest release does not hold the scripts of this checkout: no machine gets them then.
     """
     current = {manifest_version} if manifest_version else hook_release.current_versions()
     require = bool(settings.kb_fleet_require_stamps)

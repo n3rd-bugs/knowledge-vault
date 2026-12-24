@@ -302,13 +302,24 @@ def test_a_script_that_no_machine_would_take_is_not_signed(shelf, monkeypatch):
 
 
 def test_served_but_not_signed(shelf):
-    assert not hook_release.unsigned(), "a KB that signs nothing"
+    assert not hook_release.unsigned(), "a KB without a place for releases"
+    settings.kb_hook_releases.mkdir()
+    assert hook_release.unsigned(), "the first deploy ended before it signed"
     first = hook_release.publish()
     assert not hook_release.unsigned()
     hook_release.withdraw(first.released)
     assert not hook_release.unsigned(), "withdrawn on purpose"
+
+    script = setup_manifest.SETUP_ASSETS / "update.sh"
+    before = script.read_text()
     _change()
     assert hook_release.unsigned()
+    hook_release.publish()
+    assert not hook_release.unsigned()
+    script.write_text(before)
+    assert hook_release.unsigned(), "machines go on to what was changed back"
+    hook_release.publish()
+    assert not hook_release.unsigned()
 
 
 def test_a_release_that_fails_half_way_leaves_nothing(shelf, monkeypatch):

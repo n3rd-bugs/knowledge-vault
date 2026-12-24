@@ -418,7 +418,7 @@ in_rest() { docker exec "${rest_cid}" python -c "from kbcore import hook_release
 # What kb-rest hands out, and not what lies here by now: somebody may have merged since the build.
 hooks="$(in_rest 'print(setup_manifest.version())')"
 if [[ ! "${hooks}" =~ ^[0-9a-f]{12}$ ]] || ! "${PYTHON_BIN}" -m kbcli.main hooks release --only "${hooks}"; then
-  echo "deploy: the session hooks were NOT signed; everything else is live. Try again: uv run kb hooks release" >&2
+  echo "deploy: the session hooks were NOT signed; everything else is live. Try again: make deploy" >&2
   exit 1
 fi
 newest="$(in_rest 'print(*[r.version for r in hook_release.releases()][:1])')"

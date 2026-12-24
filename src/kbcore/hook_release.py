@@ -128,11 +128,10 @@ def current_versions(now: float | None = None) -> set[str]:
 
 
 def unsigned() -> bool:
-    """Whether the KB serves hook files that no release holds, although it signs them. New
-    machines get those files, and the others stay where they are."""
-    return signer() is not None and setup_manifest.version() not in {
-        release.version for release in releases()
-    }
+    """Whether the newest release holds other hook files than this checkout, or none was made yet.
+    New machines get these files, and the others stay where they are."""
+    newest = next(iter(releases()), None)
+    return newest.version != setup_manifest.version() if newest else _root().is_dir()
 
 
 def signed_list(release: Release) -> bytes:

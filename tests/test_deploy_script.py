@@ -500,8 +500,9 @@ def test_the_hooks_are_signed_last_and_only_when_everything_is_live(rig):
 
     for knob in ({"STUB_SIGN_RC": "1"}, {"STUB_HOOKS": ""}):
         failed, _ = _run(rig, **knob)
-        assert failed.returncode == 1 and "kb hooks release" in failed.stderr
-        assert "NOT signed; everything else is live" in failed.stderr
+        assert failed.returncode == 1 and "NOT signed; everything else is live" in failed.stderr
+        assert "Try again: make deploy" in failed.stderr
+        assert "kb hooks release" not in failed.stderr, "it signs what lies here, live or not"
 
     (Path(rig["env"]["STUB_LOG"])).unlink()
     broken, calls = _run(rig, STUB_BAD_URL="kb.example.test/mcp", STUB_BAD_CODE="502")

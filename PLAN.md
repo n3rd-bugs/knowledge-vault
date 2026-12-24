@@ -504,7 +504,8 @@ sends one push of its own per missing report, because a pass that hangs or never
 
 The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
 install, or with an update that failed or was refused. A project that has sent nothing since its machine first sent with
-current hooks is left out: a finished project never sends again.
+current hooks is left out: a finished project never sends again. `HOOKS NOT SIGNED` means that the newest release does
+not hold the scripts of this checkout, or that there is none yet: `make deploy` signs what is live then.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
 the nightly pass runs. It updates the app services that `COMPOSE_PROFILES` switches on, and any other that runs, and

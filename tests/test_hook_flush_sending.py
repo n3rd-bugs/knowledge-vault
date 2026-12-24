@@ -902,6 +902,25 @@ def test_the_mcp_helper_says_the_same_on_both_json_backends(
     assert (res.stdout if good else res.stderr) == says + "\n", (res.stdout, res.stderr)
 
 
+@requires_curl
+def test_each_line_in_the_log_says_when_on_a_mac_too(tmp_path: Path, monkeypatch):
+    """`date -Is` is an error there. The time is one word, because the start of the next session
+    counts the words of a line to find its project."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    refuses = 'case "$1" in -I*) exit 1 ;; esac'
+    (tools / "date").write_text(f'#!/bin/sh\n{refuses}\nexec {shutil.which("date")} "$@"\n')
+    (tools / "date").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    with _Refusing((400, "{}")) as kb:
+        _refused(tmp_path, kb)
+    lines = _log(tmp_path / "home").splitlines()
+    when = r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4} flush acme "
+    assert lines and all(re.match(when, line) for line in lines), lines
+    for script in SHIPPED.glob("*.sh"):  # most lines are not written in this test
+        assert not re.search(r"date -I\w*(?! 2>/dev/null \|\|)\b", script.read_text()), script.name
+
+
 # ---------------------------------------------------------------------------
 # The seed that was called cheap
 # ---------------------------------------------------------------------------

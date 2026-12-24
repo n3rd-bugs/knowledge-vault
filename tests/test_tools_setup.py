@@ -361,7 +361,7 @@ def _prose(guide: str) -> str:
 
 def _emitted_log_lines(script: str) -> str:
     """Only the lines a script actually WRITES to the log (not its comments)."""
-    return "\n".join(ln for ln in script.splitlines() if 'echo "$(date -Is)' in ln)
+    return "\n".join(ln for ln in script.splitlines() if 'echo "$(date +%FT%T%z)' in ln)
 
 
 def test_guide_covers_every_transport_with_its_config_keys():

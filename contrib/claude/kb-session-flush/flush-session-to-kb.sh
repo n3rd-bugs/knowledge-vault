@@ -608,7 +608,7 @@ export -f kb_branch_seed
 # writes atomically. `noclobber` is the first-sight W2 case (mv -n); every other
 # writer (W1 advance, W2b seed-on-shrink, W3 shrank->0) REPLACES the file.
 kb_offset_write() { # <value> [noclobber]
-  kb_lock_owned || { echo "$(date -Is) flush $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
+  kb_lock_owned || { echo "$(date +%FT%T%z) flush $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
   printf %s "$1" >"$OFFF.t" || return 1
   if [ "${2:-}" = noclobber ]; then
     mv -n "$OFFF.t" "$OFFF" 2>/dev/null
@@ -853,14 +853,14 @@ kb_refuse_marked() {
     *) _scw="no copy reaches it and the checkpoint moved after this file last changed" ;;
   esac
   if [ "$KB_SV" = diverged ]; then
-    echo "$(date -Is) flush $PROJECT stale copy: $T ($SIZE) $_scp; $_scw reason=stale-copy-diverged — refused, nothing sent, no restart: records past the shared prefix may be unflushed (state/$_sck.diverged) ev=$EV sid=$SIDS"
+    echo "$(date +%FT%T%z) flush $PROJECT stale copy: $T ($SIZE) $_scp; $_scw reason=stale-copy-diverged — refused, nothing sent, no restart: records past the shared prefix may be unflushed (state/$_sck.diverged) ev=$EV sid=$SIDS"
     return 0
   fi
   _scf=$(kb_marker_frozen "$STATE/$_sck.behind") || _scf=$SIZE
   _sco="an owner decision, seed it: kb-flush-backfill.sh --seed ${SID:-$_sck} current|<bytes>"
   [ "$SIZE" -gt "$_scf" ] &&
     _sco="resumed since it was marked: its records past $_scf were NOT sent -- kb-flush-backfill.sh --seed ${SID:-$_sck} $_scf sends exactly them"
-  echo "$(date -Is) flush $PROJECT stale copy: $T ($SIZE) $_scp; $_scw reason=behind — refused, nothing sent, no restart: $_sco (state/$_sck.behind) ev=$EV sid=$SIDS"
+  echo "$(date +%FT%T%z) flush $PROJECT stale copy: $T ($SIZE) $_scp; $_scw reason=behind — refused, nothing sent, no restart: $_sco (state/$_sck.behind) ev=$EV sid=$SIDS"
   return 0
 }
 export -f kb_refuse_marked
@@ -889,7 +889,7 @@ kb_stale_copy_skip() {
   case "$KB_SV" in
     stale-copy)
       kb_daily_due "$STATE/${OKEY:-default}.stalecopy" &&
-        echo "$(date -Is) flush $PROJECT stale copy: $T ($SIZE) is behind the checkpoint $OFFSET; a newer copy covers it ($KB_SV_COVER) reason=stale-copy — skipped, no restart ev=$EV sid=$SIDS"
+        echo "$(date +%FT%T%z) flush $PROJECT stale copy: $T ($SIZE) is behind the checkpoint $OFFSET; a newer copy covers it ($KB_SV_COVER) reason=stale-copy — skipped, no restart ev=$EV sid=$SIDS"
       return 0
       ;;
     diverged | behind)
@@ -898,7 +898,7 @@ kb_stale_copy_skip() {
       ;;
   esac
   [ "$KB_SV_WHY" = mtime-unreadable ] &&
-    echo "$(date -Is) flush $PROJECT shrink check skipped: an mtime could not be read ($T or $OFFF) — the frozen-copy check did not run, the shrink rules apply ev=$EV sid=$SIDS"
+    echo "$(date +%FT%T%z) flush $PROJECT shrink check skipped: an mtime could not be read ($T or $OFFF) — the frozen-copy check did not run, the shrink rules apply ev=$EV sid=$SIDS"
   return 1
 }
 export -f kb_stale_copy_skip
@@ -914,7 +914,7 @@ kb_marker_gone_clear() {
     _kgp=$(kb_marker_path "$STATE/${OKEY:-default}.$_kgk") || continue
     [ -e "$_kgp" ] && continue
     rm -f "$STATE/${OKEY:-default}.$_kgk" "$STATE/${OKEY:-default}.$_kgk.stamp"
-    echo "$(date -Is) flush $PROJECT marker cleared: state/${OKEY:-default}.$_kgk named $_kgp, which no longer exists ev=$EV sid=$SIDS"
+    echo "$(date +%FT%T%z) flush $PROJECT marker cleared: state/${OKEY:-default}.$_kgk named $_kgp, which no longer exists ev=$EV sid=$SIDS"
   done
   return 0
 }
@@ -935,7 +935,7 @@ kb_marker_prefix_release() {
   kb_window_matches "$T" "$OFFSET" "${_kpc#* }" || return 1
   _kpp=$(kb_marker_path "$STATE/${OKEY:-default}.diverged") || _kpp=$T
   rm -f "$STATE/${OKEY:-default}.diverged" "$STATE/${OKEY:-default}.diverged.stamp"
-  echo "$(date -Is) flush $PROJECT marker cleared: state/${OKEY:-default}.diverged named $_kpp, which now carries the checkpoint holder's prefix ev=$EV sid=$SIDS"
+  echo "$(date +%FT%T%z) flush $PROJECT marker cleared: state/${OKEY:-default}.diverged named $_kpp, which now carries the checkpoint holder's prefix ev=$EV sid=$SIDS"
   return 0
 }
 # Does a diverged/behind marker still hold <T> (SIZE >= OFFSET)? 0 with _kmk =
@@ -969,7 +969,7 @@ kb_unseeded_refuse() { # <reason>
   _lm=$(stat -c %Y "$OFF_UNSEEDED" 2>/dev/null || stat -f %m "$OFF_UNSEEDED" 2>/dev/null || echo 0)
   case "$_lm" in '' | *[!0-9]*) _lm=0 ;; esac
   if [ "$((_now - _lm))" -ge 86400 ]; then
-    echo "$(date -Is) flush $PROJECT unseeded: refusing to send $SIZE from 0 ($1) — seed it: kb-flush-backfill.sh --seed ${SID:-$OKEY} current|$SIZE ev=$EV sid=$SIDS"
+    echo "$(date +%FT%T%z) flush $PROJECT unseeded: refusing to send $SIZE from 0 ($1) — seed it: kb-flush-backfill.sh --seed ${SID:-$OKEY} current|$SIZE ev=$EV sid=$SIDS"
     touch "$OFF_UNSEEDED" 2>/dev/null || true
   fi
   return 0
@@ -984,7 +984,7 @@ kb_decide_offset() {
       kb_offset_write "$BSEED" noclobber
       OFFSET=$BSEED
       rm -f "$OFF_UNSEEDED"
-      echo "$(date -Is) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (copied history already flushed as the parent) ev=$EV sid=$SIDS"
+      echo "$(date +%FT%T%z) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (copied history already flushed as the parent) ev=$EV sid=$SIDS"
       return 0
     fi
     # Trusted-vs-unseeded: a no-offset transcript is sent from 0 only when we can
@@ -1054,9 +1054,9 @@ kb_decide_offset() {
     if [ -n "$BSEED" ] && [ "$BSEED" -gt 0 ]; then
       kb_offset_write "$BSEED"
       OFFSET=$BSEED
-      echo "$(date -Is) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (copied history already flushed as the parent) ev=$EV sid=$SIDS"
+      echo "$(date +%FT%T%z) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (copied history already flushed as the parent) ev=$EV sid=$SIDS"
     else
-      echo "$(date -Is) flush $PROJECT transcript shrank ($SIZE < offset $OFFSET) reason=shrank — restarting from 0 ev=$EV sid=$SIDS"
+      echo "$(date +%FT%T%z) flush $PROJECT transcript shrank ($SIZE < offset $OFFSET) reason=shrank — restarting from 0 ev=$EV sid=$SIDS"
       OFFSET=0
       kb_offset_write 0
     fi
@@ -1116,7 +1116,7 @@ kb_state_sweep() {
         "$STATE/$_k.behind" "$STATE/$_k.behind.stamp" "$STATE/$_k.behind.t" \
         "$STATE/$_k.seen" "$STATE/$_k.unsent"
       kb_lock_release
-      echo "$(date -Is) flush state sweep: retired sid=$_k transcript gone$_loss"
+      echo "$(date +%FT%T%z) flush state sweep: retired sid=$_k transcript gone$_loss"
     )
   done
 }
@@ -1760,7 +1760,7 @@ MINTPY
   # NEVER logged: only that there is one now.
   _mts="stored in $TOKENS, mode 600"
   kb_store_token "KB_TOKEN_$PROJ_KEY" "$_mtd" || _mts="NOT stored: $TOKENS could not be written"
-  echo "$(date -Is) flush $PROJECT auto-minted a project token ($_mts)" >>"$LOG"
+  echo "$(date +%FT%T%z) flush $PROJECT auto-minted a project token ($_mts)" >>"$LOG"
   return 0
 }
 export -f kb_mint_token kb_store_token
@@ -1793,7 +1793,7 @@ kb_no_token_notice() { # [what the KB refused]
     # and the block is for REST. So such a machine changes over, as install.sh would tell it.
     _nth=""
     [ -z "${KB_MCP_URL:-}" ] || _nth=". This machine sends over MCP, and the public address of the KB takes no token there: move $CFG away first, and the block sets the machine up for REST"
-    echo "$(date -Is) flush $PROJECT NEEDS TOKEN: ${1:-no KB_TOKEN_$PROJ_KEY in $TOKENS and no shared KB_TOKEN}, so this session was NOT captured. The KB tool kb_setup(project=\"$PROJECT\") prints one block to run on this machine$_nth ev=$EV sid=$SIDS" >>"$LOG"
+    echo "$(date +%FT%T%z) flush $PROJECT NEEDS TOKEN: ${1:-no KB_TOKEN_$PROJ_KEY in $TOKENS and no shared KB_TOKEN}, so this session was NOT captured. The KB tool kb_setup(project=\"$PROJECT\") prints one block to run on this machine$_nth ev=$EV sid=$SIDS" >>"$LOG"
   fi
   return 0
 }
@@ -1822,7 +1822,7 @@ kb_notconfigured_notice() {
   case "$_ncl" in '' | *[!0-9]*) _ncl=0 ;; esac
   if [ "$((_ncn - _ncl))" -ge 3600 ]; then
     printf '%s\n' "$_ncn" >"$_ncs" 2>/dev/null || true
-    echo "$(date -Is) flush $PROJECT NOT CONFIGURED: no transport in $CFG (set KB_DIR, or KB_MCP_URL/KB_REST_URL + KB_TOKEN, or KB_CONNECTOR=1) — this session was NOT captured" >>"$LOG"
+    echo "$(date +%FT%T%z) flush $PROJECT NOT CONFIGURED: no transport in $CFG (set KB_DIR, or KB_MCP_URL/KB_REST_URL + KB_TOKEN, or KB_CONNECTOR=1) — this session was NOT captured" >>"$LOG"
   fi
   return 0
 }
@@ -1831,7 +1831,7 @@ if [ "$MINT_DEFERRED" = 1 ]; then
   # Not a dropped-session token (FAILED / NEEDS TOKEN / NOT CONFIGURED): the
   # bytes stay pending behind the offset and the next mint-capable firing sends
   # them. One line per firing; an open Stop gate already rate-limits itself.
-  echo "$(date -Is) flush $PROJECT no token yet: the auto-mint is deferred to the next PreCompact/Backfill firing (never on Stop/SessionEnd) ev=$EV sid=$SIDS" >>"$LOG"
+  echo "$(date +%FT%T%z) flush $PROJECT no token yet: the auto-mint is deferred to the next PreCompact/Backfill firing (never on Stop/SessionEnd) ev=$EV sid=$SIDS" >>"$LOG"
   exit 0
 fi
 if [ -z "${KB_TOKEN:-}" ] && [ "${MINT_ELIGIBLE:-0}" != 1 ] && kb_no_token_notice; then
@@ -1849,8 +1849,8 @@ if [ -n "${KB_DIR:-}" ]; then
   export KB_DIR UV
   "$DETACH" bash -c '
     kb_drain_context; kb_log_rotate   # git context + log bound: CHILD work, never the Stop parent (C5)
-    echo "$(date -Is) local $PROJECT $T"
-    cd "$KB_DIR" 2>/dev/null || { echo "$(date -Is) local $PROJECT BUG: KB_DIR unreachable ($KB_DIR)"; exit 0; }
+    echo "$(date +%FT%T%z) local $PROJECT $T"
+    cd "$KB_DIR" 2>/dev/null || { echo "$(date +%FT%T%z) local $PROJECT BUG: KB_DIR unreachable ($KB_DIR)"; exit 0; }
     set --   # git-context flags for code_ref — empty values omitted entirely
     [ -n "$REPO" ] && set -- "$@" --repo "$REPO"
     [ -n "$BRANCH" ] && set -- "$@" --branch "$BRANCH"
@@ -1862,9 +1862,9 @@ if [ -n "${KB_DIR:-}" ]; then
       # enqueue is always a full drain, hence offset SZ/SZ).
       SZ=$(stat -c%s "$T" 2>/dev/null || stat -f%z "$T" 2>/dev/null || wc -c <"$T" | tr -d " ")
       case "$SZ" in ""|*[!0-9]*) SZ=0 ;; esac
-      echo "$(date -Is) local $PROJECT ok bytes=$SZ (offset $SZ/$SZ)"
+      echo "$(date +%FT%T%z) local $PROJECT ok bytes=$SZ (offset $SZ/$SZ)"
     else
-      echo "$(date -Is) local $PROJECT FAILED: kb ingest-session errored"
+      echo "$(date +%FT%T%z) local $PROJECT FAILED: kb ingest-session errored"
     fi
   ' </dev/null >>"$LOG" 2>&1 &
   [ "${KB_FLUSH_FOREGROUND:-0}" = 1 ] && wait
@@ -1896,7 +1896,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
     # never deleted, so the next Stop/PreCompact or the sweep resumes the delta.
     if ! kb_lock_take "$OKEY"; then
       if [ "$EV" = "SessionEnd" ]; then
-        echo "$(date -Is) flush $PROJECT SessionEnd deferred (lock held by a running drain) — the next Stop or the sweep resumes it ev=$EV sid=$SIDS"
+        echo "$(date +%FT%T%z) flush $PROJECT SessionEnd deferred (lock held by a running drain) — the next Stop or the sweep resumes it ev=$EV sid=$SIDS"
         # A deferred TERMINAL firing leaves a retry marker (n=0: nothing FAILED,
         # code=lock) so a resumed session finishes the tail on its first due Stop.
         [ -s "$OFF_RETRY" ] || { printf "%s 0 lock %s" "$(kb_now)" "$(_fsize "$T")" >"$OFF_RETRY.t" 2>/dev/null && mv "$OFF_RETRY.t" "$OFF_RETRY" 2>/dev/null; }
@@ -1904,7 +1904,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
         # The sweep waits on this line: its verdict grep is `skipped (lock held)`
         # (kb-flush-backfill.sh, VERDICT=busy) -- keep the token byte-for-byte.
         # Stop/PreCompact stay silent here as before (the next firing resumes).
-        echo "$(date -Is) flush $PROJECT Backfill skipped (lock held) ev=$EV sid=$SIDS"
+        echo "$(date +%FT%T%z) flush $PROJECT Backfill skipped (lock held) ev=$EV sid=$SIDS"
       fi
       exit 0
     fi
@@ -1914,7 +1914,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
     # SIZE=0 is UNREADABLE, not shrank (V1-m4): a failed stat must never clobber
     # a good checkpoint down to 0. Do not drain, do not write the offset.
     if [ "$SIZE" = 0 ]; then
-      [ -f "$OFFF" ] && echo "$(date -Is) flush $PROJECT size unreadable ($SIZE) — not draining ev=$EV sid=$SIDS"
+      [ -f "$OFFF" ] && echo "$(date +%FT%T%z) flush $PROJECT size unreadable ($SIZE) — not draining ev=$EV sid=$SIDS"
       exit 0
     fi
     # Decide OFFSET under the lock: branch seed, then trusted/unseeded, then
@@ -1974,7 +1974,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
     [ -z "$KB_MCP_URL" ] && [ -n "${HOOKVER:-}" ] && set -- "$@" hook_version s "$HOOKVER"
     [ -z "$KB_MCP_URL" ] && [ -n "${HOOKUPD:-}" ] && set -- "$@" hook_update s "${HOOKUPD:0:16}"
     while [ "$OFFSET" -lt "$SIZE" ] && [ "$SENT" -lt "$MAX_PER_FIRING" ]; do
-      TMPC=$(mktemp) || { echo "$(date -Is) flush $PROJECT BUG: mktemp failed"; break; }
+      TMPC=$(mktemp) || { echo "$(date +%FT%T%z) flush $PROJECT BUG: mktemp failed"; break; }
       # ABSOLUTE LATTICE (C2, Appendix A). The chunk end is the smallest lattice
       # point B_k > OFFSET, where B_k is the position after the last newline at or
       # before k*CHUNK measured from byte 0 — a function of the FILE only, so a
@@ -2046,7 +2046,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
           kb_json_build "$TMPC.args" project s "$PROJECT" transcript f "$TMPC" kind s session "$@"
         fi
         if [ ! -s "$TMPC.args" ] || ! kb_json_valid "$TMPC.args"; then
-          echo "$(date -Is) flush $PROJECT BUG: request body build failed (empty/invalid) at offset $OFFSET — NOT submitted, will retry"
+          echo "$(date +%FT%T%z) flush $PROJECT BUG: request body build failed (empty/invalid) at offset $OFFSET — NOT submitted, will retry"
           rm -f "$TMPC.args" "$TMPC"; break
         fi
         # CODE=err is deliberately OFF the transient set: the helper folds auth,
@@ -2081,7 +2081,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
           kb_json_build "$BODYF" project s "$PROJECT" kind s session transcript f "$TMPC" "$@" $STAMPS
         fi
         if [ ! -s "$BODYF" ] || ! kb_json_valid "$BODYF"; then
-          echo "$(date -Is) flush $PROJECT BUG: request body build failed (empty/invalid) at offset $OFFSET — NOT submitted, will retry"
+          echo "$(date +%FT%T%z) flush $PROJECT BUG: request body build failed (empty/invalid) at offset $OFFSET — NOT submitted, will retry"
           rm -f "$BODYF" "$TMPC"; break
         fi
         # kb_rest_post holds THE curl line (Appendix G: --max-time/--retry/
@@ -2129,10 +2129,10 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
           # the Stop gate backs off min(RETRY_MAX, BASE * 2^(n-1)), 429/503 the max.
           FAILED_THIS=1; RETRY_N=$((RETRY_N + 1))
           printf "%s %s %s %s" "$(kb_now)" "$RETRY_N" "$CODE" "$((OFFSET + BYTES))" >"$OFF_RETRY.t" 2>/dev/null && mv "$OFF_RETRY.t" "$OFF_RETRY" 2>/dev/null
-          echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE) at offset $OFFSET — will resume retry#$RETRY_N ev=$EV sid=$SIDS"; break ;;
+          echo "$(date +%FT%T%z) flush $PROJECT chunk FAILED ($CODE) at offset $OFFSET — will resume retry#$RETRY_N ev=$EV sid=$SIDS"; break ;;
         401) FAILED_THIS=1; [ "$UNSENT" = 1 ] && : >"$OFF_UNSENT"; kb_token_refused; break ;;
         *) FAILED_THIS=1; [ "$UNSENT$CODE" = 1400 ] && : >"$OFF_UNSENT"
-          echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE${WHY:+: $WHY}) at offset $OFFSET — will resume ev=$EV sid=$SIDS"; break ;;
+          echo "$(date +%FT%T%z) flush $PROJECT chunk FAILED ($CODE${WHY:+: $WHY}) at offset $OFFSET — will resume ev=$EV sid=$SIDS"; break ;;
       esac
     done
     # The marker outlives every drain that did not reach the end it recorded. A
@@ -2151,9 +2151,9 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
     # on the terminal SessionEnd firing (HIGH-1).
     if [ "$SENT" -gt 0 ]; then
       if [ "$OFFSET" -ge "$SIZE" ]; then
-        echo "$(date -Is) flush $PROJECT ok bytes=$SENT (offset $OFFSET/$SIZE) dup=$DUP ev=$EV sid=$SIDS"
+        echo "$(date +%FT%T%z) flush $PROJECT ok bytes=$SENT (offset $OFFSET/$SIZE) dup=$DUP ev=$EV sid=$SIDS"
       else
-        echo "$(date -Is) flush $PROJECT partial bytes=$SENT (offset $OFFSET/$SIZE) — will resume dup=$DUP ev=$EV sid=$SIDS"
+        echo "$(date +%FT%T%z) flush $PROJECT partial bytes=$SENT (offset $OFFSET/$SIZE) — will resume dup=$DUP ev=$EV sid=$SIDS"
       fi
     fi
     # The offset is NEVER deleted on a terminal event (never-delete-offsets v2):
@@ -2194,9 +2194,9 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
     # does not reach is lost — and staying silent lets its " ok bytes=" line be
     # read as a fully captured session.
     if ! kb_lock_take "$OKEY"; then
-      [ "$EV" = "SessionEnd" ] && echo "$(date -Is) connector $PROJECT NOT CAPTURED: the final firing could not take the session lock (another drain was still running), so any remaining bytes were not relayed — re-ingest $T if this session matters"
+      [ "$EV" = "SessionEnd" ] && echo "$(date +%FT%T%z) connector $PROJECT NOT CAPTURED: the final firing could not take the session lock (another drain was still running), so any remaining bytes were not relayed — re-ingest $T if this session matters"
       # Same token the bearer arm logs, so a sweep on a CONNECTOR box reads busy.
-      [ "$EV" = "Backfill" ] && echo "$(date -Is) connector $PROJECT Backfill skipped (lock held) ev=$EV sid=$SIDS"
+      [ "$EV" = "Backfill" ] && echo "$(date +%FT%T%z) connector $PROJECT Backfill skipped (lock held) ev=$EV sid=$SIDS"
       exit 0
     fi
     OFFSET=0; [ -e "$OFFF" ] && { OFFSET=$(cat "$OFFF" 2>/dev/null) || OFFSET=""; }
@@ -2211,7 +2211,7 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
     # SIZE=0 is UNREADABLE, not shrank (V1-m4): never clobber a good checkpoint
     # down to 0 on a failed stat. Same writer invariant as the bearer arms.
     if [ "$SIZE" = 0 ]; then
-      [ -f "$OFFF" ] && echo "$(date -Is) connector $PROJECT size unreadable ($SIZE) — not draining ev=$EV sid=$SIDS"
+      [ -f "$OFFF" ] && echo "$(date +%FT%T%z) connector $PROJECT size unreadable ($SIZE) — not draining ev=$EV sid=$SIDS"
       exit 0
     fi
     # A path a marker names is refused at ANY size, as on the bearer arm: that
@@ -2226,8 +2226,8 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
     # -- nothing relayed, the offset untouched, the markers written.
     if [ "$SIZE" -lt "$OFFSET" ] && kb_stale_copy_skip; then exit 0; fi
     if [ "$SIZE" -lt "$OFFSET" ]; then
-      echo "$(date -Is) connector $PROJECT transcript shrank ($SIZE < offset $OFFSET) reason=shrank — restarting from 0 ev=$EV sid=$SIDS"
-      kb_lock_owned || { echo "$(date -Is) connector $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
+      echo "$(date +%FT%T%z) connector $PROJECT transcript shrank ($SIZE < offset $OFFSET) reason=shrank — restarting from 0 ev=$EV sid=$SIDS"
+      kb_lock_owned || { echo "$(date +%FT%T%z) connector $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
       OFFSET=0
       printf "%s" 0 >"$OFFF.t" 2>/dev/null && mv "$OFFF.t" "$OFFF" 2>/dev/null || true
     fi
@@ -2293,7 +2293,7 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
       SKIPPED=$((NEWOFF - OFFSET))
       OFFSET="$NEWOFF"
       printf "%s" "$OFFSET" >"$OFFF.t" 2>/dev/null && mv "$OFFF.t" "$OFFF" 2>/dev/null || true
-      echo "$(date -Is) connector $PROJECT NOT CAPTURED $SKIPPED bytes (kept the most recent $KB_CONNECTOR_SESSION_MAX of $SIZE) — CONNECTOR relays one model call per $KB_CONNECTOR_CHUNK bytes, so this delta would have cost $((BACKLOG / KB_CONNECTOR_CHUNK)) calls. Those bytes are GONE, not queued and not resumable. For full capture set KB_MCP_URL/KB_REST_URL + KB_TOKEN (or KB_DIR) in $CFG, then re-ingest $T"
+      echo "$(date +%FT%T%z) connector $PROJECT NOT CAPTURED $SKIPPED bytes (kept the most recent $KB_CONNECTOR_SESSION_MAX of $SIZE) — CONNECTOR relays one model call per $KB_CONNECTOR_CHUNK bytes, so this delta would have cost $((BACKLOG / KB_CONNECTOR_CHUNK)) calls. Those bytes are GONE, not queued and not resumable. For full capture set KB_MCP_URL/KB_REST_URL + KB_TOKEN (or KB_DIR) in $CFG, then re-ingest $T"
     fi
     while [ "$OFFSET" -lt "$SIZE" ] && [ "$SENT" -lt "$CAP" ]; do
       TMPC=$(mktemp)
@@ -2334,7 +2334,7 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
         # bytes the server never stored — silent, permanent loss on the transport
         # where nothing can re-send them.
         *[Ff][Aa][Ii][Ll]*|*[Ee]rror*|*NOTOOL*|*unavailable*)
-          echo "$(date -Is) connector $PROJECT chunk FAILED ($OUTLOG) at offset $OFFSET — will resume"; break ;;
+          echo "$(date +%FT%T%z) connector $PROJECT chunk FAILED ($OUTLOG) at offset $OFFSET — will resume"; break ;;
         # The server dedupes on content hash and answers that the chunk was
         # already queued, which carries NO digits — so without this it fell to
         # the "no id" branch and broke WITHOUT advancing, re-sending the same
@@ -2350,12 +2350,12 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
         # would reinstate the permanent stall this branch exists to prevent.
         # (No apostrophes in here: the whole drain is one single-quoted bash -c.)
         *[Dd][Uu][Pp][Ll][Ii][Cc][Aa][Tt][Ee]*|*already\ queued*)
-          kb_lock_owned || { echo "$(date -Is) connector $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
+          kb_lock_owned || { echo "$(date +%FT%T%z) connector $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
           OFFSET=$((OFFSET + BYTES)); printf "%s" "$OFFSET" >"$OFFF.t" && mv "$OFFF.t" "$OFFF"; SENT=$((SENT + BYTES)); kb_lock_touch ;;
         *[0-9]*)
-          kb_lock_owned || { echo "$(date -Is) connector $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
+          kb_lock_owned || { echo "$(date +%FT%T%z) connector $PROJECT lock lost — stopping ev=$EV sid=$SIDS"; exit 0; }
           OFFSET=$((OFFSET + BYTES)); printf '%s' "$OFFSET" >"$OFFF.t" && mv "$OFFF.t" "$OFFF"; SENT=$((SENT + BYTES)); kb_lock_touch ;;
-        *) echo "$(date -Is) connector $PROJECT chunk FAILED (no id: $OUTLOG) at offset $OFFSET — will resume"; break ;;
+        *) echo "$(date +%FT%T%z) connector $PROJECT chunk FAILED (no id: $OUTLOG) at offset $OFFSET — will resume"; break ;;
       esac
     done
     # Truthful summary (HIGH-1): only a fully-drained firing logs " ok bytes=";
@@ -2371,14 +2371,14 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
       SKIPNOTE=""
       [ "$SKIPPED" -gt 0 ] && SKIPNOTE=" NOT CAPTURED $SKIPPED bytes"
       if [ "$OFFSET" -ge "$SIZE" ]; then
-        echo "$(date -Is) connector $PROJECT ok bytes=$SENT (offset $OFFSET/$SIZE)$SKIPNOTE ev=$EV sid=$SIDS"
+        echo "$(date +%FT%T%z) connector $PROJECT ok bytes=$SENT (offset $OFFSET/$SIZE)$SKIPNOTE ev=$EV sid=$SIDS"
       elif [ "$EV" = "SessionEnd" ]; then
-        echo "$(date -Is) connector $PROJECT NOT CAPTURED $((SIZE-OFFSET)) bytes (offset $OFFSET/$SIZE)$SKIPNOTE — SessionEnd is the FINAL firing for this session, so these bytes will NOT resume. Re-ingest $T, or switch to a bearer transport in $CFG"
+        echo "$(date +%FT%T%z) connector $PROJECT NOT CAPTURED $((SIZE-OFFSET)) bytes (offset $OFFSET/$SIZE)$SKIPNOTE — SessionEnd is the FINAL firing for this session, so these bytes will NOT resume. Re-ingest $T, or switch to a bearer transport in $CFG"
       else
-        echo "$(date -Is) connector $PROJECT partial bytes=$SENT (offset $OFFSET/$SIZE)$SKIPNOTE — will resume ev=$EV sid=$SIDS"
+        echo "$(date +%FT%T%z) connector $PROJECT partial bytes=$SENT (offset $OFFSET/$SIZE)$SKIPNOTE — will resume ev=$EV sid=$SIDS"
       fi
     fi
-    [ "$OFFSET" -lt "$SIZE" ] && [ "$SENT" -ge "$CAP" ] && [ "$EV" != "SessionEnd" ] &&       echo "$(date -Is) connector $PROJECT per-firing cap reached ($CAP); $((SIZE-OFFSET)) bytes resume next firing"
+    [ "$OFFSET" -lt "$SIZE" ] && [ "$SENT" -ge "$CAP" ] && [ "$EV" != "SessionEnd" ] &&       echo "$(date +%FT%T%z) connector $PROJECT per-firing cap reached ($CAP); $((SIZE-OFFSET)) bytes resume next firing"
     # Offset NEVER deleted (never-delete-offsets v2): release the lock, then sweep
     # dead state. The CONNECTOR transport has no bearer sweep, so a never-resumed
     # SessionEnd tail is covered by the NOT CAPTURED line above, not by a delete.

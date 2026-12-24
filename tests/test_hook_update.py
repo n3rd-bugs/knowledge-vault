@@ -444,6 +444,16 @@ def test_the_real_self_test_in_an_awkward_surrounding(machine, shelf, tmp_path):
     assert not list((machine.home / "tmp").iterdir())
 
 
+@pytest.mark.parametrize("says", ["illegal option -- I", "invalid argument 's' for -I"])
+def test_the_real_self_test_with_the_date_of_a_mac(machine, says):
+    """No Mac knows `date -Is`. Older ones say so in the words that the self-test looks for,
+    so no release was ever installed there."""
+    refuses = f'case "$1" in -I*) echo "date: {says}" >&2; exit 1 ;; esac'
+    machine.program("date", f'#!/bin/sh\n{refuses}\nexec {shutil.which("date")} "$@"\n')
+    done = machine.run(SKILL / "kb-selftest.sh")
+    assert done.returncode == 0 and done.stdout == "selftest: ok\n", done.stdout
+
+
 def test_the_self_test_never_calls_the_programs_of_the_machine(machine, tmp_path):
     """In a folder that is mounted noexec its stand-ins do not start, and the installer that it
     runs would switch the sweep timer of this machine."""

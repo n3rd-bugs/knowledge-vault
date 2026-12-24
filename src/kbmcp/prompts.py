@@ -62,7 +62,8 @@ def register(mcp) -> None:
             f"— what is settled: a person saved or confirmed each of these. One marked "
             f"[superseded] was replaced since.\n"
             f'3. kb_timeline(project={project!r}, types=["decision", "gotcha"]) — what came in '
-            f"last. Nobody has reviewed the unverified ones yet, so they settle nothing.\n"
+            f"last. Nobody has reviewed the unverified ones yet, so they settle nothing, except an "
+            f"answer of the owner: it says what was decided on its day.\n"
             f"4. kb_review_list(show='contradiction', project={project!r}) — notes of this project "
             f"that contradict another one.\n\n"
             f"Then summarize: the settled decisions I must not re-litigate, known gotchas, and any "

@@ -6,6 +6,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from kbcore import badge
 from kbcore.graph import similar, trace
 from kbcore.item_links import shown
 from kbcore.items import get_item, list_projects, timeline
@@ -23,6 +24,7 @@ def item_view(request: Request) -> Response:  # GET /item/{item_id}
         "item.html",
         {
             "item": item,
+            "facts": badge.facts(item),
             "links": links,
             "summaries": summaries,
             **views_write.item_write_ctx(request, item),

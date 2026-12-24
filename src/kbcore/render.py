@@ -172,8 +172,9 @@ def render_timeline(items: list[ItemDetail]) -> str:
     lines = []
     for it in items:
         status = "" if it.status == "active" else f" [{it.status}]"
+        trust = f"{it.trust} · {badge.SAID_BY_OWNER}" if it.said_by else it.trust
         line = (
-            f"{it.created_at.date().isoformat()} · id {it.item_id} · {it.type} · {it.trust}{status}"
+            f"{it.created_at.date().isoformat()} · id {it.item_id} · {it.type} · {trust}{status}"
             f" · {one_line(it.title)}"
         )
         span = _valid_span(it.valid_from, it.valid_to)

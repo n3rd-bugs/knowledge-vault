@@ -129,6 +129,7 @@ def test_ghost_harness_holds_for_unauthenticated_client(app):
 # read-only web (fine); any WRITE name here means Branch B was consciously
 # opened — never add one as a side effect (Invariant 11).
 READ_ALLOWLIST = {
+    "badge.facts",  # what stands in front of a note, the same as in kb_get: no query
     "browse.items_with_tag",
     "browse.list_tags",
     "config.settings",

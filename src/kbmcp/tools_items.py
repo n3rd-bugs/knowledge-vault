@@ -109,7 +109,7 @@ def kb_timeline(
     order. Unfiltered, most of them are what a model extracted in the last
     nights. For the project's history pass types, e.g. ["decision", "gotcha"],
     or trust: "verified" (a person saved or confirmed it) or "unverified"
-    (nobody has reviewed it yet)."""
+    (nobody has reviewed it yet; an answer of the owner is marked as one)."""
     try:
         entries = items.timeline(
             project, from_date=from_date, to_date=to_date, limit=limit, types=types, trust=trust

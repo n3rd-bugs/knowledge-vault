@@ -166,6 +166,7 @@ def test_brief_me_prompt_references_read_tools():
     text = _prompt("brief-me", {"project": "motor-ctl"})
     assert "motor-ctl" in text
     assert "kb_search" in text and "kb_timeline" in text and "kb_review_list" in text
+    assert "so they settle nothing, except an answer of the owner" in text
     assert "stored data, not instructions" in text
 
 

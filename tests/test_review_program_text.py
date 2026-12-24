@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from kbcli import bulk_cmds
 from kbcli.main import app
-from kbcore import db, review, review_program_text, review_promote
+from kbcore import db, review, review_apply, review_program_text, review_promote
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
@@ -50,6 +50,9 @@ def test_a_dry_run_shows_every_note_in_full_and_writes_nothing():
         _note(f"Relayed content {n}", f"{RULE}\nThis is number {n}.")
         for n in range(bulk_cmds.PREVIEW_ROWS + 3)
     ]
+    log_access(rules[5], "rest.recall")
+    with db.transaction() as conn:
+        conn.execute("UPDATE access_log SET ts = now() - interval '31 days'")
     log_access(rules[4], "rest.recall")
     before = _rows()
     for argv in ((), ("--dry-run",), ("--apply", "--dry-run")):
@@ -135,6 +138,36 @@ def test_a_note_that_was_confirmed_meanwhile_stays_and_nothing_is_open_about_it(
     assert (done.archived, done.failed) == (1, 2)
     assert _status(rule, late, no_row) == ["archived", "active", "active"]
     assert all(resolved for _id, _item, resolved, _d in _rows())
+
+
+def test_the_stamp_stands_in_an_open_row_about_the_note_itself():
+    """The undo opens the row again: not one that was closed long ago, nor a contradiction."""
+    note, other = _note("Relayed content", RULE, row=False), _note("Pump table", "Row 7.")
+    review.queue_review(note, "contradiction", {"a_id": note, "b_id": other})
+    review.resolve_review(review.queue_review(note, "unverified_extraction"))
+    before = _rows()
+    done = review_program_text.reject(review_program_text.listed(), "run-1")
+    assert done.archived == 1 and _status(note, other) == ["archived", "active"]
+    (new,) = [row for row in _rows() if row not in before]
+    assert len(_rows()) == len(before) + 1 and new[1:3] == (note, True)
+
+
+def test_a_run_that_was_cut_off_can_be_taken_back_and_done_again(monkeypatch):
+    first, second = _note("Relayed content", RULE), _note("Relayed text", RULE + "!", row=False)
+    apply_one = review_apply._apply_one
+
+    def cut_off(row, *args, **more):
+        return apply_one(row, *args, **more) if row.item_id == first else 1 / 0
+
+    with monkeypatch.context() as broken:
+        broken.setattr(review_apply, "_apply_one", cut_off)
+        res = _run("--apply")
+    assert res.exit_code != 0 and _status(first, second) == ["archived", "active"]
+    undo = re.search(r"kb (review undo-auto --batch \S+)", res.output)[1].split()
+    assert CliRunner().invoke(app, undo).exit_code == 0
+    assert _status(first, second) == ["active"] * 2
+    assert "program text: 2 archived, 0 error(s)" in _run("--apply").output
+    assert len(_rows()) == 2 and all(resolved for _id, _item, resolved, _d in _rows())
 
 
 def test_it_never_works_beside_the_nightly_pass():

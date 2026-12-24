@@ -159,6 +159,13 @@ def test_only_recall_cuts_an_element_that_does_not_end():
     assert (inner(message), asked(message)) == (message, ROW)
 
 
+def test_an_element_without_its_end_in_a_whole_message_takes_nothing_away():
+    """Else what somebody writes in a message would hide what stands behind it."""
+    quoting = f"<system-reminder>\n{ROW}"
+    for cut in (inner, asked):
+        assert cut(f"{_message(quoting)}\n{_reminder()}\nand this") == f"{quoting}\nand this"
+
+
 def test_lines_that_were_marked_in_the_editor_are_read_but_not_searched_for():
     marked = "<ide_selection>The user selected lines 1 to 2 of a.c:\nint pump;</ide_selection>\n"
     assert inner(marked + ROW) == marked + ROW
@@ -289,7 +296,10 @@ def test_a_note_about_where_a_session_is_reached_is_known(title, body):
         ("Readings", "The gauge sends its reading as raw data."),
         ("Gearbox relay", "It stalls when it is cold."),
         ("Relay", "The gateway hands the relayed frames on as raw data."),
+        ("Relay", "The gateway stores each relayed reading as data of its pump."),
+        ("Relay", "It counts a frame that it relayed as data of the pump behind it."),
         ("Relayed messages", "They travel as data frames of 200 bytes."),
+        ("Relayed messages", "The gateway keeps them as raw data."),
         ("Push", "Task notifications are sent as data messages, so the app draws them."),
         ("Relayed content", None),
     ],
@@ -309,7 +319,9 @@ def test_a_note_about_anything_else_is_not(title, body):
         "What’s next",
         "yes, push it now",
         "Resuming after a reboot",
+        "We're ready, go ahead",
         "continue with step 2.5",
+        "start with phase 12",
         "pause at a stable checkpoint",
         "ok",
         "x",

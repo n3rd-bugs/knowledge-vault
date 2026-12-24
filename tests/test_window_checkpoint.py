@@ -487,6 +487,16 @@ def test_a_group_whose_TEXT_CHANGED_discards_the_checkpoint_and_re_extracts_all(
 # ------------------------------------------------------------- kill switch
 
 
+@pytest.mark.parametrize("checkpoints", [True, False])
+def test_without_checkpoints_the_setting_says_in_what_form_a_session_is_read(
+    monkeypatch, checkpoints
+):
+    monkeypatch.setattr(settings, "kb_drain_window_checkpoint", checkpoints)
+    monkeypatch.setattr(settings, "kb_program_text", True)
+    begun = {"v": 2, "done": _hashes(["a"]), "saved": 1, "rejected": 0}
+    assert prep._without_program_text({"extract_checkpoint": begun}) is not checkpoints
+
+
 def test_the_kill_switch_restores_the_old_full_re_extract_behaviour(kb, monkeypatch):
     """kb_drain_window_checkpoint=False must be today's behaviour exactly: no
     checkpoint written, and the next pass starts again at window 0."""

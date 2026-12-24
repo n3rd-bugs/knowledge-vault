@@ -287,11 +287,19 @@ def _weekly_body(counts):
     return body
 
 
-def test_promote_table_prefers_eval_top5_and_appends_paste_ready(kb, weekly_on, monkeypatch):
+def test_the_weekly_asks_for_no_confirmation_and_keeps_the_verified_lift(
+    kb, weekly_on, monkeypatch
+):
+    """How many notes are worth confirming stays in its meta; which ones they are says
+    `kb review promote-candidates`."""
+    pushed: list[str] = []
+    monkeypatch.setattr(
+        weekly.notify, "push_digest", lambda lines, **kw: pushed.extend(lines) or True
+    )
     monkeypatch.setattr(settings, "kb_promote_candidate_min_recalls", 0)
-    a = ingest("p1", "note", "older candidate", "body a", uri="pc:a", trust="unverified")
+    ingest("p1", "note", "older candidate", "body a", uri="pc:a", trust="unverified")
     b = ingest("p1", "note", "eval-surfaced candidate", "body b", uri="pc:b", trust="unverified")
-    rep = ingest(  # the nightly report whose meta carries the persisted eval top-5 ids
+    rep = ingest(  # a nightly report with what the search test found
         "kb-system",
         "report",
         "Consolidation report",
@@ -303,17 +311,18 @@ def test_promote_table_prefers_eval_top5_and_appends_paste_ready(kb, weekly_on, 
     )
     # The weekly window is whole COMPLETED nights (review #9a INS-6 fix): a report
     # created "now" is the night in progress and rolls to next week — backdate it.
-    from kbcore.db import transaction
-
     with transaction() as conn:
         conn.execute("UPDATE items SET created_at = now() - interval '1 day' WHERE id = %s", (rep,))
     counts: dict = {}
     assert weekly.maybe_weekly(counts, now=A_SUNDAY) is True
     body = _weekly_body(counts)
-    assert "promote candidates (top 2; * = in eval top-5)" in body
-    assert f"paste-ready: kb review promote-batch --ids {b},{a} --apply" in body
-    starred = [ln for ln in body.splitlines() if ln.lstrip().startswith("*")]
-    assert len(starred) == 1 and str(b) in starred[0]
+    assert "promote" not in body and "promote" not in "\n".join(pushed)
+    assert pushed[0].startswith("KB weekly ") and pushed[-1].startswith("full table: ")
+    with connect() as conn:
+        (meta,) = conn.execute(
+            "SELECT meta FROM items WHERE id = %s", (counts["weekly_report_item_id"],)
+        ).fetchone()
+    assert (meta["promote_candidates"], meta["promoted_total"]) == (2, 0)
     # The verified-lift column rides the nightly meta into the weekly table.
     assert "v-lift" in body and "7.500" in body
 

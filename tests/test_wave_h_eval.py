@@ -316,43 +316,6 @@ def test_resume_line_renders_the_prior_marker_local_and_first():
     )
 
 
-# --- H13c digest half: promote-run ready --------------------------------------
-
-
-def test_promote_runs_stash_and_line_are_fail_open_and_positive_only(monkeypatch, caplog):
-    from kbcore import review_promote_runs
-
-    summary = {
-        "runs": 2,
-        "items": 9,
-        "largest_key": "session:box-a\n2026-09-02T20:00:00+00:00" + "x" * 80,
-        "largest_items": 6,
-    }
-    monkeypatch.setattr(review_promote_runs, "promote_runs_summary", lambda days=1: summary)
-    counts: dict = {"queued_drained": 1}
-    digest_mod._note_promote_runs(counts)
-    assert counts["promote_runs_ready"] == summary, "an ADDED key, the whole summary"
-    lines = digest_mod.digest_lines(counts)
-    line = next(ln for ln in lines if ln.startswith("promote-run ready:"))
-    assert line.startswith("promote-run ready: 2 runs / 9 items (largest: session:box-a 2026-09-02")
-    assert line.endswith(", 6 items)") and line.isascii()
-    assert "x" * 60 not in line, "the run key is bounded for the phone"
-    assert "\n" not in line
-
-    quiet = {"queued_drained": 1, "promote_runs_ready": {"runs": 0, "items": 0}}
-    assert digest_mod.digest_lines(quiet) == ["drained: 1"], "zero ready runs render nothing"
-
-    def _boom(days=1):
-        raise RuntimeError("no such table")
-
-    monkeypatch.setattr(review_promote_runs, "promote_runs_summary", _boom)
-    broken: dict = {"queued_drained": 1}
-    digest_mod._note_promote_runs(broken)
-    assert "promote_runs_ready" not in broken
-    assert "promote-run summary unavailable" in caplog.text
-    assert digest_mod.digest_lines(broken) == ["drained: 1"]
-
-
 # --- run duration --------------------------------------------------------------
 
 

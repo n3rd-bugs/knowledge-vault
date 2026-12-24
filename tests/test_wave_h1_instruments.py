@@ -81,9 +81,7 @@ def _rep(at: datetime, run_secs: float | None = None, **meta):
 
 
 def _body(reports, now=NOW, **kw) -> list[str]:
-    return weekly_render._report_body(
-        now, reports, MISS_STATS, [], 0, 0, None, 0, [], tz=PKT, **kw
-    ).splitlines()
+    return weekly_render._report_body(now, reports, MISS_STATS, [], 0, tz=PKT, **kw).splitlines()
 
 
 # --- 1. night keying: run START, noon rollover, whole-night window ------------
@@ -219,9 +217,7 @@ def test_eval_cells_come_from_the_nights_last_fallback_free_run_and_fb_counts_th
         eval_top5_unverified_share=0.5,
         eval_rerank_tally={"active": 36, "fallback": 15, "off": 1},
     )
-    push = weekly_render._push_lines(
-        NOW, [high, stalled, clean], MISS_STATS, [], 0, None, 1, tz=PKT
-    )
+    push = weekly_render._push_lines(NOW, [high, stalled, clean], MISS_STATS, [], 1, tz=PKT)
     assert "eval mrr: 0.927" in push and "eval hit@5: 0.981" in push
     assert "top5 unverified: 0.500" in push
     assert weekly_instruments.clean_reports([high, stalled, clean, untallied]) == [clean, untallied]

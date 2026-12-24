@@ -390,18 +390,11 @@ def test_digest_surfaces_the_auto_apply_row_only_dispositions():
     assert all(line.isascii() for line in lines), "this goes out over ntfy to a phone"
 
 
-def test_digest_carries_the_promote_worthy_line_positive_only():
-    """The PROMOTE PROGRAM (review #3 strategic P1, KB 19663): the owner sees the
-    recall-proven unverified queue exists without asking. POSITIVE-ONLY like its
-    neighbours — a nightly 'promote-worthy: 0' would be noise — and pure ASCII
-    (this goes out over ntfy to a phone). ADD-only: existing lines untouched."""
-    lines = tail_steps.digest_lines({"queued_drained": 1, "promote_candidates": 12})
-    assert "drained: 1" in lines
-    assert "promote-worthy: 12" in lines
-    assert all(line.isascii() for line in lines)
-    for counts in ({"queued_drained": 1, "promote_candidates": 0}, {"queued_drained": 1}):
-        quiet = tail_steps.digest_lines(counts)
-        assert not any(line.startswith("promote-worthy") for line in quiet)
+def test_the_digest_does_not_ask_the_owner_to_confirm_notes():
+    """The numbers stay in the report, and `kb review promote-candidates` lists the notes."""
+    ready = {"runs": 2, "items": 9, "largest_key": "session:box-a", "largest_items": 6}
+    counts = {"queued_drained": 1, "promote_candidates": 12, "promote_runs_ready": ready}
+    assert tail_steps.digest_lines(counts) == ["drained: 1"]
 
 
 def test_digest_says_nothing_about_winners_when_there_were_none():

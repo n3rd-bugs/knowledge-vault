@@ -124,7 +124,7 @@ def test_night_rows_sum_flows_take_the_clean_runs_gauges_and_show_the_runs_colum
 
 
 def test_report_body_and_push_use_local_nights_and_the_local_header_date():
-    body = weekly_render._report_body(NOW, FRAGMENTED, MISS_STATS, [], 0, 0, None, 0, [], tz=PKT)
+    body = weekly_render._report_body(NOW, FRAGMENTED, MISS_STATS, [], 0, tz=PKT)
     lines = body.splitlines()
     assert "window: 7 nights 2026-08-23..2026-08-29; nights reported: 2 (4 runs)" in lines, (
         "the window is whole COMPLETED nights ending before night_of(now) (review #9a INS-6)"
@@ -133,7 +133,7 @@ def test_report_body_and_push_use_local_nights_and_the_local_header_date():
     assert header.split()[:3] == ["night", "runs", "drained"] and header.split()[-1] == "fb"
     assert sum(ln.startswith("2026-08-29") for ln in lines) == 1, "one row per local night"
     assert weekly_instruments.FB_NOTE in lines
-    push = weekly_render._push_lines(NOW, FRAGMENTED, MISS_STATS, [], 0, None, 42, tz=PKT)
+    push = weekly_render._push_lines(NOW, FRAGMENTED, MISS_STATS, [], 42, tz=PKT)
     assert push[0] == "KB weekly 2026-08-31"
     assert push[1] == "nights reported: 2 (4 runs)"
     assert "7d: drained 10, saved 3, triaged 165" in push, "7d flows still sum every run"
@@ -148,9 +148,9 @@ def test_expiry_eligible_left_reads_the_nested_key_first_to_last():
         FRAGMENTED, "quiet_expiry_counts", "eligible_remaining"
     )
     assert series == [767.0, 600.0, 120.0, 100.0]
-    body = weekly_render._report_body(NOW, FRAGMENTED, MISS_STATS, [], 0, 0, None, 0, [], tz=PKT)
+    body = weekly_render._report_body(NOW, FRAGMENTED, MISS_STATS, [], 0, tz=PKT)
     assert "  expiry eligible left:    767 -> 100" in body.splitlines()
-    absent = weekly_render._report_body(NOW, [], MISS_STATS, [], 0, 0, None, 0, [], tz=PKT)
+    absent = weekly_render._report_body(NOW, [], MISS_STATS, [], 0, tz=PKT)
     assert "  expiry eligible left:    n/a" in absent.splitlines()
     assert (
         weekly_instruments._nested_series(

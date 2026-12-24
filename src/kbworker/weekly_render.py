@@ -1,8 +1,8 @@
 """kbworker.weekly_render — the weekly report's pure rendering half.
 
 Split from :mod:`kbworker.weekly` (mechanical move, review #5 Wave F): the
-promote-candidate table, the verified-lift column and the injection fence
-pushed that file to the 300-line ratchet, and rendering is its own concern —
+verified-lift column and the injection fence pushed that file to the 300-line
+ratchet, and rendering is its own concern —
 pure functions from the week's numbers to ASCII lines, no DB, no push.
 ``weekly`` re-imports every name (the established seam — kbworker.tail_steps /
 kbworker.digest), so tests keep reaching e.g. ``weekly.PUSH_MAX_LINES``. The
@@ -46,7 +46,6 @@ PUSH_TOP_MISSES = 3
 PUSH_MAX_LINES = 20  # contract: the push stays under this (ntfy to a phone)
 PUSH_QUERY_CHARS = 48  # a missed query is previewed on the phone, not quoted whole
 REPORT_QUERY_CHARS = 120  # bound per missed query in the item's meta
-PROMOTE_TABLE_ROWS = 10  # promote candidates tabled in the report body
 
 
 def _series(reports: list[tuple[datetime, dict[str, Any]]], key: str) -> list[float]:
@@ -102,8 +101,6 @@ def _push_lines(
     reports: list[tuple[datetime, dict[str, Any]]],
     miss_stats: dict[str, int],
     top: list[tuple[str, int]],
-    candidates: int,
-    promoted_7d: int | None,
     item_id: int | None,
     *,
     typed_totals: dict[str, int] | None = None,
@@ -153,10 +150,6 @@ def _push_lines(
         lines.append(f"reject backlog: {pending} - kb review bulk --suggested-rejects --dry-run")
     for q, n in top[:PUSH_TOP_MISSES]:
         lines.append(f"  {n}x {_ascii(q, PUSH_QUERY_CHARS)}")
-    if promoted_7d is None:
-        lines.append(f"promotes: checkpoint minted; {candidates} candidates open")
-    else:
-        lines.append(f"promotes: {promoted_7d} in 7d, {candidates} candidates open")
     if typed_totals is not None:  # the nudge's exposure trigger (H9b), positive-only
         lines.append(_typed_edge_line(typed_totals, typed_diff))
     lines += weekly_fleet.push_line(reports, now)  # the pointer below ALWAYS survives the cap
@@ -173,11 +166,7 @@ def _report_body(
     reports: list[tuple[datetime, dict[str, Any]]],
     miss_stats: dict[str, int],
     top: list[tuple[str, int]],
-    candidates: int,
-    promoted_total: int,
-    promoted_7d: int | None,
     swept: int,
-    promote_rows: list[dict[str, Any]] | None = None,
     *,
     typed_totals: dict[str, int] | None = None,
     typed_diff: dict[str, int] | None = None,
@@ -240,15 +229,7 @@ def _report_body(
     if top:
         times = ", ".join(str(n) for _q, n in top)
         lines.append(f"  top {len(top)}: asked {times} times (their words: meta, owner only)")
-    if promoted_7d is None:
-        promoted = f"checkpoint minted (total promoted extractions: {promoted_total})"
-    else:
-        promoted = f"{promoted_7d} promoted in 7d (total {promoted_total})"
-    lines += [
-        "",
-        f"promote uptake: {promoted}; {candidates} candidates open",
-    ]
-    lines += _promote_table(promote_rows or []) + weekly_fleet.fleet_block(reports, now)
+    lines += weekly_fleet.fleet_block(reports, now)
     lines.append(
         f"search-miss retention: {swept} row(s) older than {search_misses.RETENTION_DAYS}d pruned"
     )
@@ -272,30 +253,3 @@ def _satisfier_lines(reports: list[tuple[datetime, dict[str, Any]]]) -> list[str
             only_txt = f"; summary-only cases: {int(only)}" if isinstance(only, int) else ""
             return [f"eval satisfiers: {parts}{only_txt}"]
     return []
-
-
-def _promote_table(rows: list[dict[str, Any]]) -> list[str]:
-    """The top-candidate table + the paste-ready owner command (review #5 strat-3).
-
-    Candidates the current eval top-5 actually surfaces are listed first and
-    starred: the 08-19 untargeted batch converted weakly (17 promotions moved
-    ~4-5 of 260 top-5 rows) — eval-targeted selection is ~4-5x more
-    share-efficient per owner decision. V4-clean: the HUMAN runs the command
-    (which itself previews and confirms before writing); nothing here promotes.
-    """
-    if not rows:
-        return []
-    out = [
-        "",
-        f"promote candidates (top {len(rows)}; * = in eval top-5):",
-        f"    {'id':>7}  {'project':<18}  {'type':<8}  owner-days",
-    ]
-    for r in rows:
-        mark = "*" if r.get("in_eval_top5") else " "
-        out.append(
-            f"  {mark} {r['item_id']:>7}  {str(r['project']):<18.18}  {str(r['type']):<8.8}  "
-            f"{r['owner_recall_days']:>10}"
-        )
-    ids = ",".join(str(r["item_id"]) for r in rows)
-    out.append(f"  paste-ready: kb review promote-batch --ids {ids} --apply")
-    return out

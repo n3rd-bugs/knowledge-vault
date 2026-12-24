@@ -504,7 +504,9 @@ each of them first, and one command takes the run back. The MCP
 review tools and the web page offer parts of it. Promoting and rejecting refuse an item that was replaced or folded
 meanwhile and name its successor. A promoted web proposal is applied whole or not at all; if the item it corrects was
 replaced, `kb review promote <id> --replaces <item>` names another one. A promotion is stamped with its time and the
-sign-in (`google`, `token`, or `local` for the command line), and the morning push counts the new ones.
+sign-in (`google`, `token`, or `local` for the command line), and the morning push counts the new ones. No message asks
+for a promotion: `kb review promote-candidates` and `promote-runs` list what is worth one, and the reports of the night
+and the week have the number in their meta.
 
 **Batches for a strong model** (`review_batch.py`). The nightly automation leaves alone every note that somebody read
 in the last 30 days, so what the sessions see most waits for the owner. When they have tokens left, they say "do the

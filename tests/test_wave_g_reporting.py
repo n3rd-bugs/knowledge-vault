@@ -283,7 +283,7 @@ PKT = timezone(timedelta(hours=5))
 
 
 def test_weekly_body_gains_the_stocks_block_and_the_expired_column():
-    body = weekly_render._report_body(NOW, WEEK, MISS_STATS, [], 0, 0, None, 0, [], tz=PKT)
+    body = weekly_render._report_body(NOW, WEEK, MISS_STATS, [], 0, tz=PKT)
     lines = body.splitlines()
     header = next(ln for ln in lines if ln.startswith("night"))
     for col in ("expired", "v-top5", "corp-v"):
@@ -307,14 +307,14 @@ def test_the_weekly_push_counts_only_what_its_command_settles():
     """Some verdicts stay open on purpose, and the push named the command for them every week.
     An older report knows only the whole number."""
     line = "reject backlog: {} - kb review bulk --suggested-rejects --dry-run"
-    push = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 0, None, 7, tz=PKT)
+    push = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 7, tz=PKT)
     assert line.format(1201) in push
-    push = weekly_render._push_lines(NOW, WEEK[:1], MISS_STATS, [], 0, None, 7, tz=PKT)
+    push = weekly_render._push_lines(NOW, WEEK[:1], MISS_STATS, [], 7, tz=PKT)
     assert line.format(395) in push
 
 
 def test_weekly_push_gains_one_stocks_line_and_lift_components_stay_inline():
-    lines = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 0, None, 42, tz=PKT)
+    lines = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 42, tz=PKT)
     assert "queue open: 14,981 -> 17,330" in lines, "exactly the ONE budgeted stocks line"
     assert sum("queue open" in ln for ln in lines) == 1
     assert "verified lift: 5.400 -> 10.800 (v-top5 10 -> 9, corpus 0.041 -> 0.034)" in lines, (

@@ -48,7 +48,6 @@ from kbworker.digest_lines import (  # noqa: F401
     _drain_deferred_line,
     _eval_red_line,
     _expiring_soon,
-    _promote_runs_line,
     _rerank_fell_back,
     _rerank_tally_line,
     _resume_line,
@@ -200,12 +199,6 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
             lines.append(f"expired: {expired}")
     if never_triaged := counts.get("never_triaged_open"):
         lines.append(f"never-triaged open: {never_triaged}")
-    # THE PROMOTE PROGRAM (review #3 strategic P1, KB 19663): the owner sees the
-    # recall-proven unverified queue exists without asking.
-    if promotable := counts.get("promote_candidates"):
-        lines.append(f"promote-worthy: {promotable}")
-    if promote_runs := _promote_runs_line(counts):  # H13c: uptake costs one paste
-        lines.append(promote_runs)
     lines += first_pass_lines(counts)  # E2: a case green again after a red streak (notice)
     # The rerank tally on a clean night is a routine fact (H7a: rendered
     # verbatim either way; a fallback night carried it in the alert tier).
@@ -232,7 +225,6 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
     inside kbworker.weekly — no new timer; review #4, KB 21332).
     """
     _note_search_misses(counts)
-    _note_promote_runs(counts)
     _note_top_recall(counts)
     lines = digest_lines(counts)
     pushed = False
@@ -278,24 +270,6 @@ def _note_search_misses(counts: Mapping[str, Any]) -> None:
             pass
     except Exception:  # noqa: BLE001 — telemetry may never cost the digest
         logger.warning("search-miss count unavailable for the digest", exc_info=True)
-
-
-def _note_promote_runs(counts: Mapping[str, Any]) -> None:
-    """Stash last night's promote-run summary into ``counts`` (ADDED key, H13c).
-
-    :func:`kbcore.review_promote_runs.promote_runs_summary` is READ-ONLY and
-    owner-gated (the nightly runs as the owner; a grantee context simply gets
-    no line). Same posture as :func:`_note_search_misses`: lazily imported,
-    fail-open — a missing module or query costs this ONE line, never the digest.
-    """
-    if not isinstance(counts, dict):
-        return
-    try:
-        from kbcore import review_promote_runs
-
-        counts["promote_runs_ready"] = review_promote_runs.promote_runs_summary(days=1)
-    except Exception:  # noqa: BLE001 — telemetry may never cost the digest
-        logger.warning("promote-run summary unavailable for the digest", exc_info=True)
 
 
 def _note_top_recall(counts: Mapping[str, Any]) -> None:

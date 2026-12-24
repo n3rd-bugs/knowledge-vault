@@ -7,7 +7,7 @@ human FAST — it enumerates the items most WORTH promoting (active, unverified,
 RECALL-PROVEN) and batches explicit owner decisions through the ONE existing
 trust-escalation chokepoint, :func:`kbcore.review.promote`. Nothing in this file
 sets ``trust``; nothing here is ever called unattended (the nightly only COUNTS
-candidates, for the digest's 'promote-worthy' line).
+candidates, for its report; no message asks the owner for them).
 
 Consolidation output (``summary`` / ``report`` items) is excluded from the
 candidate surface: it is derived from source knowledge, not source knowledge,
@@ -50,7 +50,7 @@ from kbcore.errors import InvalidOperation
 CANDIDATE_EXCLUDED_TYPES = ("summary", "report")
 
 # The candidate predicate, shared by the list and the count so the CLI table and
-# the digest's 'promote-worthy' number can never drift apart. Constant SQL text;
+# the number in the reports can never drift apart. Constant SQL text;
 # every value rides a named parameter (Invariant 2). One grouped scan of
 # access_log (parity rows excluded — see module docstring) yields the raw recall
 # count (the floor + display), distinct UTC-day count, and the owner-attributed
@@ -168,9 +168,8 @@ def list_promote_candidates(
 def count_promote_candidates(min_recalls: int | None = None) -> int:
     """How many candidates the surface holds (default threshold). READ-ONLY.
 
-    The nightly report / digest number: same predicate as the list, so
-    'promote-worthy: N' is exactly the table ``kb review promote-candidates``
-    prints.
+    ``promote_candidates`` in the nightly and weekly reports: same predicate as
+    the list, so it is exactly the table ``kb review promote-candidates`` prints.
     """
     with connect() as conn:
         row = conn.execute(_COUNT_SQL, _params(min_recalls, None, None)).fetchone()

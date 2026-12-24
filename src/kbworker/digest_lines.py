@@ -217,33 +217,6 @@ def _resume_line(counts: Mapping[str, Any], tz: tzinfo | None = None) -> str | N
     )
 
 
-RUN_KEY_CHARS = 48  # a promote-run key is previewed on the phone, not quoted whole
-
-
-def _promote_runs_line(counts: Mapping[str, Any]) -> str | None:
-    """``promote-run ready: N runs / M items (largest: <key>, K items)`` — or None.
-
-    Review #8 H13c, the digest half: ``counts['promote_runs_ready']`` is
-    :func:`kbcore.review_promote_runs.promote_runs_summary`'s dict, stashed by
-    the digest's own fail-open rider, so uptake costs one paste of the largest
-    run's key into ``kb review promote-run``. The key is stored ``sources.uri``
-    text (CAP-write data): flattened to one line, ASCII-folded and bounded, the
-    weekly's injection posture. Positive-only — zero ready runs render nothing.
-    """
-    ready = counts.get("promote_runs_ready")
-    if not isinstance(ready, Mapping):
-        return None
-    runs, items = ready.get("runs"), ready.get("items")
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (runs, items)) or runs <= 0:
-        return None
-    line = f"promote-run ready: {runs} runs / {items} items"
-    key = ready.get("largest_key")
-    if key:
-        flat = " ".join(str(key).split()).encode("ascii", "replace").decode("ascii")
-        line += f" (largest: {flat[:RUN_KEY_CHARS]}, {ready.get('largest_items', '?')} items)"
-    return line
-
-
 def _eval_red_line(counts: Mapping[str, Any]) -> str:
     """The red-eval digest line — since E2 rendered by
     :func:`kbworker.eval_epoch_lines.eval_red_line` (hit@5 AND MRR against the

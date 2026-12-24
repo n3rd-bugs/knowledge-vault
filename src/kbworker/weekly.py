@@ -1,8 +1,7 @@
 """kbworker.weekly — the weekly trend report (review #4 strategy P1, KB 21332).
 
-Week-scale movement — dial drift, demand-side gaps, promote uptake — was
-invisible unless the owner dug through seven nightly report items by hand
-(promote adoption sat at ZERO against 347 candidates with the data all there).
+Week-scale movement — dial drift, demand-side gaps — was invisible unless the
+owner dug through seven nightly report items by hand.
 This rolls the week into ONE push. NO NEW TIMER: :func:`maybe_weekly` rides the
 tail of every nightly digest (:func:`kbworker.digest.push_run_digest`) and
 gates itself INSIDE the step — ``kb_weekly_report`` (kill switch) and
@@ -13,8 +12,9 @@ day-logic pattern — and a run that already wrote a weekly item this week skips
 READS: the week's nightly consolidation reports (kb-system ``report`` items,
 ``meta.consolidation`` — the eval sentinel's no-new-table channel), the week's
 ``search_misses`` (top-10 by count + the calibration percentiles), the promote
-surface, the typed-edge totals (:func:`kbcore.save_nudge.typed_edge_counts`,
-its recorded first caller — review #8 H9b), and the PRIOR weekly item's meta:
+surface (its numbers go into the meta only: nobody is asked to confirm notes),
+the typed-edge totals (:func:`kbcore.save_nudge.typed_edge_counts`, its recorded
+first caller — review #8 H9b), and the PRIOR weekly item's meta:
 promotes and typed edges have no ``resolved_at``/window to count on, so
 'this week' is a CHECKPOINT DIFF against the ``promoted_total`` /
 ``typed_edge_totals`` each weekly persists.
@@ -50,11 +50,10 @@ from kbworker.weekly_instruments import nights, typed_edge_diff, window_reports
 from kbworker.weekly_reads import _calibration_stats, _typed_edge_totals  # noqa: F401
 
 # THE ESTABLISHED SEAM (mechanical split, review #5 Wave F): rendering moved to
-# kbworker.weekly_render when the promote table + injection fence reached this
+# kbworker.weekly_render when the injection fence reached this
 # file's 300-line ratchet. Every caller and test keeps reaching the names here
 # (``weekly.PUSH_MAX_LINES``, …) — same pattern as kbworker.tail_steps/digest.
 from kbworker.weekly_render import (  # noqa: F401
-    PROMOTE_TABLE_ROWS,
     PUSH_MAX_LINES,
     PUSH_QUERY_CHARS,
     PUSH_TOP_MISSES,
@@ -75,8 +74,6 @@ from kbworker.weekly_render import (  # noqa: F401
 )
 
 logger = logging.getLogger("kbworker.weekly")
-
-PROMOTE_SCAN_LIMIT = 50  # candidate rows scanned to fill the eval-preferred table
 
 
 def maybe_weekly(counts: dict[str, Any], now: datetime | None = None) -> bool:
@@ -133,7 +130,6 @@ def _run(counts: dict[str, Any]) -> bool | None:
     miss_stats = search_misses.stats(days=WINDOW_DAYS)
     top = search_misses.top_misses(days=WINDOW_DAYS, limit=TOP_MISSES)
     candidates = review_promote.count_promote_candidates()
-    promote_rows = _promote_rows(reports)
     promoted_total = _promoted_total()
     promoted_7d = None
     if prior is not None:
@@ -175,11 +171,7 @@ def _run(counts: dict[str, Any]) -> bool | None:
         reports,
         miss_stats,
         top,
-        candidates,
-        promoted_total,
-        promoted_7d,
         swept,
-        promote_rows,
         typed_totals=typed_totals,
         typed_diff=typed_diff,
         calibration=calibration,
@@ -203,8 +195,6 @@ def _run(counts: dict[str, Any]) -> bool | None:
         reports,
         miss_stats,
         top,
-        candidates,
-        promoted_7d,
         item_id,
         typed_totals=typed_totals,
         typed_diff=typed_diff,
@@ -262,26 +252,3 @@ def _promoted_total() -> int:
             "  AND s.trust = 'verified'"
         ).fetchone()
     return int(row[0])
-
-
-def _promote_rows(reports: list[tuple[datetime, dict[str, Any]]]) -> list[dict[str, Any]]:
-    """The report body's promote-candidate rows, eval-top-5-preferred (strat-3).
-
-    Reads the NEWEST nightly report meta carrying ``eval_top5_item_ids`` (the
-    ids the sentinel persists at compute time), then orders the candidate
-    surface's page so candidates the eval actually surfaces come first — the
-    steering-resistant candidate ORDER within each partition is untouched
-    (kbcore.review_promote's owner-days ranking). READ-ONLY; the paste-ready
-    command the table ends with is run by the HUMAN (V4 — no new authority).
-    """
-    top5_ids: set[int] = set()
-    for _at, meta in reversed(reports):  # reports are oldest-first
-        ids = meta.get("eval_top5_item_ids")
-        if isinstance(ids, list):
-            top5_ids = {i for i in ids if isinstance(i, int) and not isinstance(i, bool)}
-            break
-    rows = review_promote.list_promote_candidates(limit=PROMOTE_SCAN_LIMIT)
-    preferred = [r for r in rows if r["item_id"] in top5_ids]
-    rest = [r for r in rows if r["item_id"] not in top5_ids]
-    chosen = (preferred + rest)[:PROMOTE_TABLE_ROWS]
-    return [{**r, "in_eval_top5": r["item_id"] in top5_ids} for r in chosen]

@@ -74,20 +74,3 @@ def list_promote_runs(days: int = 7, *, limit: int = 20) -> list[dict[str, Any]]
         }
         for r in rows
     ]
-
-
-def promote_runs_summary(days: int = 1) -> dict[str, Any]:
-    """The digest's one-line view: ``{runs, items, largest_key, largest_items}``.
-
-    ``runs`` / ``items`` are the runs of the last ``days`` days with promotable
-    items and their total; ``largest_key`` names the biggest so the digest line
-    'promote-run ready: N runs / M items' can carry a paste-ready key (H13c —
-    the render itself is the digest's, this is the number). READ-ONLY.
-    """
-    rows = list_promote_runs(days, limit=1000)
-    return {
-        "runs": len(rows),
-        "items": sum(r["candidates"] for r in rows),
-        "largest_key": rows[0]["run_key"] if rows else None,
-        "largest_items": rows[0]["candidates"] if rows else 0,
-    }

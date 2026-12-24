@@ -324,18 +324,18 @@ def test_weekly_eval_series_read_the_latest_epoch_and_say_when_it_reset():
     assert [m["eval_mrr"] for _a, m in eval_epoch_lines.epoch_reports(week)] == [0.88, 0.9, 0.95]
     assert [m["eval_mrr"] for _a, m in eval_epoch_lines.epoch_clean(week)] == [0.88, 0.9]
     assert eval_epoch_lines.epoch_suffix(week, PKT) == " (epoch reset 2026-09-15)"
-    push = weekly_render._push_lines(NOW, week, MISS_STATS, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(NOW, week, MISS_STATS, [], 1, tz=PKT)
     assert "eval mrr: 0.880 -> 0.900 (epoch reset 2026-09-15)" in push
     assert "eval hit@5: 0.966 -> 0.983" in push, "hit@5 reads the same epoch; the note rides mrr"
     assert all(ln.isascii() for ln in push) and len(push) <= weekly_render.PUSH_MAX_LINES
     # One epoch only (tracked or not): the series is what it always was, no note.
     untracked = week[:2]
     assert eval_epoch_lines.epoch_suffix(untracked, PKT) == ""
-    push = weekly_render._push_lines(NOW, untracked, MISS_STATS, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(NOW, untracked, MISS_STATS, [], 1, tz=PKT)
     assert "eval mrr: 0.908 -> 0.908" in push
     tracked = week[3:5]
     assert eval_epoch_lines.epoch_suffix(tracked, PKT) == ""
-    push = weekly_render._push_lines(NOW, tracked, MISS_STATS, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(NOW, tracked, MISS_STATS, [], 1, tz=PKT)
     assert "eval mrr: 0.880 -> 0.900" in push
     assert eval_epoch_lines.epoch_reports([]) == [] and eval_epoch_lines.epoch_suffix([]) == ""
 
@@ -362,7 +362,7 @@ def test_a_trailing_error_night_neither_opens_a_group_nor_selects_the_pre_epoch_
     assert eval_epoch_lines.epoch_reports(window) == e1
     suffix = eval_epoch_lines.epoch_suffix
     assert suffix(window, PKT) == suffix(e1, PKT) == "", "unchanged by the error night"
-    push = weekly_render._push_lines(NOW, window, MISS_STATS, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(NOW, window, MISS_STATS, [], 1, tz=PKT)
     assert "eval mrr: 0.880 -> 0.900" in push and "eval hit@5: 0.966 -> 0.983" in push
     # Pre-fix, reports[-1] carried no key, so the key-less group was 'latest': the
     # series trended nothing (n/a) under a bogus ' (epoch reset 2026-09-16)'.
@@ -385,7 +385,7 @@ def test_a_trailing_disabled_night_keeps_the_latest_epoch_and_its_reset_night():
     assert eval_epoch_lines.epoch_groups(window) == [None, E1]
     assert [m["eval_mrr"] for _a, m in eval_epoch_lines.epoch_reports(window)] == [0.88, 0.9]
     assert eval_epoch_lines.epoch_suffix(window, PKT) == " (epoch reset 2026-09-14)"
-    push = weekly_render._push_lines(NOW, window, MISS_STATS, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(NOW, window, MISS_STATS, [], 1, tz=PKT)
     assert "eval mrr: 0.880 -> 0.900 (epoch reset 2026-09-14)" in push
     nothing_evaluated = [_rep(T0, eval_status="error"), _rep(T0 + DAY, eval_status="disabled")]
     assert eval_epoch_lines.epoch_reports(nothing_evaluated) == [], "n/a, as before"
@@ -412,7 +412,7 @@ def test_the_reset_night_is_keyed_on_the_runs_start_like_the_table_rows():
     assert table_night.isoformat() == "2026-09-14"
     assert night_of(first[0], PKT).isoformat() == "2026-09-15", "the finish is the next night"
     assert eval_epoch_lines.epoch_suffix([pre, first], PKT) == " (epoch reset 2026-09-14)"
-    push = weekly_render._push_lines(NOW, [pre, first], MISS_STATS, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(NOW, [pre, first], MISS_STATS, [], 1, tz=PKT)
     assert "eval mrr: 0.880 (epoch reset 2026-09-14)" in push
 
 

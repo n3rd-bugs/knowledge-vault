@@ -919,30 +919,28 @@ def test_weekly_push_line_names_silent_hosts_oldest_first_and_caps():
     assert weekly_fleet.push_line([night], NOW) == [
         "fleet: 5 boxes; silent: h5 10.0d, h4 9.0d, h3 8.0d, h2 7.0d +2"
     ]
-    push = weekly_render._push_lines(NOW, [night], MISS_STATS, [], 0, None, 7)
+    push = weekly_render._push_lines(NOW, [night], MISS_STATS, [], 7)
     assert len(push) < weekly_render.PUSH_MAX_LINES and all(ln.isascii() for ln in push)
 
 
 def test_weekly_render_carries_the_block_and_the_push_stays_short():
-    body = weekly_render._report_body(NOW, WEEK, MISS_STATS, [], 0, 0, None, 0, [])
+    body = weekly_render._report_body(NOW, WEEK, MISS_STATS, [], 0)
     assert "fleet flush (window totals; last = age of last flush):" in body
     assert "kb repair resend-dups --all --rows-only" in body
-    push = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 0, None, 42)
+    push = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 42)
     assert push[-2] == (
         "fleet: 5 boxes; silent: rm1 4.1d; stale hooks: 1; resend refused 1000 to date"
     )
     assert push[-1] == "full table: kb-system item 42"
     assert len(push) < weekly_render.PUSH_MAX_LINES and all(ln.isascii() for ln in push)
-    quiet = weekly_render._push_lines(
-        NOW, [(NOW, {"queued_drained": 1})], MISS_STATS, [], 0, None, 1
-    )
+    quiet = weekly_render._push_lines(NOW, [(NOW, {"queued_drained": 1})], MISS_STATS, [], 1)
     assert not any(ln.startswith("fleet:") for ln in quiet)
 
 
 def test_the_push_cap_trims_the_fleet_line_before_the_full_table_pointer(monkeypatch):
-    full = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 0, None, 42)
+    full = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 42)
     monkeypatch.setattr(weekly_render, "PUSH_MAX_LINES", len(full) - 1)
-    capped = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 0, None, 42)
+    capped = weekly_render._push_lines(NOW, WEEK, MISS_STATS, [], 42)
     assert len(capped) == len(full) - 1
     assert capped[-1] == "full table: kb-system item 42", "the pointer always survives"
     assert not any(ln.startswith("fleet:") for ln in capped), "the fleet line is what gets cut"

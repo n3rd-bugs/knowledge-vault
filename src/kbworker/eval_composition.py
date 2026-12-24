@@ -91,8 +91,7 @@ def _trust_composition(golden: list[dict]) -> dict[str, Any]:
     question is what an ordinary agent query surfaces.
 
     Two Wave-F riders on the same read-only pass (review #5): the DISTINCT top-5
-    item ids are persisted (``eval_top5_item_ids`` — the weekly promote table
-    prefers candidates the eval actually surfaces; they were counted but never
+    item ids are persisted (``eval_top5_item_ids``; they were counted but never
     persisted), and :func:`kbworker.eval_trust.verified_lift` turns the share
     into the watched lift ratio (+ ``eval_trust_status='watch'`` on a trip).
     Review #8 H5 adds the satisfier telemetry (module docstring) on the same hits.

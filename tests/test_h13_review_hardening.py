@@ -242,13 +242,6 @@ def test_list_promote_runs_orders_largest_first_and_excludes_spent_old_and_non_r
         "session:old",
     ]
     assert review_promote_runs.list_promote_runs(7, limit=1) == rows[:1]
-    assert review_promote_runs.promote_runs_summary(7) == {
-        "runs": 2,
-        "items": 4,
-        "largest_key": "session:big",
-        "largest_items": 3,
-    }
-    assert review_promote_runs.promote_runs_summary(7) is not None
     assert _snapshot() == before, "READ-ONLY: the listing writes nothing"
 
 

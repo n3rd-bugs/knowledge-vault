@@ -102,7 +102,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     kb_notify_token: str = ""
     # WEEKLY TREND REPORT (review #4 P1, KB 21332; kbworker.weekly): on this day's
     # nightly the digest step also pushes ONE 'KB weekly' summary + a kb-system
-    # report item (dial trends, top search misses, promote uptake) over the ntfy
+    # report item (dial trends, top search misses) over the ntfy
     # channel above — no new timer, no new secret. false = kill switch; the day is
     # lowercase mon..sun and a malformed value fails toward OFF (topup pattern).
     kb_weekly_report: bool = True
@@ -293,8 +293,9 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # promote throughput ~0 while the top-5 unverified share rose 53.5% -> 64%. The candidate
     # surface (kbcore.review_promote) ranks the items most WORTH a human's promote: active,
     # unverified, and RECALL-PROVEN — at least this many access_log rows. V4 stands: nothing
-    # promotes automatically; this knob only decides what the owner is SHOWN first (and what the
-    # digest's 'promote-worthy' count means). Floor, not cap: 0 lists every unverified item.
+    # promotes automatically, and no message asks for it; this knob only decides what
+    # `kb review promote-candidates` lists, and what promote_candidates in the nightly report
+    # counts. Floor, not cap: 0 lists every unverified item.
     kb_promote_candidate_min_recalls: int = 3
     # WP-2 LLM triage (owner decision 2026-07-18): the nightly consolidation asks the 14B for a
     # keep / reject_noise / reject_duplicate SUGGESTION per open unverified_extraction row (stored

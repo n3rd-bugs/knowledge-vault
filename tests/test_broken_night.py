@@ -510,7 +510,7 @@ def test_a_test_that_ran_is_not_called_missing_when_its_check_fails(kb, monkeypa
     ]
     now = datetime(2026, 12, 23, 6, tzinfo=PKT)
     nights = [_night(20, "ok"), (datetime(2026, 12, 21, 22, tzinfo=UTC), counts)]
-    push = weekly_render._push_lines(now, nights, MISSES, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(now, nights, MISSES, [], 1, tz=PKT)
     assert [line for line in push if "search test" in line] == [
         "search test ran, but its check failed on 2026-12-21 (RuntimeError); trend: earlier nights"
     ]
@@ -576,7 +576,7 @@ def _night(day: int, status: str | None, **meta) -> tuple[datetime, dict]:
 )
 def test_the_weekly_says_when_the_newest_night_had_no_test(nights, reason):
     now = datetime(2026, 12, 23, 6, tzinfo=PKT)
-    push = weekly_render._push_lines(now, nights, MISSES, [], 0, None, 1, tz=PKT)
+    push = weekly_render._push_lines(now, nights, MISSES, [], 1, tz=PKT)
     said = [line for line in push if "search test" in line]
     if reason is None:
         assert said == []
@@ -611,7 +611,7 @@ def test_the_cap_cannot_cut_the_reason_for_small_counts():
         },
         "review_expired": 1,
         "never_triaged_open": 1,
-        "promote_candidates": 1,
+        "auto_resolve_held": 1,
         "eval_rerank_tally": {"active": 1, "fallback": 0, "off": 0},
         "rerank_probe": "failed",
         "run_secs": 60.0,

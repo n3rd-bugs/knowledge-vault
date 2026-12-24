@@ -141,8 +141,7 @@ def curation_counts(expire_days: int) -> dict[str, Any]:
       key (review #5 val-5); nothing renamed.
     * ``promote_candidates`` — recall-proven unverified items waiting on an
       owner promote, at the default threshold (the PROMOTE PROGRAM, review #3
-      P1: the owner sees the queue exists without asking). ADDED key; nothing
-      renamed.
+      P1). ADDED key; nothing renamed.
     """
     reject = list(REJECT_TRIAGE_ACTIONS)
     with connect() as conn:

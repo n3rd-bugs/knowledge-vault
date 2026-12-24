@@ -110,7 +110,7 @@ def _night(day: int, **meta) -> tuple[datetime, dict]:
 
 def test_the_weekly_shows_them_beside_hit_at_5():
     def line(nights: list) -> str:
-        push = render._push_lines(NOW, nights, MISSES, [], 0, None, 1, tz=UTC)
+        push = render._push_lines(NOW, nights, MISSES, [], 1, tz=UTC)
         return next(ln for ln in push if ln.startswith("eval hit@5"))
 
     nights = [_night(24, eval_hit_at_3=0.95, eval_mrr_at_3=0.89), _night(25)]

@@ -241,6 +241,21 @@ def test_a_withdrawal_names_what_it_does_not_stop(deploy, monkeypatch):
     assert withdrawn(40, _at(30)) == [goes_out("newer", 31, "now")]
     assert withdrawn(40, _at(31)) == []
 
+    deploy(50, "no good either")
+    deploy(53, "another try")
+    deploy(55, "no good either")
+    assert withdrawn(56, _at(50)) == [goes_out("newer", 55, "on 2027-03-18 08:00 UTC")]
+
+
+def test_the_list_says_what_machines_get_and_when(deploy):
+    """A release that a stable one has overtaken waits for nothing: no machine will get it."""
+    deploy(0, "first")
+    deploy(8, "second")
+    deploy(9, "urgent", "--stable")
+    deploy(10, "third")
+    states = [row.split("  ", 3)[3] for row in _hooks("list").splitlines()]
+    assert states == ["waits until 2027-02-01 08:00 UTC", "stable, machines get this one", "", ""]
+
 
 @pytest.mark.parametrize("ways_back", [0, 0.3])
 def test_every_change_that_lasts_a_week_arrives_and_no_other(shelf, ways_back):

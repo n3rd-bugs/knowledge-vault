@@ -113,7 +113,7 @@ def test_the_restore_keeps_the_order_that_works():
     steps = [
         "COMPOSE_PROFILES=/' .env",  # no tunnel to a half-loaded database
         "docker compose up -d --wait db",
-        "ON_ERROR_STOP=1 --single-transaction",
+        "&& echo 'COMMIT;'",  # only behind a whole dump: psql takes a cut one for its end
         "SELECT count(*)",
         "setval(",  # before the first new row
         "make migrate\n",
@@ -134,7 +134,35 @@ def test_the_restore_keeps_the_order_that_works():
     assert places == sorted(places)
 
 
-def test_a_new_disk_has_the_units_before_it_needs_one():
+def test_a_new_machine_goes_public_last():
+    """Whoever comes in earlier finds a token that was revoked, or hides what is missing of a
+    session. And while the old server can start too, both answer."""
+    steps = [
+        "The home folder must",  # or no original is found
+        "make rescue DIR=",
+        "ollama list",  # nothing can be saved without the model
+        "kb principal revoke",
+        "kb queue coverage",
+        "docker compose --profile public --profile ntfy create",
+        "bash scripts/install_systemd.sh",
+        "cat go-live.env >> .env",
+        "The old server must never start",
+        "kb-flush-backfill.sh --push",
+        "Connect it again",
+    ]
+    places = [CHAPTER.index(step) for step in steps]
+    assert places == sorted(places)
+
+
+def test_the_guide_says_what_comes_back_with_the_settings_copy():
+    bundle = (ROOT / "scripts/settings_bundle.py").read_text(encoding="utf-8")
+    (default,) = re.findall(r"^DEFAULT = \((.*?)\)", bundle, re.M | re.S)
+    (listed,) = re.findall(r"^- \*\*In the settings copy:\*\*(.*?)^- ", CHAPTER, re.M | re.S)
+    names = re.findall(r"[\w.]*\.env|eval/", default)
+    assert len(set(names)) == 5 and [name for name in names if f"`{name}`" not in listed] == []
+
+
+def test_a_new_machine_has_the_units_before_it_needs_one():
     """Nothing else installs them: neither the bridge through which the containers reach Ollama,
     nor the notice of a failed unit. And the timers that the installer starts come last."""
     installed = CHAPTER.index("bash scripts/install_systemd.sh")
@@ -142,11 +170,11 @@ def test_a_new_disk_has_the_units_before_it_needs_one():
     assert first_use and installed < first_use.start()
     installer = (ROOT / "scripts/install_systemd.sh").read_text(encoding="utf-8")
     started = re.findall(r"^systemctl --user enable --now (\S+\.timer)$", installer, re.M)
-    (line,) = re.findall(r"New disk: `systemctl --user start ([^`]+)`", CHAPTER)
+    (line,) = re.findall(r"New machine: `systemctl --user start ([^`]+)`", CHAPTER)
     assert sorted(line.split()) == sorted(started)
 
 
-def test_a_new_disk_gets_every_model_that_the_old_settings_name():
+def test_a_new_machine_gets_every_model_that_the_old_settings_name():
     """Step 3 loads the two default models. The first nightly pass of a server that used others
     would read nothing."""
     (pattern,) = re.findall(r"grep -E '(\S+)' \.env", CHAPTER)
@@ -193,6 +221,22 @@ def test_the_row_count_of_a_dump(tmp_path):
     subprocess.run(["zstd", "-q", "-o", str(out)], input=dump.encode(), check=True)
     counted = _run_block(tmp_path, "COPY public", until="for t in")
     assert counted.split("\n") == ["public.chunks 2", "public.items 3", "public.relations 0", ""]
+
+
+def test_a_dump_that_breaks_off_is_never_committed(tmp_path):
+    """psql takes the end of a cut stream for the end of the dump, and would keep the half."""
+    dump = "".join(f"SELECT {n};\n" for n in range(50000)).encode()
+    packed = subprocess.run(["zstd", "-q"], input=dump, capture_output=True, check=True).stdout
+    (tmp_path / "restore").mkdir()
+    _stub(tmp_path, "docker", '[ "$1" != exec ] || cat > "$HOME/sent"')
+    path = tmp_path / "restore/kb-2026-12-22.sql.zst"
+    path.write_bytes(packed)
+    _run_block(tmp_path, "COMMIT;")
+    assert (tmp_path / "sent").read_bytes() == b"BEGIN;\n" + dump + b"COMMIT;\n"
+    path.write_bytes(packed[: len(packed) // 2])
+    with pytest.raises(subprocess.CalledProcessError):
+        _run_block(tmp_path, "COMMIT;")
+    assert b"COMMIT" not in (tmp_path / "sent").read_bytes()
 
 
 def test_the_seeds_are_asked_for_every_machine_that_may_still_send(tmp_path):

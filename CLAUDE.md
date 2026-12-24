@@ -12,7 +12,7 @@
 
 ## Stack & commands
 - Python 3.11+, `uv` for env/deps (`uv sync`, `uv run ...`). Lint: `ruff check --fix` + `ruff format`. Tests: `pytest -q`.
-- `make up | migrate | test | lint | eval | mcp | worker | consolidate | backup | restore-test | trial | seed | reembed` — keep these working at all times.
+- `make up | migrate | test | lint | eval | mcp | worker | consolidate | backup | restore-test | trial | rescue | seed | reembed` — keep these working at all times.
 - DB access only through `kbcore.db` (psycopg3, transactions). No ORM. Parameterized SQL only — never f-string values into queries.
 - Config only via `kbcore.config` (pydantic-settings reading `.env`). No hardcoded paths, ports, model names, or secrets anywhere.
 

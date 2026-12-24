@@ -35,7 +35,8 @@ from tests.test_offsite_backup import _run_offsite
 from tests.trial_rig import REPO, Rig, SocketDatabase, git
 
 AGE, KEYGEN = shutil.which("age"), shutil.which("age-keygen")
-pytestmark = pytest.mark.skipif(not (AGE and KEYGEN), reason="needs age: sudo apt install age")
+needs_age = pytest.mark.skipif(not (AGE and KEYGEN), reason="needs age: sudo apt install age")
+pytestmark = needs_age
 swap = pytest.mark.skipif(
     len(Path("/proc/swaps").read_text().splitlines()) < 2, reason="this computer has no swap"
 )

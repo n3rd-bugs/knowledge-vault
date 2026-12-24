@@ -737,6 +737,15 @@ script stops before it reads the key). What it opened, the settings among it, li
 runs. A local drill keeps the date of the last proof. With `KB_OFFSITE_PROOF_DAYS` above 0, the push of the weekly day
 asks for the key when that date is older.
 
+`make rescue DIR=…` brings the vault back on an empty machine, from the three copies of one night. It refuses, before it
+changes anything, where there is a container `kb-db`, its volume, an `.env` or a file in `~/kb/raw`, and where the
+originals of the dump lay below another home folder, because the database holds full paths. The settings come back
+without tunnel, notices and copies to Drive; those lines wait in `go-live.env`. The dump goes into an empty database in
+one transaction, which a dump that breaks off never commits. Then the counts are compared, every id counter is raised,
+the migrations run, the originals are unpacked, the services start, and it asks them what a trial asks its copy. A run
+that was cut off goes on where it stopped. The last lines name the minutes it took. Going public again is a step by
+hand (step 9 of `docs/INSTALL.md`).
+
 ## 10. Access model
 
 | Who | Credential | Reaches |

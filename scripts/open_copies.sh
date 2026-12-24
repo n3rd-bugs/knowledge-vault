@@ -5,7 +5,7 @@
 #
 # The key comes on stdin; in a terminal the script asks for it, and nothing is shown. Any text that
 # holds it will do: the file that age-keygen wrote, with its comments, with the line ends of Windows.
-# Where the settings are made for another key than the dump, both keys come one after the other.
+# Where the settings are made for another key than the dump, both keys come together.
 #
 # The key goes to age through a pipe and is gone when this script ends. It is never in a file, in an
 # argument or in the output, and core files are off. Nor does it get into the swap: where there is

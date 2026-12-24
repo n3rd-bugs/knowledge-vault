@@ -37,6 +37,34 @@ Changing that runtime is its own measured change: capture scores for a fixed req
 before and after, and compare from the **second** call on — the first call after a
 restart differs by up to ~0.1 (warm-up), later calls are bit-identical.
 
+## The reranker on a new machine
+
+No backup holds its model or its program. Both are public. The checksums say whether they are the files
+that this server used:
+
+| File | From | SHA-256 |
+|---|---|---|
+| `Qwen3-Reranker-0.6B.Q8_0.gguf`, 639,153,344 bytes | [huggingface.co/Voodisss/Qwen3-Reranker-0.6B-GGUF-llama_cpp](https://huggingface.co/Voodisss/Qwen3-Reranker-0.6B-GGUF-llama_cpp) | `6ddab39a36c6c87fdb76f0e5f05657012d5dbc97034c0983c157f17ef9f34d55` |
+| `ollama-linux-amd64.tar.zst` | [Ollama 0.31.1](https://github.com/ollama/ollama/releases/tag/v0.31.1) | `d297381efc136451f6fabb9dd644a67f70fe51c16815a0c4a95ff0e327a3afb4` |
+
+Take exactly this model file. Others have the same name, and one that does not fit answers too, with the
+same score for everything. Put both files into an empty folder and run there:
+
+```bash
+sha256sum Qwen3-Reranker-0.6B.Q8_0.gguf ollama-linux-amd64.tar.zst     # as in the table
+mkdir -p ~/kb/models && mv Qwen3-Reranker-0.6B.Q8_0.gguf ~/kb/models/qwen3-reranker-0.6b-q8_0.gguf
+sudo mkdir -p /opt/kb-rerank unpacked
+sudo tar --zstd --no-same-owner -xf ollama-linux-amd64.tar.zst -C unpacked
+sudo mv unpacked/lib/ollama /opt/kb-rerank/llama-0.31.1
+```
+
+Write your user and your path to the model into `kb-rerank.service`, then install the units as above. In the
+repository this must print `'ok': True`:
+
+```bash
+uv run python -c 'from kbcore import rerank; print(rerank.probe())'
+```
+
 ## Upgrading Ollama (manual tarball; never `install.sh`)
 
 `install.sh` rewrites `/etc/systemd/system/ollama.service` (with whatever `PATH` the

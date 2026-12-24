@@ -303,17 +303,19 @@ before replacing a recovery key.
 
 ## 9. Restore a backup
 
-There are two cases, and one way through both:
+There are two ways, and they meet in 9.6:
 
-- **New disk:** the server is gone. The copies in Drive or on the backup disk are left. Skip 9.3.
+- **A new machine:** the server is gone. The copies on Drive or on the backup disk are left. Do 9.1 and 9.2, then go on
+  with 9.6.
 - **Into this server:** it runs, but the database has lost rows. Skip 9.2.
 
 **Not rehearsed.** Nobody has followed this chapter from start to end. Proven is only that a dump loads into an empty
 database with `ON_ERROR_STOP` (the restore drill), and that the settings copy unpacks completely (a test). Not tried:
-the load as one transaction, setting the damaged database aside, the container stores, the units on a new disk, and
-setting the machines back. Read a step before you run it.
+the load as one transaction, `make rescue` with a real database, setting the damaged database aside, the container
+stores, the units on a new machine, and setting the machines back. Read a step before you run it.
 
-`DATE` is the night that you restore. From 9.2 on, run everything in `~/kb/repo`.
+Each step ends with what you must see. Do not go on before you see it. `DATE` is the night that you restore. Run
+everything in `~/kb/repo`, except in 9.1.
 
 ### 9.1 The files
 
@@ -325,41 +327,75 @@ setting the machines back. Read a step before you run it.
 
 They are in `~/kb/backups`, in `KB_ARCHIVE_DIR` on the backup disk, and in the folder `kb-backups` in Drive. Copy them
 into a folder of their own. Later backups delete old ones, and in Drive only the newest nights stay. Leave a file that
-ends in `.suspect` alone: something was missing already when it was made. Files that end in `.age` need the program
-`age` and the private key. Do not leave that key on the server.
+ends in `.suspect` alone: something was missing already when it was made.
 
 ```bash
-mkdir -m 700 ~/restore                      # put the files here
+mkdir -m 700 ~/restore      # put the files here
+```
+
+**You see** three files with the same date, as large as where they came from: `ls -l ~/restore`.
+
+Files that end in `.age` need the program `age` and the private key. On a new machine the script in 9.2 opens them. For
+this server do it by hand, and do not leave the key here:
+
+```bash
 cd ~/restore
 age -d -i KEYFILE -o kb-DATE.sql.zst kb-DATE.sql.zst.age              # only files from Drive
 age -d -i KEYFILE -o kb-raw-DATE.tar.zst kb-raw-DATE.tar.zst.age      # only files from Drive
-age -d -i KEYFILE kb-secrets-DATE.tar.age | tar -xif - -C ~/restore   # new disk only
+age -d -i KEYFILE kb-secrets-DATE.tar.age | tar -xif - -C ~/restore   # only if you need an old settings file
 zstd -t kb-DATE.sql.zst kb-raw-DATE.tar.zst                           # both must be whole
 ```
 
 The settings copy is several archives, one behind the other. Without `-i`, tar stops after the first and says nothing.
 
-### 9.2 New disk: a server without data
+What a new machine gets from these files, and what not:
 
-Do step 1 above, and step 3 without its two `ollama pull` lines. The home folder must have the same path as before,
-because the database holds full paths to the originals. Instead of step 2, put the old settings back:
+- **In the settings copy:** `.env`, `oauth.env`, `cloudflared.env`, `ntfy.env`, the private search test (`eval/`), the
+  key that signs the hooks, the phone users of ntfy, and the sign-ins of the connector.
+- **In no copy:** the models and the reranker (9.2), the server's access to Drive, `~/.claude/notify.env` (both 9.11),
+  the repositories that `KB_GIT_REPOS` names, and the signed releases of the hooks. `uv run kb hooks release` makes a
+  new one with the old key.
+- **To renew:** after a fire or a broken disk nothing. After a theft everything that lay on the disk in plain text: the
+  tokens, passwords and client secrets in the four settings files, the token of every machine
+  (`uv run kb principal rotate NAME`), the key that signs the hooks (step 8), and the server's access to Drive, which
+  you take away in your Google account. Not the recovery key: it was never on the server.
 
-```bash
-cp -p ~/restore/.env ~/restore/*.env .
-cp -p ~/restore/hook-release.key .                         # if the copy holds it
-cp -p ~/restore/eval/* eval/                               # if the copy holds them
-chmod 600 .env *.env
-grep ^COMPOSE_PROFILES= .env                               # write this down for 9.9
-sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' .env    # nothing is public before 9.9
-grep -E '^KB_.*(MODEL|ENSEMBLE|JUDGE)=' .env               # the models that the old server used
-```
+### 9.2 A new machine
 
-Check that `KB_UID` and `KB_GID` are what `id -u` and `id -g` say. Start nothing before the old `.env` is there: the
-database takes its password at the first start. Leave out steps 4 and 5: what they do comes below, in another order.
+1. Do step 1 above, and step 3 without its two `ollama pull` lines. Leave out steps 2, 4 and 5: the settings come from
+   the copy, and the rest comes below, in another order. Install `age` too: `sudo apt install age`. The home folder must
+   have the same path as before, because the database holds full paths to the originals.
 
-Load every model that the last line names with `ollama pull`. Begin with `KB_EMBED_MODEL`, because saving needs it. The
-others are for the nightly pass and for deep search, and can load while you go on. If `.env` sets `KB_RERANK_URL`, set
-that service up again too ([deploy/system/README.md](../deploy/system/README.md)); until then search works without it.
+   **You see** version 2.24 or newer with `docker compose version`, and the old path with `echo ~`.
+
+2. Get the three files (9.1). From Drive that goes with a browser and your Google account: the server's own access to it
+   died with the server.
+
+3. Bring the vault back. The script asks for the recovery key and shows nothing. If the settings copy has a key of its
+   own, paste both together, as one text.
+
+   ```bash
+   make rescue DIR=~/restore
+   ```
+
+   It opens the copies, puts the settings back, loads the database, compares the numbers with the dump, unpacks the
+   originals, starts the services and asks them. It refuses on a machine that has a vault. If it is cut off, run it
+   again: it goes on where it stopped. The tunnel, the notices and the copies to Drive stay off, and their old lines
+   wait in `go-live.env`.
+
+   **You see** `rescue: the vault answers`, and above it a table in which no line says `failed`.
+
+4. Load every model that this names with `ollama pull`. Begin with `KB_EMBED_MODEL`, because saving needs it. The
+   others are for the nightly pass and for deep search, and can load while you go on.
+
+   ```bash
+   grep -E '^KB_.*(MODEL|ENSEMBLE|JUDGE)=' .env      # the models that the old server used
+   ```
+
+   If `.env` sets `KB_RERANK_URL`, set that service up again too
+   ([deploy/system/README.md](../deploy/system/README.md)); until then search works without it.
+
+   **You see** each of them with `ollama list`. Go on with 9.6.
 
 ### 9.3 Into this server: stop every writer, set the damaged database aside
 
@@ -380,19 +416,22 @@ rm -f ~/kb/state/{battery-pause,contradiction-blanks,summary-attempts}.json    #
 If it says that other users are accessing the database, something still runs. Keep `kb_damaged`: it can hold rows that
 are newer than the dump. No backup includes it. Do not restart the machine before 9.11, or the timers come back.
 
+**You see** of the names that begin with `kb-` only `kb-db`, and perhaps `kb-ntfy`, with
+`docker ps --format '{{.Names}}'`.
+
 ### 9.4 Load the dump into the empty database
 
 ```bash
 docker compose up -d --wait db     # the database alone
-zstd -dc ~/restore/kb-DATE.sql.zst |
-  docker exec -i kb-db psql -U kb -d kb -q -v ON_ERROR_STOP=1 --single-transaction -f - > /dev/null
+{ echo 'BEGIN;' && zstd -dc ~/restore/kb-DATE.sql.zst && echo 'COMMIT;'; } |
+  docker exec -i kb-db psql -U kb -d kb -q -v ON_ERROR_STOP=1 -f - > /dev/null
 ```
 
-This takes a while, because the vector index is built again. No message means that all of it is in. After an error none
-of it is: remove the cause and run it again. Do not run `make migrate` before this. The dump brings its own tables, and
-with tables in place it stops at the first one.
+This takes a while, because the vector index is built again. No message means that all of it is in. After an error, or
+when your connection breaks, none of it is: remove the cause and run it again. Do not run `make migrate` before this.
+The dump brings its own tables, and with tables in place it stops at the first one.
 
-Now compare what the file holds with what the database holds. The numbers must be the same:
+Now compare what the file holds with what the database holds:
 
 ```bash
 zstd -dc ~/restore/kb-DATE.sql.zst | awk '
@@ -402,6 +441,8 @@ for t in chunks items relations; do
   echo "$t: $(docker exec kb-db psql -U kb -d kb -Atc "SELECT count(*) FROM $t")"
 done
 ```
+
+**You see** the same three numbers twice.
 
 ### 9.5 Before anything writes
 
@@ -414,6 +455,9 @@ docker exec kb-db psql -U kb -d kb -c ANALYZE     # a dump holds no statistics, 
 
 The first command raises every id counter. The ids that were given out after the dump still stand in open sessions and
 in notes. Without it new rows would get them, and a correction would hit the wrong item.
+
+**You see** a line for each counter, then `applied` with the name of each newer migration or `no pending migrations`,
+then `ANALYZE`.
 
 ### 9.6 Tokens
 
@@ -429,6 +473,8 @@ Do not revoke a token that was only replaced: nothing is issued under a revoked 
 `rotate` ends the old secret and prints a new one, once. It goes into `~/.claude/kb-tokens.env` on that machine. A
 share that you had taken back is there again too: `uv run kb principal ungrant NAME PROJECT`.
 
+**You see** nobody as `active` in the list who should not be.
+
 ### 9.7 How far each session is stored
 
 ```bash
@@ -436,22 +482,27 @@ share that you had taken back is there again too: `uv run kb principal ungrant N
   while read -r box; do uv run kb queue coverage --box "$box" < /dev/null; done > ~/restore/seeds.txt
 ```
 
-Do this before the services start. The first new piece of a session hides the gap before it.
+Do this before the services start, on a new machine before 9.9 opens the tunnel. The first new piece of a session
+hides the gap before it.
+
+**You see** a line `queue coverage for box NAME` for `owner` and for each machine in `~/restore/seeds.txt`.
 
 ### 9.8 The originals and the container stores
+
+**Into this server**, the originals:
 
 ```bash
 zstd -dc ~/restore/kb-raw-DATE.tar.zst | tar --skip-old-files -xf - -C ~/kb/raw     # adds what is missing
 ```
 
-On a new disk, also the sign-ins of the connector and the ntfy users. Leave out what this server does not have:
+**On a new machine**, the sign-ins of the connector and the ntfy users. Leave out what the old server did not have:
 
 ```bash
 docker compose build kb-mcp
 docker compose --profile public --profile ntfy create     # containers and volumes; nothing starts
-docker cp ~/restore/fastmcp/. kb-mcp-public:/home/app/.local/share/fastmcp
-docker cp ~/restore/user.db kb-ntfy:/var/lib/ntfy/user.db
-docker cp ~/restore/user.db-wal kb-ntfy:/var/lib/ntfy/user.db-wal     # if there is one
+docker cp ~/restore/rescue/open/settings/fastmcp/. kb-mcp-public:/home/app/.local/share/fastmcp
+docker cp ~/restore/rescue/open/settings/user.db kb-ntfy:/var/lib/ntfy/user.db
+docker cp ~/restore/rescue/open/settings/user.db-wal kb-ntfy:/var/lib/ntfy/user.db-wal     # if there is one
 docker compose run --rm --no-deps --user 0 --entrypoint chown kb-mcp-public \
   -R "$(id -u):$(id -g)" /home/app/.local/share/fastmcp
 docker compose run --rm --no-deps --user 0 --entrypoint chown ntfy -R 1000:1000 /var/lib/ntfy
@@ -459,27 +510,44 @@ docker compose run --rm --no-deps --user 0 --entrypoint chown ntfy -R 1000:1000 
 
 The last two commands hand the volumes to the services. Docker makes them for root.
 
+**You see** no error message.
+
 ### 9.9 Start, check, then open the tunnel
 
 ```bash
 make up
-bash scripts/install_systemd.sh         # new disk only
-systemctl --user stop 'kb-*.timer'      # new disk only
+bash scripts/install_systemd.sh         # new machine only
+systemctl --user stop 'kb-*.timer'      # new machine only
 uv run kb search "something that you know is in there"
 ```
 
-On a new disk the second line installs the units of step 5: the containers reach Ollama only through one of them. It
-starts the timers too. They must wait until 9.11, so the third line stops them. As in 9.3, do not restart the machine
-before that, or they come back.
+On a new machine the second line installs the units of step 5: the containers reach Ollama only through one of them.
+It starts the timers too. They must wait until 9.11, so the third line stops them. As in 9.3, do not restart the
+machine before that, or they come back.
 
-Look at the page too: `http://127.0.0.1:8323`. Only when all of it is right, put the old value of `COMPOSE_PROFILES`
-back into `.env` and run `make up` again. That starts the tunnel. From outside, the public address must ask for a
-sign-in: `curl -s -o /dev/null -w '%{http_code}\n' https://kb.example.com/mcp` prints `401`.
+**You see** the note that you know. Look at the page too: `http://127.0.0.1:8323`.
+
+Only when all of it is right, open the tunnel. Into this server: put the old value of `COMPOSE_PROFILES` back into
+`.env` and run `make up` again. On a new machine the old lines wait in a file:
+
+```bash
+sed -i -E '/^(COMPOSE_PROFILES|KB_NOTIFY_URL|KB_OFFSITE_ENABLED)=/d' .env
+cat go-live.env >> .env && rm go-live.env
+make up
+```
+
+**The old server must never start as it was.** It has the same tunnel token, so it would get a part of all requests,
+and its nightly backup would delete copies on Drive. If it comes back to life, take it off the network first, and
+delete `cloudflared.env`, `~/kb/webconf` and `~/kb/offsite-rclone` there.
+
+**You see** `401` from outside, because the public address asks for a sign-in:
+`curl -s -o /dev/null -w '%{http_code}\n' https://kb.example.com/mcp`.
 
 ### 9.10 The machines
 
-Each machine believes that the server has everything it sent. For each session that was open after the dump, the
-server's own ones too, set it back to the seed in `seeds.txt`, then send the rest:
+They need no new address: theirs leads to the tunnel, and its token was in the settings copy. But each machine
+believes that the server has everything it sent. For each session that was open after the dump, the server's own ones
+too, set it back to the seed in `seeds.txt`, then send the rest:
 
 ```bash
 ~/.claude/hooks/kb-flush-backfill.sh                          # the sessions, with their ids
@@ -492,12 +560,16 @@ time. If `~/.claude/hooks/flush-session.log` says `NEEDS TOKEN: the KB refused`,
 block that the tool `kb_setup` prints for that project. What was saved by hand after the dump is gone: save it again.
 Drop inbox files again.
 
+**You see** `failed=0 deferred=0` in the last line of `--push`.
+
 ### 9.11 Backups, notices, and the timers last
 
-1. New disk: `/backups` has forgotten Drive. Connect it again, download a new recovery key, and switch the nightly
-   copies on. Keep the old key: the older copies open only with that one.
-2. New disk: the notices of failed units need `~/.claude/notify.env`, which no backup holds. Install the session hooks
-   on the server again, then send a test notice. It must arrive; if not, `~/.claude/hooks/notify-fail.log` says why.
+1. New machine: `/backups` has forgotten Drive. Connect it again, download a new recovery key, and switch the nightly
+   copies on. Keep the old key: the older copies open only with that one. If the backup disk is gone too, empty
+   `KB_ARCHIVE_DIR` in `.env`, or every backup fails.
+2. New machine: the notices of failed units need `~/.claude/notify.env`, which no backup holds. Install the session
+   hooks on the server again, then send a test notice. It must arrive; if not, `~/.claude/hooks/notify-fail.log` says
+   why.
 
    ```bash
    KB_TOKEN=$(sed -n 's/^KB_TOKEN=//p' .env) KB_DIR=~/kb/repo KB_REST_URL=http://127.0.0.1:8322 \
@@ -508,12 +580,14 @@ Drop inbox files again.
 3. Make a backup. An older dump has fewer rows than the last backup here, so say once that this is right. It also goes
    to Drive and to the backup disk, if they are on: `bash scripts/backup.sh --accept-fewer`
 4. Start the timers. One that missed its time runs at once, so this comes last.
-   - New disk: `systemctl --user start kb-backup.timer kb-consolidate.timer`. Without a graphics card, switch the
+   - New machine: `systemctl --user start kb-backup.timer kb-consolidate.timer`. Without a graphics card, switch the
      nightly pass off instead, as in step 5. Then `systemctl --user enable --now` what you had enabled by hand:
      `kb-restore-test.timer`, `kb-ac-restore.timer`, `kb-cloudflared-refresh.timer`.
    - Into this server: `systemctl --user start kb-worker.service`, then
      `grep -v kb-consolidate-boot ~/restore/timers.txt | xargs systemctl --user start`. The one left out comes back with
      the next start of the machine. Started now, it would begin a whole nightly pass at once.
+
+**You see** a next time for each of them with `systemctl --user list-timers 'kb-*'`, and the next morning a message.
 
 After two good nights delete `~/restore`: it holds the settings in plain text. When nothing is missing any more, drop
 the damaged database: `docker exec kb-db psql -U kb -d postgres -c 'DROP DATABASE kb_damaged'`.

@@ -1,7 +1,7 @@
-.PHONY: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test trial seed reembed sync-assets help
+.PHONY: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test trial rescue seed reembed sync-assets help
 
 help:
-	@echo "targets: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test trial seed reembed sync-assets"
+	@echo "targets: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test trial rescue seed reembed sync-assets"
 
 up:
 	docker compose --env-file .env up -d
@@ -84,3 +84,8 @@ restore-test:
 # Other code on the same data: make trial TRIAL_FLAGS="--tree DIR". All flags: scripts/trial.sh --help
 trial:
 	bash scripts/trial.sh $(TRIAL_FLAGS)
+
+# The vault comes back on an EMPTY machine: make rescue DIR=~/restore, the folder with the copies of
+# one night. It refuses where there is a vault already. docs/INSTALL.md, chapter 9.
+rescue:
+	bash scripts/rescue.sh $(DIR)

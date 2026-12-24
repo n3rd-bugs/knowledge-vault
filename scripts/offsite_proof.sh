@@ -9,9 +9,10 @@
 #   --fetch   only fetch the copies, which needs no key and takes some minutes. A proof within a
 #             day then begins with the key.
 #
-# It fetches the newest dump, originals and settings, opens them with the key (open_copies.sh),
-# makes a throwaway vault from these three files alone (trial.sh), writes the result into
-# restore-drill.json, where the morning message finds it, and deletes what it fetched and opened.
+# It fetches the dump, the originals and the settings of the newest night that has all three, opens
+# them with the key (open_copies.sh), makes a throwaway vault from nothing else (trial.sh), writes
+# the result into restore-drill.json, where the morning message finds it, and deletes what it
+# fetched and opened.
 #
 # Exit code: 0 = proven. 1 = not: a copy does not open or is not complete, or the vault does not
 # answer; the next morning message has an ALERT. 2 = refused or cut off, 3 = this is not the key:

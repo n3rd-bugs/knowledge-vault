@@ -284,6 +284,15 @@ def test_a_file_that_is_younger_than_the_copy_need_not_be_in_it(small):
 
 
 @sealed
+def test_a_dump_without_a_vault_in_it_is_a_failure(small):
+    """It opens and it loads, but it is the dump of another database."""
+    (small.stub / "counts").unlink()
+    done = small.prove()
+    assert done.returncode == 1 and "does not hold the tables of a vault" in done.stderr
+    assert small.written_down()["result"] == "failed" and small.nothing_open()
+
+
+@sealed
 def test_a_vault_that_does_not_answer_is_a_failure(drive):
     drive.small(_SILENT)
     done = drive.prove()
@@ -395,7 +404,7 @@ def test_what_it_refuses(small, tmp_path):
             fcntl.flock(held, fcntl.LOCK_EX)
             refused(said)
     (small.remote / FILES[2]).rename(tmp_path / "away")
-    refused("no objects matching ^kb-secrets-")
+    refused("no night has its dump, originals and settings on acme:copies")
     refused("the copies did not come", "--fetch")
     (tmp_path / "away").rename(small.remote / FILES[2])
     small.stand_in("df", "#!/bin/sh\necho Avail; echo 1000\n")
@@ -508,20 +517,20 @@ def test_a_key_that_the_web_page_has_written_counts_for_the_dump(small):
     assert "NOT THE KEY" not in small.prove().stderr
 
 
-def test_pull_takes_the_newest_of_each_family(small, tmp_path):
-    for name in (
-        *(f.replace("12-24", "12-23") for f in FILES),
-        "photo.age",
-        "kb-2026-12-25.zst.age",
-    ):
+def test_pull_takes_the_newest_night_that_has_all_three(small, tmp_path):
+    before = [name.replace("12-24", "12-23") for name in FILES]
+    tomorrow = [name.replace("12-24", "12-25") for name in FILES[:2]]
+    for name in (*before, *tomorrow, "photo.age", "kb-secrets-2026-12-25.members"):
         (small.remote / name).write_text("old")
-    into = tmp_path / "into"
-    into.mkdir()
     env = small.env | {"KB_RCLONE_REMOTE": "acme:copies"}
-    done = _run_offsite(["pull", str(into)], env | {"KB_ENV_FILE": "/dev/null"}, tmp_path)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [str(into / name) for name in FILES]
-    assert sorted(path.name for path in into.iterdir()) == FILES
+    for n, wanted in enumerate((FILES, before)):  # the second time one of the 24th is missing
+        into = tmp_path / f"into{n}"
+        into.mkdir()
+        done = _run_offsite(["pull", str(into)], env | {"KB_ENV_FILE": "/dev/null"}, tmp_path)
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.splitlines() == [str(into / name) for name in wanted]
+        assert sorted(path.name for path in into.iterdir()) == wanted
+        (small.remote / FILES[1]).unlink(missing_ok=True)
     assert _run_offsite(["pull"], env, tmp_path).returncode == 1
     assert _run_offsite(["pull", str(tmp_path / "away")], env, tmp_path).returncode == 1
 

@@ -10,8 +10,9 @@
 #   fetch <dest-dir>      pull the newest kb-*.sql.zst.age from the remote,
 #                         decrypt with the KB_AGE_IDENTITY key file, print the
 #                         decrypted dump's path on stdout (all logs on stderr).
-#   pull <dest-dir>       the newest dump, originals and settings as they lie there,
-#                         still encrypted (no key is needed); print their paths.
+#   pull <dest-dir>       the dump, the originals and the settings of the newest night
+#                         that has all three, as they lie there, still encrypted (no
+#                         key is needed); print their paths.
 #   space                 print what the account behind the remote holds, as one
 #                         line of JSON: total, used, free and trashed bytes, as far
 #                         as the remote knows them.
@@ -231,19 +232,21 @@ cmd_fetch() {
 }
 
 cmd_pull() {
-  local dest="$1" listing family newest
+  local dest="$1" listing night name
   [[ -d "${dest}" ]] || die "destination directory missing: ${dest}"
   require_remote_config
   command -v "${RCLONE_BIN}" >/dev/null 2>&1 || die "rclone not found"
   listing="$("${RCLONE_BIN}" lsf --files-only "${KB_RCLONE_REMOTE}")" \
     || die "rclone lsf failed for ${KB_RCLONE_REMOTE}"
-  for family in "${NAME_RE}" "${RAW_RE}" "${SETTINGS_RE}"; do
-    newest="$(printf '%s\n' "${listing}" | grep -E "${family}" | sort -r | head -n 1 || true)"
-    [[ -n "${newest}" ]] || die "no objects matching ${family} on ${KB_RCLONE_REMOTE}"
-    "${RCLONE_BIN}" copy "${KB_RCLONE_REMOTE}/${newest}" "${dest}" || die "rclone copy (pull) failed"
-    [[ -s "${dest}/${newest}" ]] || die "fetched object missing or empty"
-    log "fetched ${newest}"
-    printf '%s\n' "${dest}/${newest}"
+  # Three files of one night, as a rescue needs them: of the last night one can be missing.
+  night="$(printf '%s\n' "${listing}" | sort -u | grep -E "${NAME_RE}|${RAW_RE}|${SETTINGS_RE}" \
+    | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | sort -r | uniq -c | awk '$1 == 3 { print $2; exit }' || true)"
+  [[ -n "${night}" ]] || die "no night has its dump, originals and settings on ${KB_RCLONE_REMOTE}"
+  for name in "kb-${night}.sql.zst.age" "kb-raw-${night}.tar.zst.age" "kb-secrets-${night}.tar.age"; do
+    "${RCLONE_BIN}" copy "${KB_RCLONE_REMOTE}/${name}" "${dest}" || die "rclone copy (pull) failed"
+    [[ -s "${dest}/${name}" ]] || die "fetched object missing or empty"
+    log "fetched ${name}"
+    printf '%s\n' "${dest}/${name}"
   done
 }
 

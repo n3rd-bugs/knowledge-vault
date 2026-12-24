@@ -511,10 +511,17 @@ def test_what_the_hooks_send_is_cut_as_it_arrives():
     assert passages() == [("s1", "person", "", "hello")]
 
 
-def test_a_row_that_cannot_be_cut_does_not_hold_up_the_others(caplog):
-    """Nested deeper than Python reads. The log has the number of the row and no word of it."""
-    bad = queue(said_at(0, user("the secret plan")) + '{"a":' * 200_000)
+def test_a_row_that_cannot_be_cut_does_not_hold_up_the_others(monkeypatch, caplog):
+    """The log has the number of the row and no word of it."""
+    bad = queue(said_at(0, user("the secret plan")))
     good = queue(said_at(1, user("hello")))
+
+    def cut(row: said.Row, really=said_build.passages) -> list[said.Piece]:
+        if row.id == bad:
+            raise ValueError(f"cannot read {row.content}")
+        return really(row)
+
+    monkeypatch.setattr(said_build, "passages", cut)
     assert build().rows == 2
     assert said_rows() == {bad: None, good: 1}
     assert texts() == ["hello"]

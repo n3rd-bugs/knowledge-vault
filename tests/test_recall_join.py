@@ -7,6 +7,7 @@ written into kb_test by the same functions that write them in service.
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
@@ -355,6 +356,76 @@ def test_a_mail_note_and_a_warning_may_stand_around_the_notes_and_a_skipped_sear
     chat.shown("[KB recall] skipped: breaker hot after a failure at 10:00; kb_search still works")
     chat.shown("[KB pre-brief · project acme] Top matches\n- [a · b · c] d — e", event="x")
     assert read(chat).shown == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        HEAD + "no results",  # what the command line prints when nothing was found
+        HEAD + f"* [gotcha · acme · unverified] {PUMP} — the form of a later version",
+        "[KB recall",
+    ],
+)
+def test_a_text_in_which_no_note_can_be_read_is_counted_and_stops_nothing(text):
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(text)
+    chat.says("I do not know.")
+
+    shown = only(chat, asked("Why does the pump service stop?", PUMP))
+
+    assert (shown.notes, shown.proof.verdict) == ((), NOT_LOGGED)
+    found = help_draw.Found(DAY, DAY + timedelta(days=1), [shown], typed_prompts=1)
+    assert found.typed_with_notes == 0
+    reason = "refuted or not in the log by prompt: typed 1; 1 of them hold no note that can be read"
+    assert reason in help_draw.figures(found)
+
+
+def test_a_search_counts_up_to_five_minutes_before_and_after_the_text():
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    for minutes, seconds, verdict in (
+        (-5, 0, PROVEN),
+        (5, 0, PROVEN),
+        (-5, -1, NOT_LOGGED),
+        (5, 1, NOT_LOGGED),
+    ):
+        at = chat.at + timedelta(minutes=minutes, seconds=seconds)
+        search_then = asked("Why does the pump service stop?", PUMP, at=at)
+        assert only(chat, search_then).proof.verdict == verdict, (minutes, seconds)
+
+
+@pytest.mark.parametrize("year", ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "soon", None, 5])
+def test_a_transcript_can_name_any_time(year):
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    for record in chat.records:
+        record["timestamp"] = year
+    assert only(chat, asked("Why does the pump service stop?", PUMP)).proof.verdict == NOT_LOGGED
+
+
+@pytest.mark.parametrize("odd", ["[" * 200_000, '{"a":' * 100_000, '{"n":' + "1" * 5_000 + "}"])
+def test_a_line_that_cannot_be_read_is_passed_over(odd):
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    session = Session("chat", Log([asked("Why does the pump service stop?", PUMP)]))
+    for project, line, record in lines([("acme", f"{odd}\n{chat.jsonl()}")]):
+        session.take(project, line, record)
+    assert [shown.proof.verdict for shown in session.shown] == [PROVEN]
+
+
+def test_no_text_makes_the_patterns_slow():
+    """A session can hold anything, also a row of signs that a pattern tries in every way."""
+    chat = Chat()
+    chat.typed("Why does the pump service stop?")
+    chat.shown(HEAD + "- [" + "a · " * 3_000)
+    chat.says("#" * 50_000)
+    before = time.process_time()
+    assert only(chat).notes == ()
+    assert time.process_time() - before < 2
 
 
 # ----------------------------------------------------- the pieces of a session

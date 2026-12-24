@@ -70,9 +70,10 @@ class Found:
 
     @property
     def typed_with_notes(self) -> int:
-        """Typed prompts under which notes were shown, whether the log still knows it or not."""
-        prompts = (s.proof.prompt for s in self.shown if s.proof.verdict in (PROVEN, NOT_LOGGED))
-        return len({p.uuid for p in prompts if p and p.kind == TYPED})
+        """Typed prompts under which notes were shown, whether the log still knows it or not. A
+        text can also say that the search found nothing."""
+        texts = (s for s in self.shown if s.notes and s.proof.verdict in (PROVEN, NOT_LOGGED))
+        return len({s.proof.prompt.uuid for s in texts if _typed(s)})
 
     @property
     def days(self) -> tuple[str, str]:
@@ -129,6 +130,11 @@ def figures(found: Found) -> list[str]:
     proven = found.proven
     out.append(f"way to the prompt: {_tally(_label(shown.way) for shown in found.shown)}")
     out.append(f"proven texts by prompt: {_tally(s.proof.prompt.kind for s in proven)}")
+    others = [s for s in found.shown if s.proof.verdict in (REFUTED, NOT_LOGGED)]
+    out.append(
+        f"refuted or not in the log by prompt: {_tally(s.proof.prompt.kind for s in others)};"
+        f" {sum(not shown.notes for shown in others)} of them hold no note that can be read"
+    )
     out.append(f"typed prompts: {found.typed_prompts}, with notes: {found.typed_with_notes}")
     signals = [f"{name} {sum(name in s.signals for s in proven)}" for name in SIGNALS]
     taken = sum(bool(shown.taken) for shown in proven)

@@ -59,7 +59,7 @@ _CALLS = {
 }
 _REVIEWS = ("kb_review_resolve", "kb_review_bulk")
 _REJECTED = re.compile(r"\b(?:archived|rejected) item (\d{1,18})\b")
-_NAMED = re.compile(r"(?:\bKB|\bid|\bitem|\bnote|#)[ :#]*(\d{1,18})\b", re.IGNORECASE)
+_NAMED = re.compile(r"(?:\bKB|\bid|\bitem|\bnote|#)[ :#]{0,3}(\d{1,18})\b", re.IGNORECASE)
 _WORD = re.compile(r"[\w./-]+")
 _MARKED = re.compile(r"[\d_/.-]")
 _CLAUDE = frozenset({"assistant"})

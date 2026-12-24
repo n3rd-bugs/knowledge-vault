@@ -122,8 +122,9 @@ the next session's pre-brief surfaces. A hook never dies silently.
    `connector <proj> ok bytes=…`. `partial` means that the rest follows with the next firing.
 
 - **One more project on a machine that is set up:** the same steps. The block then adds that
-  project's line to `~/.claude/kb-tokens.env` and leaves everything else as it is. Only a machine
-  that does not know the KB's key yet (see "Keeping the hooks current") gets new scripts with it.
+  project's line to `~/.claude/kb-tokens.env` and leaves everything else as it is. New scripts come
+  with it only when the machine does not know the KB's key yet (see "Keeping the hooks current"), or
+  when the scripts in `~/.claude/kb-setup` are not the installed ones: then the newest signed release.
 - **The project's name** is spelled as the hooks spell it: `my_repo` files under `my-repo`.
 - **Two machines with one host name** (Git Bash and WSL on one PC, cloned VMs): run
   `export KB_MACHINE=<name>` before the block. Otherwise the second one takes over the first

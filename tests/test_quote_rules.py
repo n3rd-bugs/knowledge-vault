@@ -7,6 +7,8 @@ and the note kept the model's version. Real DB (kb_test) for the gate, the model
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from kbcore.db import connect
@@ -187,6 +189,18 @@ def test_dots_say_that_the_passage_goes_on_and_change_nothing(dots):
         assert "42" not in found and passage.rstrip(".") in found
     changed = passage.replace("closes", "never closes") + dots
     assert changed_fact(changed, passage) == "a negation"
+
+
+def test_a_long_row_of_dots_does_not_hold_up_the_night():
+    """A progress line or a table of contents, in a quote or in a note that the duplicate scan
+    compares. The dots were tried in every possible division, and each one more took half as long
+    again: 4 seconds for these 45, a day for the 72 of one line of pytest."""
+    line = f"The gate printed {'.' * 45} [ 35%] before the server went down, so it runs again."
+    quote = line.replace("down, so", "down so")
+    started = time.process_time()
+    passage = true_span(line, quote, f"First. {line} Next.")
+    assert passage == line and changed_fact(quote, passage) is None
+    assert time.process_time() - started < 1
 
 
 def _item(title: str, quote: str, body: str = "a note about the bus") -> dict:

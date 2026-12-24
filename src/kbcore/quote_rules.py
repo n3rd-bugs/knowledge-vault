@@ -36,8 +36,10 @@ _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d{1,2}[.)][ \t]+")  # a longer one can be a port or a year
 # Where a sentence, a paragraph or a list entry begins. A new line alone can be a wrapped one.
 _BEGIN = re.compile(r"\A|[.!?:;][^\w\s]*\s+|\n\s*\n\s*|\n[ \t]*(?=(?:[-*+]|\d{1,2}[.)])[ \t])")
-# How a model says that the passage goes on: no word of it, and nothing that it changed.
-_LEFT_OUT = re.compile(r"^(?:\s|\.{3,}|…|\[(?:\.{3}|…)\])+|(?:\s|\.{3,}|…|\[(?:\.{3}|…)\])+$")
+# How a model says that the passage goes on: no word of it, and nothing that it changed. "++" gives
+# nothing back: a row of 60 dots, as in a table of contents, can be divided in a billion ways.
+_DOTS = r"(?:\s++|\.{3,}+|…|\[(?:\.{3}|…)\])++"
+_LEFT_OUT = re.compile(rf"^{_DOTS}|{_DOTS}$")
 
 
 def points_nowhere(quote: str, note: str) -> bool:

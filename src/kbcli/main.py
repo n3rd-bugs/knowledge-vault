@@ -11,6 +11,7 @@ import typer
 
 from kbcli import (
     admin_cmds,
+    answers_cmd,
     bench_cmds,
     capture_cmds,
     deepsearch_cmd,
@@ -65,6 +66,7 @@ app.command("reprocess")(capture_cmds.reprocess_cmd)
 app.command("consolidate-now")(admin_cmds.consolidate_now)
 app.command("consolidate-status")(admin_cmds.consolidate_status)
 app.command("scrub-audit")(scrub_audit_cmd.scrub_audit_cmd)
+app.command("answers")(answers_cmd.answers_cmd)
 app.command("backfill-entities")(graph_cmds.backfill_cmd)
 app.command("seed")(admin_cmds.seed)
 app.command("reembed")(admin_cmds.reembed)

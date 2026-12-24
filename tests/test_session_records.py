@@ -14,7 +14,15 @@ from kbcore.checkpoints import get_checkpoint
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
-from kbcore.session_records import PROGRAM, SESSION, SILENT_MAX_CHARS, records, speaker
+from kbcore.session_records import (
+    PROGRAM,
+    SESSION,
+    SILENT_MAX_CHARS,
+    Answered,
+    answered,
+    records,
+    speaker,
+)
 from kbworker import consolidate, digest, digest_health_lines, drainstats, sessions
 from tests.test_program_text import AS_DATA, CONTINUED, MARKER, RESUME, _message, _reminder
 
@@ -227,6 +235,40 @@ def test_several_choices_and_a_typed_note_are_read():
         "Question: What shall the backup do?\nAnswer: Encrypt it, Copy it twice\n"
         "(With a second key)\n(Also to the second site)\nNote: but only until the move in January"
     )
+
+
+def test_each_answer_of_a_dialog_can_be_read_on_its_own():
+    """With its place, what was offered, what was chosen and whether the words are the person's;
+    the texts together are what the night reads of the dialog."""
+    several = {
+        "question": "What shall the backup do?",
+        "options": [
+            {"label": "Encrypt it", "description": "With a second key"},
+            {"label": "Copy it twice", "description": "Also to the second site"},
+            {"label": "Neither"},
+        ],
+    }
+    result = {
+        "questions": [several, {"question": "Not answered?", "options": []}, *DIALOG["questions"]],
+        "answers": {several["question"]: "Encrypt it, Copy it twice", **DIALOG["answers"]},
+        "annotations": {several["question"]: {"notes": "only until January"}},
+    }
+    first, second, third = answered(result)
+    assert first == Answered(
+        place=1,
+        question="What shall the backup do?",
+        answer="Encrypt it, Copy it twice",
+        labels=("Encrypt it", "Copy it twice", "Neither"),
+        meanings=("With a second key", "Also to the second site"),
+        note="only until January",
+        typed=False,
+        text="Question: What shall the backup do?\nAnswer: Encrypt it, Copy it twice\n"
+        "(With a second key)\n(Also to the second site)\nNote: only until January",
+    )
+    assert (second.place, second.answer, second.typed) == (3, "Postgres", False)
+    assert (third.place, third.labels, third.meanings, third.typed) == (4, (), (), True)
+    text = text_of(tool_result("Answered.", toolUseResult=result))
+    assert text == "\n\n".join(a.text for a in (first, second, third))
 
 
 def test_a_password_typed_as_an_answer_is_not_read():

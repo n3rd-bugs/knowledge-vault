@@ -349,6 +349,13 @@ the list holds the sessions of all projects. While the setting is 0, and on a se
 such page and no such tool. `kb status --fill DAYS` reads the pieces that are in the queue already, once after switching
 it on. Every look is counted (`kb tools`: `web.status`, `cli.status`, `kb_status`).
 
+**Answers in question dialogs.** `kb answers` lists what was answered in the question dialogs of Claude Code, word for
+word, with day, project and machine, from the sessions that arrived in the last 14 days (`--days`, `--project`). It
+also says which answers are not worth a note: one that holds a secret or was typed to a question for one, a bare "yes"
+or "go on" whose option has no description, one of fewer than three letters, and one that a program gave. A resumed or
+forked session sends its dialogs again; they count once, because the call keeps its id. The command reads the queue,
+asks no model and changes nothing (`kbworker/answers.py`).
+
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the
 wording change without an update on any machine (`recall.py`, `recall_text.py`):

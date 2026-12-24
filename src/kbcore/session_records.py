@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NamedTuple
 
 from kbcore import program_text
 from kbcore.config import settings
@@ -165,37 +165,60 @@ def _blocks(content: Any, notices: bool, cut: bool = False) -> str:
     return words
 
 
-def _dialog(result: Any) -> str:
-    """The questions of a dialog with the answers of the person who was asked, word for word,
+class Answered(NamedTuple):
+    """One question of a dialog with the answer of the person who was asked."""
+
+    place: int  # of the question in its dialog, counted from 1
+    question: str
+    answer: str  # several choices are one text, with commas
+    labels: tuple[str, ...]  # of all options that were offered
+    meanings: tuple[str, ...]  # what the chosen options stood for
+    note: str  # typed beside the answer, or empty
+    typed: bool  # no option was chosen: the words are the person's own
+    text: str  # all of it, as :func:`record_text` gives it
+
+
+def asks_secret(question: str) -> bool:
+    """Whether a question asks for a credential."""
+    return _ASKS_SECRET.search(question) is not None
+
+
+def answered(result: Any) -> list[Answered]:
+    """The answered questions of a dialog (the ``toolUseResult`` of its record), word for word,
     so that an extracted quote can still be checked against them. With an answer goes what the
     chosen options stood for, and a note that was typed beside it."""
     if not isinstance(result, dict):
-        return ""
+        return []
     questions, answers = result.get("questions"), result.get("answers")
     notes = result.get("annotations")
     if not isinstance(questions, list) or not isinstance(answers, dict):
-        return ""
+        return []
     out = []
-    for asked in questions:
+    for place, asked in enumerate(questions, 1):
         question = asked.get("question") if isinstance(asked, dict) else None
         answer = answers.get(question) if isinstance(question, str) else None
         if not isinstance(answer, str) or not answer.strip():
             continue
         offered = asked.get("options")
-        chosen = [  # several choices come as one text, with commas
-            option
-            for option in (offered if isinstance(offered, list) else [])
-            if isinstance(option, dict) and f", {option.get('label')}, " in f", {answer}, "
-        ]
-        if not chosen and _ASKS_SECRET.search(question) and re.fullmatch(r"\S{6,}", answer):
+        options = [o for o in (offered if isinstance(offered, list) else []) if isinstance(o, dict)]
+        # Several choices come as one text, with commas.
+        chosen = [o for o in options if f", {o.get('label')}, " in f", {answer}, "]
+        if not chosen and asks_secret(question) and re.fullmatch(r"\S{6,}", answer):
             answer = "[REDACTED:answer]"
-        lines = [f"Question: {question}", f"{_ANSWER}{answer}"]
-        lines += [f"({o['description']})" for o in chosen if o.get("description")]
-        note = notes.get(question) if isinstance(notes, dict) else None
-        if isinstance(note, dict) and str(note.get("notes") or "").strip():
-            lines.append(f"Note: {note['notes']}")
-        out.append("\n".join(lines))
-    return "\n\n".join(out)
+        meanings = tuple(str(o["description"]) for o in chosen if o.get("description"))
+        beside = notes.get(question) if isinstance(notes, dict) else None
+        note = str(beside.get("notes") or "") if isinstance(beside, dict) else ""
+        note = note if note.strip() else ""
+        lines = [f"Question: {question}", f"{_ANSWER}{answer}", *(f"({m})" for m in meanings)]
+        lines += [f"Note: {note}"] if note else []
+        labels = tuple(o["label"] for o in options if isinstance(o.get("label"), str))
+        text = "\n".join(lines)
+        out.append(Answered(place, question, answer, labels, meanings, note, not chosen, text))
+    return out
+
+
+def _dialog(result: Any) -> str:
+    return "\n\n".join(a.text for a in answered(result))
 
 
 def without_question(quote: str) -> str:

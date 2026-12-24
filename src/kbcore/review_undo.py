@@ -96,11 +96,11 @@ def undo_auto_applied(
                 (Jsonb({"auto_resolution": {**prior, "undone_at": at}}), qid),
             )
         undone.append(int(qid))
-    if batch is not None:  # what its judge found worth a yes goes with the rest
-        with transaction() as conn:
-            conn.execute(
-                "UPDATE review_queue SET detail = detail - 'confirm' "
-                "WHERE detail->'confirm'->>'batch' = %s",
-                (batch,),
-            )
+    with transaction() as conn:  # what the judge of a batch found worth a yes
+        conn.execute(
+            "UPDATE review_queue SET detail = detail - 'confirm' "
+            "WHERE detail->'confirm'->>'batch' = %(batch)s "
+            "OR (detail->'confirm'->>'at')::timestamptz >= %(since)s",
+            {"batch": batch, "since": since},
+        )
     return undone

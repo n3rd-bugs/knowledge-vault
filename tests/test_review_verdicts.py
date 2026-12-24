@@ -4,6 +4,7 @@ and taken back. Real DB in kb_test; no model is called anywhere here, an answer 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
 
@@ -475,6 +476,17 @@ def test_the_undo_takes_back_one_batch_and_nothing_else():
     assert status(by_night)[0] == status(other)[0] == "archived"
     assert row(q_night)[0] and row(q_other)[0]
     assert review_apply.undo_auto_applied(batch=code) == []
+
+
+def test_the_undo_since_a_time_takes_the_marks_of_its_batches_too():
+    before, q_before = note("before")
+    carried_out(answer(_batch(), {before: "confirm: x"}))
+    since = datetime.now(UTC)
+    yes, q_yes = note("yes")
+    _kept, q_kept = note("kept")
+    carried_out(answer(_batch(), {yes: "confirm: x"}))
+    assert review_apply.undo_auto_applied(since=since) == [q_kept]
+    assert "confirm" in row(q_before)[1] and "confirm" not in row(q_yes)[1]
 
 
 def test_the_night_does_not_carry_out_an_old_verdict_after_the_undo(monkeypatch):

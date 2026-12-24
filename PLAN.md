@@ -402,6 +402,8 @@ empty by default, and then nothing is read.
 - Search results, recalled lines and `kb_get` call it an answer of the owner, with the day it was given, and it ranks
   like a confirmed note (§5.4). In a project that has one, a starting session is told to look for an earlier answer
   before it asks its user to decide something, and that such an answer approves nothing new (`kbrest/mail_note.py`).
+- The night reads the same dialog in the transcript and may note the decision once more. Where the answer itself is
+  recalled, such a note is left out (`recall._echoes`), and as evidence in a contradiction the two are one witness.
 - A resumed or forked session sends its dialogs again. They count once, because the call keeps its id.
 - There is no note of a bare "yes" or "go on" whose option has no description, of fewer than three letters, of an
   answer whose record does not say that a person gave it, and of one that may hold a secret: if the filter (§5.3) finds

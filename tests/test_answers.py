@@ -452,6 +452,39 @@ def test_who_finds_the_note_of_a_long_question_reads_the_answer_at_once(desk):
     assert said in kb_search("import of acme without a unit")
 
 
+def test_what_the_night_wrote_from_the_same_dialog_takes_no_second_place(desk):
+    """The answer is shown, and what a model made of the same words is not, also not later. A note
+    from the question alone tells something else, and one that a person confirmed stays."""
+    sent(postgres())
+    assert answers.collect() == 1
+    how = {"trust": "unverified", "kind": "session"}
+    quote = {"quote": f"{DATABASE}\nAnswer:  Postgres"}
+    said = "The database is Postgres."
+    twin = ingest("acme", "decision", "acme uses Postgres", said, meta=quote, **how)
+    question = {"quote": DATABASE}
+    ingest("acme", "note", "acme needs a database", "The service has none.", meta=question, **how)
+
+    def recalled(session: str, prompt: str = "which database should acme use") -> recall.Recalled:
+        return recall.recall("prompt", prompt, "acme", session=session)
+
+    shown = recalled("s1")
+    assert "Answer: Postgres" in shown.text and "acme needs a database" in shown.text
+    assert said not in shown.text and shown.left_out == 1
+    assert recalled("s1", "which database should acme use now").text == ""
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE sources SET trust = 'verified' FROM items i "
+            "WHERE i.id = %s AND sources.id = i.source_id",
+            (twin,),
+        )
+    confirmed = recalled("s2").text
+    assert said in confirmed and "Answer: Postgres" in confirmed
+    with db.transaction() as conn:  # without the answer beside it the machine's note is shown
+        conn.execute("UPDATE sources SET trust = 'unverified'")
+        conn.execute("UPDATE items SET status = 'archived' WHERE meta->>'said_by' = 'owner'")
+    assert said in recalled("s3").text
+
+
 def test_the_copies_of_a_dialog_make_no_second_note(desk):
     """Resent, resumed, forked, under another project, and the same rows read again."""
     sent(postgres())

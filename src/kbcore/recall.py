@@ -124,6 +124,7 @@ def recall(
     places, floor = PLACES[event], settings.kb_recall_min_relevance
     seen = _shown.to(who) if session else frozenset()
     found: list[str] = []
+    echoes: set[int] = set()
     left_out = 0
 
     def pick(hits: list[SearchHit]) -> list[SearchHit]:
@@ -135,6 +136,8 @@ def recall(
         fit = _on_a_subject(hits, bodies)
         near = fit if floor > 0 else fit[:places]
         new = [h for h in near if h.item_id not in seen and relevance.get(h.item_id, 1.0) >= floor]
+        echoes.update(_echoes(new, places))
+        new = [h for h in new if h.item_id not in echoes]
         left_out = len(hits) - len(fit) + len(near) - len(new)
         best = new[:places]
         found.extend(recall_text.lines(best, bodies))
@@ -149,7 +152,7 @@ def recall(
         pick=pick,
     )
     if session and hits:
-        _shown.add(who, [i for h in hits for i in (h.item_id, *h.collapsed)])
+        _shown.add(who, [*echoes, *(i for h in hits for i in (h.item_id, *h.collapsed))])
     parts = []
     # At the start the hook prints the whole mail note (kbrest.mail_note).
     if event == "prompt" and mailbox and (waiting := _mail_line(project, mailbox)):
@@ -179,6 +182,29 @@ def _on_a_subject(hits: list[SearchHit], bodies: dict[int, str]) -> list[SearchH
     return [
         h for h in hits if h.said_by or program_text.about(h.title, bodies.get(h.item_id)) is None
     ]
+
+
+def _echoes(hits: list[SearchHit], places: int) -> set[int]:
+    """What the night wrote from the same dialog as an answer of the owner that is shown too: its
+    quote lies in the quote of that answer. It says the same and would take another note's place.
+    One that a person has confirmed stays."""
+    said = [h.item_id for h in hits[:places] if h.said_by]
+    if not said:
+        return set()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, coalesce(meta->>'quote', '') FROM items WHERE id = ANY(%s)",
+            ([h.item_id for h in hits],),
+        ).fetchall()
+    quotes = {item_id: " ".join(quote.split()) for item_id, quote in rows}
+    answers = [quotes.get(item_id, "") for item_id in said]
+    others = [h.item_id for h in hits if not h.said_by and h.trust != "verified"]
+    return {
+        item_id
+        for item_id in others
+        if "Answer: " in (quote := quotes.get(item_id, ""))
+        and any(quote in answer for answer in answers)
+    }
 
 
 @masked

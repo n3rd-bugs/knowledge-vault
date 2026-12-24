@@ -81,6 +81,14 @@ def test_the_template_says_where_kb_worker_must_be_restarted(setting):
     assert "After a change restart kb-worker" in own.replace("\n# ", " ")
 
 
+def test_the_template_says_at_its_head_when_a_change_counts():
+    """For every setting without a sentence of its own, KB_JUDGE_QUICK and KB_DISK_ALERT_PCT for
+    example: else a pass on request goes on with the old value and nobody sees why."""
+    head = (ROOT / ".env.example").read_text().partition("\n\n")[0].replace("\n# ", " ")
+    assert "`docker compose up -d` and `systemctl --user restart kb-worker`" in head
+    assert "a pass on request (`kb consolidate-now`) runs in kb-worker" in head
+
+
 def test_every_line_of_the_template_works_when_it_is_uncommented(tmp_path):
     """People take the `# ` away and save. Bash (the backup scripts) and python-dotenv (the
     services) must both read the line then, and to the same value. A comment that wraps into

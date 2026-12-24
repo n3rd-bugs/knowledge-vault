@@ -507,8 +507,8 @@ sends one push of its own per missing report, because a pass that hangs or never
 
 The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
 install, or with an update that failed or was refused, until the machine says something better. Two are left out: who
-has sent nothing since that release was due, because a machine looks for one when a session starts, and a project that
-has sent nothing since its machine first sent with current hooks, because a finished project never sends again.
+was up to date when it last sent something, because a machine looks for a release when a session starts, and a project
+that has sent nothing since its machine first sent with current hooks, because a finished project never sends again.
 `HOOKS NOT SIGNED` means that the newest release does not hold the scripts of this checkout, or that there is none yet:
 `make deploy` signs what is live then.
 

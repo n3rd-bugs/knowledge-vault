@@ -135,6 +135,10 @@ A backup is proven only when it has been restored. `make restore-test` does that
 every month: `systemctl --user enable --now kb-restore-test.timer`. Until it has run, the morning push says
 `drill: no record`, and once a week it raises an alert.
 
+When all of this works, run `make deploy` once. It also signs the scripts of the session hooks, so that every machine
+can update itself (step 8). Until then the morning push says `HOOKS NOT SIGNED`. A machine that was set up before that
+deploy does not know the key yet: run `~/.claude/hooks/update.sh` there once.
+
 ## 6. A public address (optional)
 
 Needed for claude.ai, for phones, and for machines outside your network. You need a Cloudflare tunnel and a

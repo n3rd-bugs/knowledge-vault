@@ -149,24 +149,34 @@ def read_piece(text: str) -> Piece | None:
     )
 
 
-def note(conn: psycopg.Connection, project: str, meta: dict[str, Any], piece: Piece) -> None:
+def note(
+    conn: psycopg.Connection,
+    project: str,
+    meta: dict[str, Any],
+    piece: Piece,
+    arrived: datetime | None = None,
+) -> bool:
     """Keep the state that a piece brought, inside the transaction that stores the piece and its
-    ``meta``. Never raises: a failure takes back only what was done here."""
+    ``meta``. ``arrived`` is when that was, if not now. Never raises: a failure takes back only
+    what was done here, and the answer is False."""
     try:
         with conn.transaction():
             usual = conn.execute("SHOW lock_timeout").fetchone()[0]
             conn.execute(_SET_LOCK_WAIT, (_LOCK_WAIT,))
-            _keep(conn, project, meta, piece)
+            _keep(conn, project, meta, piece, arrived)
             conn.execute(_SET_LOCK_WAIT, (usual,))  # for what follows in this transaction
     except Exception as e:  # noqa: BLE001 — see the module docstring
         why = (str(e).splitlines() or [""])[0]
         logger.warning("the state of a session was not kept (%s: %s)", type(e).__name__, why)
+        return False
+    return True
 
 
 def fill(days: int) -> int:
     """Keep the states of the pieces that arrived in the last ``days`` days, in their order, and
     say how many pieces had one. For the day on which the feature is switched on: the rows are
-    those that the arrival would have written, and a second run changes nothing."""
+    those that the arrival would have written, and a second run changes nothing. As there, a
+    piece that cannot be read costs one warning."""
     scope.require_owner("the state of the sessions")
     if settings.kb_status_days <= 0:
         raise InvalidOperation("KB_STATUS_DAYS is 0, so the state of the sessions is not kept")
@@ -183,9 +193,8 @@ def fill(days: int) -> int:
             project, text, meta, arrived = conn.execute(
                 "SELECT project, content, meta, created_at FROM ingest_queue WHERE id = %s", (id_,)
             ).fetchone()
-            if (piece := read_piece(text)) is not None:
-                _keep(conn, project, meta, piece, arrived)
-                kept += 1
+            piece = arriving("session", meta["source_uri"], text)
+            kept += piece is not None and note(conn, project, meta, piece, arrived)
     return kept
 
 
@@ -194,7 +203,7 @@ def _keep(
     project: str,
     meta: dict[str, Any],
     piece: Piece,
-    arrived: datetime | None = None,
+    arrived: datetime | None,
 ) -> None:
     """A piece that is older than the known state changes nothing: it can be sent again, and two
     can arrive in the wrong order. A machine whose clock is fast gets no session ahead of now.

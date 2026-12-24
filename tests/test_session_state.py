@@ -754,6 +754,16 @@ def test_fill_writes_the_rows_that_the_arrival_would_have_written(kb):
     assert states() == arrived
 
 
+def test_fill_passes_over_a_piece_that_cannot_be_read_or_kept(kb, caplog):
+    send("[" * 100_000 + "\n")  # nested too deep to be read
+    send({"forkedFrom": {"sessionId": "x\0y"}}, says("Pushed."), sid=COPY)  # no text for a table
+    send(typed("Go."), says("Done."))
+    caplog.clear()
+    assert session_state.fill(3) == 1
+    assert [r.levelname for r in caplog.records] == ["WARNING"] * 2
+    assert "Pushed" not in caplog.text and list(states()) == [(ACME, SID)]
+
+
 def test_fill_reads_only_the_last_days_and_only_for_the_owner(kb):
     send(typed("Go."), says("Done."))
     with db.transaction() as conn:

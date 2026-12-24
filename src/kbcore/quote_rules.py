@@ -33,6 +33,8 @@ _NEGATION = re.compile(
 _NUMBER = re.compile(r"0x[0-9a-f]+|\d+(?:[.:]\d+)*", re.IGNORECASE)
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d+[.)][ \t]+")
+# Where a sentence, a paragraph or a list entry begins. A new line alone can be a wrapped one.
+_BEGIN = re.compile(r"\A|[.!?:;][^\w\s]*\s+|\n\s*\n\s*|\n[ \t]*(?=(?:[-*+]|\d{1,2}[.)])[ \t])")
 # How a model says that the passage goes on: no word of it, and nothing that it changed.
 _LEFT_OUT = re.compile(r"^(?:\s|\.{3,}|…|\[(?:\.{3}|…)\])+|(?:\s|\.{3,}|…|\[(?:\.{3}|…)\])+$")
 
@@ -84,13 +86,19 @@ def true_span(span: str, quote: str, text: str) -> str:
             break
         last = b
     # A changed or lost word at either end has no match, but it has its place in the passage.
-    start, end = left + first.a, left + last.a + last.size
+    copied = start = left + first.a
+    end = left + last.a + last.size
     start -= _unmatched(quote[: first.b], text[start])
     end += _unmatched(quote[last.b + last.size :], text[end - 1])
     start, end = max(0, start), min(len(text), end)
     for _ in range(_MAX_WORD):
         start -= _inside_a_word(text, start)
         end += _inside_a_word(text, end)
+    # In front it can also be a word of the model's own ("Note: "). The text before then has a
+    # few letters of it at most, and the passage does not begin in the sentence before.
+    if all(b.size <= _MIN_LETTERS for b in blocks[: blocks.index(first)]):
+        begins = (m.end() for m in _BEGIN.finditer(text, left, end))
+        start = next((b for b in begins if start <= b <= copied + 1), start)
     return text[start:end]
 
 

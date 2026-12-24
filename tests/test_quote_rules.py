@@ -119,6 +119,58 @@ def test_a_word_lost_before_the_full_stop_is_seen():
     assert passage.endswith("guests cannot") and changed_fact(quote, passage) == "a negation"
 
 
+RULE = (
+    "Section numbers are cited in the code and in the tests, so a chapter keeps its own number "
+    "when another one is taken out of the plan, and a new chapter always goes to the end."
+)
+
+
+@pytest.mark.parametrize("head", ["Note: ", "The ", "Also, ", "Finding: "])
+@pytest.mark.parametrize(
+    "before",
+    [
+        "The plan names them (see chapter 11). ",
+        "The plan has them, the notes do not. ",
+        "The largest one is chapter 11:\n",
+        "## Chapter 11\n\n",
+        "- the largest one is chapter 11\n- ",
+        "1. the notes have none\n2. ",
+    ],
+)
+def test_a_word_in_front_of_a_copy_does_not_reach_into_the_sentence_before(head, before):
+    """Such a word has no match in the text. The passage was moved back by its length, and the
+    number or the "not" that stands there looked like one that the copy had lost."""
+    text = f"Old notes. {before}{RULE} Next."
+    window, _ratio = find_span(head + RULE, text, 0.95)
+    passage = true_span(window, head + RULE, text)
+    assert passage in (RULE, "- " + RULE, "2. " + RULE)
+    assert changed_fact(head + RULE, passage) is None
+
+
+@pytest.mark.parametrize(
+    ("before", "source", "quote", "changed"),
+    [
+        ("See 11. ", "Never restart it", "Always restart it", "a negation"),
+        ("See 11. ", "No. The worker is stopped", "Yes, the worker is stopped", "a negation"),
+        ("See 11. ", "Never. The worker is stopped", "Yes, the worker is stopped", "a negation"),
+        ("The pass runs ", "without\na worker", "with a worker", "a negation"),
+        ("The pass runs ", "without\na worker", "only a worker", "a negation"),
+        ("See this. ", "30 workers are started", "Many workers are started", "a number"),
+        ("", "No. The worker is stopped", "Yes, the worker is stopped", "a negation"),
+        ("", "wait(k=10)\n\n    stop the worker", "wait(k=) stop the worker", "a number"),
+        ("Do this\n", "3. Stop the worker", "Step 3: Stop the worker", None),
+    ],
+)
+def test_a_changed_start_of_the_passage_is_still_seen(before, source, quote, changed):
+    rest = (
+        " while the nightly pass runs on the card, because both of them write to the same table, "
+        "and the owner has to start the whole pass again on the next day, after the backup."
+    )
+    text, quote = f"{before}{source}{rest} Next.", quote + rest
+    window, _ratio = find_span(quote, text, 0.95)
+    assert changed_fact(quote, true_span(window, quote, text)) == changed
+
+
 @pytest.mark.parametrize("dots", [" ...", "...", " …", " [...]", " […]"])
 def test_dots_say_that_the_passage_goes_on_and_change_nothing(dots):
     """What follows in the text is no part of the quote: here a number, there a "not"."""
@@ -181,8 +233,9 @@ def test_the_gate_stores_a_copy_that_says_the_same(kb):
         _item("another port", ports.replace(",", ", ").replace("8323", "8324")),
         _item("read once", twice.replace("_", "")),
         _item("the opposite", twice.replace("_not_ ", "")),
+        _item("a word in front", "Note: " + twice),
     ]
-    assert extract_and_ingest(text, "acme", "test://slips", extractor=lambda _t: items) == (2, 2)
+    assert extract_and_ingest(text, "acme", "test://slips", extractor=lambda _t: items) == (3, 2)
     with connect() as conn:
         stored = dict(conn.execute("SELECT title, meta->>'quote' FROM items").fetchall())
-    assert stored == {"the ports": ports, "read once": twice}
+    assert stored == {"the ports": ports, "read once": twice, "a word in front": twice}

@@ -95,25 +95,9 @@ SETTINGS_MEMBERS="not_checked"
 KB_STATE_DIR="${KB_STATE_DIR:-${HOME}/kb/state}"
 KB_STATE_DIR="${KB_STATE_DIR/#\~/${HOME}}"
 write_drill_status() {
-  local result="$1"
   mkdir -p "${KB_STATE_DIR}" || return 1
-  python3 - "${KB_STATE_DIR}" "${MODE}" "${IDENTITY_STATE}" "${result}" "${NEWEST##*/}" "${SETTINGS_SHAPE}" "${SETTINGS_MEMBERS}" <<'PY_STATUS'
-import datetime, json, os, sys, tempfile
-from pathlib import Path
-
-root = Path(sys.argv[1])
-data = dict(time=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            mode=sys.argv[2], identity=sys.argv[3], result=sys.argv[4],
-            dump=sys.argv[5], settings_shape=sys.argv[6], settings_members=sys.argv[7])
-fd, name = tempfile.mkstemp(prefix='.restore-drill-', dir=root)
-try:
-    with os.fdopen(fd, 'w') as out:
-        json.dump(data, out)
-    os.replace(name, root / 'restore-drill.json')
-finally:
-    if os.path.exists(name):
-        os.unlink(name)
-PY_STATUS
+  python3 "${REPO_DIR}/scripts/drill_status.py" "${KB_STATE_DIR}" "${MODE}" "${IDENTITY_STATE}" "$1" \
+    "${NEWEST##*/}" "${SETTINGS_SHAPE}" "${SETTINGS_MEMBERS}"
 }
 fail() { echo "restore_test: FAIL — $*" >&2; write_drill_status failed || true; cleanup; exit 1; }
 # Two scopes on purpose. The mid-script call below must clear only a LEFTOVER

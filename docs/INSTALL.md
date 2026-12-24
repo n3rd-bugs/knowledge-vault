@@ -193,6 +193,19 @@ A backup is proven only when it has been restored. `make restore-test` does that
 every month: `systemctl --user enable --now kb-restore-test.timer`. Until it has run, the morning push says
 `drill: no record`, and once a week it raises an alert.
 
+That proves the copies on this disk. The ones on Drive open only with your recovery key, so prove them yourself, with
+the packages of step 8. In PowerShell on the computer that has the key, or without the first half in a terminal on the
+server, where the script asks for the key and shows nothing:
+
+```powershell
+Get-Content kb-backup-recovery-key.txt | ssh SERVER kb/repo/scripts/offsite_proof.sh
+```
+
+It makes a vault from the three files on Drive alone, asks it, and deletes everything. That needs twelve times the size
+of the dump as free disk space. `scripts/offsite_proof.sh --fetch`, up to a day before, does the download without the
+key. The key is in memory only while the files are opened. Never paste it into a chat: chats go into the vault. If the
+settings copy has a key of its own, send both. `KB_OFFSITE_PROOF_DAYS` in `.env` reminds you.
+
 When all of this works, run `make deploy` once. It also signs the scripts of the session hooks, so that every machine
 can update itself (step 8). Until then the morning push says `HOOKS NOT SIGNED`. A machine that was set up before that
 deploy does not know the key yet: run `~/.claude/hooks/update.sh` there once.

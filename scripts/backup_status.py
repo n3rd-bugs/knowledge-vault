@@ -156,7 +156,7 @@ def main() -> None:
     record["offsite_proven_at"] = (
         drill.get("time")
         if drill.get("mode") == "offsite" and drill.get("result") == "pass"
-        else previous.get("offsite_proven_at")
+        else drill.get("offsite_proven_at") or previous.get("offsite_proven_at")
     )
     # A leg that a flag skipped, or that a failed run never reached, says nothing about the
     # copies that exist, so its last result stays, with its time. A result for another

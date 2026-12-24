@@ -42,6 +42,9 @@ class FleetSettings(BaseSettings):
     # When it lasts fewer weeks than this, the morning push gets an ALERT line
     # (kbworker.digest_drive_lines). 0 = it is not read, and there is no line.
     kb_drive_alert_weeks: int = 0
+    # Once a week the morning push says that the offsite copy was not opened with the owner's key
+    # (scripts/offsite_proof.sh) for more than so many days. 0 = never.
+    kb_offsite_proof_days: int = 0
     # A stamped session whose latest chunk ends below its transcript size for longer
     # than this is an OPEN TAIL (the flush stopped short and nothing resumed it).
     kb_fleet_tail_hours: int = 24

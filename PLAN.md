@@ -728,6 +728,15 @@ against the newest nightly report inside it, and adds a line to `~/kb/trial/log.
 the first search was answered, verdict. While the pass or a backup runs, the copy gets no model server, and a short
 pass in it (`--night`) is refused; so it is when the real one could begin before it ends.
 
+`scripts/offsite_proof.sh` does this with the copies on Drive, which only the owner's recovery key opens. The key comes
+over ssh or is asked for in the terminal. The script fetches the newest three copies, opens them, makes a trial from
+nothing else, and writes the result into `restore-drill.json`, where the morning push finds it. A copy that does not
+open or lacks a file, and a vault that does not answer, are a failed drill; another key changes nothing. The key goes
+through pipes only: it is in no file, argument, output or swap (without a systemd scope that keeps off the swap, the
+script stops before it reads the key). What it opened, the settings among it, lies in `~/kb/trial/proof` only while it
+runs. A local drill keeps the date of the last proof. With `KB_OFFSITE_PROOF_DAYS` above 0, the push of the weekly day
+asks for the key when that date is older.
+
 ## 10. Access model
 
 | Who | Credential | Reaches |

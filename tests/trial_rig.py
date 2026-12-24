@@ -55,7 +55,9 @@ case "$*" in
   "exec kb-trial pg_isready "*) exit "${STUB_READY_RC-0}" ;;
   "exec -i kb-trial psql "*" -f -")
     cat > "$STUB_DIR/loaded.sql"
-    [ -z "${STUB_HANG-}" ] || { touch "$STUB_DIR/hangs"; sleep 60; }
+    # until the test takes the file away, a minute at most
+    [ -z "${STUB_HANG-}" ] || touch "$STUB_DIR/hangs"
+    for _ in $(seq 600); do [ -f "$STUB_DIR/hangs" ] || break; sleep 0.1; done
     [ -z "${STUB_LOAD_ERROR-}" ] || { printf '%s\n' "$STUB_LOAD_ERROR" >&2; exit 3; } ;;
   "exec kb-trial psql -U kb -d kb -q -c ANALYZE") ;;
   "exec kb-trial psql -U kb -d kb -At -c SELECT "*) cat "$STUB_DIR/counts" ;;

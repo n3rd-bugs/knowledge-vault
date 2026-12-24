@@ -10,6 +10,8 @@
 #   fetch <dest-dir>      pull the newest kb-*.sql.zst.age from the remote,
 #                         decrypt with the KB_AGE_IDENTITY key file, print the
 #                         decrypted dump's path on stdout (all logs on stderr).
+#   pull <dest-dir>       the newest dump, originals and settings as they lie there,
+#                         still encrypted (no key is needed); print their paths.
 #   space                 print what the account behind the remote holds, as one
 #                         line of JSON: total, used, free and trashed bytes, as far
 #                         as the remote knows them.
@@ -80,6 +82,8 @@ RCLONE_BIN="${KB_RCLONE_BIN:-rclone}"
 # archive (kb-raw-YYYY-MM-DD.tar.zst.age) rides the SAME encrypt+push+prune
 # path, pruned independently of the dumps so neither family evicts the other.
 NAME_RE='^kb-[0-9]{4}-[0-9]{2}-[0-9]{2}\.sql\.zst\.age$'
+RAW_RE='^kb-raw-[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.zst\.age$'
+SETTINGS_RE='^kb-secrets-[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.age$'
 
 # Derive a family regex from an artifact basename by replacing its date with the
 # date pattern and anchoring +.age — e.g. kb-2026-07-18.sql.zst -> the dump
@@ -198,7 +202,7 @@ cmd_fetch() {
   local family_re="${NAME_RE}"
   case "${2:-dump}" in
     dump) family_re="${NAME_RE}" ;;
-    raw) family_re='^kb-raw-[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.zst\.age$' ;;
+    raw) family_re="${RAW_RE}" ;;
     *) family_re="$2" ;;  # an explicit regex, for forward-compat
   esac
   [[ -d "${dest}" ]] || die "destination directory missing: ${dest}"
@@ -226,6 +230,23 @@ cmd_fetch() {
   printf '%s\n' "${out}"
 }
 
+cmd_pull() {
+  local dest="$1" listing family newest
+  [[ -d "${dest}" ]] || die "destination directory missing: ${dest}"
+  require_remote_config
+  command -v "${RCLONE_BIN}" >/dev/null 2>&1 || die "rclone not found"
+  listing="$("${RCLONE_BIN}" lsf --files-only "${KB_RCLONE_REMOTE}")" \
+    || die "rclone lsf failed for ${KB_RCLONE_REMOTE}"
+  for family in "${NAME_RE}" "${RAW_RE}" "${SETTINGS_RE}"; do
+    newest="$(printf '%s\n' "${listing}" | grep -E "${family}" | sort -r | head -n 1 || true)"
+    [[ -n "${newest}" ]] || die "no objects matching ${family} on ${KB_RCLONE_REMOTE}"
+    "${RCLONE_BIN}" copy "${KB_RCLONE_REMOTE}/${newest}" "${dest}" || die "rclone copy (pull) failed"
+    [[ -s "${dest}/${newest}" ]] || die "fetched object missing or empty"
+    log "fetched ${newest}"
+    printf '%s\n' "${dest}/${newest}"
+  done
+}
+
 cmd_space() {
   require_remote_config
   command -v "${RCLONE_BIN}" >/dev/null 2>&1 || die "rclone not found"
@@ -246,11 +267,15 @@ case "${1:-}" in
     [[ $# -ge 2 && $# -le 3 ]] || die "usage: offsite.sh fetch <dest-dir> [dump|raw]"
     cmd_fetch "$2" "${3:-dump}"
     ;;
+  pull)
+    [[ $# -eq 2 ]] || die "usage: offsite.sh pull <dest-dir>"
+    cmd_pull "$2"
+    ;;
   space)
     [[ $# -eq 1 ]] || die "usage: offsite.sh space"
     cmd_space
     ;;
   *)
-    die "usage: offsite.sh {push <artifact> | fetch <dest-dir> [dump|raw] | space}"
+    die "usage: offsite.sh {push <artifact> | fetch <dest-dir> [dump|raw] | pull <dest-dir> | space}"
     ;;
 esac

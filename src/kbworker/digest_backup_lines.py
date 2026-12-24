@@ -181,4 +181,22 @@ def backup_fact_lines(
             and not (isinstance(backup, Mapping) and _instant(backup.get("offsite_proven_at")))
         ):
             parts.append(f"offsite path last proven {at.astimezone(tz).date()}")
-    return ["backup: " + ", ".join(parts)] if parts else []
+    lines = ["backup: " + ", ".join(parts)] if parts else []
+    return lines + _proof_line(counts, now, tz)
+
+
+def _proof_line(counts: Mapping[str, Any], now: datetime, tz: tzinfo | None) -> list[str]:
+    """Once a week: nobody has opened the offsite copy with the owner's key for too long."""
+    days, backup = config.settings.kb_offsite_proof_days, counts.get("backup")
+    if days <= 0 or not _valid(backup) or backup.get("offsite_enabled") is not True:
+        return []
+    drill = counts.get("restore_drill")
+    drill = drill if isinstance(drill, Mapping) else {}
+    dates = [backup.get("offsite_proven_at"), drill.get("offsite_proven_at")]
+    if (drill.get("mode"), drill.get("result")) == ("offsite", "pass"):
+        dates.append(drill.get("time"))
+    proven = max(filter(None, map(_instant, dates)), default=None)
+    if not _weekly_day(counts, now) or (proven and now - proven <= timedelta(days=days)):
+        return []
+    last = f"not opened since {proven.astimezone(tz).date()}" if proven else "never opened"
+    return [f"offsite copy: {last}, bring the key: scripts/offsite_proof.sh"]

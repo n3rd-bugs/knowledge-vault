@@ -135,7 +135,7 @@ def test_what_is_never_drawn(no_notes):
     assert [s.uuid for s in drawn.cases] == ["u1"]
     assert drawn.left_out == {
         "a second text of the same prompt": 1,
-        "the session ended at the prompt": 1,
+        "no step after the notes": 1,
         "a question of the search test": 2,
     }
 
@@ -190,6 +190,13 @@ def test_the_new_notes_are_unconfirmed_ones_of_the_last_days(kb):
     drawn = help_draw.draw(help_draw.Found(DAY, until), ["text of new 3"])
     assert {n["title"] for n in drawn.notes} == {f"new {n}" for n in range(9) if n != 3}
     assert drawn.left_out["a question of the search test"] == 1
+    short = help_draw.Found(until - timedelta(days=2), until)  # none from before the period
+    assert {n["title"] for n in help_draw.draw(short, []).notes} == {
+        "new 0",
+        "new 1",
+        "new 7",
+        "new 8",
+    }
 
 
 # ----------------------------------------------------------------- the folder

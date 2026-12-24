@@ -183,11 +183,12 @@ def draw(found: Found, asked: list[str], own: str = "") -> Drawn:
     room = {shown.project: MAX_OTHER_OF_PROJECT for shown in others}
     cases += _fill([], others, OTHER_CASES, MAX_OTHER_OF_SESSION, room)
 
-    new = recall_log.new_notes(found.until - NOTES_FROM, found.until, 2 * NOTES)
+    first = max(found.since, found.until - NOTES_FROM)
+    new = recall_log.new_notes(first, found.until, 2 * NOTES)
     notes = [n for n in new if not holds_question(f"{n['title']}\n{n['body']}", asked)]
     left_out = {
         "a second text of the same prompt": len(found.proven) - len(once),
-        "the session ended at the prompt": len(once) - len(went_on),
+        "no step after the notes": len(once) - len(went_on),
         "a question of the search test": len(went_on) - len(pool) + len(new) - len(notes),
     }
     return Drawn(sorted(cases, key=_place), notes[:NOTES], left_out)

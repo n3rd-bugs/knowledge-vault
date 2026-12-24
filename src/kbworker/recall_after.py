@@ -99,7 +99,7 @@ class Session:
         self._last = ""  # the session's last words so far
         self._known: deque[str] = deque()
         self._known_chars = 0
-        self._reviews: set[object] = set()  # the calls that may reject a note
+        self._reviews: set[str] = set()  # the calls that may reject a note
 
     def take(self, project: str, line: str, record: dict[str, Any]) -> None:
         """The next record. One that was sent twice counts once; bookkeeping has no uuid."""

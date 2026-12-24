@@ -23,7 +23,7 @@ import re
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
-from kbcore import program_text
+from kbcore import program_text, typed_login
 from kbcore.config import settings
 
 #: A piece of a transcript in which nobody said anything is a few KB of bookkeeping (19 in three
@@ -37,39 +37,6 @@ FEW_WORDS = 0.001
 _SPOKEN_MODES = ("prompt", "task-notification")
 _NOTICE = program_text.NOTICE
 _ANSWER = "Answer: "
-#: A question that asks for a credential. The scrubber knows one by its form or by the word
-#: before it, and here that word stands in another line.
-_ASKS_SECRET = re.compile(r"pass(?:word|phrase|code)|secret|api.?key|access.?token", re.IGNORECASE)
-_WORDS = (
-    r"(?:pass)?keys?|cred(?:ential)?s?|(?:log|sign)[ -]?(?:ins?|into|on)"
-    r"|puk|pwd?|passwd|passwort|kennwort|zugangsdaten|psk|otp|2fa"
-    r"|(?:one-?time|verification|security|access|recovery|backup|pairing|unlock|sms|app"
-    r"|\d[ -]?digit)[ -]?codes?"
-)
-#: Words for a login or a PIN. Each has a second meaning: "the primary key", "pin 12".
-_LOGIN = re.compile(rf"\b(?:{_WORDS}|tokens?|pins?)\b", re.IGNORECASE)
-#: Words beside which a password stands now and then: "Which user shall I test with?"
-_BESIDE = re.compile(
-    rf"\b(?:{_WORDS}|token|users?|usernames?|accounts?|auth(?:enticat\w+)?|unlock|access"
-    r"|bearer|pass(?=:? (?:is )?\S*\d))\b",
-    re.IGNORECASE,
-)
-#: What a program returns is no PIN: "Which error code?" / "4001 for a missing field".
-_PIN = re.compile(
-    r"\b(?:pins?|puk|otp|2fa|unlock|(?<!error )(?<!exit )(?<!status )(?<!return )(?:pin)?codes?)\b",
-    re.IGNORECASE,
-)
-#: What a password looks like and a word does not: six signs with a letter and a digit among them,
-#: but not sha256 or OAuth2. And a PIN: a number of its own with four digits or more. Every part
-#: has an end, because somebody may paste a whole log.
-_LIKE_A_PASSWORD = re.compile(
-    r"(?<!\w)(?!(?:sha|aes|rsa|ed|base|hmac|oauth|uuid|utf)-?\d{1,5}\b)"
-    r"(?=[^\s=]{0,40}?\d)(?=[^\s=]{0,40}?[^\W\d_])\S{6}",
-    re.IGNORECASE,
-)
-_LIKE_A_PIN = re.compile(r"(?<![\w.-])(?<!\d[:/])(?:\d{4,}|\d{3} \d{3})(?![\w-]|[.:/]\d)")
-_HIDDEN = "[REDACTED:answer]"
-
 #: Whose words a record holds (:func:`speaker`).
 PERSON, CLAUDE, AGENT, SESSION, SUMMARY, PROGRAM = (
     "person",
@@ -205,35 +172,22 @@ class Answered(NamedTuple):
     note: str  # typed beside the answer, or empty
     typed: bool  # the answer holds words of the person's own, alone or beside a chosen option
     text: str  # all of it, as :func:`record_text` gives it
-
-
-def speaks_of_a_login(text: str) -> bool:
-    """Whether ``text`` holds a word for a credential, in whatever meaning."""
-    return _ASKS_SECRET.search(text) is not None or _LOGIN.search(text) is not None
-
-
-def _is_a_login(question: str, typed: str) -> bool:
-    """Whether what somebody typed into a dialog is a credential, as far as its form and the words
-    in it and in the question tell. To a question about a password one word is enough."""
-    about = f"{question}\n{typed}"
-    named = _ASKS_SECRET.search(about) or _BESIDE.search(about)
-    return bool(
-        (named and _LIKE_A_PASSWORD.search(typed))
-        or (_PIN.search(about) and _LIKE_A_PIN.search(typed))
-        or (_ASKS_SECRET.search(question) and re.fullmatch(r"\S{6,}", typed))
-    )
+    around: str  # what else was written there: the header, the options, questions for a login
 
 
 def answered(result: Any) -> list[Answered]:
     """The answered questions of a dialog (the ``toolUseResult`` of its record), word for word,
     so that an extracted quote can still be checked against them. With an answer goes what the
-    chosen options stood for, and a note that was typed beside it."""
+    chosen options stood for, and a note that was typed beside it. A login that somebody typed is
+    left out (:mod:`kbcore.typed_login`)."""
     if not isinstance(result, dict):
         return []
     questions, answers = result.get("questions"), result.get("answers")
     notes = result.get("annotations")
     if not isinstance(questions, list) or not isinstance(answers, dict):
         return []
+    texts = [asked.get("question") for asked in questions if isinstance(asked, dict)]
+    for_a_login = [t for t in texts if isinstance(t, str) and typed_login.asks_for_one(t)]
     out = []
     for place, asked in enumerate(questions, 1):
         question = asked.get("question") if isinstance(asked, dict) else None
@@ -251,15 +205,17 @@ def answered(result: Any) -> list[Answered]:
         beside = notes.get(question) if isinstance(notes, dict) else None
         note = str(beside.get("notes") or "") if isinstance(beside, dict) else ""
         note = note if note.strip() else ""
-        if typed and _is_a_login(question, answer):
-            answer = _HIDDEN
-        if note and _is_a_login(f"{question}\n{answer}", note):
-            note = _HIDDEN
+        header = str(asked.get("header") or "")
+        offers = [f"{o['label']}: {o.get('description') or ''}" for o in options]
+        around = "\n".join([header, *offers, *(q for q in for_a_login if q != question)])
+        if typed:
+            answer = typed_login.without_logins(f"{header}\n{question}", around, answer)
+        note = typed_login.without_logins(f"{header}\n{question}\n{answer}", around, note)
         lines = [f"Question: {question}", f"{_ANSWER}{answer}", *(f"({m})" for m in meanings)]
         lines += [f"Note: {note}"] if note else []
         labels = tuple(o["label"] for o in options)
         text = "\n".join(lines)
-        out.append(Answered(place, question, answer, labels, meanings, note, typed, text))
+        out.append(Answered(place, question, answer, labels, meanings, note, typed, text, around))
     return out
 
 

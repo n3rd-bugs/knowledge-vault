@@ -223,10 +223,16 @@ def test_a_notice_full_of_open_tags_takes_no_time():
     assert time.process_time() - began < 5
 
 
-def _asked(question: str, answer: str, *options: tuple[str, str], notes: str | None = None) -> str:
+def _asked(
+    question: str,
+    answer: str,
+    *options: tuple[str, str],
+    notes: str | None = None,
+    header: str = "Choice",
+) -> str:
     offered = [{"label": label, "description": text} for label, text in options]
     result = {
-        "questions": [{"question": question, "options": offered}],
+        "questions": [{"question": question, "header": header, "options": offered}],
         "answers": {question: answer},
     }
     if notes:
@@ -254,6 +260,7 @@ def test_each_answer_of_a_dialog_can_be_read_on_its_own():
     the texts together are what the night reads of the dialog."""
     several = {
         "question": "What shall the backup do?",
+        "header": "Backup",
         "options": [
             {"label": "Encrypt it", "description": "With a second key"},
             {"label": "Copy it twice", "description": "Also to the second site"},
@@ -276,6 +283,8 @@ def test_each_answer_of_a_dialog_can_be_read_on_its_own():
         typed=False,
         text="Question: What shall the backup do?\nAnswer: Encrypt it, Copy it twice\n"
         "(With a second key)\n(Also to the second site)\nNote: only until January",
+        around="Backup\nEncrypt it: With a second key\n"
+        "Copy it twice: Also to the second site\nNeither: ",
     )
     assert (second.place, second.answer, second.typed) == (3, "Postgres", False)
     assert (third.place, third.labels, third.meanings, third.typed) == (4, (), (), True)
@@ -321,54 +330,34 @@ def test_a_password_typed_as_an_answer_is_not_read():
     assert _asked(question, "correct-horse-7").endswith("Answer: [REDACTED:answer]")
     keep = ("Keep-it", "Leave the old one")
     assert "Answer: Keep-it" in _asked(question, "Keep-it", keep), "an offered choice is none"
-    assert "in the vault of the office" in _asked(question, "in the vault of the office")
-
-
-@pytest.mark.parametrize(
-    ("question", "typed"),
-    [
-        ("What are the DB creds for the tests?", "acme / horse7battery"),
-        ("Which user shall I test with?", "acme / horse7battery"),
-        ("Which box is it?", "the old one, log in as acme using horse7battery"),
-        ("Which box is it?", "the old one, user acme pass horse7battery"),
-        ("Which box is it?", "the old one, the PIN of the phone is 4711"),
-        ("What is the code from your app?", "482 913"),
-        ("What is the license key of the IDE?", "7KQ2-M4XT-99AB"),
-    ],
-)
-def test_a_login_typed_into_a_dialog_is_not_read(question, typed):
-    """Its form and one word for a login, there or in the question, tell it from a decision."""
-    assert _asked(question, typed) == f"Question: {question}\nAnswer: [REDACTED:answer]"
-    beside = _asked(f"{question} Or later?", "Now", ("Now", ""), notes=typed)
+    beside = _asked(f"{question} Or later?", "Now", ("Now", ""), notes="horse7battery")
     assert beside.endswith("Answer: Now\nNote: [REDACTED:answer]")
 
 
 @pytest.mark.parametrize(
-    ("question", "typed"),
+    ("question", "typed", "header", "option"),
     [
-        ("Who may write mail?", "every session with a token of the same project"),
-        ("What do we store of a token?", "only its sha256"),
-        ("How should people get in?", "with an OAuth2 login, no accounts of our own"),
-        ("How long may a text be?", "5000 tokens: more does not fit"),
-        ("Which model shall read it?", "gemma4:31b, it needs fewer tokens than qwen3:14b"),
-        ("Which port has the login page?", "8323, as today"),
-        ("Which release do we ship?", "v2.1.0-rc1, the code of last week waits"),
-        ("Which relay shall switch the pump?", "the one on pin 12 of the esp32s3"),
-        ("What do we do with the user acme?", "leave it until 2026-12-31"),
-        ("Which license shall the repo have?", "Apache-2.0"),
-        ("Which error code do we return?", "4001 for a missing field, 4002 for a wrong one"),
+        ("What shall I use for the role acme?", "horse7battery", "DB password", "Nothing"),
+        ("What opens the test phone?", "4711", "PIN", "Nothing"),
+        ("How do I reach the box?", "horse7battery", "Box", "With the password, type it here"),
     ],
 )
-def test_a_decision_about_logins_is_read(question, typed):
-    assert _asked(question, typed) == f"Question: {question}\nAnswer: {typed}"
+def test_the_word_for_a_login_can_stand_beside_the_question(question, typed, header, option):
+    offered = (option, "")
+    alone = _asked(question, typed, offered, header=header)
+    assert alone.endswith("Answer: [REDACTED:answer]")
+    beside = _asked(question, option, offered, notes=typed, header=header)
+    assert beside.endswith("Note: [REDACTED:answer]")
 
 
-@pytest.mark.parametrize("line", ["log in ", "key/", "session 4711 login of acme took 12 ms "])
-def test_a_long_text_that_somebody_pastes_is_judged_in_a_moment(line):
-    """While it is read nothing else happens, and a piece can hold a megabyte."""
-    began = time.process_time()
-    _asked("What did it print?", line * (1_000_000 // len(line)))
-    assert time.process_time() - began < 10  # it takes 0.2 seconds
+def test_a_question_for_the_password_speaks_for_the_whole_dialog():
+    """Somebody types both into the first field: "Which box?" / "acme-box, horse7battery"."""
+    asked = [{"question": "Which box?"}, {"question": "And what is the password?"}]
+    typed = {"Which box?": "acme-box, horse7battery"}
+    (one,) = answered({"questions": asked, "answers": typed})
+    assert one.answer == "[REDACTED:answer]"
+    (one,) = answered({"questions": asked[:1], "answers": typed})
+    assert one.answer == "acme-box, horse7battery"
 
 
 @pytest.mark.parametrize(

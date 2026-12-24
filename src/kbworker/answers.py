@@ -27,14 +27,8 @@ from kbcore.answers import Answer, Row
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable, EmbedderUnavailable
 from kbcore.scrub import scrub
-from kbcore.session_records import (
-    PERSON,
-    Answered,
-    answered,
-    records,
-    speaker,
-    speaks_of_a_login,
-)
+from kbcore.session_records import PERSON, Answered, answered, records, speaker
+from kbcore.typed_login import HIDDEN, speaks_of_a_login
 from kbcore.unicode_safe import clean
 
 logger = logging.getLogger("kbworker.watcher")
@@ -252,7 +246,7 @@ def _by_a_person(record: dict[str, Any]) -> bool:
 def _judged(a: Answered) -> tuple[str, str]:
     """The passage as it may be shown, and why it is not worth a note (empty if it is)."""
     if (a.typed or a.note) and _about_a_secret(a):
-        return scrub(clean(f"Question: {a.question}\nAnswer: [REDACTED:answer]"))[0], SECRET
+        return scrub(clean(f"Question: {a.question}\nAnswer: {HIDDEN}"))[0], SECRET
     quote = scrub(clean(a.text))[0]
     if "[REDACTED:" in quote:
         return quote, SECRET
@@ -265,9 +259,11 @@ def _judged(a: Answered) -> tuple[str, str]:
 
 def _about_a_secret(a: Answered) -> bool:
     """Whether the words that somebody typed may be a credential, although nothing in them looks
-    like one (that is hidden already, :mod:`kbcore.session_records`). One word for a login is
-    enough, in any meaning: few answers are typed, and the night reads this one all the same."""
-    return speaks_of_a_login(f"{a.question}\n{_one_line(f'{a.answer} {a.note}')}")
+    like one (that is hidden already, :mod:`kbcore.typed_login`). One word for a login is enough,
+    in any meaning and wherever it stands in the question and its options: few answers are typed,
+    and the night reads what is not hidden all the same."""
+    asked = f"{a.question}\n{a.around}"
+    return speaks_of_a_login(f"{asked}\n{_one_line(f'{a.answer} {a.note}')}")
 
 
 def _note(a: Answered) -> dict[str, str]:

@@ -175,6 +175,20 @@ def test_a_refused_batch_does_not_come_back_by_itself():
     assert not list(reply.parent.glob(f"{code}*"))
 
 
+def test_the_owner_can_say_no_to_what_the_dry_run_shows():
+    item, _qid = note("one")
+    code, text, reply = _opened()
+    no = ("verdicts", code, "--by", "sonnet", "--refuse")
+    assert "has no answer yet" in kb_review(*no, exit_code=1)
+    reply.write_text(answer(code, {item: "noise: empty"}))
+    assert "one of the two" in kb_review(*no, "--apply", exit_code=1)
+    before = everything()
+    assert "is set aside" in kb_review(*no)
+    assert everything() == before and text.is_file() and not reply.exists()
+    handed_out(code, hours_ago=2)
+    assert kb_review("batch").startswith("nothing to judge"), "it is not asked about again"
+
+
 def test_another_day_goes_on_with_an_answer_that_waits():
     item, _qid = note("one")
     code, text, reply = _opened()

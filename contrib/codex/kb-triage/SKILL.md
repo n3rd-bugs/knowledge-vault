@@ -38,6 +38,8 @@ change that file yourself, and never use `--for claude`.
 3. **`kb review verdicts CODE --by codex`** says what the answer would do, and changes nothing.
    - The first batch of a session: show the user these lines and ask whether to carry it out and go on alone.
    - After their yes: the same command with `--apply`, and from then on `--apply` at once for every batch.
+   - After a no: the same command with `--refuse`. Nothing is changed then, and this batch does not come back. Ask
+     whether to go on with the next one.
 4. Go on with the next batch.
 
 **Refused** means that nothing was changed. Judge the same text once more, with more care. If that is refused as well,

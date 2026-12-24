@@ -133,17 +133,27 @@ def review_verdicts_cmd(
     ),
     by: str = typer.Option(..., "--by", help="the model that judged, for example sonnet"),
     apply: bool = typer.Option(False, "--apply", help="carry it out (default: a dry run)"),
+    refuse: bool = typer.Option(
+        False, "--refuse", help="set the answer aside: the notes come in another batch"
+    ),
 ) -> None:
     """Show what the verdicts on a batch would do, and with --apply do it.
 
     keep closes the row; noise, wrong and old archive the note; dup folds it into its copy;
     confirm leaves it to you (`kb review list --show confirm`). No verdict confirms a note, and
     `kb review undo-auto --batch CODE` takes the whole batch back. A second --apply after a cut
-    goes on where the first one stopped.
+    goes on where the first one stopped. If you do not want what a dry run shows, --refuse sets
+    the answer aside; else `kb review batch` offers it again on another day.
     """
     try:
+        if apply and refuse:
+            raise InvalidOperation("say --apply or --refuse, one of the two")
         by, folder = review_verdicts.judge(by), _folder()
         code = _batch_of(folder, source)
+        if refuse:
+            _set_aside(folder, code)
+            typer.echo(f"batch {code} is set aside, its open notes come in another after a day")
+            return
         todo = _plan(folder, code, by)
         if not apply:
             typer.echo(review_batch_report.preview(todo))
@@ -177,17 +187,26 @@ def _batch_of(folder: Path, source: str) -> str:
 
 
 def _plan(folder: Path, code: str, by: str) -> review_verdicts.Plan:
-    """What the answer in the folder would do. A refused one makes room for the next: the text
-    can be judged again."""
-    _text, answer, refused = _paths(folder, code)
-    if not answer.is_file():
-        raise InvalidOperation(f"batch {code} has no answer yet, it belongs into {answer}")
+    """What the answer in the folder would do."""
+    answer = _answer(folder, code)
     try:
         said = review_verdicts.check(answer.read_text("utf-8", errors="replace"), code)
         return review_verdicts.plan(said, by)
     except InvalidOperation:
-        answer.replace(refused)
+        _set_aside(folder, code)
         raise
+
+
+def _answer(folder: Path, code: str) -> Path:
+    answer = _paths(folder, code)[1]
+    if not answer.is_file():
+        raise InvalidOperation(f"batch {code} has no answer yet, it belongs into {answer}")
+    return answer
+
+
+def _set_aside(folder: Path, code: str) -> None:
+    """A refused answer makes room for the next: the text can be judged again."""
+    _answer(folder, code).replace(_paths(folder, code)[2])
 
 
 def review_batches_cmd() -> None:

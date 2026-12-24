@@ -120,6 +120,9 @@ esac
 printf 200
 EOF
   chmod +x "$T/bin/curl"
+  # As a function, because on Windows update.sh puts Git's own programs in front of this PATH.
+  curl() { "$SELFTEST_KB/bin/curl" "$@"; }
+  export -f curl
   mkdir -p "$HOME/.claude/kb-trust"
   printf 'kb-hooks namespaces="kb-hook-release-v1" %s\n' "$(cut -d' ' -f1,2 "$T/key.pub")" \
     >"$HOME/.claude/kb-trust/allowed_signers"

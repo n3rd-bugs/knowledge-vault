@@ -204,6 +204,23 @@ def test_an_adversarial_access_line_is_cut_before_it_is_scanned(installed):
     assert record.args[4] == 401
 
 
+def test_a_request_line_with_apostrophes_does_not_stop_the_server(installed):
+    """Behind `://name:` each of them once fitted the rule for a URL in two ways, so the time
+    doubled with every one. 24 take four seconds then; 60, sent by anyone, never end."""
+    started = time.perf_counter()
+    record = logging.getLogger("uvicorn.access").makeRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("203.0.113.9:4444", "GET", "/mcp?u=https://a:" + "'x" * 24, "1.1", 401),
+        None,
+    )
+    assert time.perf_counter() - started < 0.5
+    assert record.args[2] == "/mcp?u=https://a:" + "'x" * 24, "it holds no secret"
+
+
 def test_a_long_message_is_cut_and_nothing_past_the_cap_is_emitted(installed, caplog):
     with caplog.at_level(logging.INFO, logger="kbmcp"):
         logging.getLogger("kbmcp").info("payload %s then %s", "x" * 9000, _GOOGLE)

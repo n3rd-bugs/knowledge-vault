@@ -597,7 +597,12 @@ SLOW = [
     "Pwd=**.pass1→]",
     "<password>token:</",
     "mysql mysql 1→**",
+    "mysql",
+    "mariadb",
     'login a password "-token:',
+    '**token:**\\u00a0"x1',
+    'password\\u00a0"x1',
+    "Abc: -----BEGIN PRIVATE KEY-----",
     "-----BEGIN PRIVATE KEY-----",
     "-----BEGIN PRIVATE KEY-----" + "A" * 39 + " ",
     "-----BEGIN PRIVATE KEY-----" + "A" * 40 + "\\n" + "A" * 20 + " ",
@@ -605,12 +610,27 @@ SLOW = [
 ]
 
 
-@pytest.mark.parametrize("unit", SLOW)
-def test_a_megabyte_made_to_be_slow_is_not(unit):
-    """A queue row has up to 1 MB. Each of these takes 0.05 to 0.9 s; a rule that starts over
-    at every position takes minutes. Measured is the time of this process, not the clock: other
-    work on a busy machine does not count."""
-    text = (unit * (1_000_000 // len(unit) + 1))[:1_000_000]
+def _seconds(text: str) -> float:
+    """The time of this process, not the clock: other work on a busy machine does not count."""
     started = time.process_time()
     scrub(text)
-    assert time.process_time() - started < 2.0
+    return time.process_time() - started
+
+
+@pytest.mark.parametrize("unit", SLOW)
+def test_a_megabyte_made_to_be_slow_is_not(unit):
+    """A queue row has up to 1 MB. Each of these takes 0.03 to 0.6 s, twice that when the machine
+    is busy; a rule that starts over at every position takes minutes, so the shorter texts come
+    first. The two letters at the end are there because some rules only fail when they see it."""
+    for size, limit in ((20_000, 0.3), (100_000, 0.6), (1_000_000, 2.0)):
+        assert _seconds((unit * (size // len(unit) + 1))[:size] + " z") < limit, size
+
+
+@pytest.mark.parametrize("name", FORMS)
+def test_no_short_text_takes_long(name):
+    """Where one character fits two branches of a rule, the time doubles with each of them. In the
+    rule for a URL that was the apostrophe: 24 of them took four seconds, and a request line with
+    60 would have stopped the server for good."""
+    before = FORMS[name][0].split("%s")[0]
+    for unit in ("'x", '"x', "`x", "\\'x", '\\"x', "\\x", "1a", "$a", "a.", "**a", "(a", "a "):
+        assert _seconds(f"{before}x{unit * 24} z") < 0.5, unit

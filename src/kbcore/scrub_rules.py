@@ -46,7 +46,7 @@ def _inside(ends: str) -> str:
     two. A backslash is part of it, unless it makes an escape or belongs to a regular
     expression."""
     return rf"""(?: [^{_NO}{ends}\\] | \\{{0,7}}[{ends}] (?! [{_NO}\"'`\\,;:.)\]}}>/|&+] | \Z )
-                 | \\{{1,8}} (?! [{_NO}{ends}\\bBdDfnrsStwW] | u00[01] | \Z ) )"""
+                 | \\{{1,8}} (?! [{_NO}{ends}\\bBdDfnrsStwW] | u00(?:[01]|a0) | \Z ) )"""
 
 
 _ANY = _inside("\"'`")
@@ -132,7 +132,8 @@ _SEP = r"(?: \\[nrt] | [^A-Za-z0-9+/={}\[\]:-] )"
 _NEXT = (
     rf"{_SEP}{{0,40}}+ (?: [-+] {_SEP}{{0,40}}+ ){{0,2}} (?: \d{{1,6}} (?: : | {_SEP} ){{1,4}} )?"
 )
-_HEAD = r"[A-Z][A-Za-z-]{2,20}:\x20[^\"\\\x00-\x1f]{1,90}"  # `Proc-Type: 4,ENCRYPTED`
+# `Proc-Type: 4,ENCRYPTED`; never across the next BEGIN, or each one reads all that follow.
+_HEAD = r"[A-Z][A-Za-z-]{2,20}:\x20(?: (?!-----BEGIN\x20) [^\"\\\x00-\x1f] ){1,90}"
 PRIVATE_KEY = _rule(
     rf"""-----BEGIN\x20{_NAMED} (?:
           (?: (?! -----BEGIN\x20 | \"\x20?[,:}}\]] ) [\s\S] ){{0,20000}}? -----END\x20{_NAMED}
@@ -214,7 +215,7 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             rf"""(://) (?!{_DONE}) [^{_NO}:/@\"`\\]{{0,64}}
                  (?: \\{{1,7}}(?![nrt]|u00[01]) [^{_NO}:/@\"`\\]{{1,64}} )? :
                  (?! {_DONE} | \$[({{] | (?: {_VARIABLE} | \{{+[\w.!:]+\}}+ | <[\w-]+> ) @ )
-                 [^{_NO}@/\"`\\] (?: (?![@/]) {_ANY} | ' ){{0,127}} (?=@)"""
+                 [^{_NO}@/\"`\\] (?: (?![@/']) {_ANY} | ' ){{0,127}} (?=@)"""
         ),
     ),
     # HTTP basic auth as curl takes it (`-u user:password`, separated or glued). `(?!//)`
@@ -401,8 +402,8 @@ SECRET_PATTERNS += [
         ),
     )
     for before in (
-        rf"mysql [\w.-]*+ {_ARG}{{0,8}} {_B}++ -p",
-        rf"mariadb [\w.-]*+ {_ARG}{{0,8}} {_B}++ -p",
+        rf"mysql [\w.-]{{0,30}}+ {_ARG}{{0,8}} {_B}++ -p",
+        rf"mariadb [\w.-]{{0,30}}+ {_ARG}{{0,8}} {_B}++ -p",
         rf"sshpass {_ARG}{{0,3}} {_B}++ -p {_GAP}",
         rf"login {_ARG}{{0,6}} {_B}++ -p (?: {_B}++ | = )",  # docker login -u bob -p …
         rf"login {_SPACE} {_V}{{1,64}}+ {_SPACE} password {_SPACE}",  # .netrc

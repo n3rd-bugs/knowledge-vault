@@ -281,9 +281,11 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    unsupported (at most half of a batch), then to items that a session was shown, the latest first, then to the
    oldest. The model is told about the judge's doubt; nothing is hidden or rejected because of it.
 4. Remove spent enrolment codes and abandoned upload parts.
-5. Topic summaries that matter (`summary_need.py`): one that somebody read since it was written, after three changes,
-   any other after ten and half as many as it has sources. A change is a new note, or a source that was turned down.
-   What step 6 archives is none: the summary is what is left of it (`meta.archived` says why a note was archived).
+5. Topic summaries that matter (`summary_need.py`): one that somebody read since it was written, after three changes
+   or one replaced source, any other after ten and half as many as it has sources. A change is a new note, or a source
+   that was turned down. What step 6 archives is none: the summary is what is left of it (`meta.archived` says why a
+   note was archived). A new summary is written from the notes in use, so one replaced source is not enough once
+   step 6 has taken another one.
    A verified summary is never replaced. Then contradictions, and evidence for both sides. The two sides
    name the items to ask in turn. One session has one vote per side, and its repeats are asked after all others.
    A contradiction is only resolved without the owner when the evidence is clearly one-sided on two nights in a row.

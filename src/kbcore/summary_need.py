@@ -34,6 +34,9 @@ def tags_needing_summary(since: datetime | None, min_new: int = 3) -> list[tuple
 
     A read topic needs ``min_new`` changes, any other one ``kb_summary_new_notes`` and half as
     many as its summary has sources. With that setting at 0 ``min_new`` is enough for all.
+    One replaced source is enough for a summary that was read and is in use, because search
+    shows it next to the correction. But a new one is written from the notes in use only, so
+    not when the archive has taken another source: one correction must not cost the rest.
 
     REVIEW #6 (the lossy-deferral bug): need is derived from the DATA, never from the time of
     the last run (``since`` rides along for the call surface only): a topic that a night did not
@@ -48,18 +51,20 @@ def tags_needing_summary(since: datetime | None, min_new: int = 3) -> list[tuple
             """
             WITH last AS (
                 SELECT DISTINCT ON (project, meta->>'topic')
-                       id, project, meta->>'topic' AS tag, created_at AS mark,
+                       id, project, meta->>'topic' AS tag, created_at AS mark, status,
                        CASE jsonb_typeof(meta->'source_ids') WHEN 'array'
                             THEN meta->'source_ids' ELSE '[]'::jsonb END AS sources
                   FROM items
                  WHERE type = 'summary' AND meta->>'topic' IS NOT NULL
                  ORDER BY project, meta->>'topic', created_at DESC, id DESC
             ), gone AS (
-                SELECT last.id, count(*) AS n
+                SELECT last.id, count(*) AS n,
+                       count(*) FILTER (WHERE i.status = 'superseded') AS replaced,
+                       count(*) FILTER (WHERE i.status = 'archived'
+                           AND i.meta->'archived'->>'reason' = %(unused)s) AS unused
                   FROM last, jsonb_array_elements_text(last.sources) AS src(id)
                   JOIN items i ON i.id = src.id::bigint
-                 WHERE i.status = 'superseded' OR (i.status = 'archived'
-                       AND i.meta->'archived'->>'reason' IS DISTINCT FROM %(unused)s)
+                 WHERE i.status IN ('superseded', 'archived')
                  GROUP BY last.id
             ), seen AS (
                 SELECT DISTINCT item_id FROM access_log
@@ -78,17 +83,18 @@ def tags_needing_summary(since: datetime | None, min_new: int = 3) -> list[tuple
             ), topic AS (
                 SELECT COALESCE(last.project, fresh.project) AS project,
                        COALESCE(last.tag, fresh.tag) AS tag,
-                       COALESCE(fresh.n, 0) + COALESCE(gone.n, 0) AS changes,
+                       COALESCE(fresh.n, 0) + COALESCE(gone.n - gone.unused, 0) AS changes,
                        COALESCE(jsonb_array_length(last.sources), 0) AS sources,
-                       seen.item_id IS NOT NULL AS was_read
+                       seen.item_id IS NOT NULL AS was_read,
+                       last.status = 'active' AND gone.replaced > 0 AND gone.unused = 0 AS outdated
                   FROM last
                   FULL JOIN fresh ON fresh.project = last.project AND fresh.tag = last.tag
                   LEFT JOIN gone ON gone.id = last.id
                   LEFT JOIN seen ON seen.item_id = last.id
             )
             SELECT project, tag, changes FROM topic
-             WHERE changes >= %(min)s
-               AND (was_read OR %(many)s = 0 OR changes >= GREATEST(%(many)s, sources / 2.0))
+             WHERE (was_read AND outdated) OR (changes >= %(min)s
+               AND (was_read OR %(many)s = 0 OR changes >= GREATEST(%(many)s, sources / 2.0)))
              ORDER BY was_read DESC, changes DESC, project, tag
             """,
             {

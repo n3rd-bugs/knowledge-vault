@@ -12,11 +12,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import consolidation, db, items, review, search
+from kbcore import consolidation, db, items, llm, review, search
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.search_rank import COLLAPSE_PARITY_SUFFIX
 from kbcore.summary_need import tags_needing_summary
+from kbcore.supersede import supersede
+from kbworker import tail_ops
 
 pytestmark = pytest.mark.usefixtures("kb")
 _number = itertools.count(1)
@@ -60,6 +62,10 @@ def archive() -> int:
 
 def reject(item_id: int) -> None:
     review.reject(review.queue_review(item_id, "unverified_extraction"))
+
+
+def correct(item_id: int) -> int:
+    return supersede(item_id, new_body=f"It has {next(_number)} bar.", reason="wrong")
 
 
 def test_a_first_summary_waits_for_enough_notes():
@@ -138,6 +144,67 @@ def test_an_old_note_that_is_turned_down_is_a_change_beside_those_the_archive_to
         reject(item_id)
     assert archive() == 27
     assert tags_needing_summary(None) == [("acme", "hw:pump", 3)]
+
+
+@pytest.mark.parametrize(("read", "due"), [(True, [("acme", "hw:pump", 2)]), (False, [])])
+def test_one_note_that_was_corrected_is_enough_for_a_summary_that_was_read(read, due):
+    """Search showed the corrected note, and right behind it the summary with the wrong one."""
+    sources = notes(7)
+    written = summary(sources)
+    if read:
+        shown(written, "mcp.kb_search")
+    correct(sources[0])
+    assert tags_needing_summary(None) == due
+
+
+def test_two_notes_that_were_rejected_are_not_enough():
+    sources = notes(7)
+    shown(summary(sources), "mcp.kb_get")
+    reject(sources[0])
+    reject(sources[1])
+    assert tags_needing_summary(None) == []
+
+
+def test_a_summary_that_is_out_of_use_states_nothing_wrong():
+    sources = notes(7)
+    written = summary(sources)
+    shown(written, "mcp.kb_get")
+    correct(sources[0])
+    items.archive_item(written)
+    assert tags_needing_summary(None) == []
+
+
+def test_one_corrected_note_does_not_cost_a_finished_project_its_summary():
+    """A new summary can only tell what the notes say that are still in use."""
+    sources = notes(30)
+    shown(summary(sources), "mcp.kb_get")
+    older(sources[:1], 180)
+    assert archive() == 1
+    correct(sources[-1])
+    assert tags_needing_summary(None) == []
+    notes(1)
+    assert tags_needing_summary(None) == [("acme", "hw:pump", 3)]
+
+
+def test_a_corrected_note_leads_to_one_new_summary_without_the_wrong_one(monkeypatch):
+    given = []
+
+    def summarize(_tag, sources):
+        given.append({source["id"] for source in sources})
+        return "The pumps stop."
+
+    monkeypatch.setattr(llm, "summarize_items", summarize)
+    sources = notes(7)
+    in_use = old = summary(sources)
+    new = correct(sources[0])
+    nights = []
+    for _ in range(4):
+        shown(in_use, "mcp.kb_search")
+        nights.append(tail_ops._summaries(None))
+        in_use = items.get_item(old).superseded_by or old
+    assert nights == [1, 0, 0, 0]
+    assert given == [{*sources[1:], new}]
+    assert items.get_item(old).status == "superseded"
 
 
 def test_with_zero_three_new_notes_are_enough_for_every_topic(monkeypatch):

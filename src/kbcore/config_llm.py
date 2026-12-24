@@ -128,7 +128,8 @@ class LLMSettings(BaseSettings):
     # first, then the ones with the most changes. 0 = no limit.
     kb_summary_minutes: int = 120
     # How many changed notes make a topic that nobody read worth a new summary, at least half as
-    # many as the last one was written from (kbcore.summary_need); one that was read needs three.
+    # many as the last one was written from; one that was read needs three, or one that was
+    # replaced (kbcore.summary_need).
     # On 2026-12-23 that would have been 80 summaries instead of 620. 0 = three are enough for all.
     kb_summary_new_notes: int = 10
     # Pair-judge seat (review #8 H3, bench-gate rule): the model behind the TWO pairwise

@@ -262,6 +262,52 @@ def test_another_key_is_never_taken_in_passing(shelf):
     assert hook_release.publish() is not None
 
 
+def _git(folder: Path, *args: str) -> str:
+    command = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    return subprocess.run([*command, *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture()
+def checkout(shelf, monkeypatch):
+    """The key lies in a checkout of a version that does not know it yet: no .gitignore names it."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    repo = shelf / "repo"
+    _git(shelf, "init", "-q", "--template=", str(repo))
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "older")
+    monkeypatch.setattr(settings, "kb_hook_signing_key", repo / "hook-release.key")
+    return repo
+
+
+def test_git_overlooks_the_key_in_every_version_of_the_checkout(checkout):
+    hook_release.publish()
+    assert (checkout / "hook-release.key").exists()
+    assert _git(checkout, "status", "--porcelain") == ""
+
+    exclude = checkout / ".git" / "info" / "exclude"
+    exclude.write_text("*.swp")  # another clone, and the key from the copy of the settings
+    for _ in range(2):
+        _change()
+        hook_release.publish()
+    assert exclude.read_text() == "*.swp\nhook-release.key*\n", "once, and on a line of its own"
+
+
+def test_git_overlooks_a_key_that_lies_in_a_worktree(checkout, monkeypatch):
+    tree = checkout.parent / "tree"
+    _git(checkout, "worktree", "add", "-q", "--detach", str(tree))
+    monkeypatch.setattr(settings, "kb_hook_signing_key", tree / "hook-release.key")
+    hook_release.publish()
+    assert (tree / "hook-release.key").exists() and _git(tree, "status", "--porcelain") == ""
+
+
+def test_a_server_without_git_signs_all_the_same(checkout, monkeypatch, tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "ssh-keygen").symlink_to(shutil.which("ssh-keygen"))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    assert shutil.which("git") is None
+    assert hook_release.publish() is not None
+
+
 def test_a_missing_file_makes_no_release(shelf):
     (setup_manifest.SETUP_ASSETS / "kb-selftest.sh").unlink()
     with pytest.raises(InvalidOperation, match=r"missing: kb-selftest\.sh"):

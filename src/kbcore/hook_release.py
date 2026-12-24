@@ -18,6 +18,7 @@ one. Only a release that goes back to earlier files does (``taken_back``).
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -227,6 +228,7 @@ def _signer_line() -> str:
     learned, so another key would shut every one of them out: that is never done in passing."""
     key, known = settings.kb_hook_signing_key.expanduser(), signer()
     _root().mkdir(parents=True, exist_ok=True)
+    _keep_out_of_git(key)
     if not key.exists():
         if known:
             raise InvalidOperation(
@@ -246,6 +248,23 @@ def _signer_line() -> str:
     if not known:
         (_root() / SIGNER).write_text(line, encoding="ascii")
     return line
+
+
+def _keep_out_of_git(key: Path) -> None:
+    """Git overlooks the key, whichever version is checked out beside it: an older .gitignore does
+    not name it, and `git add -A` would put it into a public repository."""
+    find = ["git", "-C", str(key.parent), "rev-parse", "--git-path", "info/exclude"]
+    line = os.fsencode(f"{key.name}*")
+    try:
+        found = subprocess.run(find, capture_output=True, check=True, timeout=30).stdout
+        exclude = key.parent / os.fsdecode(found).rstrip("\n")
+        text = exclude.read_bytes() if exclude.exists() else b""
+        if line not in text.splitlines():
+            exclude.parent.mkdir(exist_ok=True)
+            with exclude.open("ab") as file:
+                file.write((b"\n" if text and not text.endswith(b"\n") else b"") + line + b"\n")
+    except (OSError, subprocess.SubprocessError):
+        pass  # no git, or the key lies in no repository
 
 
 def _sign(text: bytes, signer_line: str) -> bytes:

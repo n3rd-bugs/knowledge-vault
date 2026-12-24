@@ -195,9 +195,10 @@ Last, `make deploy` signs the session hooks if they changed, and each machine in
 repairs: `make deploy` names every older one that still goes out, with the command that takes it back. Only when the
 scripts go back to an earlier state is what came in between taken back by itself.
 
-The key for this, `hook-release.key`, is made on the first release. Every machine knows its public half, so keep it:
-it is part of the encrypted settings copy (step 5). If it is lost, delete everything in `~/kb/hook-releases`, run
-`uv run kb hooks release --stable`, and on each machine delete `~/.claude/kb-trust` and run `~/.claude/hooks/update.sh`.
+The key for this, `hook-release.key`, is made on the first release. It lies in this folder, and git overlooks it, also
+beside an older version. Every machine knows its public half, so keep it: it is part of the encrypted settings copy
+(step 5). If it is lost, delete everything in `~/kb/hook-releases`, run `uv run kb hooks release --stable`, and on each
+machine delete `~/.claude/kb-trust` and run `~/.claude/hooks/update.sh`.
 
 The owner can connect an allowlisted Google Drive account on `/backups`. The web container stores
 the Drive token and account email under `~/kb/webconf/rclone`; the host reads the OAuth client ID

@@ -230,8 +230,8 @@ sub-queries and synthesizes a cited report on the local model.
 The same hooks close the loop: a new session starts with notes that fit the repository's
 latest commits, and every prompt brings the notes that fit it (PLAN.md §7.2). In a project where the
 owner's answers became notes it is also told to look for one before it asks its user to decide
-something. A machine keeps
-the hooks up to date by itself, from releases that this server has signed.
+something. In the projects that the owner names, a session is asked after a compaction to save what
+will last. A machine keeps the hooks up to date by itself, from releases that this server has signed.
 
 ## Models
 

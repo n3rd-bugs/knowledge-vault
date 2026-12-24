@@ -17,7 +17,7 @@ from collections.abc import Callable
 
 from fastapi.responses import PlainTextResponse
 
-from kbcore import answers, mail, mail_channels, mail_identity
+from kbcore import answers, mail, mail_channels, mail_identity, save_request
 from kbcore.config import settings
 from kbcore.mail_text import MAX_LINES, channel_text, listed, peer_short
 from kbrest.mail import elsewhere
@@ -25,8 +25,9 @@ from kbrest.mail_http import guarded, new_router
 
 logger = logging.getLogger("kbrest.mail_note")
 
-#: One paragraph each, or an empty text if there is nothing to tell in that project.
-MORE: tuple[Callable[[str], str], ...] = (answers.hint,)
+#: One paragraph each, or an empty text if there is nothing to tell in that project. The request
+#: to save stays last: the report that it needs may arrive a little later than this request.
+MORE: tuple[Callable[[str], str], ...] = (answers.hint, save_request.lines)
 MAX_PEERS = 5
 MAX_ELSEWHERE = 5
 MAX_MEMBERS = 5

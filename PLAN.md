@@ -105,7 +105,7 @@ names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run w
 | `principals`, `principal_grants`, `enrolment_codes` | People and machines, their projects, one-time codes |
 | `consolidation_requests`, `deep_search_jobs` | Work asked for from outside |
 | `access_log`, `search_misses` | What was read, and searches that found nothing |
-| `tool_calls` | How often each MCP tool was called and failed, per day, and the owner's looks at the list of the sessions (§7.2); numbers only (`kb tools`) |
+| `tool_calls` | How often each MCP tool was called and failed, how often sessions were asked to save, and the owner's looks at the list of the sessions (§7.2), per day; numbers only (`kb tools`) |
 | `mail_*` | Session mail: boxes, messages, pools, channels |
 | `session_states` | The last words of each session, for its owner; a state, no knowledge (§7.2) |
 
@@ -394,6 +394,11 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
   a start, 26 s at a prompt) does neither. `KB_RECALL_MIN_RELEVANCE` (off by default) leaves out notes that the reranker
   finds less relevant than that; then up to eight hits are looked at.
 - One line of numbers tells a session about its unread mail, unless its `wait` is running.
+- After a compaction a session of a project in `KB_SAVE_REQUEST_PROJECTS` is asked to save up to three things that
+  will last, at most once in six hours (`save_request.py`). The request is the last paragraph of the start text. The
+  hook asks for that text without naming the session, but reports the compaction at the same moment and with the
+  same token; if the report comes second, this request is lost. The server keeps all of this in memory only, and
+  `kb tools` counts the requests as `save_request:<project>`. The setting is empty by default: nobody is asked.
 
 With a KB from before that route the hooks search over `GET /api/search`, which leaves topic summaries out for a caller
 that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.

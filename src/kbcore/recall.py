@@ -33,6 +33,7 @@ from kbcore import (
     recall_text,
     recall_topic,
     rerank,
+    save_request,
     scope,
     search_text_only,
 )
@@ -101,7 +102,8 @@ def recall(
     event: str, text: str = "", project: str = "", session: str = "", mailbox: str = ""
 ) -> Recalled:
     """The text for one ``event`` of a session: ``prompt`` (``text`` is the prompt), ``start``
-    (``text`` says what was done here lately) or ``reset`` (its context was compacted).
+    (``text`` says what was done here lately) or ``reset`` (its context was compacted, which
+    :mod:`kbcore.save_request` wants to know).
 
     ``project`` is the session's own; it is preferred, and hides no other. Without a ``session``
     nothing is remembered. ``mailbox`` is the name that the session uses for mail, ``-`` for the
@@ -112,6 +114,8 @@ def recall(
     if event != "prompt":
         _shown.forget(who)
     if event == "reset":
+        if session:
+            save_request.compacted(project, session)
         return Recalled()
     if event not in PLACES or not text.strip():
         raise InvalidOperation("recall needs an event (prompt, start or reset) and a text")

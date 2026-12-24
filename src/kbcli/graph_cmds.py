@@ -29,6 +29,7 @@ def tools_cmd(
     """How often each MCP tool was called, how often it failed, and which ones nobody used.
 
     web.status and cli.status are looks at the page /status and at `kb status`.
+    save_request:PROJECT says how often a session of PROJECT was asked to save after a compaction.
     """
     from kbmcp.server import mcp  # the only place that knows all of them; slow to load
 

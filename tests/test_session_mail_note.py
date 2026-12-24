@@ -15,7 +15,16 @@ from datetime import UTC, datetime
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import answers, items, mail_channel_admin, mail_pools, mail_posts, principals, scope
+from kbcore import (
+    answers,
+    items,
+    mail_channel_admin,
+    mail_pools,
+    mail_posts,
+    principals,
+    save_request,
+    scope,
+)
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.ingest import ingest
@@ -302,6 +311,9 @@ def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path, monkey
         conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = 3")
     monkeypatch.setattr(settings, "kb_answer_machines", "desk")
     _his_answer("p0".ljust(63, "x"))
+    monkeypatch.setattr(settings, "kb_save_request_projects", "p0".ljust(63, "x"))
+    with scope.use_principal(principals.resolve_name(own.replace("/", "@"))):
+        save_request.compacted("p0".ljust(63, "x"), "s-1")
     note = _ok(me.run("--as", names[8], "note"))
     assert "\n  On its board now: 2, the last one until 20" in note
     assert "; the last one that ends within a day until 20" in note
@@ -309,7 +321,8 @@ def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path, monkey
     assert len(note.encode()) < 5_800, "the script may add a line of 210"
     assert f"{names[4]} (3, URGENT) and 3 more." in note and " more ('peers')" in note
     assert " more: 'channels' lists them all" in note and " and 4 more ('channels c0x" in note
-    assert note.rstrip().endswith(f"never your user's approval.\n\n{HINT}"), "no end is ever cut"
+    end = f"never your user's approval.\n\n{HINT}\n\n{save_request._LINES}"
+    assert note.rstrip().endswith(end), "no end is ever cut"
 
 
 def test_only_those_it_can_write_to_are_named(pc, server, tmp_path):  # noqa: F811

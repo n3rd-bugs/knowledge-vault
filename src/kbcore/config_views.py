@@ -84,6 +84,11 @@ class SettingsViews:
         return [m.strip().lower() for m in self.kb_answer_machines.split(",") if m.strip()]
 
     @property
+    def save_request_projects(self) -> list[str]:
+        """`KB_SAVE_REQUEST_PROJECTS` parsed as a lowercased comma-separated list."""
+        return [p.strip().lower() for p in self.kb_save_request_projects.split(",") if p.strip()]
+
+    @property
     def oauth_redirects(self) -> list[str]:
         """`KB_OAUTH_REDIRECTS` parsed: where the public sign-in may send its code."""
         return [u.strip() for u in self.kb_oauth_redirects.split(",") if u.strip()]

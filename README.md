@@ -217,6 +217,11 @@ with a bearer in `~/.claude.json`) → **CONNECTOR** (any `claude` binary) → *
 - **What comes back:** notes that fit the repository's latest commits at the start of a session, and notes that
   fit the prompt with each prompt. A session is shown a note once, until its context is compacted.
   `KB_PROMPT_RECALL=0` in `~/.claude/kb-flush.env` turns the second off.
+- **What you answer** in a question dialog of Claude Code can become a note, with your exact words and the day, so
+  that a later session finds it and need not ask again. `uv run kb answers` lists the answers of the last two weeks;
+  `KB_ANSWER_MACHINES` in `.env` names the machines at which only you answer, and is empty by default.
+- **A request to save:** sessions of the projects in `KB_SAVE_REQUEST_PROJECTS` are asked after a compaction to save
+  what will last. Nobody is asked by default.
 - **Session mail:** every start brings a short note with the session's address, its new mail, and whom it can
   write to ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)). `KB_MAIL_NOTE=0` turns it off.
 - **Updates.** `make deploy` signs the scripts, and every machine installs a release by itself when it is a week
@@ -280,7 +285,7 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 `uv run kb <cmd>`:
 `add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`,
 `project {set,guide}`, `trace`, `similar`, `stats`, `status` (where every Claude session stands, and
-which one waits for you; off until `KB_STATUS_DAYS` is set), `scrub-audit`,
+which one waits for you; off until `KB_STATUS_DAYS` is set), `scrub-audit`, `answers`,
 `review {list,promote,reject,supersede,apply,batch,verdicts,batches}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`.
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no

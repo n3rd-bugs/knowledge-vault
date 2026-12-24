@@ -87,6 +87,9 @@ class FleetSettings(BaseSettings):
     # behind the @ of a token's name; "owner" is the master token. What is answered there becomes
     # a note with the mark of the owner's own words (kbworker.answers). Empty = no such notes.
     kb_answer_machines: str = ""
+    # Projects whose sessions are asked, right after a compaction, to save what will last
+    # (kbcore.save_request). Empty = nobody is asked.
+    kb_save_request_projects: str = ""
 
     # Projects of one client that read each other: "acme=acme-api,acme-web;globex=...".
     # Tells kbcore which read grants to write (kb project group sync, and new tokens);

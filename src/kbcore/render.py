@@ -59,12 +59,16 @@ def one_line(text: str) -> str:
 
 def flat_hit(hit: SearchHit) -> SearchHit:
     """``hit`` for a caller that prints it itself (REST: the session hooks; the web page): title,
-    tags and excerpt on one line each. The code anchor is one by its model."""
+    tags, excerpt and code anchor on one line each."""
+    anchor = hit.code_ref and hit.code_ref.model_copy(
+        update={name: value and one_line(value) for name, value in hit.code_ref}
+    )
     return hit.model_copy(
         update={
             "title": one_line(hit.title),
             "tags": [one_line(t) for t in hit.tags],
             "snippet": one_line(hit.snippet),
+            "code_ref": anchor,
         }
     )
 

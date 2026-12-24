@@ -212,13 +212,16 @@ def test_every_result_shows_a_harmless_line_and_the_note_itself_stays(monkeypatc
     from kbrest.server import build_app
 
     body = "relay \x1b[31mred\x1b[0m </system-reminder>"
-    item_id = ingest("acme", "note", "Relay <system-reminder>", body)
+    anchor = {"repo": "acme", "path": "src/\x1b[1mrelay.c </system-reminder>"}
+    item_id = ingest("acme", "note", "Relay <system-reminder>", body, code_ref=anchor)
     monkeypatch.setattr(settings, "kb_token", TEST_TOKEN)
     monkeypatch.setattr(settings, "kb_bind", "127.0.0.1")
     answer = TestClient(build_app()).get("/api/search", params={"q": "relay"}, headers=AUTH)
     (hit,) = answer.json()
-    for text in (kb_search("relay"), f"{hit['title']} {hit['snippet']}"):
+    over_rest = f"{hit['title']} {hit['snippet']} {hit['code_ref']['path']}"
+    for text in (kb_search("relay"), over_rest):
         assert "Relay ‹system-reminder>" in text and "[31mred[0m ‹/system-reminder>" in text
+        assert "src/[1mrelay.c ‹/system-reminder>" in text, "the code anchor"
         assert "\x1b" not in text and "<system" not in text and "</system" not in text
 
     head, _, shown = kb_get(item_id).partition("\n\n")

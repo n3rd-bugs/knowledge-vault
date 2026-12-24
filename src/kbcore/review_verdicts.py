@@ -32,7 +32,6 @@ from typing import Any, NamedTuple
 from psycopg.types.json import Jsonb
 
 from kbcore import read_mask, review, review_batch, review_rejects, review_triage, scope
-from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 from kbcore.render import one_line
@@ -121,35 +120,28 @@ def code_of(text: str) -> str:
 
 def rows_of(code: str, reader: str = review_batch.CLAUDE) -> dict[int, Asked]:
     """The rows of a batch that still takes an answer, by their number in the text. ``reader`` is
-    who will see what the answer does: that names notes, so Codex gets it only for a batch that
-    was written for Codex."""
-    scope.require_owner("a review batch")
-    if settings.kb_review_batch_max <= 0:
-        raise InvalidOperation("review batches are switched off (KB_REVIEW_BATCH_MAX=0)")
+    who will see what the answer does. That names notes, so it must be allowed to see them all."""
+    projects = review_batch.may_see(reader)
+    allowed, values = review_batch.visible(projects)
     with connect() as conn:
         found = conn.execute(
-            """
-            SELECT rq.id, i.id, rq.detail->'batches'->%(code)s::text, rq.resolved,
-                   COALESCE(rq.detail->'auto_resolution', '{}'::jsonb), i.status,
+            f"""
+            SELECT {allowed}, rq.id, i.id, rq.detail->'batches'->%(code)s::text, rq.resolved,
+                   COALESCE(rq.detail->'auto_resolution', '{{}}'::jsonb), i.status,
                    COALESCE(s.trust, 'verified'), i.project, i.title
             FROM review_queue rq
             JOIN items i ON i.id = rq.item_id
             LEFT JOIN sources s ON s.id = i.source_id
             WHERE rq.detail->'batches' ? %(code)s
-            """,
-            {"code": code},
+            """,  # noqa: S608 — a constant fragment; every value is bound
+            {**values, "code": code},
         ).fetchall()
-        items = {row[1] for row in found}
-        readable = scope.readable_item_ids(conn, list(items))
-    rows = {asked.stamp["n"]: asked for asked in (Asked(*row) for row in found)}
-    if not rows:
+    if not found:
         raise InvalidOperation(f"there is no batch {code}")
-    if readable != items:  # KB_PUBLIC_ONLY
-        raise InvalidOperation(f"batch {code} has notes of projects that this server does not show")
-    if reader != review_batch.CLAUDE and rows[1].stamp["reader"] != reader:
-        raise InvalidOperation(
-            f"batch {code} was written for Claude and may name projects that Codex may not see"
-        )
+    if not all(row[0] for row in found):
+        whom = "this server does not show" if projects is None else "Codex may not see"
+        raise InvalidOperation(f"batch {code} has notes of projects that {whom}")
+    rows = {asked.stamp["n"]: asked for asked in (Asked(*row[1:]) for row in found)}
     if any("done" in asked.stamp for asked in rows.values()):
         raise InvalidOperation(f"batch {code} is finished already")
     if any(a.closed_by.get("batch") == code and "undone_at" in a.closed_by for a in rows.values()):

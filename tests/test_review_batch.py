@@ -574,7 +574,8 @@ def stamps_code(item_id: int) -> str:
     return code
 
 
-def test_a_batch_is_not_handed_out_again_when_its_rows_are_gone_or_it_is_too_old():
+def test_a_batch_is_not_handed_out_again_when_its_rows_are_gone_or_it_is_too_old(monkeypatch):
+    monkeypatch.setattr(settings, "kb_review_codex_projects", "acme")
     qids = [note(f"n{n}")[1] for n in range(4)]
     code = review_batch.open_batch().code
     assert review_batch.unfinished("claude") == {}, "somebody may read it right now"
@@ -606,6 +607,34 @@ def test_inside_codex_the_text_has_only_what_codex_may_see(monkeypatch):
     assert kb_review("batch").startswith("nothing to judge in acme:")
     monkeypatch.delenv("CODEX_THREAD_ID")
     assert "globex" in file_in(kb_review("batch")).read_text()
+
+
+def test_a_project_that_is_taken_off_the_list_is_closed_to_codex_at_once(monkeypatch):
+    """Also in a batch that was written while Codex could see it."""
+    note("open", project="acme")
+    note("closed", project="globex")
+    monkeypatch.setattr(settings, "kb_review_codex_projects", "acme,globex")
+    out = kb_review("batch", "--for", "codex")
+    code, reply = out[len("batch ") :][:6], file_in(out, "answer")
+    assert "globex" in file_in(out).read_text()
+    handed_out(code, hours_ago=2)
+    assert review_batch.unfinished("codex") == {code: True}
+
+    monkeypatch.setattr(settings, "kb_review_codex_projects", "acme")
+    later, _ = note("later", project="acme")
+    monkeypatch.setenv("CODEX_THREAD_ID", "0")
+    out = kb_review("batch")
+    assert code not in out and set(stamps(out[len("batch ") :][:6])) == {later}
+    reply.write_text(answer(code, others="noise: empty"))
+    said = kb_review("verdicts", code, "--by", "codex", exit_code=1)
+    assert "projects that Codex may not see" in said and "note closed" not in said
+    monkeypatch.setattr(settings, "kb_review_codex_projects", "")
+    for argv in (["batch"], ["verdicts", code, "--by", "codex"]):
+        assert "Codex may see no project yet" in kb_review(*argv, exit_code=1)
+
+    # The answer is there, and Claude or the owner can still carry it out.
+    monkeypatch.delenv("CODEX_THREAD_ID")
+    assert 'globex "note closed"' in kb_review("verdicts", code, "--by", "codex")
 
 
 def test_a_batch_leaves_every_note_as_it_is():

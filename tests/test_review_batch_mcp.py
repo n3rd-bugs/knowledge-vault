@@ -100,9 +100,12 @@ def test_a_client_that_is_not_claude_sees_what_codex_may_see(client, monkeypatch
 
     for_claude = _call("kb_review_batch", "Anthropic/ClaudeAI")
     assert "## globex" in for_claude
-    with pytest.raises(ToolError, match="was written for Claude") as refused:
+    with pytest.raises(ToolError, match="projects that Codex may not see") as refused:
         _call("kb_review_verdicts", client, answer=answer(_code(for_claude)), by="codex")
     assert "note closed" not in str(refused.value)
+    monkeypatch.setattr(settings, "kb_review_codex_projects", "initech")  # the owner took it off
+    with pytest.raises(ToolError, match="projects that Codex may not see"):
+        _call("kb_review_verdicts", client, answer=answer(_code(text)), by="codex")
 
 
 def test_only_the_owner_may_use_them():

@@ -22,9 +22,8 @@ from kbcore import review_batch, review_batch_report, review_verdicts
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation, KBError
 
-#: Codex sets these for the commands that it runs. What is read there goes to OpenAI, so then
-#: a text has only the projects that Codex may see, whatever --for says, and no dry run names the
-#: notes of a batch that was written for Claude.
+#: Codex sets these for the commands that it runs. What is read there goes to OpenAI, so then a
+#: text and a dry run show only the projects that Codex may see, whatever --for says.
 _INSIDE_CODEX = ("CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED")
 _CODE = re.compile(r"[0-9a-f]{6}")
 _OWN_FILE = re.compile(r"[0-9a-f]{6}(\.answer|\.refused)?\.txt")

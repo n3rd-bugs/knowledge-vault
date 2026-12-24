@@ -106,14 +106,16 @@ def open_batch(
 ) -> Batch | None:
     """Choose at most ``n`` notes, write the text for ``reader`` and stamp their rows with its
     code. None when there is nothing to judge."""
-    scope.require_owner("a review batch")
-    most = settings.kb_review_batch_max
-    if most <= 0:
-        raise InvalidOperation("review batches are switched off (KB_REVIEW_BATCH_MAX=0)")
+    projects, most = may_see(reader), settings.kb_review_batch_max
     size = most if n is None else min(n, most)
     if size < 1:
         raise InvalidOperation("a batch needs at least one note")
-    projects = _projects(project, reader)
+    if project and projects and project not in projects:
+        raise InvalidOperation(
+            f"Codex may not see the project {project}, only {', '.join(projects)} "
+            "(KB_REVIEW_CODEX_PROJECTS)"
+        )
+    projects = [project] if project else projects
     questions = text_of.private_questions()
     known = min(KNOWN_MAX, size // KNOWN_ONE_IN)
     picked = _pick(size - known, projects, order, questions)
@@ -132,32 +134,35 @@ def open_batch(
     return Batch(code, text, len(rows), sum(row.shown for row in picked), common["places"])
 
 
-def _projects(project: str | None, reader: str) -> list[str] | None:
-    """Those of the wanted projects that ``reader`` may see; None: all."""
+# --- who may see what ----------------------------------------------------------
+
+
+def may_see(reader: str) -> list[str] | None:
+    """The projects whose notes ``reader`` may be shown now; None: all of them. Refuses everybody
+    but the owner, and all of it while batches are switched off."""
+    scope.require_owner("a review batch")
+    if settings.kb_review_batch_max <= 0:
+        raise InvalidOperation("review batches are switched off (KB_REVIEW_BATCH_MAX=0)")
     if reader not in READERS:
         raise InvalidOperation(f"the reader is one of {', '.join(READERS)}, not {reader!r}")
     if reader == CLAUDE:
-        return [project] if project else None
-    named = settings.review_codex_projects
-    if not named:
+        return None
+    if not settings.review_codex_projects:
         raise InvalidOperation(
             "Codex may see no project yet: the owner names them in KB_REVIEW_CODEX_PROJECTS"
         )
-    if project and project not in named:
-        raise InvalidOperation(
-            f"Codex may not see the project {project}, only {', '.join(named)} "
-            "(KB_REVIEW_CODEX_PROJECTS)"
-        )
-    return [project] if project else named
+    return settings.review_codex_projects
+
+
+def visible(projects: list[str] | None) -> tuple[str, dict[str, Any]]:
+    """The condition that item ``i`` is of one of these projects (None: all), and its values. A
+    server for public projects only (KB_PUBLIC_ONLY) keeps the others even from its owner."""
+    wall, values = scope.project_predicate_named("i.project")
+    named = "(%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s))"
+    return f"({named} AND {wall or 'true'})", {**values, "projects": projects}
 
 
 # --- which rows ----------------------------------------------------------------
-
-
-def _wall() -> tuple[str, dict[str, Any]]:
-    """What a server for public projects only (KB_PUBLIC_ONLY) keeps even from its owner."""
-    visible, values = scope.project_predicate_named("i.project")
-    return (f"AND {visible}" if visible else ""), values
 
 
 def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Waiting]:
@@ -168,7 +173,7 @@ def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Wai
     if order not in ORDERS:
         raise InvalidOperation(f"the order is one of {', '.join(ORDERS)}, not {order!r}")
     now = datetime.now(UTC)
-    wall, visible = _wall()
+    allowed, values = visible(projects)
     with connect() as conn:
         rows = conn.execute(
             f"""
@@ -179,13 +184,12 @@ def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Wai
             LEFT JOIN ({_SEEN}) seen ON seen.item_id = i.id
             WHERE rq.resolved = false AND rq.reason = 'unverified_extraction'
               AND i.status = 'active' AND COALESCE(s.trust, 'verified') = 'unverified'
-              AND (%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s)) {wall}
-              AND NOT {sql_worth_a_yes()}
+              AND {allowed} AND NOT {sql_worth_a_yes()}
               AND NOT EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
                               WHERE (b.value->>'at')::timestamptz > %(reserved)s)
             ORDER BY {ORDERS[order]}
             """,  # noqa: S608 — constant fragments; every value is bound
-            {**_window(now), **visible, "projects": projects, "reserved": now - RESERVED},
+            {**_window(now), **values, "reserved": now - RESERVED},
         ).fetchall()
     at_night, contested = _closed_at_night(), contested_items()
     found = (Waiting(*row) for row in rows)
@@ -228,7 +232,7 @@ def _known(
     the reader would only be compared with its like."""
     if n < 1:
         return []
-    wall, visible = _wall()
+    allowed, values = visible(projects)
     with connect() as conn:
         rows = conn.execute(
             f"""
@@ -243,7 +247,7 @@ def _known(
               JOIN (SELECT i.*, s.trust, COALESCE(i.meta, '{{}}'::jsonb) ? 'repair' AS repaired
                     FROM items i LEFT JOIN sources s ON s.id = i.source_id) i ON i.id = rq.item_id
               WHERE rq.resolved AND rq.reason = 'unverified_extraction' AND i.meta ? 'quote'
-                AND (%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s)) {wall}
+                AND {allowed}
                 AND NOT EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
                                 WHERE b.value ? 'verdict' AND NOT b.value ? 'expect')
             ), judged AS (
@@ -260,8 +264,7 @@ def _known(
             WHERE place <= %(look)s ORDER BY verdict, place
             """,  # noqa: S608 — constant fragments; every value is bound
             {
-                **visible,
-                "projects": projects,
+                **values,
                 "here": sorted(here),
                 "applied": APPLIED_NOTE,
                 "look": 3 * n,  # some are left out below, because they quote the test
@@ -300,25 +303,28 @@ def stamp_rows(conn: psycopg.Connection, code: str, stamps: dict[int, dict[str, 
 def unfinished(reader: str) -> dict[str, bool]:
     """The batches of ``reader`` that nobody finished or took back, the oldest first, and whether
     the text is worth reading again: it is while no verdict is stored and most of its rows are
-    open. One that was handed out within the last hour is left out: a session may be at work."""
-    scope.require_owner("a review batch")
+    open. Left out is one that was handed out within the last hour, because a session may be at
+    work, and one with a note that ``reader`` may no longer see."""
+    allowed, values = visible(may_see(reader))
     now = datetime.now(UTC)
     with connect() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT b.key, NOT bool_or(b.value ? 'verdict')
                      AND 2 * count(*) FILTER (WHERE NOT rq.resolved)
                          > count(*) FILTER (WHERE NOT b.value ? 'expect')
-            FROM review_queue rq, jsonb_each(rq.detail->'batches') b
+            FROM review_queue rq
+            JOIN items i ON i.id = rq.item_id
+            CROSS JOIN jsonb_each(rq.detail->'batches') b
             WHERE b.value->>'reader' = %(reader)s
             GROUP BY b.key
-            HAVING NOT bool_or(b.value ? 'done')
+            HAVING bool_and({allowed}) AND NOT bool_or(b.value ? 'done')
                AND NOT bool_or(COALESCE(rq.detail->'auto_resolution' ? 'undone_at'
                                  AND rq.detail->'auto_resolution'->>'batch' = b.key, false))
                AND max((b.value->>'at')::timestamptz) BETWEEN %(oldest)s AND %(newest)s
             ORDER BY max(b.value->>'at')
-            """,
-            {"reader": reader, "oldest": now - LIFETIME, "newest": now - AT_WORK},
+            """,  # noqa: S608 — a constant fragment; every value is bound
+            {**values, "reader": reader, "oldest": now - LIFETIME, "newest": now - AT_WORK},
         ).fetchall()
     return dict(rows)
 

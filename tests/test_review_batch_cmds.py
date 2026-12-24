@@ -221,6 +221,7 @@ def test_zero_switches_the_commands_off_but_not_the_table_and_the_undo(monkeypat
     late, _qid = note("late")
     code_late, _text, reply = _opened()
     reply.write_text(answer(code_late, {late: "noise: empty"}))
+    handed_out(code_late, hours_ago=2)  # so that `kb review batch` would go on with it
     monkeypatch.setattr(settings, "kb_review_batch_max", 0)
     for argv in (["batch"], ["verdicts", code_late, "--by", "x"], ["verdicts", "-", "--by", "x"]):
         said = kb_review(*argv, stdin=answer(code_late), exit_code=1)
@@ -278,13 +279,16 @@ def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
 
 def test_codex_is_not_told_what_a_batch_for_claude_would_do(monkeypatch):
     """The dry run names the notes, and what a command prints there goes to OpenAI."""
+    note("open")
     note("closed", project="globex")
     code, _text, reply = _opened()
     reply.write_text(answer(code, others="noise: empty"))
     monkeypatch.setenv("CODEX_THREAD_ID", "0")
-    for argv in ([code], [str(reply)]):
-        out = kb_review("verdicts", *argv, "--by", "codex", exit_code=1)
-        assert "was written for Claude" in out and "globex" not in out
+    for named, why in (("", "may see no project yet"), ("acme", "projects that Codex may not see")):
+        monkeypatch.setattr(settings, "kb_review_codex_projects", named)
+        for argv in ([code], [str(reply)]):
+            out = kb_review("verdicts", *argv, "--by", "codex", exit_code=1)
+            assert why in out and "globex" not in out
     assert reply.is_file()
     monkeypatch.delenv("CODEX_THREAD_ID")
     assert 'globex "note closed"' in kb_review("verdicts", code, "--by", "sonnet")

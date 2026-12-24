@@ -68,6 +68,19 @@ def test_the_template_says_what_makes_a_change_known_to_the_containers(setting, 
         assert above.index("docker compose") < above.index("kb status --fill"), "or a gap stays"
 
 
+@pytest.mark.parametrize(
+    "setting",
+    "KB_STATUS_DAYS KB_SAID KB_ANSWER_MACHINES KB_PROGRAM_TEXT KB_PROJECT_GUIDES".split(),
+)
+def test_the_template_says_where_kb_worker_must_be_restarted(setting):
+    """It reads the settings at its start only, and a pass on request runs in it: without a restart
+    `kb consolidate-now` goes on with the old value, while the pass of the night has the new one."""
+    text = (ROOT / ".env.example").read_text()
+    (above,) = re.findall(rf"((?:^# .*\n)+)(?:# )?{setting}=", text, re.MULTILINE)
+    own = re.split(r"^# [A-Z][A-Z0-9_]*=.*\n", above, flags=re.MULTILINE)[-1]
+    assert "After a change restart kb-worker" in own.replace("\n# ", " ")
+
+
 def test_every_line_of_the_template_works_when_it_is_uncommented(tmp_path):
     """People take the `# ` away and save. Bash (the backup scripts) and python-dotenv (the
     services) must both read the line then, and to the same value. A comment that wraps into

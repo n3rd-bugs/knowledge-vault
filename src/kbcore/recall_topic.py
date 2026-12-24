@@ -29,7 +29,8 @@ STEER = frozenset(
     tomorrow morning evening before after while until since still yet already possible needed
     necessary push commit merge deploy release publish reboot rebooted rebooting restart restarted
     proposed recommended suggested agreed approved option posted save conserve token tokens codex
-    claude am im were have has had been""".split()
+    claude am im were have has had been fix fixed explain explained add added remove removed change
+    changed rename simplify refactor improve test tested""".split()
 )
 #: Whoever asks how or why wants to know something, also with no other word: "how do we deploy".
 ASKING = frozenset({"how", "why"})

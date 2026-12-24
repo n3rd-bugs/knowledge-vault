@@ -106,6 +106,14 @@ def test_only_unverified_notes_that_say_nothing_else_are_proposed():
     assert "no note only repeats" in _run("--project", "initech").output
 
 
+def test_an_answer_of_the_owner_goes_only_if_the_owner_names_it():
+    rule = _note("Relayed content", RULE)
+    mark = {"quote": RULE, "said_by": "owner"}
+    answer = ingest("acme", "decision", "Relayed content?", RULE, trust="unverified", meta=mark)
+    assert [n["item_id"] for n in review_program_text.listed()] == [rule]
+    assert [n["item_id"] for n in review_program_text.listed(items=[answer])] == [rule, answer]
+
+
 @pytest.mark.parametrize("case", ["confirmed", "archived", "a summary", "another project", "none"])
 def test_a_named_item_that_is_no_unverified_note_stops_the_run(case):
     rule = _note("Relayed content", RULE)

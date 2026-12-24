@@ -7,7 +7,7 @@ parts, as the suggested rejects do (:mod:`kbcore.review_bulk_rejects`), so that 
 undo-auto --batch`` takes the run back.
 
 Only ``wrapper`` notes are proposed. A note about where a session is reached stays: somebody may
-search for just that.
+search for just that. So does an answer of the owner (``meta.said_by``, :mod:`kbcore.answers`).
 """
 
 from __future__ import annotations
@@ -33,7 +33,8 @@ _LISTED = """
      WHERE i.status = 'active' AND s.trust = 'unverified'
        AND i.type NOT IN ('summary', 'report')
        AND (%(project)s::text IS NULL OR i.project = %(project)s)
-       AND (length(i.body) <= %(short)s OR i.id = ANY(%(named)s))
+       AND (i.id = ANY(%(named)s)
+            OR (length(i.body) <= %(short)s AND i.meta->>'said_by' IS NULL))
      ORDER BY i.id
 """
 

@@ -60,7 +60,9 @@ def test_a_grantee_can_only_carry_access_it_already_has(kb, as_owner):
                 project_tokens.issue(denied, machine="alice-box")
 
 
-def test_only_the_owner_sets_up_a_machine_whose_answers_count_as_his(kb, as_owner, monkeypatch):
+def test_only_the_owner_sets_up_a_machine_whose_answers_count_as_the_owners(
+    kb, as_owner, monkeypatch
+):
     """What is answered at a machine in KB_ANSWER_MACHINES is stored as the owner's own words
     (kbworker.answers), and a machine tells its name itself."""
     principals.create_principal("alice", kind="token", role="contributor")

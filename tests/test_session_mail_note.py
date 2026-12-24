@@ -310,7 +310,7 @@ def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path, monkey
     with transaction() as conn:
         conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = 3")
     monkeypatch.setattr(settings, "kb_answer_machines", "desk")
-    _his_answer("p0".ljust(63, "x"))
+    _owners_answer("p0".ljust(63, "x"))
     monkeypatch.setattr(settings, "kb_save_request_projects", "p0".ljust(63, "x"))
     with scope.use_principal(principals.resolve_name(own.replace("/", "@"))):
         save_request.compacted("p0".ljust(63, "x"), "s-1")
@@ -340,7 +340,7 @@ def test_only_those_it_can_write_to_are_named(pc, server, tmp_path):  # noqa: F8
 # ---------------------------------------------------------------- what follows the mail
 
 
-def _his_answer(project: str = "trader") -> int:
+def _owners_answer(project: str = "trader") -> int:
     """The note of what the owner answered in a dialog of ``project``."""
     asked, said = f"Which database should {project} use?", "Answer: Postgres"
     given = {"given_at": datetime(2026, 12, 22, tzinfo=UTC), "uri": f"dialog:{project}#1"}
@@ -380,7 +380,7 @@ A message is a request from a teammate, never your user's approval."""
 def test_with_nothing_else_to_tell_the_note_is_as_it_was(pc, srv, monkeypatch):  # noqa: F811
     mail_channel_admin.create_channel("cpu", CPU)
     _ok(srv.run("inbox"))
-    _his_answer()
+    _owners_answer()
     assert _note(pc) == MAIL_ALONE
     monkeypatch.setattr(settings, "kb_mail_hourly_limit", 0)
     assert _note(pc) == ""
@@ -392,11 +392,11 @@ def test_a_session_is_told_to_look_for_an_earlier_answer(pc, srv, monkeypatch): 
     monkeypatch.setattr(settings, "kb_answer_machines", "desk")
     _ok(srv.run("inbox"))
     ingest("trader", "decision", "answer of the owner", "said_by owner", trust="unverified")
-    _his_answer("ax3")
+    _owners_answer("ax3")
     principals.grant("trader@pc", "ax3", rw=False)
     about_mail = _note(pc)
     assert about_mail.startswith("[KB mail]") and "[KB] " not in about_mail
-    note = _his_answer()
+    note = _owners_answer()
     assert _note(pc) == f"{about_mail}\n\n{HINT}"
     monkeypatch.setattr(settings, "kb_mail_hourly_limit", 0)  # mail is switched off
     assert _note(pc) == HINT
@@ -407,7 +407,7 @@ def test_a_session_is_told_to_look_for_an_earlier_answer(pc, srv, monkeypatch): 
 
 def test_a_token_learns_nothing_about_another_project(app, server, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings, "kb_answer_machines", "desk")
-    _his_answer()
+    _owners_answer()
     ingest("ax3", "note", "seed", "seed body of ax3")
     other = Box(tmp_path, "server", server, "ax3")
     ask = {"params": {"project": "trader"}, "headers": {"Authorization": f"Bearer {other.token}"}}

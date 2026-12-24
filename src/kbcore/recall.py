@@ -172,10 +172,13 @@ def _search(query: str, **options: Any) -> list[SearchHit]:
 
 
 def _on_a_subject(hits: list[SearchHit], bodies: dict[int, str]) -> list[SearchHit]:
-    """Without the notes about the program's own sentences and about the address of a session."""
+    """Without the notes about the program's own sentences and about the address of a session.
+    An answer of the owner stays, whatever it is about."""
     if not settings.kb_program_text:
         return hits
-    return [h for h in hits if program_text.about(h.title, bodies.get(h.item_id)) is None]
+    return [
+        h for h in hits if h.said_by or program_text.about(h.title, bodies.get(h.item_id)) is None
+    ]
 
 
 @masked

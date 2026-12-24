@@ -16,6 +16,8 @@ import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from jinja2 import ChoiceLoader, DictLoader
+from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from kbcli.main import app
@@ -26,6 +28,7 @@ from kbcore import (
     ingest,
     ingest_queue,
     llm,
+    principals,
     recall,
     render_said,
     said,
@@ -35,8 +38,11 @@ from kbcore import (
 from kbcore.config import settings
 from kbcore.said import Piece
 from kbmcp.server import mcp
+from kbweb.server import build_app
+from kbweb.ui import templates
 from kbworker import consolidate
 from tests.test_said import NOON, no_statistics, number_of, talk
+from tests.test_web_caps import GHOST_PATH, assert_ghost_identical
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = "1b2c3d4e-0000-4000-8000-000000000000"
@@ -208,6 +214,117 @@ def test_a_passage_or_a_source_and_not_both():
         tool("kb_read_raw", source_id=999)
 
 
+# ------------------------------------------------------------------- the web page
+
+
+def browser(role: str | None = None) -> TestClient:
+    """Signed in as the owner, or as somebody with a share of acme."""
+    token = settings.kb_token
+    if role:
+        _id, token = principals.create_principal(f"a-{role}", kind="token", role=role)
+        principals.grant(f"a-{role}", "acme", rw=False)
+    client = TestClient(build_app(), base_url="https://testserver")
+    assert client.post("/login", data={"token": token}).status_code == 200
+    return client
+
+
+BOX = '<label><input type="checkbox" name="said" value="1" {}> also in conversations</label>'
+
+
+def test_the_owner_ticks_a_box_and_finds_passages_below_the_notes():
+    ingest.ingest("acme", "note", "the pump test", "The pump test runs on Mondays.")
+    number = _phase_two()
+    owner = browser()
+    page = owner.get("/?q=phase+two+pump+test").text
+    assert BOX.format("") in page
+    assert "runs on Mondays" in page and WARNING not in page
+    page = owner.get("/?q=phase+two+pump+test&said=1").text
+    assert BOX.format("checked") in page
+    notes, _, passages = page.partition(f'<p class="status">{WARNING}</p>')
+    assert "runs on Mondays" in notes
+    assert passages.count("<article") == 1
+    link = f'passage <a href="/said/{number}">{number}</a>]'
+    assert f"[said · person · acme · 2026-12-12 14:46 UTC · session 1b2c3d4e · {link}" in passages
+    assert "before: Shall I start phase two now,\nor do you want the pump test first?" in passages
+    assert "<pre>yes, start phase two,\nbut without the pump test</pre>" in passages
+
+
+def test_ten_passages_at_most_and_only_of_the_chosen_project():
+    for n in range(12):
+        talk(f"s{n}", f"pump test {n}", minute=n)
+    talk("s1", "pump test at example", project="example")
+    owner = browser()
+    assert owner.get("/?q=pump+test&said=1").text.count("<pre>") == 10
+    page = owner.get("/?q=pump+test&said=1&project=example").text
+    assert page.count("<pre>") == 1 and "pump test at example" in page
+    page = owner.get("/?q=zorblt&said=1").text
+    assert "<p>No conversation holds these words.</p>" in page
+    assert WARNING not in owner.get("/?said=1").text, "nothing was asked yet"
+
+
+def test_the_page_of_a_passage_shows_what_was_said_around_it():
+    number = _phase_two()
+    page = browser().get(f"/said/{number}").text
+    assert WARNING in page and "before:" not in page
+    box = r"said · (\w+) · .*?/said/(\d+)\">.*?</a>(.*?)\]</div>.*?<pre>(.*?)</pre>"
+    boxes = re.findall(box, page, re.S)
+    assert [(who, int(link) - number, mark, text) for who, link, mark, text in boxes] == [
+        ("claude", -1, "", "Shall I start phase two now,\nor do you want the pump test first?"),
+        ("person", 0, " · the one asked for", "yes, start phase two,\nbut without the pump test"),
+        ("claude", 1, "", "Phase two is running."),
+    ]
+
+
+def test_stored_words_are_text_on_the_page_and_nothing_else():
+    talk("s1", Piece(NOON, "person", "<script>x</script> pump", "</p><b>pump</b>"))
+    owner = browser()
+    for page in (owner.get("/?q=pump&said=1").text, owner.get("/said/1").text):
+        assert "&lt;script&gt;x&lt;/script&gt; pump" in page
+        assert "<script>x" not in page and "<b>pump" not in page
+
+
+@pytest.mark.parametrize("role", sorted(scope.ROLE_CAPS))
+def test_nobody_else_sees_the_box_or_the_page(role):
+    ingest.ingest("acme", "note", "the pump test", "The pump test runs on Mondays.")
+    number = _phase_two()
+    other = browser(role)
+    page = other.get("/?q=pump+test").text
+    assert "runs on Mondays" in page and "conversations" not in page
+    assert other.get("/?q=pump+test&said=1").text == page
+    assert_ghost_identical(other, f"/said/{number}")
+
+
+def test_an_unknown_passage_is_a_page_that_does_not_exist():
+    owner = browser()
+    assert owner.get("/said/999").status_code == 404
+    assert owner.get("/said/x").content == owner.get(GHOST_PATH).content
+
+
+def test_switched_off_there_is_no_box_and_no_page(monkeypatch):
+    number = _phase_two()
+    monkeypatch.setattr(settings, "kb_said", False)
+    owner = browser()
+    page = owner.get("/?q=pump+test&said=1").text
+    assert "conversations" not in page and "without the pump test" not in page
+    assert_ghost_identical(owner, f"/said/{number}", methods=("GET", "HEAD"))
+
+
+def test_switched_off_the_search_page_is_the_old_one_byte_for_byte(monkeypatch):
+    """The template without its two blocks about conversations makes the same page."""
+    ingest.ingest("acme", "note", "the pump test", "The pump test runs on Mondays.")
+    monkeypatch.setattr(settings, "kb_said", False)
+    owner = browser()
+    addresses = ("/", "/?q=pump+test", "/?q=pump+test&said=1", "/?q=")
+    pages = [owner.get(address).content for address in addresses]
+    new = (ROOT / "src/kbweb/templates/search.html").read_text()
+    block = r"\n *\{%- if (offers_said|passages is defined) %\}.*?\{%- endif %\}"
+    old, blocks = re.subn(block, "", new, flags=re.S)
+    assert blocks == 2 and "_said" not in old
+    loader = ChoiceLoader([DictLoader({"search.html": old}), templates.env.loader])
+    monkeypatch.setattr(templates.env, "loader", loader)
+    assert [owner.get(address).content for address in addresses] == pages
+
+
 # ------------------------------------------------------------------ the neighbours
 
 
@@ -284,6 +401,7 @@ READERS = {
     "src/kbcli/said_cmds.py",
     "src/kbmcp/tools_core.py",
     "src/kbmcp/tools_docs.py",
+    "src/kbweb/views_said.py",
     "src/kbworker/said_build.py",
 }
 

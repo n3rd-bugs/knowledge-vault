@@ -240,7 +240,7 @@ the words out of each row of a session into `said_passages`: who said it, when, 
 project (PLAN.md §7.1). `said_rows` notes which rows are cut. Both tables are copies without trust or
 item number. The nightly pass, recall, the search in the notes and deep search never read them, no note
 is made from them, and `kb said clear` empties them. Only the owner can search in them, and has to ask for
-it (`kb_search(said=true)` or `kb search --said`, PLAN.md §5.4).
+it (`kb_search(said=true)`, `kb search --said` or a box on the search page, PLAN.md §5.4).
 
 ## Models
 

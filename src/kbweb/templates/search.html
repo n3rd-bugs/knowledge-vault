@@ -6,6 +6,9 @@
     <input type="search" name="q" value="{{ q }}" placeholder="search the knowledge base" autofocus>
     <button type="submit">Search</button>
   </div>
+  {%- if offers_said %}
+  <label><input type="checkbox" name="said" value="1" {% if f_said %}checked{% endif %}> also in conversations</label>
+  {%- endif %}
   <details class="filters" {% if f_project or f_domain or f_type or f_tag or f_superseded or f_archived %}open{% endif %}>
     <summary>Filters</summary>
     <div class="grid">
@@ -100,4 +103,10 @@
   <p class="snippet">{{ hit.snippet }}</p>
 </article>
 {% endfor %}
+{%- if passages is defined %}
+<h3>in conversations</h3>
+<p class="status">{{ said_warning }}</p>
+{% if not passages %}<p>No conversation holds these words.</p>{% endif %}
+{% for p in passages %}{% include "partials/_said.html" %}{% endfor %}
+{%- endif %}
 {% endblock %}

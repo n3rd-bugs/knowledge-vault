@@ -1,0 +1,8 @@
+{# One passage of a past conversation. The words stand in a box of their own, as they were said:
+   no line of them can pass for the line above it. #}
+<article class="hit">
+  <div class="prov">[said · {{ said_facts(p) }} · passage <a href="/said/{{ p.id }}">{{ p.id }}</a>
+    {%- if p.id == asked %} · the one asked for{% endif %}]</div>
+  {% if p.lead_in and not asked %}<p class="prov">before: {{ p.lead_in }}</p>{% endif %}
+  <pre>{{ p.text }}</pre>
+</article>

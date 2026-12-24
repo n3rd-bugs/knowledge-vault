@@ -51,6 +51,7 @@ from kbweb import (
     views_jobs,
     views_mail,
     views_meta,
+    views_said,
     views_search,
     views_status,
     views_write,
@@ -101,6 +102,7 @@ ROUTE_CAPS: dict[str, str] = {
     # Worker jobs run under implicit OWNER scope and their
     # result JSONB carries whole-KB synthesis — owner-cap at launch.
     "/jobs": OWNER_ONLY,
+    "/said": OWNER_ONLY,  # what was said in conversations (kbcore.said), only with KB_SAID
     # Export is in NO role bundle — owner only. Both format paths are their own zone
     # key (the zone is the leading path segment, and '.' is part of it).
     "/export.csv": scope.CAP_EXPORT,
@@ -369,6 +371,7 @@ ROUTES = [
     Route("/static/code.css", code_css_view),
     Mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static"),
     *views_search.ROUTES,
+    *views_said.ROUTES,
     *views_items.ROUTES,
     *views_meta.ROUTES,
     *views_jobs.ROUTES,

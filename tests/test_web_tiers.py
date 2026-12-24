@@ -343,6 +343,8 @@ READER_WALLED = (
     # scope); /export.{csv,json} needs CAP_EXPORT, which NO role bundle carries.
     "/jobs",
     "/jobs/1",
+    "/said",
+    "/said/1",
     "/export.csv",
     "/export.json",
     "/export.csv?q=spi",

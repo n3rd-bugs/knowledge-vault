@@ -263,7 +263,8 @@ a half minutes.
 connector ([docs/PUBLIC_ADDRESS.md](docs/PUBLIC_ADDRESS.md)); on the server itself it is `http://127.0.0.1:8323`.
 Light and dark theme.
 
-- **Search** with filters (project / domain / type / tag) and an empty-state tag cloud.
+- **Search** with filters (project / domain / type / tag) and an empty-state tag cloud. With `KB_SAID` the owner
+  has a box "also in conversations": what was said about it, below the notes (PLAN.md §5.4).
 - **Item pages** with rendered Markdown, a metadata sidebar (trust/status, dates, source, code anchor,
   grounding quote), and relation cards with real titles.
 - **Projects**, **tags**, `/timeline` with date filters, and `/trace` for how knowledge developed.

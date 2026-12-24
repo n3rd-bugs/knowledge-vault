@@ -16,6 +16,7 @@ from kbcore.models import ITEM_TYPES
 from kbcore.render import flat_hit
 from kbcore.search import search
 from kbcore.search_text_only import note
+from kbweb import views_said
 from kbweb.ui import int_param, str_param, templates
 
 
@@ -69,6 +70,7 @@ def index(request: Request) -> Response:  # GET /
             "f_k": k,
             "f_superseded": include_superseded,
             "f_archived": include_archived,
+            **views_said.on_search_page(request, q),
         },
     )
 

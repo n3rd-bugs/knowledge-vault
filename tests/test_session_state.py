@@ -540,8 +540,7 @@ def test_a_failure_costs_the_state_and_not_the_piece(kb, monkeypatch, caplog):
         assert "Done" not in caplog.text
         caplog.clear()
     assert send("[" * 100_000 + "\n").id == 3, "JSON that is nested too deep to be read"
-    assert [r.levelname for r in caplog.records] == ["WARNING"]
-    assert (states(), queued()) == ({}, 3)
+    assert (caplog.records, states(), queued()) == ([], {}, 3)
 
 
 def test_without_its_table_a_piece_is_stored_as_ever(kb, caplog):
@@ -620,11 +619,19 @@ def test_a_large_piece_is_read_fast_and_before_a_connection_is_held(kb, monkeypa
     assert min(times) < 0.2
 
     order = []
-    read, open_ = session_state.read_piece, queue_enqueue.transaction
+    read, connected = session_state.read_piece, queue_enqueue.transaction
+
+    @contextmanager
+    def watched():
+        order.append("open")
+        with connected() as conn:
+            yield conn
+        order.append("closed")
+
     monkeypatch.setattr(session_state, "read_piece", lambda t: order.append("read") or read(t))
-    monkeypatch.setattr(queue_enqueue, "transaction", lambda: order.append("open") or open_())
+    monkeypatch.setattr(queue_enqueue, "transaction", watched)
     send(text)
-    assert order == ["read", "open"] and state()["answer"]
+    assert order == ["open", "closed", "read", "open", "closed"] and state()["answer"]
 
 
 # ---------------------------------------------- the neighbours, and switched off
@@ -785,8 +792,10 @@ def test_fill_writes_the_rows_that_the_arrival_would_have_written(kb):
     assert states() == arrived
 
 
-def test_fill_passes_over_a_piece_that_cannot_be_read_or_kept(kb, caplog):
-    send("[" * 100_000 + "\n")  # nested too deep to be read
+def test_fill_passes_over_a_piece_that_cannot_be_read_or_kept(kb, monkeypatch, caplog):
+    read = session_state.read_piece
+    monkeypatch.setattr(session_state, "read_piece", lambda t: failing() if "odd" in t else read(t))
+    send(says("An odd one."), sid=COPY[:-1] + "3")
     send({"forkedFrom": {"sessionId": "x\0y"}}, says("Pushed."), sid=COPY)  # no text for a table
     send(typed("Go."), says("Done."))
     caplog.clear()

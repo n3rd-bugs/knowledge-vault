@@ -249,7 +249,9 @@ def new_texts(conn, ids: list[int]) -> list[str]:
 
 def _as_it_was_read(content: str) -> list[str]:
     """With the notices of the program, as until December 2026, and as KB_PROGRAM_TEXT reads it:
-    a quote can go across a tag that is left out there, and is not found with the tag between."""
+    a quote can go across a tag that is left out there, and is not found with the tag between.
+    Where nobody says a word, the night has read nothing since then, and tool output before."""
     from kbworker.sessions import assemble_text
 
-    return [assemble_text(content, notices=True), assemble_text(content, cut=True)]
+    now = assemble_text(content, cut=True, transcript=True)
+    return [assemble_text(content, notices=True), now]

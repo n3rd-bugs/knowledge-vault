@@ -209,6 +209,20 @@ def test_plan_reads_c_r_w0_new_and_decides_items_by_new_content():
     assert set(p.projects) == {"h-qemu", "kb-system"}
 
 
+def test_tool_output_that_the_night_never_read_keeps_no_double():
+    """A new piece in which a command printed the words of a double, and a notice says that it
+    ended: nobody said anything there, so no note came from it."""
+    ids = _seed()
+    printed = {"type": "tool_result", "tool_use_id": "t1", "content": f"docs/tcg.md: {A1}"}
+    said = '<task-notification><summary>Background command "cat" completed</summary>'
+    piece = json.dumps({"type": "user", "message": {"role": "user", "content": [printed]}}) + "\n"
+    piece += _msg("user", said + "</task-notification>")
+    assert assemble_text(piece, transcript=True) == "", "the premise"
+    when = SINCE + timedelta(minutes=3)
+    _q("h-qemu", piece, created=when, processed=DONE, stamp=(2600, 500))
+    assert resend_repair_replay.plan(_sel()).projects["h-qemu"].archive_ids == [ids["dup1"]]
+
+
 def test_apply_archives_resolves_reviews_marks_r_and_undo_restores_exactly(monkeypatch):
     ids = _seed()
     before = _snapshot()

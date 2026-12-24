@@ -216,6 +216,18 @@ def test_an_answer_is_a_decision_also_when_the_question_sounds_like_a_plan():
     assert sessions.gate_quotes([plan], plan["quote"], 0.95)[0] == []
 
 
+@pytest.mark.parametrize(
+    "odd", ["[" * 200_000 + "]" * 200_000, "9" * 5_000], ids=["deep", "digits"]
+)
+def test_a_line_that_no_reader_takes_costs_no_other_line(odd):
+    """Nested too deep it is a RecursionError, a number too long is a plain ValueError."""
+    said = [jsonl(user(f"Please move pump {i} to port 919{i}.")) for i in range(2)]
+    piece = said[0] + f'{{"type":"user","message":{odd}}}\n' + said[1]
+    assert sessions.assemble_text(piece) == (
+        "Please move pump 0 to port 9190.\n\nPlease move pump 1 to port 9191."
+    )
+
+
 def test_a_line_separator_inside_a_record_does_not_make_it_raw_text():
     """U+2028 stands unescaped inside a JSON string; cutting there made a transcript look like
     prose, and its tool output went to the models."""

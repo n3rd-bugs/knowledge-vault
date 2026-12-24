@@ -100,9 +100,10 @@ def assemble_transcript(data: bytes, *, notices: bool = False) -> str:
             # write) and raises UnicodeDecodeError — NOT a JSONDecodeError, so it
             # would crash the whole ingest. Decoding as UTF-8 (the transcript's
             # real encoding) first sidesteps the sniffer; a garbage line then
-            # fails as a normal JSONDecodeError and is skipped.
+            # fails as a normal JSONDecodeError and is skipped. So is one that no reader
+            # takes: a number of 5,000 digits (ValueError), or nested 50,000 deep.
             obj = json.loads(line.decode("utf-8", "replace"))
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(obj, dict):
             continue
@@ -129,7 +130,7 @@ def _mostly_jsonl(text: str) -> bool:
         try:
             json.loads(ln)
             parsed += 1
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             pass
     return parsed >= max(1, (len(lines) + 1) // 2)
 

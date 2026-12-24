@@ -129,7 +129,10 @@ def test_one_word_of_its_own_and_the_piece_is_stored_whole(original):
         jsonl([{"type": "attachment", "attachment": {"type": "queued_command"}}]),
         jsonl([{"role": "user", "content": "A record of another make."}]),
         "[1]\n",
+        '{"forkedFrom":' + "[" * 200_000 + "]" * 200_000 + "}\n",
+        '{"forkedFrom":' + "9" * 5_000 + "}\n",
     ],
+    ids=["half", "attachment", "role", "list", "deep", "digits"],
 )
 def test_what_might_hold_words_is_stored(original, tail):
     assert arrives(jsonl(fork(original, FORK)) + tail, FORK, 10).id

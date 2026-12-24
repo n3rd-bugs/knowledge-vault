@@ -91,7 +91,7 @@ def _source(line: str) -> tuple[str, datetime] | None:
 def _record(line: str) -> dict[str, Any] | None:
     try:
         record = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):  # nested 50,000 deep: no Claude Code writes that
         return None
     return record if isinstance(record, dict) else None
 

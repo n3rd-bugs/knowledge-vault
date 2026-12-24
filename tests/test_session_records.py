@@ -360,6 +360,16 @@ def test_a_question_for_the_password_speaks_for_the_whole_dialog():
     assert one.answer == "acme-box, horse7battery"
 
 
+def test_thousands_of_questions_do_not_all_stand_beside_each_other():
+    """Claude Code asks four at once. A made-up record of 200 KB held 240 MB in ``around``."""
+    asked = [f"Enter otp {i:04d}" for i in range(4000)]
+    read = answered(
+        {"questions": [{"question": q} for q in asked], "answers": dict.fromkeys(asked, "a")}
+    )
+    assert len(read) == 4000
+    assert sum(len(one.around) for one in read) < 2_000_000
+
+
 @pytest.mark.parametrize(
     "result",
     [

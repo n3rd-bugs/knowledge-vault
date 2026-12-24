@@ -46,6 +46,9 @@ PERSON, CLAUDE, AGENT, SESSION, SUMMARY, PROGRAM = (
     "summary",
     "program",
 )
+#: A dialog has at most four questions. In a made-up record with thousands all of them would stand
+#: beside each one: a record of 1 MB took 6 GB.
+_BESIDE_MAX = 10
 #: How a text of the program itself begins, where no mark of the record says so. What the editor
 #: puts in front of a typed message (``<ide_opened_file>``, ``<ide_selection>``) is not here.
 _OF_THE_PROGRAM = re.compile(
@@ -188,6 +191,7 @@ def answered(result: Any) -> list[Answered]:
         return []
     texts = [asked.get("question") for asked in questions if isinstance(asked, dict)]
     for_a_login = [t for t in texts if isinstance(t, str) and typed_login.asks_for_one(t)]
+    for_a_login = for_a_login[:_BESIDE_MAX]
     out = []
     for place, asked in enumerate(questions, 1):
         question = asked.get("question") if isinstance(asked, dict) else None

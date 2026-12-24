@@ -8,7 +8,8 @@ Answers about software are full of the same words: the primary key, 5000 tokens,
 hooks, a user that waits. So no word hides anything by itself. It takes the FORM of a login too,
 and the more meanings a word has, the closer it must stand:
 
-- The question asks for the login itself: then a short answer is one, whatever its form.
+- The question asks for the login itself: then a short answer is one, whatever its form. If it asks
+  for something else, "Which hash for the passwords?", its words do not count at all.
 - ``password``, ``API key``, ``DB_PASS`` mean hardly anything else, and "encrypted" or "locked"
   say that one is needed. Such a word in the question is enough for a value anywhere in the
   answer; in an option, for one in a short answer.
@@ -22,11 +23,30 @@ Only the sentence with the login is replaced. The longer an answer is, the more 
 in it, and hidden as a whole they would be lost.
 
 What no rule can know: a plain word as a password where nothing speaks of one ("try marmalade").
+The words are English and German; in a question in another language only the form tells.
 """
 
 from __future__ import annotations
 
 import re
+
+from kbcore.login_question import asks_for_one, header_asks, plain, topic
+from kbcore.login_words import (
+    ABOUT,
+    ANY,
+    CLEAR,
+    CLOSED,
+    CODES,
+    KEY,
+    NAMES,
+    OFTEN,
+    PIN,
+    PIN_ALONE,
+    SECRET,
+    B,
+    E,
+    find,
+)
 
 HIDDEN = "[REDACTED:answer]"
 #: An answer of up to so many characters is about the question; a longer one has several topics.
@@ -35,81 +55,28 @@ _SHORT = 80
 _BEHIND = 60
 
 
-def _find(pattern: str) -> re.Pattern[str]:
-    return re.compile(pattern, re.IGNORECASE)
-
-
-# --- the words --------------------------------------------------------------------------
-# "_" ends a word here: DB_PASS and WEATHER_TOKEN hold one each.
-_B, _E = r"(?<![^\W_])", r"(?![^\W_])"
-#: Also as a part of a longer word: "WLAN-Passwort", "credentials".
-_SECRET = (
-    r"(?:pass|seed.?|recovery.?)(?:word|phrase|code)|secret(?!ar)|(?:api|auth).?key"
-    r"|access.?token|credential|(?:pass|kenn)w(?:o|ö|oe)rt|geheimzahl"
-    r"|(?:zugangs|anmelde|login)-?daten"
-)
-_CODES = (
-    r"(?:one-?time|verification|security|access|recovery|backup|pairing|unlock|sms|app|device"
-    r"|einmal|best(?:ä|ae)tigungs|zugangs|sicherheits|\d[ -]?digit)[ -]?codes?"
-)
-#: DB_PASS, botToken.
-_NAMES = rf"_pass{_E}|(?-i:(?<=[a-z])(?:Token|Key|Pass|Pwd|Pin)(?![a-z]))"
-_CLEAR = (
-    rf"{_SECRET}|{_NAMES}|{_B}(?:pwd?|passwd|psk|puk|otp|2fa|passkeys?|creds?|token|{_CODES}){_E}"
-)
-#: Not the primary key of a table and not the one on a keyboard.
-_KEY = (
-    r"(?<!primary )(?<!foreign )(?<!unique )(?<!cache )(?<!sort )(?<!partition )(?<!slash )"
-    r"(?<!escape )(?<!arrow )keys?(?! (?:on|column|fob|of the (?:table|row|map|index|cache))s?\b)"
-)
-_OFTEN = (
-    rf"{_CLEAR}|schl(?:ü|ue)ssel|zugang|{_B}(?:store|key|rcon|become|sudo|root)[ _-]?pass{_E}"
-    r"|\b(?:opens?|unlocks?) with\b"
-    rf"|{_B}(?:{_KEY}|(?:log|sign)[ -]?(?:ins?|into|on)|unlock|bearer|anmeld\w+){_E}"
-)
-_ANY = (
-    rf"{_OFTEN}|{_B}(?:users?|usernames?|accounts?|auth(?:enticat\w+)?|access|ssh|connect|reach"
-    rf"|get into|wi-?fi|wlan|guests?|benutzer\w*|konto|\w{{1,20}}konto|melde|root|admin){_E}"
-)
-#: That something is closed says as clearly as a word for it that a login is asked for.
-_CLOSED = (
-    rf"{_B}(?:encrypted|locked|unlock\w*|disarm|second factor|two-?factor|child lock"
-    r"|sign(?:s|ed)? in|log(?:s|ged)? in"
-    r"|(?:refuse|ask|want)[sd]?(?: for)? (?:the|a|my) (?:login|sign-?in|sign-?on)"
-    r"|entsperr\w*|gesperrt\w*|verschl(?:ü|ue)ssel\w*|anmeld\w+|entsch(?:ä|ae)rf\w*|paired)"
-    rf"{_E}"
-)
-#: "Which error code?" / "4001" is no PIN, nor is it one that a file shall pin.
-_NO_PIN = "".join(
-    f"(?<!{word} )"
-    for word in "error exit status return result response http country area zip postal".split()
-)
-_PIN_ALONE = (
-    r"(?:\b(?:pincode|puk|otp|2fa|tan|unlock)|(?-i:\bPIN(?:-?[Cc]ode)?)|\bpin(?=\W{0,3}\d{4})"
-    rf"|(?:\A|\b(?:the|its|your|my|an?|new|old|die|der|den|deine?|meine?) |[,;:.] ?)pin){_E}"
-    r"(?!\s*\d{1,2}\b)"
-)
-_PIN = rf"(?:{_PIN_ALONE}|{_B}{_NO_PIN}code{_E})"
-#: Behind such a word these say that it is about logins and is none: "password policy".
-_ABOUT = (
-    r"(?![ -]?(?:\w+ )?(?:managers?|polic\w+|rules?|hash\w*|scan\w*|pages?|fields?|forms?|files?"
-    r"|prompts?|resets?|changes?|checks?|length|limits?|budget|stores?|vaults?|button|methods?"
-    r"|formats?|types?|drives?|bugs?|errors?|shall drive)\b)"
-)
-
 # --- the forms --------------------------------------------------------------------------
 #: What has a digit among letters and is no login: an address, a path, a file, a version, a date,
 #: the name of a method (sha256), of a model (qwen3:14b), a graphics card (RTX4090), <a-place>.
+#: Nor is an option or an assignment, if it is none of a login (SameSite=Lax, --format=raw), a
+#: number with its unit (6-digit), the name of a variable ($DEPLOY_KEY), "yes, please!".
+_PLAIN = (
+    r"(?:-{0,2}(?![^\s=]{0,40}(?:key|pass|pw|psk|pin|code|token|secret|login|user|auth|cred|schl))"
+    r"[a-z][\w-]{0,40}=[a-z_-]{1,40}|\d{1,4}-[a-z]{3,12}|(?-i:\$\{?[A-Z][A-Z0-9_]*\}?)"
+    r"|(?:please|thanks?|never|again|first|instead|always|only|careful|anything|nothing|everything"
+    r"|immediately|danke|bitte|niemals|nichts|genau|sofort|unbedingt)!)(?![\w!#$%&*+=-])"
+)
 _BRANCH = r"(?:(?:bug|hot)?fix|feat|feature|release|chore|docs)/"
 _NO_VALUE = (
     r"(?!https?://|[~.]{0,2}/|v?\d+\.\d|\d{4}-\d\d|id_(?:rsa|dsa|ecdsa|ed25519)"
+    rf"|{_PLAIN}"
     rf"|{_BRANCH}|(?:[\w.-]{{1,60}}/){{2}}|!(?:secret|include)\b|\d+/\w+\b|#[0-9a-f]{{3,8}}\b"
     r"|(?:ctrl|strg|alt|shift|cmd)\+|(?-i:AAAA[A-Z]3Nza)|[a-z_]{1,40}\([\w ,]{0,40}\)"
     r"|(?:sha|scram|aes|rsa|ed|base|hmac|oauth|uuid|utf|argon|blake|md|x|secp|hs|es|rs|tls|http/)"
     r"-?(?:sha-?)?\d|[a-z][\w.-]{1,30}:\d{1,3}(?:\.\d)?b\b|\w=\d"
     r"|(?-i:[A-Z]{2,5}-?\d{2,5}[A-Z]?|[A-Z]+(?:_[A-Z0-9]+)+)\b"
     r"|\S{0,60}\.(?:py|jsx?|tsx?|json|ya?ml|toml|md|txt|sh|sql|conf|env|log|csv|html|css|go|rs)\b"
-    r"|(?-i:(?:[a-z0-9_-]{1,40}[.@]){1,5}[a-z]{2,10})(?::\d+)?(?:/\S*)?(?=[\s,;)]|\Z)"
+    r"|(?-i:(?:[a-z0-9_-]{1,40}[.@]){1,5}[a-z]{2,10})(?::\d+)?(?=[/\s,;)]|\Z)"
     r"|(?-i:[a-z][a-z0-9_-]*@[a-z][a-z0-9-]*)(?![\w!#$%&*])"
     r"|\S{0,40}(?:\{\w+\}|<\w+>))"
 )
@@ -125,80 +92,130 @@ _VALUE = (
     r"(?:(?=[^\s=]{0,40}?\d)\S{6,200}|(?=[^\s=]{0,40}?\d)\S{2,20}[!#$%&*?]\B"
     r"|(?=\S{0,40}[#$%&*^~+=!?][^\s,;.!?]|\S{4,40}!(?:\s*\Z))\S{6,200})"
 )
+#: Nor is one what names another thing, "job 48213", or counts something, "3600 seconds".
+_NAMED = "".join(
+    rf"(?<!\b{word} )"
+    for word in "port job pid process query room line row issue ticket pr build version order page"
+    " max at until".split()
+)
+_NO_UNIT = (
+    r"(?! (?:ms|s|sec|seconds?|sekunden?|min|minutes?|minuten?|h|hours?|stunden?|days?|tage?n?"
+    r"|[kmg]i?b|bytes?|bits?|px|mm|rows?|lines?|zeilen?|characters?|zeichen|tokens?|entries|items?"
+    r"|users?|files?|times|per|pro)\b)"
+)
 #: A PIN or a code that a phone shows: 4711, 482913, 482 913, 47-11, 614-82-305, 1 9 8 7. Not
 #: 8080:8080 or 12.5.
 _NUMBER = (
-    r"(?<![\w.-])(?<!\d[:/ ])(?:\d{4,8}|\d{2,4}(?:[ -]\d{2,4}){1,3}|\d\d\.\d\d|\d(?: \d){3,5})"
-    r"(?![\w-]|[.:/]\d| \d)"
+    rf"(?<![\w.-])(?<!\d[:/ ]){_NAMED}"
+    r"(?:\d{4,8}|\d{2,4}(?:[ -]\d{2,4}){1,3}|\d\d\.\d\d|\d(?: \d){3,5})"
+    rf"(?![\w-]|[.:/]\d| \d){_NO_UNIT}"
 )
 _ENDS = r"(?=\W*(?:$|\n|[,.;]))"
-_VALUES = _find(_VALUE)
+_VALUES = find(_VALUE)
 #: In a longer answer a year, a date, the mode of a file and `m=65536` are none.
-_NUMBERS = _find(rf"(?<!=)(?!(?:(?:19|20)\d\d(?:-\d\d){{0,2}}|0[4-7][0-7]{{2}})(?![\d-])){_NUMBER}")
-_TYPED_NUMBERS = _find(rf"\b(?:type|enter|tap|dial|tippe|gib)\W{{1,3}}{_NUMBER}(?! as )")
+_NUMBERS = find(
+    rf"(?<![=#])(?!(?:(?:19|20)\d\d(?:-\d\d){{0,2}}|0[4-7][0-7]{{2}})(?![\d-])){_NUMBER}"
+)
+_TYPED_NUMBERS = find(rf"\b(?:type|enter|tap|dial|tippe|gib)\W{{1,3}}{_NUMBER}(?! as )")
 #: How a password is written: "all lower case", "with the blanks". Said of nothing else.
-_SPELLED = _find(
+_SPELLED = find(
     r"\b(?:(?:all |in )?(?:lower|upper) ?case|capital"
     r"|(?:with(?:out)?|no) (?:the |any )?(?:blanks|spaces)"
     r"|(?:klein|gro(?:ß|ss)|zusammen)geschrieben|ohne leerzeichen)\b"
 )
 #: name / value, name: value, "with value": how a login is written down.
-_PAIRS = _find(
+_PAIRS = find(
     rf"(?:\S\s*[/:,]\s*|\b(?:with|using|mit|und|and|then|dann)\s+|^\S+\s+)({_VALUE}){_ENDS}"
     r"|(?<![\w/:])([\w.-]{2,30}:[a-z]{6,30})(?![\w:/.])"
 )
-#: The same where the question speaks of a login: then the value may be a plain word.
-_NAME_AND_WORD = _find(
-    rf"(?!{_BRANCH}|https?:)[\w.@+-]{{2,60}}\s*(?:/|:| mit | with )\s*[^\s/]{{5,60}}"
+#: "username/password", "with e-mail and password": the way to log in, not a login.
+_METHOD = (
+    r"(?:user(?:[ -]?name)?s?|names?|login|e-?mail|id|phone|benutzer(?:name)?|nutzername)"
+    rf"(?:\s*[/:+]\s*| (?:and|with|und|mit) )(?:{CLEAR}|pins?)s?(?![\w-])"
 )
-_TWO_WORDS = _find(r"(?<![\w/])[\w.@-]{2,40} / [^\s/,.;]{5,40}(?=[,.;]|\s*$)")
+#: The same where the question speaks of a login: then the value may be a plain word.
+_NAME_AND_WORD = find(
+    rf"(?!{_BRANCH}|https?:|{_METHOD})[\w.@+-]{{2,60}}\s*(?:/|:| mit | with )\s*[^\s/]{{5,60}}"
+)
+_TWO_WORDS = find(rf"(?<![\w/])(?!{_METHOD})[\w.@-]{{2,40}} / [^\s/,.;]{{5,40}}(?=[,.;]|\s*$)")
+#: What is said OF a password: "it is generated by the installer". Whatever ends like a participle
+#: says such a thing ("tumbleweed" does not), and so do these words.
+_SAID = (
+    r"(?:[^\W\d]{2,}[^\W\de]ed|about|actually|already|available|being|blank|broken|chosen|clearly"
+    r"|different|either|exactly|forgotten|from|given|going|hidden|identical|incorrect|invalid|just"
+    r"|longer|lower|mandatory|missing|mostly|often|older|part|probably|read|really|required|shorter"
+    r"|shown|similar|split|taken|there|therefore|unavailable|unique|unknown|used|valid|visible|when"
+    r"|where|with|without|written)(?![\w-])"
+)
+_GESAGT = (
+    r"(?:(?-i:(?:ge|ver|be|er|ent|ab|an|auf|aus|ein|hinter|zu)[a-zäöüß]{3,}t|[a-zäöüß]+iert)"
+    r"|abgelaufen|erforderlich|(?:un)?g(?:ü|ue)ltig|leer|notwendig|pflicht|vergeben|vergessen)"
+    r"(?![\w-])"
+)
+#: "password authentication", "Passwort vergessen": not said with "is", and none either.
+_ITS_USE = (
+    rf"(?:{_SAID}|(?:[^\W\d]*(?<!sta)tions?|[^\W\d]+[^\W\dl]ing|afterwards?|arguments?|attempts?"
+    r"|attributes?|clear-?text|complexity|databases?|everywhere|generators?|manually|recovery"
+    r"|requests?|requirements?|responses?|security|separately|strength|themselves|together"
+    r"|variables?|yourself)(?![\w-]))"
+)
+_NUTZUNG = rf"(?:{_GESAGT}|(?-i:[a-zäöüß]+(?:en|ern|eln))(?![\w-]))"
+#: No name stands here: "the user's password", "username and password", "as a password".
+_NO_NAME = (
+    r"(?!(?:s|and|or|the|an?|his|her|its|their|your|my|our|new|old|own|name|must|can|may|will|has"
+    r"|have|needs?|gets?|with|without|by|via|to|from|no|und|oder|das|sein|ihr|ein|kein|mit|ohne)\b)"
+)
 #: Forms that need nothing else. The value may be a plain word here.
 _FORMS = (
     # "the password is horsebattery", "pw: acme / horsebattery", but not "the password is not ..."
-    _find(
-        rf"(?:{_SECRET}|{_NAMES}|{_B}(?:pwd?|passwd|psk|pass|creds?){_E})"
-        r"(?:\s*[:=]\s*|(?: \w{1,8}){0,2}? (?:is|ist|lautet) (?:(?:still|noch|immer noch) )?)"
+    find(
+        rf"(?:{SECRET}|{NAMES}|{B}(?:pwd?|passwd|psk|pass|creds?){E})"
+        rf"(?:\s*[:=]\s*|{ABOUT}(?: \w{{1,8}}){{0,2}}? (?:is (?:still )?(?!{_SAID})"
+        rf"|(?:ist|lautet) (?:(?:noch|immer noch) )?(?!{_GESAGT})))"
         r"(?!(?:not|never|only|the|an?|in|on|at|of|too|still|always|now|no|ok|fine|right|correct"
         r"|stored|kept|wrong|changed|set|reset|known|gone|random|empty|old|new|enough|optional"
         r"|needed|required|expired|nicht|nur|immer|im|der|die|das|egal|weg|neu|alt|falsch)\b"
         r"|!secret|[<${%])"
         r"(?:\S{1,40}\s*/\s*)?[^\s/]{5,}"
     ),
-    _find(rf"(?:{_SECRET}|{_B}pwd?{_E})[^.\n]{{0,60}}?\bset (?:it|that) to \S{{5,}}"),
+    find(rf"(?:{SECRET}|{B}pwd?{E})[^.\n]{{0,60}}?\bset (?:it|that) to \S{{5,}}"),
     # "token abc-1!", "key is ...": these words have other meanings, so no plain word counts.
-    _find(
-        rf"(?:{_SECRET}|{_NAMES}|{_B}(?:pwd?|passwd|psk|pass|creds?|token|{_KEY}|login){_E})"
-        r"(?:\s*[:=]\s*|\s+(?:is|ist|lautet)\s+|\s+)(?=\S{0,40}[\d!$%&*?#@])"
+    find(
+        rf"(?:{SECRET}|{NAMES}|{B}(?:pwd?|passwd|psk|pass|creds?|token|{KEY}|login){E})"
+        r"(?:\s*[:=]\s*|\s+(?:is|ist|lautet)\s+|\s+)(?=\S{0,40}(?:[\d!$%&*#@]|\?\w))"
         rf"(?:\S{{1,40}}\s*/\s*)?{_NO_VALUE}[^\s/]{{5,}}"
     ),
     # "user acme pass horsebattery", "log in as root with changeme", "sign in with root / changeme"
-    _find(
-        rf"{_B}(?:users?|username|benutzer|as|als)\W{{1,3}}\S{{1,40}}?\W{{1,3}}"
+    find(
+        rf"{B}(?:users?|username|name|login|benutzer|as|als)\W{{1,3}}{_NO_NAME}\S{{1,40}}?\W{{1,3}}"
         r"(?:(?:and|with|und|mit) )?(?:pass(?:word|wort)?|pwd?|kennwort)\W{1,3}(?:is |ist )?\S{4,}"
     ),
-    _find(
-        r"\b(?:log|sign)[ -]?(?:in|on|into)(?: (?:with|as|using))+ \S{1,40}"
+    find(
+        rf"\b(?:log|sign)[ -]?(?:in|on|into)(?: (?:with|as|using))+ (?!{_METHOD})\S{{1,40}}"
         r"(?:\s*/\s*| (?:with|and|using) )(?!(?:the|an?|your|my|our|ssh|this|that)\b)\S{4,}"
     ),
-    _find(
-        rf"{_B}(?:pass(?:word|wort)?|kennwort)\s+{_ABOUT}(?!needed|required|please|anymore)"
-        rf"[^\W\d]{{8,}}{_ENDS}"
+    find(
+        rf"{B}(?:pass(?:word)?\s+(?!{_ITS_USE})|(?:passwort|kennwort)\s+(?!{_NUTZUNG}))"
+        rf"{ABOUT}(?!needed|required|please|anymore)[^\W\d]{{8,}}{_ENDS}"
+        rf"|{B}pwd?\s+(?!{_ITS_USE}){ABOUT}[^\W\d]{{5,}}{_ENDS}"
     ),
     # "PIN 4711", "the code of the door is 4711", "4711 is the code"
-    _find(
-        rf"(?:{_PIN}|{_NAMES})(?:'s|,|[^.\n]{{0,30}}?\b(?:is|ist|lautet|says|with|mit))?[\s:=#]*"
+    find(
+        rf"(?:{PIN}|{NAMES})(?:'s|,|[^.\n]{{0,30}}?\b(?:is|ist|lautet|says|with|mit))?[\s:=#]*"
         rf"{_NUMBER}"
         rf"|{_NUMBER} (?:that(?:'?s| is) |is |ist )?(?:the |your |my |der |die |dein |mein )?"
         r"(?:pin|code|otp|puk|tan|unlock)\b"
     ),
-    _find(rf"{_VALUE}\W{{1,3}}(?:is|ist|as|als) (?:the |your |my |das |dein |mein )?(?:{_CLEAR})"),
+    find(rf"{_VALUE}\W{{1,3}}(?:is|ist|as|als) (?:the |your |my |das |dein |mein )?(?:{CLEAR})"),
     # 7KQ2-M4XT-99AB; KRQW 2ZDF NB4G S5TP; six groups of six digits; "code abcd efgh ijkl mnop"
     re.compile(
         r"\b(?=[A-Z0-9-]{0,40}\d)(?=[A-Z0-9-]{0,40}[A-Z])(?:[A-Z0-9]{4,6}-){2,}[A-Z0-9]{4,6}\b"
     ),
     re.compile(r"\b(?=[A-Z0-9 ]{0,40}\d)(?=[A-Z0-9 ]{0,40}[A-Z])(?:[A-Z0-9]{4} ){3,}[A-Z0-9]{4}\b"),
     re.compile(r"\b(?:\d{6}-){5,}\d{6}\b"),
-    _find(r"\b(?:code|password|passwort|key)\W{1,3}(?:is )?(?:[a-z]{4} ){3}[a-z]{4}\b"),
+    find(
+        rf"\b(?:code|password|passwort|key)\W{{1,3}}(?:is )?(?:[a-z]{{4}} ){{3}}[a-z]{{4}}{_ENDS}"
+    ),
     # Random: both cases of letters and digits, or 32 hexadecimal digits, or 16 pairs of them. A
     # commit has 40, and the number of a disk has dashes.
     re.compile(
@@ -211,62 +228,63 @@ _FORMS = (
         r"[\w/+]{40}(?![\w/+=])"
     ),
     re.compile(
-        r"(?<!md5 )(?<!md5: )(?<![0-9a-f-])(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{32}(?![0-9a-f-])"
+        r"(?<!md5 )(?<!md5: )(?<![0-9a-f-])(?=[a-f]*[0-9])(?=[0-9]*[a-f])[0-9a-f]{32}(?![0-9a-f-])"
     ),
-    _find(r"\b(?:[0-9a-f]{2} ){15,}[0-9a-f]{2}\b"),
+    find(r"\b(?:[0-9a-f]{2} ){15,}[0-9a-f]{2}\b"),
     # Letters of both cases, a digit and a special sign: Wx#9pl?Moon.
     re.compile(
         rf"{_START}(?=\S{{0,40}}?[a-z])(?=\S{{0,40}}?[A-Z])(?=\S{{0,40}}?\d)"
         r"(?=\S{0,40}?[!#$%&*?^~+@]\w)[^\s/()<>{}\[\]=,;:\"'`]{8,40}(?![\w/(=])"
     ),
-    # Twelve words in a row without a small one between: what opens a wallet.
-    re.compile(r"\b(?:[a-z]{3,8} ){11,}[a-z]{3,8}\b"),
+    # Twelve words in a row without a small one between: what opens a wallet. The list that such
+    # words come from has none of these, and hardly any sentence of that length does without them.
+    re.compile(
+        r"\b(?:(?!(?:the|and|for|with|from|not|but|are|was|has|its|der|die|das|und)\b)[a-z]{3,8} )"
+        r"{11,}[a-z]{3,8}\b"
+    ),
 )
 #: Groups that only a word nearby makes a code: 8fk2-q9xm-r4tz, qhzv mxta wplk ryfb, 5A 11 C7 ...
-_GROUPS = _find(
+_GROUPS = find(
     rf"{_START}(?:(?=[a-z0-9-]{{0,40}}\d)(?:[a-z0-9]{{3,6}}-){{2,7}}[a-z0-9]{{3,6}}\b"
-    r"|(?<!\w )(?:[a-z]{4} ){3}[a-z]{4}\b(?! [a-z]{4}\b)|(?:\d{4} ){2,}\d{4}\b"
+    # "only keep that part" has the same form as an app password, whose letters are random
+    r"|(?<!\w )(?!(?:[a-z]{4} ){0,3}(?:that|this|with|will|does|only|just|have|from|them|then|they"
+    r"|when|also|keep|make|take|some|both)\b)(?:[a-z]{4} ){3}[a-z]{4}\b(?! [a-z]{4}\b)"
+    r"|(?:\d{4} ){2,}\d{4}\b"
     r"|(?:[0-9a-f]{2}[ :-]){7,}[0-9a-f]{2}\b)"
 )
 
-# --- the question -----------------------------------------------------------------------
-#: "What is the password of ...", "Enter the PIN": the thing itself, not "How do we store ..." or
-#: "Which rules shall apply to passwords?".
-_NOT_OF = r"(?!(?:of|for|to|in|on|from|about|with|f(?:ü|ue)r|von|zu|mit|should|shall|soll\w*)\b)"
-_OUTRIGHT = _find(
-    r"\b(?:what(?:['’]s| is| are| was)|enter|type|paste|give me|provide|send me|tell me"
-    rf"|(?:wie|was) (?:ist|lautet|lauten|sind))(?: {_NOT_OF}[\w'’@./-]{{1,30}}){{0,4}}?"
-    rf" [\w-]{{0,20}}?(?:{_CLEAR}|{_PIN}|{_B}(?:login|pass(?=\W*\?|\s+(?:for|of|to)\b)){_E})s?"
-    rf"{_ABOUT}"
-)
-#: The header alone can ask for it: "API key", "DB password".
-_HEADED = _find(
-    rf"(?:[\w-]{{1,12}} )?(?:{_SECRET}|{_CODES}|(?-i:PIN))\n"
-    r"(?!(?:where|wo|how (?:long|many|often)|wie (?:lang|viele|oft)|which|welche\w*|should|shall|do"
-    r"|does|is|are|may|can|soll\w*|darf|ist)\b)"
-)
+#: A name and a password on two lines.
+_TWO_LINES = re.compile(r"[\w.@+-]{2,60}[^\S\n]*\n\s*(?![~/.]|\w+://)\S{5,60}")
 #: Then the place where it is kept is no login: "in the vault of the office".
-_A_PLACE = _find(r"(?:it(?:'s| is) )?(?:in|on|at|from|under|see|ask|im|am|bei|unter|siehe)\b")
+_A_PLACE = find(r"(?:it(?:'s| is) )?(?:in|on|at|from|under|see|ask|im|am|bei|unter|siehe)\b")
 #: To a question about a password one word is enough, but not a path.
 _ONE_WORD = re.compile(r"(?![~/.]|\w+://)\S{6,}")
 #: "Which credentials shall I use?" / "acme horsebattery".
-_FOR_A_PAIR = _find(rf"credential|{_B}creds?{_E}|(?:login|zugangs|anmelde)[ -]?dat(?:a|en)")
+_FOR_A_PAIR = find(rf"credential|{B}creds?{E}|(?:login|zugangs|anmelde)[ -]?dat(?:a|en)")
 _A_PAIR = re.compile(r"[\w.@-]{2,40},? \S{5,40}")
 #: Biscuit2019: a name has small letters, and a sign before the number.
 _WORD_AND_YEAR = re.compile(r"[A-Z][a-z]{3,20}\d{1,4}\W?")
-_OF_A_PASSWORD = _find(rf"(?:{_SECRET}){_ABOUT}")
-_FOR_A_NUMBER = _find(
-    r"\A(?!.*\b(?:port|how (?:many|much|long|often)|limit|size|year)\b)[\s\S]*?"
-    rf"(?:(?:{_PIN}|{_SECRET}|{_CODES}|{_B}login{_E}){_ABOUT}|{_CLOSED}"
-    rf"|{_B}(?:sms|authenticator|combination){_E})"
+_OF_A_PASSWORD = find(rf"(?:{SECRET}){ABOUT}")
+#: "How many", "which port": the answer is a number and no PIN.
+_A_QUANTITY = (
+    r"\b(?:ports?|how (?:many|much|long|often|big|large)|limits?|sizes?|years?|counts?|timeouts?"
+    r"|wie ?(?:viele?|lange|oft|gro(?:ß|ss)))\b"
 )
-_NUMBER_ALONE = _find(rf"\W*(?:(?:it|es)(?:'s| is| says| ist)?\W+)?{_NUMBER}.{{0,40}}")
+_FOR_A_NUMBER = find(
+    rf"\A(?![\s\S]*{_A_QUANTITY})[\s\S]*?"
+    rf"(?:(?:{PIN}|{SECRET}|{CODES}|{B}login{E}){ABOUT}|{CLOSED}"
+    rf"|{B}(?:sms|authenticator|combination){E})"
+)
+_NUMBER_ALONE = find(rf"\W*(?:(?:it|es)(?:'s| is| says| ist)?\W+)?{_NUMBER}.{{0,40}}")
 #: What an app or a web page shows to be typed elsewhere: KTQWZR, WDJB-MJHT.
-_CODE_ALONE = re.compile(r"[A-Z0-9]{3,8}(?:[- ][A-Z0-9]{3,8}){0,5}")
+#: Not TOTP, SAML or AES-256.
+_CODE_ALONE = re.compile(r"(?![A-Z]{2,5}(?:-?\d{2,5})?\Z)[A-Z0-9]{3,8}(?:[- ][A-Z0-9]{3,8}){0,5}")
 
-_HAS_CLEAR, _HAS_OFTEN, _HAS_ANY, _HAS_CLOSED = map(_find, (_CLEAR, _OFTEN, _ANY, _CLOSED))
-_HAS_LOCK = _find(rf"(?:{_PIN_ALONE}|{_CLEAR}){_ABOUT}|{_CLOSED}")
-_SPEAKS_OF_ONE = _find(rf"{_OFTEN}|{_CLOSED}|{_B}(?:keys?|tokens|pins?){_E}")
+_HAS_CLEAR, _HAS_OFTEN, _HAS_ANY, _HAS_CLOSED = map(find, (CLEAR, OFTEN, ANY, CLOSED))
+_HAS_LOCK = find(rf"(?:{PIN_ALONE}|{CLEAR}){ABOUT}|{CLOSED}")
+_OFFERS_ONE = find(rf"(?:{PIN_ALONE}|{CLEAR}){ABOUT}")
+_HAS_QUANTITY = find(_A_QUANTITY)
+_SPEAKS_OF_ONE = find(rf"{OFTEN}|{CLOSED}|{B}(?:keys?|tokens|pins?){E}")
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
 
 
@@ -275,19 +293,17 @@ def speaks_of_a_login(text: str) -> bool:
     return _SPEAKS_OF_ONE.search(text) is not None
 
 
-def asks_for_one(question: str) -> bool:
-    """Whether ``question`` asks for a login itself, and not for something about logins."""
-    return _OUTRIGHT.search(question) is not None
-
-
 def without_logins(question: str, around: str, typed: str) -> str:
     """``typed`` with ``[REDACTED:answer]`` for every sentence that holds a login. ``question``
     begins with its header; ``around`` holds what else Claude wrote in the dialog, by lines."""
     said = typed.strip()
-    if said and _is_one(question, said):
+    question = plain(question)
+    short = len(said) <= _SHORT
+    named = short and _HAS_ANY.search(question)
+    question = topic(question)
+    if said and short and _is_one(question, said):
         return HIDDEN
     spans = [m.span() for form in _FORMS for m in form.finditer(typed)]
-    short = len(said) <= _SHORT
     closed = _HAS_CLEAR.search(question) or _HAS_CLOSED.search(question)
     if closed or (short and (_HAS_OFTEN.search(question) or _HAS_CLEAR.search(around))):
         spans += [m.span() for form in (_VALUES, _GROUPS) for m in form.finditer(typed)]
@@ -295,27 +311,25 @@ def without_logins(question: str, around: str, typed: str) -> str:
             return HIDDEN
     else:
         spans += [m.span() for m in _VALUES.finditer(typed) if _before(_HAS_OFTEN, typed, m)]
-    named = short and _HAS_ANY.search(question)
     if named or _HAS_ANY.search(typed):
         pairs = _PAIRS.finditer(typed)
         spans += [m.span() for m in pairs if named or _before(_HAS_ANY, typed, m)]
     if _HAS_OFTEN.search(f"{question}\n{around}"):
         spans += [m.span() for m in _TWO_WORDS.finditer(typed)]
-    if _HAS_LOCK.search(f"{question}\n{around}"):
+    counted = short and _HAS_QUANTITY.search(question)
+    if not counted and (_HAS_LOCK.search(question) or _OFFERS_ONE.search(around)):
         spans += [m.span() for m in (_NUMBERS if short else _TYPED_NUMBERS).finditer(typed)]
     return _without(typed, sorted(spans)) if spans else typed
 
 
 def _is_one(question: str, said: str) -> bool:
     """Whether a short answer is a login as a whole, by what the question asks for."""
-    if len(said) > _SHORT:
-        return False
-    if (asks_for_one(question) or _HEADED.match(question)) and not _A_PLACE.match(said):
+    if (asks_for_one(question) or header_asks(question)) and not _A_PLACE.match(said):
         return True
     if _ONE_WORD.fullmatch(said) and _OF_A_PASSWORD.search(question):
         return True
-    if _HAS_ANY.search(question) and (
-        _NAME_AND_WORD.fullmatch(said) or _WORD_AND_YEAR.fullmatch(said)
+    if _HAS_ANY.search(question) and any(
+        form.fullmatch(said) for form in (_NAME_AND_WORD, _WORD_AND_YEAR, _TWO_LINES)
     ):
         return True
     if _FOR_A_PAIR.search(question) and _A_PAIR.fullmatch(said):

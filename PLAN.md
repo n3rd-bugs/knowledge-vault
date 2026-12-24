@@ -347,8 +347,9 @@ survivors are stored as `unverified` and go to the review queue. The models read
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
 session), the answers in a question dialog, and the summary after a compaction. Where somebody typed a login into a
 dialog, that sentence is hidden from them: whatever has the form of a password or a PIN, with a word for one near it or
-in the question, and any short answer to a question for the login itself (`typed_login.py`). Tool output is never read,
-nor are the notices about background commands. With
+in the question, and any short answer to a question for the login itself (`typed_login.py`). The words of a question
+that asks for something else ("Which hash for the passwords?") do not count. Only English and German words are known.
+Tool output is never read, nor are the notices about background commands. With
 `KB_PROGRAM_TEXT` (off by default) neither are the sentences that Claude Code itself puts around these texts
 (`program_text.py`), and an item that only repeats one is not stored. A piece of a session without words is closed
 unread; one over 100 KB fails, and more than 0.2 MB of them in a night raises an ALERT, because then the transcript

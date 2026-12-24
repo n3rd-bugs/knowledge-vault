@@ -152,6 +152,7 @@ def test_an_answer_is_read_from_the_queue_with_its_day_project_and_machine(kb):
         (("Which box is it?", "the old one, use the token horse7battery"), "SECRET"),
         (("Which box is it?", "the old one, credentials acme / horsebattery"), "SECRET"),
         (("Which box is it?", "the old one, log in with acme / changeme"), "SECRET"),
+        (("Which box is it?", "the old one, sign on with acme / changeme"), "SECRET"),
         (("Which box is it?", "the old one, user acme pass horse7battery"), "SECRET"),
         (("Which box is it?", "the old one, the PIN of the phone is 4711"), "SECRET"),
         (("Which box is it?", "the old one, unlock it with 4711"), "SECRET"),

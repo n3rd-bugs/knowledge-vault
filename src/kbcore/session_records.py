@@ -41,7 +41,7 @@ _ANSWER = "Answer: "
 #: before it, and here that word stands in another line.
 _ASKS_SECRET = re.compile(r"pass(?:word|phrase|code)|secret|api.?key|access.?token", re.IGNORECASE)
 _WORDS = (
-    r"(?:pass)?keys?|cred(?:ential)?s?|(?:log|sign)[ -]?(?:ins?|into)|log[ -]?on"
+    r"(?:pass)?keys?|cred(?:ential)?s?|(?:log|sign)[ -]?(?:ins?|into|on)"
     r"|puk|pwd?|passwd|passwort|kennwort|zugangsdaten|psk|otp|2fa"
     r"|(?:one-?time|verification|security|access|recovery|backup|pairing|unlock|sms|app"
     r"|\d[ -]?digit)[ -]?codes?"

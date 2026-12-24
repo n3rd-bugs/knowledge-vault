@@ -22,6 +22,10 @@ from kbcore.config import Settings
 from kbcore.db import transaction
 from kbcore.errors import NotFound
 from kbcore.ingest import ingest
+from kbworker import answers
+from kbworker.contradiction_blanks import BLANKS_FILE
+from kbworker.powerguard import BATTERY_PAUSE_MARKER
+from kbworker.summary_stamps import SUMMARY_STAMPS_FILE
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = (ROOT / "docs/INSTALL.md").read_text(encoding="utf-8")
@@ -132,6 +136,14 @@ def test_the_restore_keeps_the_order_that_works():
     ]
     places = [CHAPTER.index(step) for step in steps]
     assert places == sorted(places)
+
+
+def test_the_state_folder_keeps_no_number_of_the_old_rows():
+    """The counters begin a million higher (9.5) and the machines send first (9.10), so the reader
+    of the answers went on behind all that was restored: those without a note never got one."""
+    (names,) = _found(r"^rm -f ~/kb/state/\{([\w,-]+)\}\.json")
+    markers = {answers.MARKER, BLANKS_FILE, BATTERY_PAUSE_MARKER, SUMMARY_STAMPS_FILE}
+    assert {f"{name}.json" for name in names.split(",")} == markers
 
 
 def test_a_new_machine_goes_public_last():

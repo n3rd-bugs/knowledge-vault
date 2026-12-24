@@ -412,7 +412,7 @@ grep ^COMPOSE_PROFILES= .env                               # write this down for
 sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' .env    # nothing is public before 9.9
 docker exec kb-db psql -U kb -d postgres \
   -c 'ALTER DATABASE kb RENAME TO kb_damaged' -c 'CREATE DATABASE kb'
-rm -f ~/kb/state/{battery-pause,contradiction-blanks,summary-attempts}.json    # notes about the old rows
+rm -f ~/kb/state/{answers,battery-pause,contradiction-blanks,summary-attempts}.json    # notes about the old rows
 ```
 
 If it says that other users are accessing the database, something still runs. Keep `kb_damaged`: it can hold rows that

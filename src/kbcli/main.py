@@ -17,6 +17,7 @@ from kbcli import (
     eval_cmds,
     graph_cmds,
     group_cmds,
+    help_cmds,
     hooks_cmds,
     principal_cmds,
     queue_cmds,
@@ -37,6 +38,7 @@ project_app.add_typer(group_cmds.group_app, name="group")
 app.add_typer(review_cmds.review_app, name="review")
 app.add_typer(principal_cmds.principal_app, name="principal")
 app.add_typer(eval_cmds.eval_app, name="eval")
+eval_cmds.eval_app.command("help-draw")(help_cmds.help_draw_cmd)
 app.add_typer(repair_cmds.repair_app, name="repair")
 app.add_typer(bench_cmds.bench_app, name="bench")
 app.add_typer(queue_cmds.queue_app, name="queue")

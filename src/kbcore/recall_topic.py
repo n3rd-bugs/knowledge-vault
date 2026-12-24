@@ -29,8 +29,18 @@ STEER = frozenset(
     tomorrow morning evening before after while until since still yet already possible needed
     necessary push commit merge deploy release publish reboot rebooted rebooting restart restarted
     proposed recommended suggested agreed approved option posted save conserve token tokens codex
-    claude am im were have has had been fix fixed explain explained add added remove removed change
-    changed rename simplify refactor improve test tested""".split()
+    claude am im were have has had been""".split()
+)
+#: What is to be done with something. Alone it names nothing: "fix it please".
+DO = frozenset(
+    """fix fixed explain explained add added remove removed change changed rename simplify refactor
+    improve test tested""".split()
+)
+#: The words of STEER that are the thing itself beside one of DO: "fix the deploy". What can be a
+#: command as well needs its article: "fix it and deploy" only steers.
+_THING = re.compile(
+    r"\b(?:(?:the|an?|this|that|our|my|your)\s+(?:push|commit|merge|deploy|release|reboot|restart)"
+    r"|tokens?|codex|claude|sessions?|status|state|checkpoint|option)\b"
 )
 #: Whoever asks how or why wants to know something, also with no other word: "how do we deploy".
 ASKING = frozenset({"how", "why"})
@@ -41,12 +51,16 @@ _APOSTROPHES = str.maketrans("", "", "'’")
 
 def has_topic(text: str) -> bool:
     """Whether one word of ``text`` can name a thing."""
-    return any(_names(word) for word in _WORD.findall(text.lower().translate(_APOSTROPHES)))
+    text = text.lower().translate(_APOSTROPHES)
+    words = _WORD.findall(text)
+    if any(map(_names, words)):
+        return True
+    return not DO.isdisjoint(words) and _THING.search(text) is not None
 
 
 def _names(word: str) -> bool:
     if word in ASKING:
         return True
-    if len(word) < 2 or word in STOP or word in STEER:
+    if len(word) < 2 or word in STOP or word in STEER or word in DO:
         return False
     return len(word) > 2 or not word.isdigit()  # "phase 5", but "row 512"

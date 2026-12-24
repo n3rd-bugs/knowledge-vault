@@ -326,6 +326,8 @@ def test_a_note_about_anything_else_is_not(title, body):
         "fix it please",  # behind marked lines the hook lets it pass: it counts their words too
         "explain this",
         "can you test and simplify that?",
+        "fix it and deploy",
+        "add and commit",
         "ok",
         "x",
         "... !?",
@@ -346,6 +348,9 @@ def test_a_prompt_that_only_steers_names_no_topic(prompt):
         "start with the alarms as phase 5",
         "continue with the pumps",
         "fix the pumps",
+        "please fix the deploy",  # the thing itself, not a command
+        "can you explain the merge?",
+        "remove codex from the release",
         "how do we test this",
         "remove row 512",
         "پمپ کی حالت کیا ہے",

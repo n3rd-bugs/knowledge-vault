@@ -1189,9 +1189,9 @@ kb_firing_mintable() {
 # repository. Until something was sent that name is not final: look again, and keep it when
 # there is still no repository. The name of any other folder without git is a project's own
 # name and stays. Nothing was sent while there is no offset file, or while <okey>.unsent says
-# that every upload so far was stopped at the door (a refused token). LOCAL and CONNECTOR can
-# have sent text and leave neither, and there a new name would split the session: they keep
-# the first.
+# that every upload so far was stopped at the door (a refused token, or a project that this
+# token may not write to). LOCAL and CONNECTOR can have sent text and leave neither, and there
+# a new name would split the session: they keep the first.
 kb_pin_open() { # 0 = the stored name may still change
   [ "$PROJECT_BY" = firing ] && { [ ! -e "$OFFF" ] || [ -e "$OFF_UNSENT" ]; } &&
     [ -z "${KB_DIR:-}" ] && [ "${KB_CONNECTOR:-0}" != 1 ] &&
@@ -2022,7 +2022,7 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
       fi
       WHY=""   # the reason of a refusal, printable
       # From here on the KB may have the text, whatever becomes of the answer. Only a 401
-      # takes that back: it is said at the door, before the text is read.
+      # and a 400 take that back: the KB says both before it stores anything.
       # The project that this text goes to stays the project of the session, also when another
       # firing found a repository a moment ago and stored that one.
       UNSENT=0
@@ -2130,7 +2130,8 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
           printf "%s %s %s %s" "$(kb_now)" "$RETRY_N" "$CODE" "$((OFFSET + BYTES))" >"$OFF_RETRY.t" 2>/dev/null && mv "$OFF_RETRY.t" "$OFF_RETRY" 2>/dev/null
           echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE) at offset $OFFSET — will resume retry#$RETRY_N ev=$EV sid=$SIDS"; break ;;
         401) FAILED_THIS=1; [ "$UNSENT" = 1 ] && : >"$OFF_UNSENT"; kb_token_refused; break ;;
-        *) FAILED_THIS=1; echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE${WHY:+: $WHY}) at offset $OFFSET — will resume ev=$EV sid=$SIDS"; break ;;
+        *) FAILED_THIS=1; [ "$UNSENT$CODE" = 1400 ] && : >"$OFF_UNSENT"
+          echo "$(date -Is) flush $PROJECT chunk FAILED ($CODE${WHY:+: $WHY}) at offset $OFFSET — will resume ev=$EV sid=$SIDS"; break ;;
       esac
     done
     # The marker outlives every drain that did not reach the end it recorded. A

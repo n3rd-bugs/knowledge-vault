@@ -7,7 +7,8 @@
 * a seed says how far it moves the checkpoint, and no text calls a low one cheap;
 * a checkpoint that cannot be read is refused, never taken for 0.
 
-Everything below RUNS the shipped scripts under a throwaway HOME; the KB is a local stub.
+Everything below RUNS the shipped scripts under a throwaway HOME; the KB is a local stub, or the
+real REST app where its own rules matter.
 """
 
 from __future__ import annotations
@@ -25,6 +26,11 @@ from pathlib import Path
 
 import pytest
 
+from kbcore import principals
+from kbcore.config import settings
+from kbcore.db import connect
+from kbcore.ingest import ingest
+from kbrest.server import build_app
 from tests.test_capture_funnel import (
     BACKFILL,
     BRIEF,
@@ -41,6 +47,7 @@ from tests.test_capture_funnel import (
     requires_curl,
     requires_git,
 )
+from tests.test_session_mail_client import _serving
 
 SID = "5e4d1a90-0000-4000-8000-000000000081"
 NEWER = "2099-01-01T00:00:00.000Z"  # newer than any trust stamp: sent from 0
@@ -241,23 +248,27 @@ def test_the_home_folders_name_gives_way_to_the_repository_until_something_is_se
 
 @requires_curl
 @requires_git
-@pytest.mark.parametrize("mcp", [False, True], ids=["rest", "mcp"])
+@pytest.mark.parametrize(
+    ("mcp", "refusal"), [(False, 401), (True, 401), (False, 400)], ids=["401", "mcp-401", "400"]
+)
 @pytest.mark.parametrize(
     ("answers", "name"),
-    [((401, 401), "acme\tgitfirst"), ((502, 401), "owner\tfiring"), ((401, 502), "owner\tfiring")],
-    ids=["401-401", "502-401", "401-502"],
+    [((0, 0), "acme\tgitfirst"), ((502, 0), "owner\tfiring"), ((0, 502), "owner\tfiring")],
+    ids=["twice", "after-a-502", "before-a-502"],
 )
-def test_a_refused_token_took_nothing_so_the_name_stays_open(
-    place: Path, answers: tuple[int, int], name: str, mcp: bool
+def test_what_is_refused_at_the_door_was_not_taken_so_the_name_stays_open(
+    place: Path, answers: tuple[int, int], name: str, mcp: bool, refusal: int
 ):
-    """The machine still carries the shared token that the KB refuses, so a firing in the home
-    folder is a real upload and leaves a checkpoint of 0. A 401 is said at the door, before the
-    text is read: nothing was taken, and the name may change. After any other answer the KB may
-    have the text, and a refused token later does not take that back."""
+    """The machine still carries a shared token that the KB refuses (401), or that may not write
+    to a project with the home folder's name (400). So a firing in the home folder is a real
+    upload and leaves a checkpoint of 0. Both are said before anything is stored: nothing was
+    taken, and the name may change. After any other answer the KB may have the text, and a
+    refusal later does not take that back."""
     home = _home(place, "", ACME=FAKE_PROJECT_TOKEN)
     cfg = home / ".claude" / "kb-flush.env"
     transcript = _grow(home, home)
-    for status in answers:
+    for answer in answers:
+        status = answer or refusal
         with _Refusing((status, "{}"), handshake=401 if status == 401 else 200) as kb:
             where = f"KB_MCP_URL={kb.url}/mcp" if mcp else f"KB_REST_URL={kb.url}"
             cfg.write_text(f"{where}\nKB_TOKEN={HOME_TOKEN}\n")
@@ -273,6 +284,35 @@ def test_a_refused_token_took_nothing_so_the_name_stays_open(
             assert _pin(home) == name, _log(home)
         assert {r["payload"]["project"] for r in rec.requests} == {name.split("\t")[0]}
         assert _offset(home) == str(transcript.stat().st_size)
+
+
+@requires_curl
+@requires_git
+def test_the_kb_stores_nothing_of_what_it_refuses(kb, monkeypatch, place: Path):
+    """The same with the real KB. A person who works with the owner has one token for the whole
+    machine, and it may write to acme only."""
+    monkeypatch.setattr(settings, "kb_token", "kbtest-" + "0" * 32)
+    monkeypatch.setattr(settings, "kb_bind", "127.0.0.1")
+    ingest("acme", "note", "seed", "seed body")
+    token = principals.create_principal("ada", kind="token", role="contributor")[1]
+    principals.grant("ada", "acme", rw=True)
+
+    def stored() -> list[tuple[str, str]]:
+        with connect() as conn:
+            return conn.execute("SELECT project, content FROM ingest_queue ORDER BY id").fetchall()
+
+    with _serving(build_app()) as url:
+        home = _home(place, url)
+        (home / ".claude" / "kb-flush.env").write_text(f"KB_REST_URL={url}\nKB_TOKEN={token}\n")
+        transcript = _grow(home, home)
+        _fire(home, transcript, home)
+        assert "(400: project 'owner' is not writable" in _log(home) and stored() == []
+
+        acme = _repo(place / "work" / "acme")
+        _grow(home, acme)
+        _fire(home, transcript, acme)
+        assert _pin(home) == "acme\tgitfirst", _log(home)
+        assert stored() == [("acme", transcript.read_text())], "the whole session, once"
 
 
 @requires_curl

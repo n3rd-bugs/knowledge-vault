@@ -30,6 +30,8 @@ from kbcore.db import connect
 from kbcore.errors import InvalidOperation
 
 #: Consolidation OUTPUT is not source knowledge; excluded exactly as the dedupe excludes it.
+#: So is what the owner said himself (``meta.said_by``, kbcore.answers), in both queries below:
+#: an answer holds for its own project, and one of two linked notes can hide the other.
 EXCLUDED_TYPES = ("summary", "report")
 
 
@@ -77,6 +79,7 @@ FROM items ia
 JOIN chunks ca ON ca.item_id = ia.id AND ca.ord = 0
 WHERE ia.status = 'active'
   AND ia.type <> ALL(%(skip_types)s)
+  AND ia.meta->>'said_by' IS NULL
   AND ca.embedding IS NOT NULL AND ca.embed_model = %(model)s
   {probe_filter}
 """
@@ -91,6 +94,7 @@ FROM chunks cb
 JOIN items ib ON ib.id = cb.item_id
 WHERE cb.ord = 0 AND cb.embed_model = %(model)s AND cb.embedding IS NOT NULL
   AND ib.status = 'active' AND ib.type <> ALL(%(skip_types)s)
+  AND ib.meta->>'said_by' IS NULL
   AND ib.project <> %(pproj)s
   {nb_filter}
 ORDER BY cb.embedding <=> %(v)s::vector

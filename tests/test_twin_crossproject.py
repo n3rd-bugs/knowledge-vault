@@ -156,6 +156,21 @@ def test_enumerate_writes_nothing(kb):
     assert _counts() == before
 
 
+def test_what_the_owner_said_is_no_candidate(kb):
+    """An answer holds for the project it was given in, and a linked twin can hide it in a search
+    (kbcore.answers). Neither does the scan start at one, nor does it find one."""
+    first, _other = _pair("which database", "Answer: Postgres", sim=0.99)
+    _other, second = _pair("who may deploy", "Answer: only the owner", sim=0.98)
+    assert len(twin_crossproject.enumerate_candidates()) == 2
+    for his in (first, second):
+        with db.transaction() as conn:
+            conn.execute(
+                'UPDATE items SET meta = meta || \'{"said_by": "owner"}\' WHERE id = %s', (his,)
+            )
+    pairs, coverage = twin_crossproject.probe_candidates()
+    assert (pairs, coverage.eligible) == ([], 2)
+
+
 def test_cap_limits_candidates_and_zero_is_the_kill_switch(kb):
     _pair("p1", "gotcha one", sim=0.99)
     _pair("p2", "gotcha two", sim=0.97)

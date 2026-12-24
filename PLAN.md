@@ -360,7 +360,7 @@ and the meaning of the chosen option are the text, the day is that of the answer
 in `meta.quote`. The setting is empty by default, and then nothing is read.
 
 - Such a note is `unverified` like every automatic one, and `meta.said_by` marks it as the owner's own words. No
-  verdict of a model folds or retires it, it waits in no review list, and a correction does not inherit the mark.
+  verdict of a model folds, links or retires it, it waits in no review list, and a correction does not inherit the mark.
 - The mark proves the machine, not the person. The KB knows a machine by its token: whoever sits at it, or sends a
   made-up transcript with that token, passes for the owner. So the setting is his own statement that nobody else works
   there, and nobody else gets a token with the name of such a machine (§10).

@@ -363,7 +363,7 @@ in `meta.quote`. The setting is empty by default, and then nothing is read.
   verdict of a model folds, links or retires it, it waits in no review list, and a correction does not inherit the mark.
 - The mark proves the machine, not the person. The KB knows a machine by its token: whoever sits at it, or sends a
   made-up transcript with that token, passes for the owner. So the setting is his own statement that nobody else works
-  there, and nobody else gets a token with the name of such a machine (§10).
+  there. A token with the name of such a machine comes only from him, or with a code that he made (§10).
 - The same question with the same options, asked again in the same project, has one answer in use, the latest. A
   confirmed answer is not replaced. Other words or options are another question: both answers stand, with their days.
 - Search results, recalled lines and `kb_get` call it an answer of the owner, with the day he gave it, and it ranks
@@ -691,10 +691,10 @@ A machine's token is called `<project>@<machine>`. The project is spelled as the
 (`kbcore/hook_names.py`), before a code is made and before one is used up: they could never use a token for
 another spelling. A code that is refused because of a name stays valid. The machine's name is its host name
 or `KB_MACHINE`; when the owner replaces a live token, the answer says when that one was last used, because it
-may be another machine's with the same name. Nobody else gets a token with the name of a machine in
-`KB_ANSWER_MACHINES` (§7.2). A person gets a code only for a project that they can write. It
-gives a token with that person's own access, called `<person>-<machine>`. Session mail does not take that one,
-so the installer never puts it in the place of a machine's own token that works.
+may be another machine's with the same name. A token with the name of a machine in `KB_ANSWER_MACHINES`
+(§7.2) comes only from the owner, or with a code that he made. A person gets a code only for a project that
+they can write. It gives a token with that person's own access, called `<person>-<machine>`. Session mail does
+not take that one, so the installer never puts it in the place of a machine's own token that works.
 
 Projects of one client can read each other. The owner lists them in `KB_PROJECT_GROUPS`, and
 `kb project group sync <group> --apply` gives recently used machine tokens of a member a read grant on the

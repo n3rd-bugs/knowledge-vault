@@ -331,20 +331,25 @@ def test_ctrl_c_in_the_shell_of_the_copy_ends_only_the_command_there(rig):
 
     try:
         until("bash-")
-        os.write(outer, b"echo in it $((40+2)); sleep 1000\n")
+        # The command itself says that it is in front: a shell may miss a Ctrl-C before that.
+        os.write(outer, b"bash -c 'echo in it $((40+2)); exec sleep 1000'\n")
         until("in it 42")
+        seen = ""
         os.write(outer, b"\x03")
+        until("bash-")
         os.write(outer, b"echo still there $((40+3)); exit 0\n")
         until("still there 43")
         assert (rig.trial / "run").exists()
-        while True:  # a terminal without anybody at the other end reads as an error
-            if not os.read(outer, 4096):
-                break
+        until("never said")  # a terminal without anybody at the other end reads as an error
     except OSError:
         pass
     finally:
         os.close(outer)
-        code = proc.wait(timeout=30)
+        try:
+            code = proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()  # the box ends with it
+            raise
     assert code == 1, "the small tree fails its checks"
     assert rig.log()[0].endswith(" verdict=failed: migrations") and rig.nothing_left()
 

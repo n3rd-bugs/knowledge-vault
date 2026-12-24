@@ -48,7 +48,8 @@ NIGHT = "2026-12-24"
 FILES = [f"kb-{NIGHT}.sql.zst.age", f"kb-raw-{NIGHT}.tar.zst.age", f"kb-secrets-{NIGHT}.tar.age"]
 
 _LOGGED = """#!/usr/bin/env bash
-{ printf '%s ' "$0" "$@"; echo; env; } >> "$STUB_DIR/tools.log"
+{ printf '%s ' "$0" "$@"; echo; [ ! -e /dev/fd/3 ] || echo "HOLDS THE KEY"; ulimit -c; env
+} >> "$STUB_DIR/tools.log"
 """
 _RCLONE = """
 case "$1" in
@@ -219,6 +220,7 @@ def test_the_copies_on_drive_become_a_vault_that_answers(kb, drive):
     told = (drive.stub / "tools.log").read_text()  # all arguments and variables
     assert "age -d -i - " in told and "age-keygen -y" in told
     assert drive.key not in done.stdout + done.stderr + told
+    assert "HOLDS THE KEY" not in told, "not even the way to it is passed on"
     assert drive.files_with(drive.key) == []
     assert "kbt_" not in done.stdout + done.stderr
 
@@ -425,6 +427,19 @@ def test_what_a_power_cut_left_open_goes_with_one_command(small):
 
 
 @sealed
+def test_a_trial_that_does_not_begin_proves_nothing(small):
+    """The last line of the log is then the "ok" of an earlier one."""
+    assert small.prove().returncode == 0
+    before = small.written_down()
+    taken = 'echo /home/other/kb/trial > "$STUB_DIR/container"\n'  # while the copies are fetched
+    small.stand_in("rclone", _LOGGED + _RCLONE + taken)
+    done = small.prove()
+    assert done.returncode == 2 and "the trial did not begin" in done.stderr, done.stderr
+    assert small.written_down() == before and "PROVEN" not in done.stdout
+    assert not (small.proof / "drive").exists() and len(small.log()) == 1
+
+
+@sealed
 def test_a_connection_that_breaks_is_no_failed_proof(small):
     proc = subprocess.Popen(
         small.proof_command(),
@@ -489,6 +504,16 @@ def test_without_a_scope_that_keeps_off_the_swap_the_key_is_not_read(small, env,
     assert os.read(here, 4096).decode() == small.key, "nobody has touched it"
     os.close(here)
     os.close(there)
+
+
+def test_no_core_file_can_hold_the_key(small, tmp_path):
+    """Although the caller's shell allows them."""
+    (tmp_path / "into").mkdir()
+    opened = f"bash {REPO}/scripts/open_copies.sh {tmp_path}/into {small.remote}/{FILES[2]}"
+    command = ["bash", "-c", f'ulimit -Sc "$(ulimit -Hc)" && {opened}']
+    subprocess.run(command, env=small.env, input=small.key, text=True, check=True)
+    told = (small.stub / "tools.log").read_text()
+    assert "age -d -i - " in told and set(re.findall(r"^(\d+|unlimited)$", told, re.M)) == {"0"}
 
 
 # --- the key in a terminal ------------------------------------------------------------------------

@@ -5,7 +5,9 @@ The records have the shapes of real ones; the words are invented."""
 from __future__ import annotations
 
 import json
+import signal
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -423,6 +425,22 @@ def failing(*_a, **_kw):
     raise RuntimeError("no")
 
 
+@contextmanager
+def at_most(seconds: float):
+    """Fails what takes longer, and stops it: else it would hold up the tests as well."""
+
+    def late(*_a):
+        raise AssertionError(f"took more than {seconds} s")
+
+    usual = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, usual)
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -485,9 +503,8 @@ def test_a_locked_table_holds_no_piece_up(kb, monkeypatch, caplog):
     monkeypatch.setattr(session_state, "_LOCK_WAIT", "100ms")
     with db.transaction() as conn:
         conn.execute("LOCK TABLE kb_test.session_states IN ACCESS EXCLUSIVE MODE")
-        started = time.monotonic()
-        assert send(typed("Go."), says("Done.")).id is not None
-        assert time.monotonic() - started < 5
+        with at_most(5):
+            assert send(typed("Go."), says("Done.")).id is not None
     assert [r.levelname for r in caplog.records] == ["WARNING"]
     assert (states(), queued()) == ({}, 1)
 
@@ -502,6 +519,34 @@ def test_what_follows_in_the_same_transaction_is_as_it_was(kb, monkeypatch, fail
         session_state.note(conn, ACME, {"source_uri": f"session:{SID}"}, said)
         assert conn.execute("SHOW lock_timeout").fetchone() == ("7s",)
     assert len(states()) == (0 if fails else 1)
+
+
+@pytest.mark.parametrize(
+    ("before", "many", "after"),
+    [
+        ("Go.", " ", "now"),
+        ("", " ", "- now?"),
+        ("Go.", "\n", "now?"),
+        ("Go.", "\n \t", "# now?"),
+        ("", "<ide_a>", ""),
+        ("", "<ide_a></ide_a> ", "Go."),
+        ("<task-notification>", "<result>", ""),
+        ("<task-notification>", "<summary>", "<result></result>"),
+        ("?", ")", "x"),
+        ("", "`", ""),
+        ("", "1) a?\n", ""),
+        ("", "# ", ""),
+    ],
+)
+def test_no_odd_text_holds_the_arrival_up(before, many, after):
+    """The patterns run without a pause for the other requests, and the hook sends a piece again
+    until it gets an answer: one that takes minutes would stop the server for everybody."""
+    odd = before + many * 100_000 + after
+    title = {"type": "custom-title", "customTitle": odd}
+    dialog = calls("AskUserQuestion", questions=[{"question": odd}])
+    text = piece(title, typed(odd), says(odd), dialog)
+    with at_most(3):
+        assert read_piece(text)
 
 
 def test_a_large_piece_is_read_fast_and_before_a_connection_is_held(kb, monkeypatch):

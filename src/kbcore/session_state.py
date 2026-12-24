@@ -37,9 +37,11 @@ _LOCK_WAIT = "2s"  # nothing holds a row here for longer than it takes to write 
 _SET_LOCK_WAIT = "SELECT set_config('lock_timeout', %s, true)"
 _TALK = frozenset({"user", "assistant"})
 _QUESTIONS, _PLAN = "AskUserQuestion", "ExitPlanMode"
-#: What the editor puts in front of a typed message.
-_FROM_EDITOR = re.compile(r"\s*<(ide_[a-z_]+|system-reminder)>.*?</\1>\s*", re.DOTALL)
-_MARKS = re.compile(r"\*\*|^\s*#+\s+", re.MULTILINE)
+#: What the editor puts in front of a typed message, and the marks of Markdown. No pattern here may
+#: search a long run of blanks from each of its places: a piece with 200,000 of them would hold up
+#: its arrival, and everybody else's, for minutes.
+_FROM_EDITOR = re.compile(r"\s*<(ide_[a-z_]+|system-reminder)>.*?</\1>", re.DOTALL)
+_MARKS = re.compile(r"\*\*|^[ \t]*#+(?=\s)", re.MULTILINE)
 _JOINERS = "\u200c\u200d"  # not printable by themselves, but parts of words and emoji
 
 
@@ -81,7 +83,7 @@ class _Talk:
         the person's name, and so do the answers of a dialog."""
         results = [b for b in blocks if b.get("type") == "tool_result"]
         if not results:
-            words = _FROM_EDITOR.sub("", words)
+            words = _typed(words)
             self.first = self.first or words
         if words:
             self.own = True
@@ -122,7 +124,7 @@ def read_piece(text: str) -> Piece | None:
         who = speaker(record)
         if who not in (CLAUDE, PERSON) or record.get("isMeta"):
             continue
-        words, blocks = record_text(record, _TALK), _blocks(record)
+        words, blocks = record_text(record, _TALK, notices=True), _blocks(record)
         if who == CLAUDE:
             talk.claude(words, blocks)
         elif not talk.person(words, blocks):
@@ -237,6 +239,14 @@ def _blocks(record: dict[str, Any]) -> list[dict[str, Any]]:
     message = record.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _typed(text: str) -> str:
+    """``text`` without what the editor put in front of it."""
+    begin = 0
+    while block := _FROM_EDITOR.match(text, begin):
+        begin = block.end()
+    return text[begin:].strip()
 
 
 def _asked_in(call: dict[str, Any]) -> str:

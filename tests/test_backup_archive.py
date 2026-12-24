@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -351,7 +352,6 @@ def test_a_failed_flush_to_disk_installs_nothing_and_leaves_no_temp(tmp_path):
 
 def test_a_hanging_copy_is_cut_off_and_the_backup_lock_is_released(tmp_path):
     import fcntl
-    import time
 
     rig = _rig(tmp_path, extra_env="KB_ARCHIVE_TIMEOUT=3\n")
     bindir = Path(rig["env"]["PATH"].split(os.pathsep)[0])
@@ -608,6 +608,31 @@ def test_a_catch_up_copy_cut_off_by_the_bound_leaves_no_temp(tmp_path):
     proc = _run(BACKUP, rig["env"], "--local-only")
     assert proc.returncode == 1 and "ARCHIVE COPY FAILED" in proc.stderr
     assert not list(rig["archive"].glob(".*.tmp")), "a cut-off catch-up copy leaves no temp"
+
+
+@pytest.mark.parametrize("which", ["tonight", "catch-up"])
+def test_a_copy_that_outlives_the_signal_leaves_no_temp(tmp_path, which):
+    """The signal of the time bound reaches the script before it reaches cp. On a busy machine cp
+    then wrote its temp file after the script had tidied up, and it lay on the disk for good."""
+    rig = _rig(tmp_path)
+    tonight = _local_nights(rig, [1, 0])[-1]
+    begun, ended = tmp_path / "begun", tmp_path / "ended"
+    quick, slow = ("nothing", tonight) if which == "tonight" else (tonight, "kb-")
+    _stub(
+        Path(rig["env"]["PATH"].split(os.pathsep)[0]),
+        "cp",
+        f'case "$3" in *{quick}*) exec /usr/bin/cp "$@";; *{slow}*) ;; esac\n'
+        f'trap "" TERM; touch {begun}; sleep 3; /usr/bin/cp "$@"; touch {ended}',
+    )
+    dump = str(rig["backups"] / f"kb-{tonight}.sql.zst")
+    command = ["timeout", "2", "bash", str(ARCHIVE), "store", dump]
+    proc = subprocess.run(command, env=rig["env"], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 124, proc.stderr
+    for _ in range(100):
+        if ended.exists() or not begun.exists():
+            break
+        time.sleep(0.1)
+    assert not list(rig["archive"].glob(".*.tmp"))
 
 
 # The shape of an age file (version line, "--- " MAC line, nonce + one sealed chunk).

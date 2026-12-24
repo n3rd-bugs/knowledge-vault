@@ -96,6 +96,9 @@ die() { log "FAIL — $*"; exit 1; }
 declare -a INFLIGHT=()
 cleanup() { if (( ${#INFLIGHT[@]} > 0 )); then rm -f -- "${INFLIGHT[@]}"; fi; }
 trap cleanup EXIT
+# timeout(1) signals this shell before it signals cp. With a trap of its own the shell waits for
+# cp to end first; else, on a busy machine, cp still wrote its temp file after it was removed.
+trap 'exit 143' TERM
 
 # Refuse to run unless the archive is where it is configured to be: a
 # subdirectory of the mounted backup disk. Validates the retention knobs too.
@@ -273,9 +276,10 @@ store_catch_up() {
   fi
   # The subshell's own INFLIGHT never reaches this shell, and a subshell runs no
   # EXIT trap, so register its temp names HERE: if the time bound's TERM lands
-  # mid-copy, this shell's EXIT trap removes them.
+  # mid-copy, this shell's EXIT trap removes them. A subshell has no TERM trap
+  # either, and it has to wait for its cp too.
   INFLIGHT=("${KB_ARCHIVE_DIR}/.${name}.tmp" "${KB_ARCHIVE_DIR}/.${name}.counts.tmp" "${KB_ARCHIVE_DIR}/.${name}.members.tmp")
-  if ! ( store_one "${src}" ); then
+  if ! ( trap 'exit 143' TERM; store_one "${src}" ); then
     rm -f -- "${INFLIGHT[@]}"
     INFLIGHT=()
     log "catch-up could not write ${name} to the archive (see above)"

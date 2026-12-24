@@ -11,11 +11,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from kbcore import llm
+from kbcore import guide_prompt, llm, project_guide
 from kbcore.config import settings
 
 if TYPE_CHECKING:
     from kbworker.judging import EnsemblePlan
+
+
+def _guide(project: str, given: str | None) -> str:
+    return project_guide.for_prompt(project) if given is None else given
 
 
 def extract_and_ingest(
@@ -30,6 +34,7 @@ def extract_and_ingest(
     pre_extracted: dict | None = None,
     planned: EnsemblePlan | None = None,
     primary_alive_elsewhere: bool = False,
+    guide: str | None = None,
 ) -> tuple[int, int]:
     """Extract → quote-validate/repair → ingest, the core shared by file + queue paths.
 
@@ -75,6 +80,10 @@ def extract_and_ingest(
     so it must carry the same cohort-wide liveness knowledge or a content-
     deterministic per-text primary failure re-launders into the connectivity
     defer path here. See :func:`kbworker.ensemble.plan_ensemble`.
+
+    ``guide`` is what the models are told about the project beside the text
+    (:mod:`kbcore.guide_prompt`), ``""`` for nothing. None = the project's own guide,
+    looked up when a model is asked: for what the owner starts by hand.
     """
     from kbworker import sessions
 
@@ -103,22 +112,25 @@ def extract_and_ingest(
                 extra_detail=extra_detail,
                 pre_extracted=pre_extracted,
                 primary_alive_elsewhere=primary_alive_elsewhere,
+                **guide_prompt.argument(_guide(project, guide)),
             )
         return sessions.ingest_ensemble_report(report, text, extra_meta=extra_meta)
 
     if extractor is None:
         extractor = llm.extract_items
-    raw_items = extractor(text)
+    guide = _guide(project, guide)
+    told = guide_prompt.argument(guide)
+    raw_items = extractor(text, **told)
     # (item, repair) pairs: repair is None for exact quotes, else the audit record
     # {"ratio": r, "model_quote": <original, scrubbed at store time>}.
     survivors, rejected, rejections = sessions.gate_quotes(
         raw_items, text, settings.kb_quote_repair_min_ratio
     )
+    seed: dict[str, Any] = {"extractor": settings.kb_extract_model}
+    if guide:
+        seed["extraction_pipeline"] = guide_prompt.stamp(guide)
     saved = sessions._mint_entries(
-        [
-            {"item": it, "repair": repair, "meta_seed": {"extractor": settings.kb_extract_model}}
-            for it, repair in survivors
-        ],
+        [{"item": it, "repair": repair, "meta_seed": seed} for it, repair in survivors],
         project=project,
         uri=uri,
         text=text,
@@ -134,7 +146,13 @@ def extract_and_ingest(
 
         try:
             report = ensemble.run_ensemble(
-                text, project, uri, code_ref=code_ref, branch=branch, extra_detail=extra_detail
+                text,
+                project,
+                uri,
+                code_ref=code_ref,
+                branch=branch,
+                extra_detail=extra_detail,
+                **told,
             )
             ensemble.record_shadow(report, v1_saved=saved)
         except Exception:  # noqa: BLE001 — shadow must never affect v1's outcome

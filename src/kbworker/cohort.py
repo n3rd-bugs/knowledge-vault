@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from kbcore import ingest_queue, jobs, llm_silence
+from kbcore import guide_prompt, ingest_queue, jobs, llm_silence
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed, ExtractorUnavailable
 from kbworker import capacity_stats, ensemble, sessions
 
@@ -58,7 +58,9 @@ def _cohort_prepare(
     plan_by_key: dict[str, EnsemblePlan] = {}
     try:
         texts = [job["text"] for job in batch]
-        for job, pre in zip(batch, ensemble.prefetch_extractions(texts), strict=True):
+        guides = [job.get("guide") or "" for job in batch]
+        told = {"guides": guides} if any(guides) else {}
+        for job, pre in zip(batch, ensemble.prefetch_extractions(texts, **told), strict=True):
             pre_by_key[job["key"]] = pre
         _COHORT_STATS["cohort_batches"] += 1
         _COHORT_STATS["cohort_jobs"] += len(batch)
@@ -100,6 +102,7 @@ def _cohort_prepare(
                 extra_detail=job["detail"],
                 pre_extracted=pre,
                 primary_alive_elsewhere=primary_alive,
+                **guide_prompt.argument(job.get("guide") or ""),
             )
         except Exception as e:  # noqa: BLE001 — one unplannable job falls back, alone
             _COHORT_STATS["cohort_plan_failures"] += 1
@@ -235,6 +238,7 @@ def _drain_job(
             # fallback replan classifies a missing primary the same way the plan
             # phase did (content vs outage — review #3 P1, KB 19663).
             primary_alive_elsewhere=bool(job.get("primary_alive")),
+            guide=job.get("guide"),
         )
         capacity_stats.landed(state, job, _COHORT_STATS)
         state["saved"] += saved

@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from kbcore import llm_caps, llm_silence
+from kbcore import guide_prompt, llm_caps, llm_silence
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 
@@ -134,6 +134,7 @@ def extract_items(
     *,
     model: str | None = None,
     keep_alive: int | None = None,
+    guide: str = "",
 ) -> list[dict[str, Any]]:
     """Call the extractor on a transcript and return the raw item dicts.
 
@@ -143,10 +144,12 @@ def extract_items(
     ``model`` / ``keep_alive`` are additive overrides for the pipeline-v2
     ensemble (WP-B2): extra extractors run with ``keep_alive=0`` so only the
     primary stays resident (Invariant 8). Both default to the settings-driven
-    behavior — zero change when not passed.
+    behavior — zero change when not passed. ``guide`` is what the owner wrote about
+    the project (:mod:`kbcore.guide_prompt`): part of the instructions, not of the text.
     """
     if not transcript_text.strip():
         return []
+    system = guide_prompt.for_reader(SYSTEM_PROMPT, guide)
     payload: dict[str, Any] = {
         "model": model or settings.kb_extract_model,
         "format": "json",
@@ -157,7 +160,7 @@ def extract_items(
         # bench 2026-07-18. The output cap rides along (llm_caps, KB 68363).
         "options": llm_caps.options(seed=EXTRACT_SEED),
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": transcript_text},
         ],
     }
@@ -168,7 +171,7 @@ def extract_items(
             **payload,
             "options": {**payload["options"], "seed": EXTRACT_SEED + 1},
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT + hint},
+                {"role": "system", "content": system + hint},
                 payload["messages"][1],
             ],
         }

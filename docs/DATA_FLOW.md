@@ -151,7 +151,10 @@ session is given up and named in the push. Three extractors run
 Extracted items must quote the transcript verbatim (fuzzy repair ≥ 0.95) or are
 rejected, also when a repaired quote changes a number or a negation, or when the quote is
 too short to point at a passage: 15 characters for prose, less for a setting
-(`num_ctx=16384`) or a command that the note repeats. Cross-model clusters corroborate;
+(`num_ctx=16384`) or a command that the note repeats. The guide of the project, if it has one
+(at most ten lines, `kb project guide`), is added to the instructions of extractors and judge. It
+is no part of the window: an item that quotes it is rejected, and it changes neither the cut nor
+the checkpoint. Cross-model clusters corroborate;
 singletons face a judge, which is asked a second time when it gives no verdict. Survivors
 ingest as `unverified` + a review row. One about the KB's own tooling is filed under
 `kb-system` only if the owner sent the text, or a machine of a project in that group;

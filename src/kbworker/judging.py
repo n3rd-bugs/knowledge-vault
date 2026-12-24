@@ -48,7 +48,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, NamedTuple
 
-from kbcore import llm
+from kbcore import guide_prompt, llm
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 from kbcore.triage_sql import JUDGE_DOUBTED
@@ -86,7 +86,8 @@ class EnsemblePlan:
     ONE) is already done and lives in ``partial`` (the 15 pre-judge report keys)
     and ``plan`` (the per-cluster entries the judge mutates in place). ``text``
     is pinned because the judge needs the transcript and the ingest side stores
-    it as the item's ``raw``.
+    it as the item's ``raw``; ``guide`` is the project's (``""`` = none), which the
+    judge gets beside it.
 
     Deliberately holds NO embedding vectors: :func:`kbworker.ensemble._cluster`
     keeps them local, so a cohort of paused plans retains only transcripts plus
@@ -101,6 +102,7 @@ class EnsemblePlan:
     judge_errors: int = 0
     undecided: list[Judgement] = field(default_factory=list)
     outage: str | None = None
+    guide: str = ""
 
 
 def _group_keep_alive(model: str, primary: str) -> int:
@@ -201,6 +203,7 @@ def _run_group(
                 plan.text,
                 judge_model=model,
                 keep_alive=keep_alive,
+                **guide_prompt.argument(plan.guide),
             )
         except ExtractionFailed as e:
             # No verdict on THIS item, which says nothing about the model's

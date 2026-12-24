@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from kbcore import guide_prompt
 from kbcore.errors import ExtractionFailed
 
 # Documented seam: callers/tests resolve llm.parse_model_json / llm.JSON_COUNTERS.
@@ -91,6 +92,7 @@ def verify_item(
     judge_model: str | None = None,
     keep_alive: int | None = None,
     think: bool | None = None,
+    guide: str = "",
 ) -> dict[str, Any]:
     """Factored support verdict for one extracted item: does the transcript back it?
 
@@ -102,9 +104,10 @@ def verify_item(
     :class:`ExtractorUnavailable` via ``_chat``. Deterministic per-content seed
     (:func:`_draw_seed`) so re-judging the same item reproduces the same draw;
     ``judge_model``/``keep_alive``/``think`` default to the settings-driven behavior.
+    ``guide`` explains the project's names to the judge (:mod:`kbcore.guide_prompt`).
     """
     parsed = _ask_support(
-        _VERIFY_SYSTEM,
+        guide_prompt.for_judge(_VERIFY_SYSTEM, guide),
         title,
         body,
         transcript,
@@ -125,6 +128,7 @@ def quick_check(
     *,
     judge_model: str | None = None,
     keep_alive: int | None = None,
+    guide: str = "",
 ) -> dict[str, Any]:
     """One of :data:`QUICK_CHECKS`, never with thinking. Same contract as :func:`verify_item`.
 
@@ -132,7 +136,7 @@ def quick_check(
     it says "supported" beside it.
     """
     parsed = _ask_support(
-        QUICK_CHECKS[question],
+        guide_prompt.for_judge(QUICK_CHECKS[question], guide),
         title,
         body,
         transcript,

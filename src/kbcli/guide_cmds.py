@@ -8,7 +8,8 @@ from __future__ import annotations
 import typer
 
 from kbcli.common import fail
-from kbcore import project_guide
+from kbcore import guide_prompt, project_guide
+from kbcore.config import settings
 from kbcore.errors import InvalidOperation, KBError
 
 QUESTIONS = (
@@ -53,7 +54,9 @@ def _facts(guide: project_guide.Guide) -> str:
     if guide.set_at is None:
         return ""
     lines, chars = len(guide.text.splitlines()), len(guide.text)
-    return f"{lines} lines, {chars} characters, since {guide.set_at.date().isoformat()}"
+    since, mark = guide.set_at.date().isoformat(), guide_prompt.mark(guide.text)
+    off = "" if settings.kb_project_guides else "; ignored, because KB_PROJECT_GUIDES=false"
+    return f"{lines} lines, {chars} characters, since {since}, mark {mark}{off}"
 
 
 def _print_draft(name: str) -> None:

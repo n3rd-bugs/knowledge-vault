@@ -277,6 +277,11 @@ project is, which words need explaining, what is worth keeping. `kb project guid
 questions and the project's most used notes, so that a session can write it. `--file F` stores it, `--clear`
 takes it away, and without an option the command shows it, as the project's page does.
 
+From then on it is added to the instructions of the models that read the project's sessions and judge the notes. It
+is background only: every note still needs its quote from the session. Say in it what to keep, not only what to leave
+out, or the models may overlook everything that it does not name. What was read before is not read again;
+`kb reprocess` (§8.5) does that with today's guide. `KB_PROJECT_GUIDES=false` ignores all guides.
+
 ## 8.5 Raw data: what is kept, and re-running the pipeline over it
 
 **Everything a session or document submits is kept, indefinitely.** Nothing in the automatic

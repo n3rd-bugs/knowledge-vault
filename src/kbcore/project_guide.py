@@ -1,23 +1,30 @@
 """kbcore.project_guide — what a stranger has to know to read a project's sessions (PLAN.md §7.2).
 
 At most ten lines: what the project is, which words need explaining, what is worth keeping and
-what is only the state of a day. Only the owner writes one, because it decides which notes a
-project gets. Whoever may read the project may read its guide.
+what is only the state of a day. The models that read the project's texts get it with their
+instructions (:mod:`kbcore.guide_prompt`). Only the owner writes one, because it decides which
+notes a project gets. Whoever may read the project may read its guide.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from pydantic import BaseModel
 
 from kbcore import read_mask, scope
+from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.ingest import normalize
 from kbcore.scrub import scrub
 from kbcore.summary_need import HOOK_TOOLS
 
+logger = logging.getLogger("kbcore.project_guide")
+
+#: Read at one glance, and short enough that a session is cut without a look at it: a full
+#: window with the longest guide still fits into the context of a model (kbworker.windows).
 MAX_LINES = 10
 MAX_CHARS = 1000
 
@@ -91,6 +98,22 @@ def get(project: str) -> Guide:
     if row is None:
         raise NotFound(_missing(project))
     return Guide(text=row[0] or "", set_at=row[1])
+
+
+def for_prompt(project: str) -> str:
+    """The guide for the models that read a text of ``project``: "" when it has none, and with
+    KB_PROJECT_GUIDES=false.
+
+    Never raises. A guide helps to read a text, and a text is read without one as well."""
+    if not settings.kb_project_guides:
+        return ""
+    try:
+        return get(project).text
+    except NotFound:
+        return ""  # its first text: the registry does not know it yet
+    except Exception:  # noqa: BLE001 — see above
+        logger.warning("no guide for the texts of %s: it cannot be read", project, exc_info=True)
+        return ""
 
 
 def draft(project: str, limit: int = 40) -> list[UsedNote]:

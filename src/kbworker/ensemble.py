@@ -47,7 +47,7 @@ import logging
 import math
 from typing import Any
 
-from kbcore import embed, llm
+from kbcore import embed, guide_prompt, llm
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 from kbworker.judging import EnsemblePlan, Judgement, judge_cohort
@@ -109,6 +109,7 @@ def _extract_all(
     primary: str,
     extras: list[str],
     pre: dict[str, list[dict[str, Any]]] | None = None,
+    guide: str = "",
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
     """Run every configured extractor; per-model isolation for the extras.
 
@@ -127,12 +128,13 @@ def _extract_all(
     """
     if pre is not None:
         return dict(pre), []
-    per_model = {primary: llm.extract_items(text, model=primary)}
+    told = guide_prompt.argument(guide)
+    per_model = {primary: llm.extract_items(text, model=primary, **told)}
     failed: list[str] = []
     for m in extras:
         try:
             per_model[m] = llm.extract_items(
-                text, model=m, keep_alive=settings.kb_drain_phase_keep_alive
+                text, model=m, keep_alive=settings.kb_drain_phase_keep_alive, **told
             )
         except (ExtractorUnavailable, ExtractionFailed) as e:
             logger.warning("ensemble extractor %s skipped: %s", m, e)
@@ -182,9 +184,12 @@ def _representative(members: list[dict[str, Any]], primary: str) -> dict[str, An
     return min(members, key=key)
 
 
-def prefetch_extractions(texts: list[str]) -> list[dict[str, list[dict[str, Any]]]]:
+def prefetch_extractions(
+    texts: list[str], guides: list[str] | None = None
+) -> list[dict[str, list[dict[str, Any]]]]:
     """Run every configured extractor across a COHORT, model by model.
 
+    ``guides`` holds the guide of each text's project, ``""`` where it has none.
     Returns one ``{model: items}`` per input text, in order. The ordering is the
     entire point: looping model-major means each model is loaded once for the
     whole cohort, where the per-row path reloads all three for every row. On a
@@ -205,11 +210,12 @@ def prefetch_extractions(texts: list[str]) -> list[dict[str, list[dict[str, Any]
     primary = settings.kb_extract_model
     extras = list(dict.fromkeys(m for m in settings.extract_ensemble if m != primary))
     ka = settings.kb_drain_phase_keep_alive
+    told = [guide_prompt.argument(guide) for guide in guides or [""] * len(texts)]
     out: list[dict[str, list[dict[str, Any]]]] = [{} for _ in texts]
     for model in [primary, *extras]:
         for i, text in enumerate(texts):
             try:
-                out[i][model] = llm.extract_items(text, model=model, keep_alive=ka)
+                out[i][model] = llm.extract_items(text, model=model, keep_alive=ka, **told[i])
             except (ExtractorUnavailable, ExtractionFailed) as e:
                 logger.warning("cohort extractor %s failed on item %d: %s", model, i, e)
     return out
@@ -225,6 +231,7 @@ def plan_ensemble(
     extra_detail: dict[str, Any] | None = None,
     pre_extracted: dict[str, list[dict[str, Any]]] | None = None,
     primary_alive_elsewhere: bool = False,
+    guide: str = "",
 ) -> EnsemblePlan:
     """Everything before the judge: extract → quote-gate → cluster → PASS ONE.
 
@@ -272,7 +279,7 @@ def plan_ensemble(
         raise ExtractorUnavailable(
             f"cohort prefetch produced no output for the primary extractor {primary!r}"
         )
-    per_model, failed = _extract_all(text, primary, extras, pre=pre_extracted)
+    per_model, failed = _extract_all(text, primary, extras, pre=pre_extracted, guide=guide)
 
     # Quote-gate per model; the union of USABLE items feeds clustering,
     # primary first so its items seed clusters and win ties.
@@ -344,6 +351,7 @@ def plan_ensemble(
         primary=primary,
         plan=plan,
         pending=pending,
+        guide=guide,
         # The 15 report keys that are FINAL before any judge call, in report
         # order — finish_ensemble adds only the three that judging decides.
         partial={
@@ -411,6 +419,7 @@ def finish_ensemble(plan: EnsemblePlan) -> dict[str, Any]:
                     "corroboration": len(found_by),
                     "quote_state": "grounded" if rep["repair"] is None else "repaired",
                     "verified_by": entry["verified_by"],
+                    **guide_prompt.stamp(plan.guide),
                 },
             }
         )
@@ -434,6 +443,7 @@ def run_ensemble(
     extra_detail: dict[str, Any] | None = None,
     pre_extracted: dict[str, list[dict[str, Any]]] | None = None,
     primary_alive_elsewhere: bool = False,
+    guide: str = "",
 ) -> dict[str, Any]:
     """Extract with every configured model, converge, verify — REPORT only.
 
@@ -463,6 +473,7 @@ def run_ensemble(
         extra_detail=extra_detail,
         pre_extracted=pre_extracted,
         primary_alive_elsewhere=primary_alive_elsewhere,
+        guide=guide,
     )
     judge_cohort([planned])
     return finish_ensemble(planned)

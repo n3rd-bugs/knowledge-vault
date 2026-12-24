@@ -45,7 +45,7 @@ from typing import Any
 
 import zstandard
 
-from kbcore import llm, session_noise
+from kbcore import guide_prompt, llm, project_guide, session_noise
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation, NotFound
@@ -211,16 +211,17 @@ def _shadow_counts(text: str, existing: set[str], project: str, uri: str) -> tup
 
     candidates: list[dict[str, Any]] = []
     rejected = 0
+    told = guide_prompt.argument(project_guide.for_prompt(project))
     for window in _fit_windows(text):
         if settings.extract_ensemble and not settings.kb_ensemble_shadow:
             from kbworker import ensemble
 
-            report = ensemble.run_ensemble(window, project, uri)
+            report = ensemble.run_ensemble(window, project, uri, **told)
             candidates += [s["item"] for s in report["survivors"]]
             rejected += report["unanchored"] + report["rejected_reps"]
         else:
             survivors, refused, _reasons = gate_quotes(
-                llm.extract_items(window), window, settings.kb_quote_repair_min_ratio
+                llm.extract_items(window, **told), window, settings.kb_quote_repair_min_ratio
             )
             candidates += [it for it, _repair in survivors]
             rejected += refused

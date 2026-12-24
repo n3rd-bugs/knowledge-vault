@@ -72,8 +72,11 @@ def clear_cmd() -> None:
     now = said.status()
     typer.confirm(f"remove {now.passages:,} passages ({now.size / 1e6:,.0f} MB)?", abort=True)
     said.clear_passages()
-    again = ". kb-worker makes them again, because KB_SAID is on" if settings.kb_said else ""
-    typer.echo(f"removed{again}")
+    if settings.kb_said:
+        typer.echo("removed. kb-worker makes them again, because KB_SAID is on")
+        return
+    typer.echo("removed. kb-worker reads KB_SAID only when it starts: if it has not been restarted")
+    typer.echo("since that was switched off, restart it and run this again, or it makes them again")
 
 
 def search_said(query: str, project: str | None) -> None:

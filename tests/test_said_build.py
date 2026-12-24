@@ -926,6 +926,19 @@ def test_clear_asks_first_then_empties_the_copies_and_nothing_else():
     assert passages() == first, "and the same texts come back"
 
 
+def test_clear_says_what_a_worker_from_before_the_switch_does(monkeypatch):
+    """`kb` reads the new .env at once, and kb-worker goes on with what it read when it started."""
+    _conversation("s1")
+    build()
+    monkeypatch.setattr(settings, "kb_said", False)
+    code, out = _kb("clear", input="y\n")
+    assert code == 0 and passages() == []
+    assert "restart it and run this again" in out
+    monkeypatch.setattr(settings, "kb_said", True)  # in the process that nobody restarted
+    said_build.keep_up()
+    assert len(passages()) == 12
+
+
 def test_only_the_owner_reaches_any_of_it():
     guest = scope.Principal(name="acme@host-b", kind="token", read_projects=frozenset({"acme"}))
     with scope.use_principal(guest), db.connect() as conn:

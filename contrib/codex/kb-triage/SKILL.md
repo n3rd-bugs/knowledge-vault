@@ -23,9 +23,10 @@ change that file yourself, and never use `--for claude`.
    path for its `answer:`, and a command after `judge:`. It changes no note. If a batch was left on another day, it
    goes on with that one by itself; if it says "it is judged", go to step 3.
 2. **Run the command after `judge:`** as it was printed, also outside of the sandbox. A second Codex reads the text
-   there, with no right to change anything, and its answer goes into the file. If that does not work, judge the notes
-   yourself: read the text in parts (`sed -n '1,250p' TEXT`, then `'251,500p'`, and so on) to the last number that its
-   beginning names, and hand in the answer on stdin. The beginning says how to judge, and what the answer looks like:
+   there, without a shell and with no right to change anything, and its answer goes into the file. If that does not
+   work, judge the notes yourself: read the text in parts (`sed -n '1,250p' TEXT`, then `'251,500p'`, and so on) to the
+   last number that its beginning names, and hand in the answer on stdin. The beginning says how to judge, and what the
+   answer looks like:
 
    ```bash
    uv run --directory ~/kb/repo kb review verdicts - --by codex <<'END'

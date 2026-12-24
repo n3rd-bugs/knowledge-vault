@@ -641,6 +641,7 @@ def test_inside_codex_the_text_has_only_what_codex_may_see(monkeypatch):
     assert "globex" not in text.read_text()
     judge, workplace = re.search(r"^judge: (codex exec .* -C (\S+) .*)$", out, re.M).groups()
     assert judge.endswith(f" -o {file_in(out, 'answer')} - < {text}")
+    assert "--disable shell_tool --disable apps --sandbox read-only" in judge
     assert list(Path(workplace).iterdir()) == [], "the texts of other projects are not there"
     assert kb_review("batch").startswith("nothing to judge in acme:")
     monkeypatch.delenv("CODEX_THREAD_ID")

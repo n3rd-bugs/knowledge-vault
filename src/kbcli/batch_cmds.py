@@ -118,11 +118,14 @@ def _next_step(folder: Path, code: str, reader: str, judged: bool = False) -> No
         typer.echo(f"text: {text}")
     typer.echo(f"answer: {answer}")
     if reader == review_batch.CODEX and not judged:
-        empty = folder / "empty"  # where Codex works: the texts of other projects are not there
+        # What the notes say could talk this Codex into something, and in the folder above lie the
+        # texts of other projects: it works in an empty one, without a shell and the user's apps.
+        empty = folder / "empty"
         empty.mkdir(exist_ok=True)
         typer.echo(
             "judge: codex exec --ephemeral --ignore-user-config --skip-git-repo-check "
-            f"--sandbox read-only -C {empty} -o {answer} - < {text}"
+            "--disable shell_tool --disable apps --sandbox read-only "
+            f"-C {empty} -o {answer} - < {text}"
         )
     typer.echo(f"then: kb review verdicts {code} --by MODEL")
 

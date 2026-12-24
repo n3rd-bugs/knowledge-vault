@@ -155,6 +155,16 @@ def test_an_old_note_that_is_turned_down_is_a_change_beside_those_the_archive_to
     assert tags_needing_summary(None) == [("acme", "hw:pump", 3)]
 
 
+def test_a_note_that_was_corrected_after_the_archive_took_it_counts_as_a_replaced_one():
+    """It still carries the reason of the archive, but now the summary states something wrong."""
+    sources = notes(7)
+    shown(summary(sources), "mcp.kb_get")
+    older(sources[:1], 180)
+    assert archive() == 1
+    correct(sources[0])
+    assert tags_needing_summary(None) == [("acme", "hw:pump", 2)]
+
+
 @pytest.mark.parametrize(("read", "due"), [(True, [("acme", "hw:pump", 2)]), (False, [])])
 def test_one_note_that_was_corrected_is_enough_for_a_summary_that_was_read(read, due):
     """Search showed the corrected note, and right behind it the summary with the wrong one."""

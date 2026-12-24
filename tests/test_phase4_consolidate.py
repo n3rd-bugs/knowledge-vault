@@ -248,7 +248,7 @@ def test_contradiction_pair_is_flagged_and_queued(kb, monkeypatch):
 
 def test_archive_stale_respects_access_and_exempts_summaries(kb):
     before = datetime.now(UTC) - timedelta(days=settings.kb_archive_after_days)
-    old_unused = ingest("p", "note", "old", "an old untouched note", uri="o")
+    old_unused = ingest("p", "note", "old", "an old untouched note", uri="o", meta={"quote": "old"})
     old_accessed = ingest("p", "note", "seen", "an old but recently read note", uri="s")
     fresh = ingest("p", "note", "new", "a brand new note", uri="n")
     old_summary = ingest("p", "summary", "sum", "a derived summary body", uri="sum")
@@ -260,8 +260,10 @@ def test_archive_stale_respects_access_and_exempts_summaries(kb):
 
     assert archived == 1
     assert _status(old_unused) == "archived"
-    mark = get_item(old_unused).meta["archived"]
+    meta = get_item(old_unused).meta
+    mark = meta["archived"]
     assert mark["reason"] == "auto: unused" and mark["at"], "for its age, nobody rejected it"
+    assert meta["quote"] == "old", "the reason is added to what the note says of itself"
     assert _status(old_accessed) == "active", "recent access keeps it active"
     assert _status(fresh) == "active"
     assert _status(old_summary) == "active", "summaries are exempt from staleness"

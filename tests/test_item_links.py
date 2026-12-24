@@ -187,6 +187,11 @@ def test_kb_get_names_the_ten_newest_sources_of_a_summary_and_counts_the_others(
     page = web.get(f"/item/{made}").text
     assert all(f'href="/item/{i}"' in page for i in notes)
 
+    graph.link(ingest("acme", "runbook", "Warm the relays", "Heat them."), "derived_from", made)
+    named = _relations(kb_get(made))
+    assert named[1:11] == lines[3:], "what somebody made from the summary is none of its sources"
+    assert "  and 3 older sources" in named
+
 
 def test_a_note_names_everything_that_it_was_made_from():
     made = ingest("acme", "runbook", "Warm the relays", "Heat them before the start.")

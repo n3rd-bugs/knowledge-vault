@@ -45,8 +45,8 @@ def _inside(ends: str, closing: str = "") -> str:
     """One character of a value between quotes, where only the quotes ``ends`` can close it. Any
     other quote is part of the value (`"it's4ever"`), and so is one of these when neither a
     blank nor a closing sign follows; behind the end of a JSON string there is always one of the
-    two. A backslash is part of it, unless it makes an escape or belongs to a regular
-    expression."""
+    two. ``closing`` holds further such signs: bold code goes on with a star. A backslash is part
+    of it, unless it makes an escape or belongs to a regular expression."""
     return rf"""(?: [^{_NO}{ends}\\]
                  | \\{{0,7}}[{ends}] (?! [{_NO}\"'`\\,;:.)\]}}>/|&+{closing}] | \Z )
                  | \\{{1,8}} (?! [{_NO}{ends}\\bBdDfnrsStwW] | u00(?:[01]|a0) | \Z ) )"""
@@ -211,7 +211,9 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("google_refresh_token", re.compile(r"1//0[A-Za-z0-9_\-]{20,}")),
     # Inline URL userinfo, also without a user name (`redis://:pw@cache`) and with a Windows
     # domain (`smb://ACME\bob:pw@nas`). Scheme and host stay readable: the note keeps its use,
-    # the credential does not survive.
+    # the credential does not survive. Every sign of the password may fit one branch only: when
+    # the apostrophe fitted two, the time doubled with each, and the log filter runs this rule on
+    # request lines that anyone can send.
     (
         "url_credentials",
         _rule(

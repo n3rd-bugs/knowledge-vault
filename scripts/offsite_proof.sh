@@ -35,7 +35,9 @@ say() { echo "proof: $*"; }
 refuse() { echo "proof: REFUSED — $*" >&2; exit 2; }
 
 case "${1:-}" in
-  "" | --fetch | --clean) ;;
+  "") ;;
+  --fetch) ;;
+  --clean) ;;
   *) refuse "unknown argument '$1' (--fetch or --clean)" ;;
 esac
 [[ -f "${ENV_FILE}" ]] || refuse "there is no ${ENV_FILE}"

@@ -32,10 +32,16 @@ from typing import Any
 # review #8 H0) and are re-imported HERE: this module is the seam every caller and
 # test resolves through (tail_steps re-imports from digest in turn). The retired
 # expiry helper (DIGEST_EXPIRY_HORIZON_DAYS / _expiring_soon) still resolves here.
+from kbcore.config import settings
 from kbworker import digest_fleet_lines
 from kbworker.digest_backup_lines import _safe, backup_alert_lines, backup_fact_lines
 from kbworker.digest_capacity import capacity_lines
-from kbworker.digest_health_lines import disk_lines, drop_failed_counts, health_alert_lines
+from kbworker.digest_health_lines import (
+    disk_lines,
+    drop_failed_counts,
+    health_alert_lines,
+    recall_lines,
+)
 from kbworker.digest_lines import (  # noqa: F401
     DIGEST_EXPIRY_HORIZON_DAYS,
     NIGHT_ROLLOVER_HOUR,
@@ -75,6 +81,7 @@ def digest_lines(counts: Mapping[str, Any]) -> list[str]:
 def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     """The lines that must survive a truncated phone preview, rendered first."""
     lines: list[str] = health_alert_lines(counts) + backup_alert_lines(counts) + disk_lines(counts)
+    lines += recall_lines(counts)
     if counts.get("eval_regression") or counts.get("eval_regression_open"):  # + EVAL CASE lines
         lines += [_eval_red_line(counts), *eval_case_lines(counts)]
     if counts.get("eval_trust_status") == "watch":
@@ -226,6 +233,7 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
     """
     _note_search_misses(counts)
     _note_promote_runs(counts)
+    _note_top_recall(counts)
     lines = digest_lines(counts)
     pushed = False
     if lines:
@@ -288,6 +296,19 @@ def _note_promote_runs(counts: Mapping[str, Any]) -> None:
         counts["promote_runs_ready"] = review_promote_runs.promote_runs_summary(days=1)
     except Exception:  # noqa: BLE001 — telemetry may never cost the digest
         logger.warning("promote-run summary unavailable for the digest", exc_info=True)
+
+
+def _note_top_recall(counts: Mapping[str, Any]) -> None:
+    """Stash the note that recall showed most often in ``counts`` (ADDED key), with
+    ``KB_PROGRAM_TEXT`` only. Fail-open like :func:`_note_search_misses`."""
+    if not isinstance(counts, dict) or not settings.kb_program_text:
+        return
+    try:
+        from kbcore import recall_count
+
+        counts["recall_top"] = recall_count.most_shown()
+    except Exception:  # noqa: BLE001 — telemetry may never cost the digest
+        logger.warning("the share of recall is unavailable for the digest", exc_info=True)
 
 
 def _maybe_weekly(counts: Mapping[str, Any]) -> None:

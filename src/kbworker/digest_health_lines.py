@@ -78,6 +78,26 @@ def disk_lines(counts: Mapping[str, Any]) -> list[str]:
     return [f"ALERT: {', '.join(full)}"] if full else []
 
 
+#: A note that takes more than one line in twenty, over all sessions, hardly answers them all.
+#: With fewer lines a week a good one gets there by chance.
+_RECALL_SHARE = 0.05
+_RECALL_MIN_LINES = 200
+
+
+def recall_lines(counts: Mapping[str, Any]) -> list[str]:
+    """One line when a single note takes a large share of what sessions are shown unasked
+    (:mod:`kbcore.recall_count`). A hint to look at that note, so it does not raise the push.
+    Its number only: a title is stored text, and it would stand on a locked phone."""
+    top = counts.get("recall_top")
+    if not isinstance(top, Mapping):
+        return []
+    lines, total = top.get("lines") or 0, top.get("total") or 0
+    if total < _RECALL_MIN_LINES or lines <= total * _RECALL_SHARE:
+        return []
+    note, share = top.get("id"), f"{lines / total:.0%} of {total} lines in 7 days"
+    return [f"RECALL: note {note} took {share} (kb get {note})"]
+
+
 def _models_line(counts: Mapping[str, Any]) -> str | None:
     """``ALERT: a model did not answer: N window(s) not read, triage stopped`` or None. The
     model may be gone or only slow once: a judge's timeout puts off its whole session."""

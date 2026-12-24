@@ -537,6 +537,9 @@ mounted into it.
 
 One ALERT line also names a disk that is `KB_DISK_ALERT_PCT` percent full (80; 0 = never): the one of `KB_RAW`, and the
 one of `KB_BACKUPS` where that is another filesystem. It comes back every morning, so it does not raise the push.
+With `KB_PROGRAM_TEXT` (§7.2) a RECALL line names a note that took more than 5 % of the lines, from 200 lines on, that
+sessions were shown unasked in the last 7 days (`recall_count.py`), by its number and never by its title. It is a hint
+to open that note and raises nothing either.
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
 line each, when a step failed, when a model did not answer (windows not read, triage stopped, an extra model left out),

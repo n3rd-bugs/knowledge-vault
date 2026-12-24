@@ -73,6 +73,16 @@ one job, never a cross-project blend. A session that is never quiet (always-on)
 drains once its oldest row has waited `COALESCE_MAX_WAIT_HOURS` (20 h): one piece
 a night, and rows that land meanwhile wait for the next.
 
+A fork of a session begins with a copy of everything that was said before, each record written
+anew with `forkedFrom` (the session and the message it was copied from), so no hash sees the
+copy. The rule instead (`kbcore.session_copies`): a copied record belongs to its original, if a
+piece of that one arrived after the record was written. A piece that holds nothing but such
+copies is answered like a repeat and not stored, also when the queue is full; from any other
+one the night leaves them out. A fork of a fork passes a record on, until it is read once, where
+it was written. An original that the KB does not know changes nothing: then the copy is read.
+On 24 December 2026 this was 8.6 of the 18.8 million characters that waited. The report counts
+it (`copied_rows`, `copied_mb` in `resend_summary`, `copied_chars` in `transcripts`).
+
 The rows of a session flip together, after its last window. A session that was cut off
 part way keeps what was read: the first row carries `extract_checkpoint`, a short hash of
 the text of every finished window (and `upto_id`, the newest row it covers). The next run

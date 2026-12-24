@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from kbcore import ingest_queue
+from kbcore import ingest_queue, session_copies
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbworker import capacity_stats, sessions
@@ -143,10 +143,13 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
             # 'session:' is truthy, so `or` missed it (review #5 pipe-5).
             uri = group.get("group_uri") or f"queue:{row['kind']}:{row['id']}"
             raw = "".join(r["content"] for r in rows)
-            transcript = uri.startswith("session:")
+            transcript, copied = uri.startswith("session:"), 0
+            if transcript:
+                own = session_copies.own_text(raw, uri)
+                raw, copied = own, len(raw) - len(own)
             text = sessions.assemble_text(raw, row["kind"], transcript=transcript)
             if transcript:
-                note_transcript(len(raw), len(text), len(ids))
+                note_transcript(len(raw), len(text), len(ids), copied)
             if not text.strip():
                 if len(raw) > SILENT_MAX_CHARS:
                     size = len(raw) / 1e6

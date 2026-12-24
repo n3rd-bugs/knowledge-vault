@@ -100,10 +100,12 @@ def reset_cohort_stats(cohort_size: int) -> None:
         counters.update(dict.fromkeys(counters, 0))
 
 
-def note_transcript(raw_chars: int, text_chars: int, rows: int) -> None:
+def note_transcript(raw_chars: int, text_chars: int, rows: int, copied_chars: int = 0) -> None:
     """Add one piece of a session to ``transcripts``: how much of the night's transcripts was
     words, and how much came in pieces with next to none (``silent_chars``; the push warns of
     it, :mod:`kbworker.digest_health_lines`). ``unread_rows`` left the queue without a model.
+    ``copied_chars``, which a fork took over from its original (:mod:`kbcore.session_copies`),
+    are in none of the other figures.
 
     ONE nested value on purpose: a plain number would become a line in the body of the
     report, and that body is searched (kbcore.report_meta).
@@ -113,6 +115,8 @@ def note_transcript(raw_chars: int, text_chars: int, rows: int) -> None:
     )
     seen["raw_chars"] += raw_chars
     seen["text_chars"] += text_chars
+    if copied_chars:
+        seen["copied_chars"] = seen.get("copied_chars", 0) + copied_chars
     if text_chars < raw_chars * FEW_WORDS:
         seen["silent_chars"] += raw_chars
     if not text_chars and raw_chars <= SILENT_MAX_CHARS:

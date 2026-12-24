@@ -16,8 +16,9 @@ project the firing-time cwd resolved to, and the only guard was UNIQUE (kind,
 project, content_hash) — every chunk became a new row and a full re-extraction.
 A transcript chunk (``kind='session'``, uri ``session:<sid>``) is now refused
 when its ``(scrubbed uri, content_hash)`` is already queued under ANOTHER
-project, when any row of that group is already mined, or when the same bytes
-arrived from the same submitter under a different session uri. A refusal is
+project, when any row of that group is already mined, when the same bytes
+arrived from the same submitter under a different session uri, or when it holds
+nothing but what a fork copied (:mod:`kbcore.session_copies`). A refusal is
 answered exactly like today's same-project duplicate (no-oracle, rules 10/12)
 and recorded ONLY in the submitter's ledger row — never on the canonical.
 """
@@ -31,7 +32,7 @@ from typing import Any, NamedTuple
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import queue_guard, scope, scrub_previous
+from kbcore import queue_guard, scope, scrub_previous, session_copies
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
@@ -152,11 +153,6 @@ def enqueue(
     raw_len = len(content.encode("utf-8"))
     if raw_len > ingest_queue.MAX_CONTENT_BYTES:
         raise InvalidOperation(f"content exceeds the {ingest_queue.MAX_CONTENT_BYTES}-byte limit")
-    if ingest_queue.queue_depth() >= ingest_queue.MAX_PENDING:
-        raise ingest_queue.QueueFull("ingest queue is full; try again after the nightly drain")
-    clean, redactions = scrub_lines(content)
-    content_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
-    meta: dict[str, Any] = {}
     # A DEGENERATE session id is dropped at the door rather than stored: it is a
     # grouping key, and an empty one groups everything (see normalise_source_uri).
     # Scrubbed ONCE here: the guard's probe, the chunk key and meta.source_uri
@@ -164,6 +160,28 @@ def enqueue(
     uri = normalise_source_uri(source_uri)
     if uri is not None:
         uri = scrub(uri)[0]
+    principal = scope.current().name
+    # Narrowed ONCE: ``guarded_uri`` is the str the probes, the ledger and the
+    # chunk key all see, or None when the guard does not apply to this row.
+    guarded_uri: str | None = (
+        uri
+        if bool(settings.kb_ingest_resend_guard) and queue_guard.is_transcript_chunk(kind, uri)
+        else None
+    )
+    refuse_kw: dict[str, Any] = {"project": project, "flush": flush, "raw_len": raw_len}
+    if guarded_uri is not None:
+        # Before the look at the backlog: a fork sends what it copied first, and must get past
+        # it to what is new.
+        with transaction() as conn:
+            origin = session_copies.original_of(conn, content, guarded_uri)
+            if origin is not None:
+                copied = queue_guard.copied_uri(guarded_uri)
+                return _refuse(conn, origin, kind=queue_guard.KIND_COPIED, uri=copied, **refuse_kw)
+    if ingest_queue.queue_depth() >= ingest_queue.MAX_PENDING:
+        raise ingest_queue.QueueFull("ingest queue is full; try again after the nightly drain")
+    clean, redactions = scrub_lines(content)
+    content_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+    meta: dict[str, Any] = {}
     # Scrub the freeform meta strings too — the durable queue must hold no
     # raw secret, and these values flow into item metadata (review finding).
     for key, value in (
@@ -177,18 +195,9 @@ def enqueue(
     if uri:
         meta["source_uri"] = uri
     # Box identity (KB 19663): AUTHENTICATED submitter via kbcore.scope (rule 12).
-    principal = scope.current().name
     meta["submitted_by"] = principal
     if redactions:
         meta["redactions"] = redactions
-    # Narrowed ONCE: ``guarded_uri`` is the str the probes, the ledger and the
-    # chunk key all see, or None when the guard does not apply to this row.
-    guarded_uri: str | None = (
-        uri
-        if bool(settings.kb_ingest_resend_guard) and queue_guard.is_transcript_chunk(kind, uri)
-        else None
-    )
-    refuse_kw: dict[str, Any] = {"project": project, "flush": flush, "raw_len": raw_len}
     # Both hashes the chunk may be stored under (its own, and the one from before the scrub
     # rules changed), taken before a connection is held.
     hashes = (content_hash, scrub_previous.content_hash(content)) if guarded_uri else ()

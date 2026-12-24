@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from datetime import datetime
 from typing import Any, NamedTuple
 
 import psycopg
@@ -39,6 +40,7 @@ KIND_HASH = "hash"  # same (uri, hash) under ANOTHER project, or under the previ
 KIND_EXTRACTED = "extracted"  # a mined twin exists — no re-arm behind it, any project
 KIND_XSESSION = "hash-xsession"  # same bytes, same submitter, a DIFFERENT session uri
 KIND_RACE = "race"  # lost the chunk_key arbiter to a concurrent insert
+KIND_COPIED = "copied"  # a fork's copy of what its original sends itself (kbcore.session_copies)
 
 # Process-local telemetry counters (WARNING-logged too). Tests read and reset them.
 COUNTERS: dict[str, int] = {"flush_stamp_inconsistent": 0}
@@ -97,6 +99,32 @@ def find_prior(conn: psycopg.Connection, uri: str, content_hash: str) -> PriorRo
         (content_hash, uri),
     ).fetchone()
     return _prior(row)
+
+
+def copied_uri(uri: str) -> str:
+    """The ledger's row for what a fork copied, beside the one for its real resends."""
+    return f"{uri}#{KIND_COPIED}"
+
+
+def newest_piece(conn: psycopg.Connection, uri: str) -> tuple[PriorRow, datetime] | None:
+    """The newest piece of a session, ANY project, and when it came. One that was refused as a
+    fork's copy counts too, with the row that it was refused against: a fork may never say
+    anything of its own, and still be forked again."""
+    row = conn.execute(
+        """
+        SELECT q.id, q.project, q.status, q.attempts, q.chunk_key, came.at
+          FROM ((SELECT id, created_at AS at FROM ingest_queue
+                  WHERE kind = 'session' AND btrim(meta->>'source_uri') = %(uri)s
+                  ORDER BY created_at DESC, id DESC LIMIT 1)
+                UNION ALL
+                (SELECT last_canonical, last_at FROM ingest_resend_events
+                  WHERE uri = %(copied)s ORDER BY last_at DESC LIMIT 1)) AS came
+          JOIN ingest_queue q USING (id)
+         ORDER BY came.at DESC LIMIT 1
+        """,
+        {"uri": uri, "copied": copied_uri(uri)},
+    ).fetchone()
+    return None if row is None else (_prior(row), row[5])
 
 
 def extracted_twin(conn: psycopg.Connection, uri: str, content_hash: str) -> PriorRow | None:

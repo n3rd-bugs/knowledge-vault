@@ -43,6 +43,7 @@ from kbcore.fleet_rows import (  # noqa: F401 — FLEET_FLOOR_DAYS is part of th
     sid8,
 )
 from kbcore.fleet_stale import fleet_silent, stale_hook_boxes  # noqa: F401 — re-exports
+from kbcore.queue_guard import KIND_COPIED
 
 log = logging.getLogger("kbcore.fleet_flush")
 
@@ -182,7 +183,9 @@ def resend_summary(hours: int | None = None) -> dict[str, Any]:
     repair's trail). An inconsistent stamp leaves NO row marker (the guard
     only counts it in-process), so there is no ``stamp_inconsistent`` key.
     ``overlap_alerts`` (wave C.2, KB 49064): the sessions over the RESEND ALERT
-    threshold (:func:`overlap_alerts`). Positive-only: zero keys are omitted,
+    threshold (:func:`overlap_alerts`). What forks copied (kbcore.session_copies) is no
+    resend: ``copied_rows``/``copied_mb`` of ``copied_sessions``, and no part of the
+    alarms. Positive-only: zero keys are omitted,
     ``{}`` when nothing happened.
     """
     start = window_start(hours)
@@ -191,15 +194,22 @@ def resend_summary(hours: int | None = None) -> dict[str, Any]:
             """
             SELECT principal, sum(refused_rows), sum(refused_bytes)
               FROM ingest_resend_events
-             WHERE last_at > %(start)s
+             WHERE last_at > %(start)s AND last_kind IS DISTINCT FROM %(copied)s
              GROUP BY principal
              ORDER BY sum(refused_rows) DESC, principal
             """,
-            {"start": start},
+            {"start": start, "copied": KIND_COPIED},
         ).fetchall()
-        (sessions,) = conn.execute(
-            "SELECT count(DISTINCT uri) FROM ingest_resend_events WHERE last_at > %(start)s",
-            {"start": start},
+        sessions, forks, copied_rows, copied_bytes = conn.execute(
+            """
+            SELECT count(DISTINCT uri) FILTER (WHERE last_kind IS DISTINCT FROM %(copied)s),
+                   count(DISTINCT uri) FILTER (WHERE last_kind = %(copied)s),
+                   sum(refused_rows) FILTER (WHERE last_kind = %(copied)s),
+                   sum(refused_bytes) FILTER (WHERE last_kind = %(copied)s)
+              FROM ingest_resend_events
+             WHERE last_at > %(start)s
+            """,
+            {"start": start, "copied": KIND_COPIED},
         ).fetchone()
         (overlap,) = conn.execute(
             "SELECT count(*) FROM ingest_queue WHERE created_at > %(start)s AND meta ? 'overlap'",
@@ -217,6 +227,9 @@ def resend_summary(hours: int | None = None) -> dict[str, Any]:
         out["sessions"] = int(sessions)
         out["boxes"] = [str(r[0]) for r in led]
         out["per_box"] = [[str(r[0]), int(r[1]), mb(r[2])] for r in led[:3]]
+    if forks:
+        out["copied_sessions"] = int(forks)
+        out["copied_rows"], out["copied_mb"] = int(copied_rows), mb(copied_bytes)
     if int(overlap):
         out["overlap_rows"] = int(overlap)
     if int(dup_rows):

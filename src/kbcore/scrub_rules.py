@@ -307,8 +307,8 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # The value does not follow its label directly, or the word in front of it has other meanings.
 # What is written ABOUT passwords looks much the same, so a rule here also wants to see where the
 # value ends: with its line, its quotes or its cell. And two places where a rule can begin never
-# share a long value, or the time grows with the square: 80 KB of `**Password:**x1` took three
-# minutes until a blank had to follow the label.
+# share a long value, or the time grows with the square: 100 KB of `**Password**:x1` took half a
+# minute until a blank had to follow the label.
 
 _BREAK = r"(?: \r?\n | (?: \\{1,7}r )? \\{1,7}n )"
 # On a line below: up to two between that are empty or open a block of code, each with the number

@@ -363,8 +363,9 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    a hash of their text: the next night reads only the others, also when the session grew. After a failed window the
    session's later windows wait too. After three such nights with no window read in between the session is given up,
    and the push names it.
-   When the model server takes requests and answers none, not even one for a single word, reading ends for the night
-   (`llm_silence.py`).
+   When the model server takes requests and answers none, not even one for a single word, reading ends for the night.
+   When only an extra model does so, the queue is read without it, and the push names it. A server that is away is
+   waited for, ten minutes in all; then reading ends too (`llm_silence.py`).
 2. Newer revisions of repository documents replace the older ones; near-duplicates are marked. Of two confirmed
    notes that differ in a number or a negation neither is: the pair goes to the review queue once, as a contradiction.
    Every note is compared with every other one of its project: numpy multiplies all their vectors and proposes
@@ -526,8 +527,8 @@ One ALERT line also names a disk that is `KB_DISK_ALERT_PCT` percent full (80; 0
 one of `KB_BACKUPS` where that is another filesystem. It comes back every morning, so it does not raise the push.
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
-line each, when a step failed, when a model did not answer (windows not read, triage stopped), when ten or more text
-windows gave hardly a note that was not there before (a session read twice), and when the search
+line each, when a step failed, when a model did not answer (windows not read, triage stopped, an extra model left out),
+when ten or more text windows gave hardly a note that was not there before (a session read twice), and when the search
 test did not run, or ran and could not be compared. That line names a mistake in the test file by the number of the
 case, and of any other error only the class, because its text may quote a private test question; a missing test file
 counts only if the test ran in the last 30 days. Triage counts as failed when at least three rows raised an unexpected

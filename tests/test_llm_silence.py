@@ -96,6 +96,20 @@ def test_after_a_rest_the_word_is_asked_first(monkeypatch):
     assert server.asked == ["word", "word", "text"]
 
 
+def test_only_the_reading_of_the_queue_waits_for_a_server(monkeypatch):
+    """A question of deep search, or of a step after the reading, fails at once."""
+
+    def refuse(url, **_kw):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "post", refuse)
+    monkeypatch.setattr(llm_silence.time, "sleep", lambda _s: pytest.fail("it waits"))
+    for _ in range(4):
+        with pytest.raises(ExtractorUnavailable):
+            llm.chat([{"role": "user", "content": "x"}], model="m2")
+    assert not llm_silence.is_silent(), "the next one may find it back"
+
+
 @pytest.fixture
 def _always_open(monkeypatch):
     monkeypatch.setattr(settings, "kb_drain_deadline", "")

@@ -103,7 +103,7 @@ def _take_turns(jobs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[
     return now, later
 
 
-def _drain_ingest_queue() -> tuple[int, int]:
+def _refill_loop() -> tuple[int, int]:
     """Step 0: extract queued remote submissions — the ONLY place the 14B runs on
     remote content (Invariant 8). Per-group isolation: one bad group logs + continues.
 
@@ -251,6 +251,15 @@ def _drain_ingest_queue() -> tuple[int, int]:
     # Rows without a word left the queue too, only without a job.
     unread = _COHORT_STATS.get("transcripts", {}).get("unread_rows", 0)
     return drained + unread, saved_total
+
+
+def _drain_ingest_queue() -> tuple[int, int]:
+    """:func:`_refill_loop`, which waits for a model server that is away and goes on without an
+    extra model that does not answer (:func:`kbcore.llm_silence.reading`)."""
+    with llm_silence.reading(_seam().should_stop) as left_out:
+        done = _refill_loop()
+    _COHORT_STATS["models_left_out"] = left_out
+    return done
 
 
 def _drain_step(counts: dict[str, Any], stop: StopCheck | None) -> int:

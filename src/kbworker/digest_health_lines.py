@@ -49,6 +49,9 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(f"ALERT: failed step(s): {names} (journalctl --user -u kb-consolidate)")
     if outage := _models_line(counts):
         lines.append(outage)
+    if left_out := counts.get("models_left_out"):
+        names = ", ".join(left_out)
+        lines.append(f"ALERT: no answer from {names} (the queue was read with the other models)")
     if silent := _transcripts_line(counts):
         lines.append(silent)
     if again := _read_again_line(counts):

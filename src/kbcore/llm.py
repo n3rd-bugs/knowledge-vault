@@ -181,9 +181,9 @@ def _post(payload: dict[str, Any]) -> httpx.Response:
     """Send one request. A server that answers nobody is given up (:mod:`kbcore.llm_silence`)."""
     llm_silence.guard(payload)
     try:
-        resp = httpx.post(f"{settings.ollama_url}/api/chat", json=payload, timeout=_TIMEOUT)
-    except httpx.ReadTimeout:
-        llm_silence.timed_out(payload)
+        resp = llm_silence.send(payload, _TIMEOUT)
+    except httpx.TransportError as e:
+        llm_silence.unanswered(payload, e)
         raise
     llm_silence.reset()
     resp.raise_for_status()

@@ -437,8 +437,10 @@ refused (invariant 9). A document is known by the name of the folder and its pat
 filter for secrets would take that for a setting, as in a folder named `service-token`, a slash stands between them.
 
 A document whose change was taken back is stored again with today's date, so the KB shows what git has. The daily
-scan archives the documents that a repository no longer has, and shows them again when they come back; it leaves that
-out for two repositories whose folders have the same name.
+scan archives the documents that a repository no longer has, and shows them again when they come back. Two listed
+repositories whose folders have the same name share their addresses, so both are left out for them. `kb ingest-repo`
+archives nothing. It refuses a repository whose folder has the name of a listed one of the same project, because the
+daily scan would archive its documents.
 
 ## 8. Search quality
 

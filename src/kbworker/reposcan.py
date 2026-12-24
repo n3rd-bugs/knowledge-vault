@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from collections import Counter
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -23,7 +22,7 @@ from kbcore.doc_revisions import (
     shows_another_text,
     supersede_doc_refresh,
 )
-from kbcore.errors import KBError
+from kbcore.errors import InvalidOperation, KBError
 from kbcore.ingest import ingest
 from kbcore.items import project_for_repo
 from kbcore.models import RepoScanSummary
@@ -193,16 +192,36 @@ def _safe_repo_file(repo: Path, rel: str) -> Path | None:
     return resolved
 
 
+def _project(repo: Path) -> str:
+    return project_for_repo(str(repo)) or repo.name
+
+
+def _namesakes(repo: Path) -> list[Path]:
+    """The other repositories on the list whose folder has the same name. Documents are known by
+    that name, so where both have a path, the KB shows the text that was stored last."""
+    listed = {path.resolve() for path in settings.git_repos}
+    return sorted(path for path in listed if path.name == repo.name and path != repo)
+
+
 def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
     """Ingest git-tracked docs from one repo. Returns which paths were ingested.
 
     ``follow`` also archives the documents that the repo no longer has. The daily scan asks
-    for it; a scan by hand can be of any copy of a repository."""
+    for it; a scan by hand can be of any copy of a repository. It is refused for one whose
+    documents the daily scan would hide again, because it knows another folder of that name."""
     repo = Path(path).expanduser().resolve()
     if not (repo / ".git").exists():
         raise KBError(f"{repo} is not a git repository (no .git)")
     repo_name = repo.name
-    project = project_for_repo(str(repo)) or repo_name
+    project = _project(repo)
+    namesakes = _namesakes(repo)
+    if repo not in [listed.resolve() for listed in settings.git_repos]:
+        for other in namesakes:
+            if _project(other) == project:
+                raise InvalidOperation(
+                    f"KB_GIT_REPOS lists {other}, a folder of the same name in the same project. "
+                    f"Its daily scan would hide what only {repo} has. Rename the folder"
+                )
     commit = _short_head(repo)
 
     ingested: list[str] = []
@@ -232,9 +251,10 @@ def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
                 raw_content=raw,
             )
             item_id = store()
-            if item_id is None and shows_another_text(project, uri, text):
+            if item_id is None and not namesakes and shows_another_text(project, uri, text):
                 # A change was taken back. The old text is true again from now on: with that
-                # date it is a revision of its own, and the history stays a line.
+                # date it is a revision of its own, and the history stays a line. (Between two
+                # folders of one name the other text is the other's, and they would take turns.)
                 item_id = store(valid_from=datetime.now(UTC))
             # A changed doc = a NEWER REVISION of the same source uri: retire the
             # stale predecessor(s) instead of letting old-vs-new coexist and get
@@ -267,14 +287,12 @@ def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
 def scan_all() -> list[RepoScanSummary]:
     """Scan every repo in ``KB_GIT_REPOS`` (the daily worker pass, §7.5)."""
     summaries: list[RepoScanSummary] = []
-    # Documents are known by the name of the folder: two of the same name share theirs.
-    names = Counter(repo.resolve().name for repo in settings.git_repos)
     for repo in settings.git_repos:
         if not (repo / ".git").exists():
             logger.warning("skipping %s: not a git repository", repo)
             continue
         try:
-            summaries.append(scan_repo(repo, follow=names[repo.resolve().name] == 1))
+            summaries.append(scan_repo(repo, follow=not _namesakes(repo.resolve())))
         except KBError:
             logger.exception("repo docs scan failed for %s", repo)
     return summaries

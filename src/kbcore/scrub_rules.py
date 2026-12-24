@@ -191,6 +191,10 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("github_token", re.compile(r"github_pat_[A-Za-z0-9_]{40,}")),
     ("gitlab_token", re.compile(r"glpat-[A-Za-z0-9_\-]{20,}")),
     ("slack_token", re.compile(r"xox[abeoprs]-[A-Za-z0-9\-]{20,}")),
+    # Whoever has such an address can write into the channel, and a bot's token is the whole bot.
+    ("webhook", re.compile(r"(hooks\.slack\.com/[a-z]{1,20}/)[A-Za-z0-9/]{20,}")),
+    ("webhook", re.compile(r"(discord(?:app)?\.com/api/(?:v\d+/)?webhooks/)\d{15,20}/[\w-]{40,}")),
+    ("telegram_token", re.compile(r"(?<=\d{8}):AA[\w-]{33}(?![\w-])")),
     ("stripe_key", re.compile(r"sk_live_[A-Za-z0-9]{16,}")),
     ("stripe_key", re.compile(r"rk_live_[A-Za-z0-9]{16,}")),
     ("google_api_key", re.compile(r"AIza[A-Za-z0-9_\-]{35}")),

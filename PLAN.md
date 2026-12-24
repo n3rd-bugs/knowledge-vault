@@ -139,9 +139,9 @@ Removes credentials in a known form before they are stored: from items (title, b
 a correction or of `kb archive`, and the note of `kb review restore`), queued transcripts, originals that are text, and
 logged searches. The forms:
 
-- private keys; tokens of AWS, GitHub, GitLab, Slack, Stripe, Google and ntfy, and `sk-…`; our own `kbg_` and `kbe_`;
-  age keys; JWTs; authorization headers; passwords in URLs and after `curl -u`; and the secret values of this server's
-  own `.env`;
+- private keys; tokens of AWS, GitHub, GitLab, Slack, Stripe, Google, ntfy and Telegram bots, and `sk-…`; the addresses
+  of Slack and Discord webhooks; our own `kbg_` and `kbe_`; age keys; JWTs; authorization headers; passwords in URLs and
+  after `curl -u`; and the secret values of this server's own `.env`;
 - what is set as `password`, `secret`, `token`, `api_key`, `access_key` or `secret_key` in `.env`, YAML, JSON or code, as
   `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after `--token` and `--password`;
 - the value that stands alone on a line below such a label (at most two lines between, empty or the start of a block of

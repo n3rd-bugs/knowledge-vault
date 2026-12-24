@@ -77,6 +77,17 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "GitHub fine-grained": ("%s", "github" + "_pat_" + fake("j", 70), "github_token"),
     "GitLab": ("%s", "gl" + "pat-" + fake("l", 20), "gitlab_token"),
     "Slack": ("%s", "xo" + "xb-" + fake("m", 12, "123456789") + "-" + fake("n", 24), "slack_token"),
+    "Slack webhook": (
+        "https://hooks.slack.com/services/%s",
+        f"T{fake('T', 9, UPPER)}/B{fake('B', 10, UPPER)}/{fake('w', 24)}",
+        "webhook",
+    ),
+    "Discord webhook": (
+        "https://discord.com/api/webhooks/%s",
+        f"{fake('D', 18, '123456789')}/{fake('q', 68)}",
+        "webhook",
+    ),
+    "Telegram bot": ("bot number 987654321%s", ":AA" + fake("t", 33), "telegram_token"),
     "Stripe": ("%s", "sk" + "_live_" + fake("d", 24), "stripe_key"),
     "Stripe, restricted": ("%s", "rk" + "_live_" + fake("d", 24), "stripe_key"),
     "Google API key": ("%s", "AI" + "za" + fake("e", 35), "google_api_key"),

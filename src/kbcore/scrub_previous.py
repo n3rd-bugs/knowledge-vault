@@ -23,6 +23,8 @@ _BEFORE = {
     "github_token": r"ghp_[A-Za-z0-9]{36}",
     "gitlab_token": "",
     "slack_token": "",
+    "webhook": "",
+    "telegram_token": "",
     "stripe_key": "",
     "google_api_key": "",
     "api_key": r"sk-[A-Za-z0-9\-_]{20,}",

@@ -149,8 +149,9 @@ def restore_cmd(
         )
     if info.kind == "google":
         typer.echo(
-            "browsers that were signed in before the revocation work again, each until 12 hours "
-            "after its sign-in. If one was stolen, revoke again and wait that long"
+            "sign-ins from before the revocation work again: a browser until 12 hours after its "
+            "sign-in, the KB connector in Claude for up to a year. If a computer was stolen, "
+            "revoke again until the KB is removed from that Google account and 12 hours are over"
         )
     _name_leftovers(name)
     if secret:

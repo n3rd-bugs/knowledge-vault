@@ -247,7 +247,9 @@ def restore(name: str, *, expires_at: datetime | None = None) -> str | None:
             raise NotFound(f"principal {name!r} does not exist")
         pid, kind, revoked_at = row
         if revoked_at is None:
-            raise InvalidOperation(f"principal {name!r} is not revoked")
+            raise InvalidOperation(
+                f"principal {name!r} is not revoked; for another end date, revoke it first"
+            )
         if "#revoked-" in name:  # project_tokens.issue set it aside for its successor
             raise InvalidOperation(f"{name!r} was replaced by a newer token of the same machine")
         token = mint_token() if kind == "token" else None

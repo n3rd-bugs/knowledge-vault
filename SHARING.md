@@ -365,10 +365,12 @@ kb principal ungrant alice acme-infra   # remove one project, keep the rest
   cached). Revocation also flushes the cache in the process that ran it.
 - **`restore`** lets a revoked grantee in again, with the grants it had, and shows
   them. A `token` grantee gets a new secret, printed once: the old one may be why
-  it was revoked. A `google` grantee signs in as before, and browsers that were
-  signed in before the revocation work again, each until 12 hours after its
-  sign-in: if one was stolen, wait that long. An end date that has passed is
-  dropped, and the command says so; `--expires` sets a new one. Reads of a machine
+  it was revoked. A `google` grantee signs in as before, and sign-ins from before
+  the revocation work again: a browser until 12 hours after its sign-in, the KB
+  connector in Claude for up to a year. After a theft the person first removes the
+  KB from the Google account (its list of connected apps), and you wait 12 hours.
+  An end date that has passed is dropped, and the command says so; `--expires` sets
+  a new one. For a grantee that is not revoked, `revoke` it first. Reads of a machine
   that no project group explains any more are named, with the command that takes
   them away. Nothing else uses a revoked name again: set-up on that machine is
   refused and says so.

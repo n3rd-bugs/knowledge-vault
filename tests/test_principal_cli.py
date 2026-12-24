@@ -93,6 +93,8 @@ def test_restore_names_the_reads_that_no_group_explains_any_more(monkeypatch):
     """`kb project group prune` looks at live tokens only, so it had said nothing about them."""
     monkeypatch.setattr(settings, "kb_project_groups", "acme=acme-api,acme-web")
     project_tokens.issue("acme-api", machine="laptop")
+    project_tokens.issue("acme-api", machine="desktop")  # has a read left over as well
+    principals.grant("acme-api@desktop", "acme-old")
     _run("principal", "revoke", "acme-api@laptop")
     unchanged = _run("principal", "restore", "acme-api@laptop")
     assert "prune" not in unchanged, "its group explains what it reads"
@@ -101,7 +103,7 @@ def test_restore_names_the_reads_that_no_group_explains_any_more(monkeypatch):
     monkeypatch.setattr(
         settings, "kb_project_groups", "acme=acme-api,acme-fw;globex=globex,acme-web"
     )
-    assert "0 read grant(s)" in _run("project", "group", "prune")
+    assert "acme-api@laptop" not in _run("project", "group", "prune")
     out = _run("principal", "restore", "acme-api@laptop")
     assert _token(out).read_projects == {"acme-api", "acme-web"}, "nothing goes unasked"
     assert "acme-web" in next(line for line in out.splitlines() if "no group" in line)
@@ -150,9 +152,18 @@ def test_restore_keeps_an_end_date_that_is_still_to_come():
     _guest(later)
     assert f"ends on {later:%Y-%m-%d}" in _run("principal", "restore", "bob")
 
+    sooner = f"{datetime.now(UTC) + timedelta(days=3):%Y-%m-%d}"
+    again = runner.invoke(app, ["principal", "restore", "bob", "--expires", sooner])
+    assert again.exit_code == 1 and "revoke it first" in again.output
+    _run("principal", "revoke", "bob")
+    assert f"ends on {sooner}" in _run("principal", "restore", "bob", "--expires", sooner)
+    assert f"expires {sooner}" in _run("principal", "list")
 
-def test_restore_warns_of_a_persons_browsers_from_before():
-    """A token gets a new secret, so its web sessions stay dead; an e-mail address does not."""
+
+def test_restore_warns_of_a_persons_sign_ins_from_before():
+    """A token gets a new secret, so what was signed in with the old one stays out. An e-mail
+    address stays the same, for the web page and for the connector in Claude."""
+    from kbmcp.principal_ctx import resolve_google_email
     from kbweb.auth import MAX_AGE
 
     _guest(datetime.now(UTC) + timedelta(days=30))
@@ -160,6 +171,8 @@ def test_restore_warns_of_a_persons_browsers_from_before():
     out = _run("principal", "restore", "bob")
     assert principals.resolve_name("bob", mark) is not None
     assert f"until {MAX_AGE // 3600} hours after" in out
+    assert resolve_google_email("bob@example.com").read_projects == {"acme-api"}
+    assert "connector in Claude" in out
 
     _run("principal", "create", "ci")
     _run("principal", "revoke", "ci")

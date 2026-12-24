@@ -597,8 +597,8 @@ copy: the owner's phone says so at once, at most once an hour. The web page neve
 they carry `KB_WEB_SIGNING_SECRET`, or a random key that ends with the next restart. A session on the web page ends
 with the token that it began with: a new master token ends all of them, a new token of a grantee ends theirs. A changed
 `KB_WEB_ALLOWED_EMAILS` ends all of them too, so an address that is taken off the list is out. A person with a Google
-account has no token: `kb principal restore` also brings back their sessions that began in the last 12 hours, and says
-so.
+account has no token: `kb principal restore` also brings back their web sessions that began in the last 12 hours and
+their connector in Claude, and says so.
 
 The public MCP server sends the code of a sign-in only to the addresses in `KB_OAUTH_REDIRECTS` (claude.ai, claude.com
 and the user's own computer), so a prepared link cannot send it anywhere else. One case remains: a link that a

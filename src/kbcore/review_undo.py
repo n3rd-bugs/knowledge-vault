@@ -12,14 +12,15 @@ from psycopg.types.json import Jsonb
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 from kbcore.review_apply_rails import APPLIED_STATUS, STAMP_KIND
-from kbcore.review_apply_rows import WINNER_STAMP_KIND
+from kbcore.review_apply_rows import KEPT_STAMP_KIND, WINNER_STAMP_KIND
 from kbcore.review_moot import reopen_unmooted_in
 from kbcore.triage_sql import sql_verdict_applied
 
-#: Stamp kinds :func:`undo_auto_applied` can reverse: the effects of the auto-apply and of the
-#: owner's bulk run. A row carrying any other kind (a human's dismissal, a quiet expiry, a
-#: terminal triage_unresolvable stamp) is never touched by the undo.
-UNDOABLE_KINDS = (STAMP_KIND, WINNER_STAMP_KIND)
+#: Stamp kinds :func:`undo_auto_applied` can reverse: the effects of the auto-apply, of the
+#: owner's bulk run and of a batch of ``kb review verdicts``. A row carrying any other kind (a
+#: human's dismissal, a quiet expiry, a terminal triage_unresolvable stamp) is never touched by
+#: the undo.
+UNDOABLE_KINDS = (STAMP_KIND, WINNER_STAMP_KIND, KEPT_STAMP_KIND)
 
 
 def undo_auto_applied(
@@ -42,7 +43,8 @@ def undo_auto_applied(
     KB record say about auto-apply being reversible has to be true of every effect
     it has. That row carries no ``action``, so ``APPLIED_STATUS`` yields nothing
     and no item is touched — correctly, since closing a winner never touched one.
-    Its ``undone_at`` is the same permanent veto against re-closing it.
+    Its ``undone_at`` is the same permanent veto against re-closing it. A row that a batch
+    closed as kept (:data:`kbcore.review_apply_rows.KEPT_STAMP_KIND`) is the same case.
 
     An OPEN row counts only if its item is already in the state its stamp names: a run
     that was cut off between the two. A stamped row whose item is active changed nothing.

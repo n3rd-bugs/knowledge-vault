@@ -1,8 +1,8 @@
 """kbcore.review_apply_rows — auto-apply's ROW-ONLY dispositions.
 
-The three writes automation performs that touch NO item: closing a cluster
-winner, re-queueing a provably-dead duplicate for a fresh verdict, and stamping a
-row the machine can never resolve. Each is one guarded UPDATE of
+The writes that touch NO item: closing a cluster winner, closing a row whose note a
+strong model kept in a batch of the owner's, re-queueing a provably-dead duplicate for a
+fresh verdict, and stamping a row the machine can never resolve. Each is one guarded UPDATE of
 ``review_queue`` in its own transaction, and each returns whether it matched — a
 row a human resolved in the meantime simply returns False and is skipped
 silently, the same contract :func:`kbcore.review_apply._claim` has.
@@ -34,6 +34,8 @@ from kbcore.triage_sql import (
 #: flip and nothing else — but it MUST be undoable, because the CLI, DATA_FLOW
 #: and the KB record all advertise every auto-apply effect as reversible.
 WINNER_STAMP_KIND = "cluster_winner_closed"
+#: Stamped on a row that closes because a batch of ``kb review verdicts`` kept its note.
+KEPT_STAMP_KIND = "batch_kept"
 #: Terminal state for a row whose stored verdict is unappliable AND was already
 #: re-triaged to the same unappliable verdict once. See :func:`mark_triage_unresolvable`.
 UNRESOLVABLE_KIND = "triage_unresolvable"
@@ -51,6 +53,13 @@ def close_cluster_winner(qid: int, *, batch: str | None = None) -> bool:
     """
     run = {"batch": batch} if batch else {}  # so one run can be taken back (review_undo)
     return review_triage._close_row(qid, WINNER_STAMP_KIND, note="cluster_winner", **run)
+
+
+def close_kept(qid: int, batch: str, by: str) -> bool:
+    """Close the row of a note that ``by`` kept in ``batch``. The note stays as it is, active
+    and unverified: like the close of a winner, a flip of the row that the undo of the batch
+    flips back."""
+    return review_triage._close_row(qid, KEPT_STAMP_KIND, batch=batch, by=by)
 
 
 def invalidate_dead_dup(qid: int) -> bool:

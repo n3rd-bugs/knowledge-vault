@@ -66,12 +66,12 @@ ALL_RAISED_MIN = 3
 APPLIED_NOTE = "triage suggestion applied"
 
 
-def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
+def store_triage(queue_id: int, triage: dict[str, Any], *, model: str | None = None) -> bool:
     """Merge a triage suggestion into an OPEN row's ``detail`` (jsonb ``||``).
 
-    Stamps the extractor model + UTC time for audit. Only ``detail`` changes —
-    the row stays open and the item is untouched (the LLM suggests, a human
-    applies). A row resolved since the batch was selected is left alone
+    Stamps the model that judged (default: the extractor) + UTC time for audit. Only
+    ``detail`` changes — the row stays open and the item is untouched (the LLM suggests, a
+    human applies). A row resolved since the batch was selected is left alone
     (returns False); sibling detail keys are never clobbered (jsonb merge). A failure
     stamp (kbcore.triage_rest) is moved aside to ``triage_failed_prior`` — kept for
     audit, but a later re-queue (a dead dup target) must not read as resting.
@@ -79,7 +79,7 @@ def store_triage(queue_id: int, triage: dict[str, Any]) -> bool:
     stamp = {
         TRIAGE_KEY: {
             **triage,
-            "model": settings.kb_extract_model,
+            "model": model or settings.kb_extract_model,
             "at": datetime.now(UTC).isoformat(),
         }
     }

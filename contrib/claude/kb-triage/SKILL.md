@@ -60,6 +60,9 @@ shows every batch, what it did, and how the known answers came out.
 
 Use the KB's MCP tools. `kb_review_batch()` returns the text, here you judge it yourself, and
 `kb_review_verdicts(answer=…, by=…)` is the dry run; the same answer with `apply=true` carries it out.
-`kb_review_list(show="confirm")` lists what is worth a yes. All the rest is as above, but a batch is taken back on the
-server: give the user that command. If the tools are for the "owner only", this machine is signed in for its own
-projects: tell the user to do it on the server or on claude.ai, and stop.
+`kb_review_list(show="confirm")` lists what is worth a yes, and `kb_review_resolve(NUMBER, "promote")` confirms a note
+that the user names. All the rest is as above, but for two things. A batch that is left here is not handed out again:
+its notes come back after a day. And a batch is taken back on the server: give the user that command.
+
+If the tools are for the "owner only", this machine is signed in for its own projects: tell the user to do it on the
+server or on claude.ai, and stop.

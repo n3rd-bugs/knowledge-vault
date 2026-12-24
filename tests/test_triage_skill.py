@@ -3,15 +3,18 @@ each command in them exists, with its options, and so does each file that the in
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 
 import pytest
 import typer
 import yaml
+from fastmcp import Client
 
 from kbcli.main import app
 from kbcore import review_batch, review_list
+from kbmcp.server import mcp
 
 REPO = Path(__file__).resolve().parents[1]
 CLAUDE = REPO / "contrib/claude/kb-triage/SKILL.md"
@@ -54,6 +57,18 @@ def test_every_command_in_the_skill_can_be_run(path):
         ("--show", review_list.SHOWS),
     ):
         assert set(re.findall(rf"{option} ([a-z]+)", text)) <= set(known)
+
+
+def test_the_tools_for_another_machine_exist():
+    async def listed() -> dict[str, set[str]]:
+        async with Client(mcp) as client:
+            return {t.name: set(t.inputSchema["properties"]) for t in await client.list_tools()}
+
+    tools = asyncio.run(listed())
+    calls = re.findall(r"`(kb_[a-z_]+)\(([^`]*)\)`", CLAUDE.read_text("utf-8"))
+    assert len(calls) == 4
+    for name, args in calls:
+        assert set(re.findall(r"(\w+)=", args)) <= tools[name]
 
 
 @pytest.mark.parametrize("path", [CLAUDE, CODEX], ids=["claude", "codex"])

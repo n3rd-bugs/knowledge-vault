@@ -89,6 +89,8 @@ tokens are long-lived and refresh silently.
 | `kb_describe_raw(source_id)` | Size, line count and digest of a source's raw content, without transferring it |
 
 On claude.ai there are four more for session mail, `kb_mail_*` ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)).
+With `KB_STATUS_DAYS` set there is also `kb_status(project?)`, for the owner alone: ask for "the status of
+everything" and Claude says where every session stands and which one waits for you, the list of the page `/status`.
 
 Item types: `note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pattern`, `runbook`, `qa`,
 `config` (plus machine-generated `summary` / `report`; a search leaves the KB's own nightly and

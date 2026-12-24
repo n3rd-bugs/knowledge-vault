@@ -160,6 +160,7 @@ from kbmcp import (  # noqa: E402
     tools_mail,
     tools_phase5,
     tools_setup,
+    tools_status,
 )
 from kbmcp.tools_core import (  # noqa: E402, F401
     _DUP_NOTHING,
@@ -183,6 +184,7 @@ tools_deepsearch.register(mcp)
 tools_setup.register(mcp)
 tools_docs.register(mcp)
 tools_mail.register(mcp)
+tools_status.register(mcp)
 # MCP prompts + read-only resources (claude.ai surfaces both in its attach menu).
 prompts.register(mcp)
 resources.register(mcp)

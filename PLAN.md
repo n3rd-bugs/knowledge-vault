@@ -401,8 +401,10 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
 - After a compaction a session of a project in `KB_SAVE_REQUEST_PROJECTS` is asked to save up to three things that
   will last, at most once in six hours (`save_request.py`). The request is the last paragraph of the start text. The
   hook asks for that text without naming the session, but reports the compaction at the same moment and with the
-  same token; if the report comes second, this request is lost. The server keeps all of this in memory only, and
-  `kb tools` counts the requests as `save_request:<project>`. The setting is empty by default: nobody is asked.
+  same token; if the report comes second, this request is lost. So it takes hooks that use REST, the machine's own
+  token for the project, and neither `KB_PROMPT_RECALL=0` nor `KB_MAIL_NOTE=0` there. The server keeps all of this in
+  memory only, and `kb tools` counts the requests as `save_request:<project>`. The setting is empty by default: nobody
+  is asked.
 
 With a KB from before that route the hooks search over `GET /api/search`, which leaves topic summaries out for a caller
 that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.

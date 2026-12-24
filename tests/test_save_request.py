@@ -11,7 +11,7 @@ import time
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import mail_channel_admin, recall, save_request, tool_calls
+from kbcore import mail_channel_admin, principals, recall, save_request, tool_calls
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbrest import mail_note
@@ -89,6 +89,17 @@ def test_who_is_not_asked(tokens, clock):
     clock.now += save_request.SOON_SECONDS + 1
     assert _lines() == "", "too late to be the same start"
     assert _counted() == {}
+
+
+def test_a_token_is_asked_only_where_it_may_write(tokens):
+    """Else the text would tell it that the setting names that project, and ask in vain."""
+    principals.grant("acme@pc", "globex", rw=False)
+    with as_("acme@pc"):
+        recall.recall("reset", project="globex", session="s-1")
+        assert save_request.lines("globex") == ""
+    assert _counted() == {}
+    recall.recall("reset", project="globex", session="s-1")
+    assert save_request.lines("globex") == ASKED, "the master token may write everywhere"
 
 
 def test_a_session_is_asked_once_in_six_hours_and_each_one_on_its_own(tokens, clock):

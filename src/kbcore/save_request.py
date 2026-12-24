@@ -78,9 +78,11 @@ _sessions = _Sessions()
 
 
 def compacted(project: str, session: str) -> None:
-    """This ``session`` of ``project`` has just lost its context."""
-    if project.lower() in settings.save_request_projects:
-        _sessions.compacted((scope.current().name, project.lower(), session))
+    """This ``session`` of ``project`` has just lost its context. Who may not write there is not
+    asked to, and so learns nothing about the setting either."""
+    who, name = scope.current(), project.lower()
+    if name in settings.save_request_projects and (who.is_owner or project in who.write_projects):
+        _sessions.compacted((who.name, name, session))
 
 
 def lines(project: str) -> str:

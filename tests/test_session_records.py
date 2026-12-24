@@ -13,7 +13,7 @@ from kbcore import db, ingest_queue, report_meta, reprocess, resend_repair_repla
 from kbcore.checkpoints import get_checkpoint
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
-from kbworker import consolidate, digest_health_lines, drainstats, sessions
+from kbworker import consolidate, digest, digest_health_lines, drainstats, sessions
 from kbworker.session_records import SILENT_MAX_CHARS
 
 URI = "session:1b2c"
@@ -314,6 +314,8 @@ def test_a_large_piece_without_words_fails_and_the_push_says_so(kb, quiet, reads
         assert stats["attempts_cap_retirements"] == (night == ingest_queue.MAX_ATTEMPTS)
         assert digest_health_lines.health_alert_lines(stats) == [], "0.1 MB alone may be chance"
         reads_nothing_else(qid)
+    line = f"drain: 1 group(s) retired at attempts cap: acme::{URI}"
+    assert line in digest.digest_lines(stats), "no model was asked, and it is named all the same"
 
 
 @pytest.fixture

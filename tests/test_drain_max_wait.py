@@ -195,6 +195,7 @@ def test_a_partial_attempts_cap_retirement_reaches_the_digest(kb, monkeypatch):
             "UPDATE ingest_queue SET attempts = %s WHERE id = ANY(%s)",
             (ingest_queue.MAX_ATTEMPTS - 1, old),
         )
+    other = _row_aged("acme", "User: a\nAssistant: b\n", 90, "session:first-failure")
 
     def poison(text, project, uri, **kw):
         raise ExtractionFailed("unparseable")
@@ -202,9 +203,10 @@ def test_a_partial_attempts_cap_retirement_reaches_the_digest(kb, monkeypatch):
     monkeypatch.setattr(sessions, "extract_and_ingest", poison)
     consolidate._drain_ingest_queue()
 
-    assert set(_status(old).values()) == {"failed"}
+    assert set(_status([*old, other]).values()) == {"failed"}
     assert consolidate._COHORT_STATS["attempts_cap_retirements"] == 0
     assert consolidate._COHORT_STATS["attempts_cap_rows_retired"] == len(old)
     lines = tail_steps.digest_lines(dict(consolidate._COHORT_STATS))
     what = f"{len(old)} row(s) of a still-retrying group"
+    # The whole line: the session that failed for the first time tonight is not in it.
     assert f"drain: {what} retired at attempts cap: always-on::{URI}" in lines

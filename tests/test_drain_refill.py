@@ -544,12 +544,14 @@ def test_the_retirement_digest_line_names_three_groups_at_most(kb):
     from kbworker import tail_steps
 
     names = [f"acme::session:{c}" for c in ("a", "ü", "c", "d")]
-    counts = {
-        "attempts_cap_retirements": 4,
-        "attempts_cap_names": {"attempts_cap_retirements": names},
-    }
-    line = "drain: 4 group(s) retired at attempts cap: acme::session:a, acme::session:?, "
-    assert f"{line}acme::session:c, ..." in tail_steps.digest_lines(counts)
+    three = "acme::session:a, acme::session:?, acme::session:c"
+    for given_up, named in ((3, three), (4, f"{three}, ...")):
+        counts = {
+            "attempts_cap_retirements": given_up,
+            "attempts_cap_names": {"attempts_cap_retirements": names[:given_up]},
+        }
+        line = f"drain: {given_up} group(s) retired at attempts cap: {named}"
+        assert line in tail_steps.digest_lines(counts)
 
 
 # --------------------------------------- the per-DAY attempt bound (review #4)

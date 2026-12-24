@@ -341,6 +341,7 @@ def test_an_upper_case_or_and_quotes_still_make_a_search_expression():
         ('export -csv "a -b" --flag -"c d" -(e) 1-2 a->b', None),
         ('"the relay" - it hangs', '"the relay"   it hangs'),
         ('"a" - -K, - --flag', '"a"  K,  flag'),
+        ('"a" |-| b', '"a" | | b'),
         ("floor ORDER or ORACLE", 'floor ORDER "or" ORACLE'),
         ("wait <-ctx.Done, relay<->tunnel", "wait <ctx.Done, relay<>tunnel"),
         ("less <or equal -> more", 'less <"or" equal > more'),

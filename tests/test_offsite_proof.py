@@ -13,6 +13,7 @@ import io
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -22,7 +23,9 @@ import tarfile
 import termios
 import time
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
@@ -281,6 +284,46 @@ def test_a_file_that_is_younger_than_the_copy_need_not_be_in_it(small):
     assert small.prove().returncode == 0
     os.utime(small.settings / "oauth.env", (1, 1))
     assert "the settings copy lacks oauth.env" in small.prove().stderr
+
+
+class _Asked(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.server.asked.append(self.path)
+        self.send_response(200)
+        self.end_headers()
+
+
+class _ModelServer(ThreadingHTTPServer):
+    """It writes down what it is asked."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Asked)
+        self.url, self.asked = f"http://127.0.0.1:{self.server_port}", []
+        Thread(target=self.serve_forever, daemon=True).start()
+
+
+_ASKS = """
+import pathlib, socket
+way = socket.socket(socket.AF_UNIX)
+way.connect("/run/kb/tcp-11434")
+way.sendall(b"GET /a-private-question HTTP/1.0\\r\\n\\r\\n")
+assert b" 200 " in way.recv(99)
+print("ok|ways out||", *sorted(path.name for path in pathlib.Path("/run/kb").glob("tcp-*")))
+"""
+
+
+@sealed
+def test_forged_settings_lead_no_question_to_another_server(drive):
+    """Anybody can encrypt for a public key, so a copy that opens can be a forged one."""
+    drive.small(_ASKS + _ANSWERS)
+    foreign, own = _ModelServer(), _ModelServer()
+    drive.write_settings(f"KB_RERANK_URL={foreign.url}", models=foreign.url)
+    drive.push(NIGHT)
+    drive.write_settings(models=own.url)
+    done = drive.prove()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert re.search(r"^  ways out +tcp-11434 +ok$", done.stdout, re.M), done.stdout
+    assert (foreign.asked, own.asked) == ([], ["/a-private-question"])
 
 
 @sealed

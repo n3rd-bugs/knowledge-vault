@@ -10,9 +10,9 @@
 #             day then begins with the key.
 #
 # It fetches the dump, the originals and the settings of the newest night that has all three, opens
-# them with the key (open_copies.sh), makes a throwaway vault from nothing else (trial.sh), writes
-# the result into restore-drill.json, where the morning message finds it, and deletes what it
-# fetched and opened.
+# them with the key (open_copies.sh), makes a throwaway vault from nothing else (trial.sh; it asks
+# this server's own model servers), writes the result into restore-drill.json, where the morning
+# message finds it, and deletes what it fetched and opened.
 #
 # Exit code: 0 = proven. 1 = not: a copy does not open or is not complete, or the vault does not
 # answer; the next morning message has an ALERT. 2 = refused or cut off, 3 = this is not the key:
@@ -147,6 +147,11 @@ if (( code == 0 )); then
 fi
 if [[ "${WHOLE}" == ok ]]; then
   say "the key is not needed any more. Now a vault is made from these three files alone"
+  # Whoever can write to Drive can send forged settings. The questions, among them those of the
+  # private search test, go to the addresses that stand in this server's own file.
+  servers='^(OLLAMA_URL|KB_EMBED_URL|KB_RERANK_URL)='
+  { grep -vE "${servers}" "${OPEN}/settings/.env" || true; grep -E "${servers}" "${ENV_FILE}" || true; } > "${OPEN}/env"
+  mv -- "${OPEN}/env" "${OPEN}/settings/.env"
   LOG="${TRIAL_DIR}/log.txt"
   before="$(tail -n 1 -- "${LOG}" 2>/dev/null || true)"
   step bash "${REPO_DIR}/scripts/trial.sh" --dump "${OPEN}/kb-${NIGHT}.sql.zst" \

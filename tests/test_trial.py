@@ -83,7 +83,8 @@ def test_a_copy_answers_and_is_gone_afterwards(full):
     done = full.run(
         "--no-card",
         "--run",
-        "cat .env; cd; find . -name live-file; find kb/raw -type f; ls /run/kb",
+        "python ~/trial_checks.py && cat .env; cd; find . -name live-file; find kb/raw -type f;"
+        "ls /run/kb",
     )
     assert done.returncode == 0, done.stdout + done.stderr
     report, inside = re.split(f"^{COPY_STARTS}.*$", done.stdout, flags=re.M)
@@ -101,6 +102,10 @@ def test_a_copy_answers_and_is_gone_afterwards(full):
     assert _row(report, "notes with neighbours") == ["4 of 4", "ok"]
     assert _row(report, "search by meaning") == ["off", "skipped"]
     assert _row(report, "search test") == ["--no-card", "skipped"]
+    # The same questions to services that run already: this is how rescue.sh asks.
+    assert "ok|services answer||3 of 3\n" in inside
+    assert "ok|open with the token||yes\n" in inside
+    assert "ok|notes found by title||4 of 4\n" in inside
 
     # What lies in the copy: the ranking settings, no secret, no way to the phone or to Drive.
     lines = [line for line in inside.splitlines() if re.match(r"\w+=", line)]

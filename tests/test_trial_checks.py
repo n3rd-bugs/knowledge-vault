@@ -220,5 +220,17 @@ def test_an_open_door_is_a_failure(monkeypatch, printed):
     assert printed() == ["failed|closed without the token||NO", "ok|open with the token||yes"]
 
 
+def test_services_that_should_run_and_do_not_are_named(monkeypatch, capsys):
+    """rescue.sh runs it without --start, and stops at its exit code."""
+    monkeypatch.setattr(checks, "START_SECONDS", 0)
+    monkeypatch.setattr(checks.sys, "argv", ["trial_checks.py"])
+    assert checks.main() == 1
+    shown = capsys.readouterr()
+    assert shown.out == "failed|services answer||0 of 3\n"
+    assert shown.err.splitlines() == [
+        f"  {name} does not answer" for name in ("kbrest", "kbmcp", "kbweb")
+    ]
+
+
 def test_importing_it_leaves_the_log_alone():
     assert checks.logging.root.manager.disable == 0

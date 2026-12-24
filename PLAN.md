@@ -345,16 +345,18 @@ negation (`quote_rules.py`). An item that only an additional model found is stor
 the text again (`judging.py`): by one question that it thinks about, or by short ones (`KB_JUDGE_QUICK`). The
 survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
-session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
-notices about background commands. With `KB_PROGRAM_TEXT` (off by default) neither are the sentences that Claude Code
-itself puts around these texts (`program_text.py`), and an item that only repeats one is not stored. A piece of a
-session without words is closed unread; one over 100 KB fails, and more than 0.2 MB of them in a night raises an
-ALERT, because then the transcript format has changed. A fork begins with a copy of all that was said before. The
-hooks send what was said in the fork itself, once its original has sent the rest. What they send twice all the same is
-not read again under the fork, and a piece that holds nothing else is not stored (`kbcore/session_copies.py`). An item
-about the KB's own tooling moves to `kb-system` only if the owner sent the text, or a machine whose project shares a
-group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that several senders
-added to counts as nobody's. Only sessions of machines that were set up for it are read.
+session), the answers in a question dialog, and the summary after a compaction. An answer that somebody typed there is
+hidden from them if it looks like a password or a PIN and a word for one stands in it or in the question
+(`session_records.py`). Tool output is never read, nor are the notices about background commands. With
+`KB_PROGRAM_TEXT` (off by default) neither are the sentences that Claude Code itself puts around these texts
+(`program_text.py`), and an item that only repeats one is not stored. A piece of a session without words is closed
+unread; one over 100 KB fails, and more than 0.2 MB of them in a night raises an ALERT, because then the transcript
+format has changed. A fork begins with a copy of all that was said before. The hooks send what was said in the fork
+itself, once its original has sent the rest. What they send twice all the same is not read again under the fork, and a
+piece that holds nothing else is not stored (`kbcore/session_copies.py`). An item about the KB's own tooling moves to
+`kb-system` only if the owner sent the text, or a machine whose project shares a group with `kb-system` (§10); any
+other stays where it is, marked `meta.kb_tooling`. A session that several senders added to counts as nobody's. Only
+sessions of machines that were set up for it are read.
 
 **What the models are told.** The guide of a project (§4) is added to the instructions of the models that take items
 from its texts, and of the judge that checks such an item against the text (`guide_prompt.py`). The readers learn from
@@ -407,8 +409,9 @@ empty by default, and then nothing is read.
 - A resumed or forked session sends its dialogs again. They count once, because the call keeps its id.
 - There is no note of a bare "yes" or "go on" whose option has no description, of fewer than three letters, of an
   answer whose record does not say that a person gave it, and of one that may hold a secret: if the filter (§5.3) finds
-  one in it, or if somebody typed it and the question or their own words speak of a password, a token, a login or the
-  like.
+  one in it, or if somebody typed it and the question or their own words speak of a password, a token, a key, a login or
+  the like, in whatever meaning. Few answers are typed, and the night reads such a one all the same. What Claude itself
+  wrote into a question or an option is judged by the filter alone.
 
 `kb answers` lists the answers of the last 14 days (`--days`, `--project`) with day, project, machine and the number of
 the note, or why there is none; it changes nothing and works with the empty setting too. `kb archive $(kb answers

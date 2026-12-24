@@ -40,6 +40,31 @@ _ANSWER = "Answer: "
 #: A question that asks for a credential. The scrubber knows one by its form or by the word
 #: before it, and here that word stands in another line.
 _ASKS_SECRET = re.compile(r"pass(?:word|phrase|code)|secret|api.?key|access.?token", re.IGNORECASE)
+_WORDS = (
+    r"(?:pass)?keys?|cred(?:ential)?s?|(?:log|sign)[ -]?(?:ins?|into)|log[ -]?on"
+    r"|puk|pwd?|passwd|passwort|kennwort|zugangsdaten|psk|otp|2fa"
+    r"|(?:one-?time|verification|security|access|recovery|backup|pairing|unlock|sms|app"
+    r"|\d[ -]?digit)[ -]?codes?"
+)
+#: Words for a login or a PIN. Each has a second meaning: "the primary key", "pin 12".
+_LOGIN = re.compile(rf"\b(?:{_WORDS}|tokens?|pins?)\b", re.IGNORECASE)
+#: Words beside which a password stands now and then: "Which user shall I test with?"
+_BESIDE = re.compile(
+    rf"\b(?:{_WORDS}|token|users?|usernames?|accounts?|auth(?:enticat\w+)?|unlock|access"
+    r"|licen[cs]e|bearer|pass(?=:? (?:is )?\S*\d))\b",
+    re.IGNORECASE,
+)
+_PIN = re.compile(r"\b(?:pins?|puk|otp|2fa|unlock|(?:pin)?codes?)\b", re.IGNORECASE)
+#: What a password looks like and a word does not: six signs with a letter and a digit among them,
+#: but not sha256 or OAuth2. And a PIN: a number of its own with four digits or more. Every part
+#: has an end, because somebody may paste a whole log.
+_LIKE_A_PASSWORD = re.compile(
+    r"(?<!\w)(?!(?:sha|aes|rsa|ed|base|hmac|oauth|uuid|utf)-?\d{1,5}\b)"
+    r"(?=[^\s=]{0,40}?\d)(?=[^\s=]{0,40}?[^\W\d_])\S{6}",
+    re.IGNORECASE,
+)
+_LIKE_A_PIN = re.compile(r"(?<![\w.-])(?<!\d[:/])(?:\d{4,}|\d{3} \d{3})(?![\w-]|[.:/]\d)")
+_HIDDEN = "[REDACTED:answer]"
 
 #: Whose words a record holds (:func:`speaker`).
 PERSON, CLAUDE, AGENT, SESSION, SUMMARY, PROGRAM = (
@@ -178,9 +203,21 @@ class Answered(NamedTuple):
     text: str  # all of it, as :func:`record_text` gives it
 
 
-def asks_secret(question: str) -> bool:
-    """Whether a question asks for a credential."""
-    return _ASKS_SECRET.search(question) is not None
+def speaks_of_a_login(text: str) -> bool:
+    """Whether ``text`` holds a word for a credential, in whatever meaning."""
+    return _ASKS_SECRET.search(text) is not None or _LOGIN.search(text) is not None
+
+
+def _is_a_login(question: str, typed: str) -> bool:
+    """Whether what somebody typed into a dialog is a credential, as far as its form and the words
+    in it and in the question tell. To a question about a password one word is enough."""
+    about = f"{question}\n{typed}"
+    named = _ASKS_SECRET.search(about) or _BESIDE.search(about)
+    return bool(
+        (named and _LIKE_A_PASSWORD.search(typed))
+        or (_PIN.search(about) and _LIKE_A_PIN.search(typed))
+        or (_ASKS_SECRET.search(question) and re.fullmatch(r"\S{6,}", typed))
+    )
 
 
 def answered(result: Any) -> list[Answered]:
@@ -206,12 +243,14 @@ def answered(result: Any) -> list[Answered]:
             if isinstance(option, dict) and isinstance(option.get("label"), str)
         ]
         chosen, typed = _chosen(answer, options, asked.get("multiSelect") is not False)
-        if not chosen and asks_secret(question) and re.fullmatch(r"\S{6,}", answer):
-            answer = "[REDACTED:answer]"
         meanings = tuple(str(o["description"]) for o in chosen if o.get("description"))
         beside = notes.get(question) if isinstance(notes, dict) else None
         note = str(beside.get("notes") or "") if isinstance(beside, dict) else ""
         note = note if note.strip() else ""
+        if typed and _is_a_login(question, answer):
+            answer = _HIDDEN
+        if note and _is_a_login(f"{question}\n{answer}", note):
+            note = _HIDDEN
         lines = [f"Question: {question}", f"{_ANSWER}{answer}", *(f"({m})" for m in meanings)]
         lines += [f"Note: {note}"] if note else []
         labels = tuple(o["label"] for o in options)

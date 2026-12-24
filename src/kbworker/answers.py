@@ -27,7 +27,14 @@ from kbcore.answers import Answer, Row
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable, EmbedderUnavailable
 from kbcore.scrub import scrub
-from kbcore.session_records import PERSON, Answered, answered, asks_secret, records, speaker
+from kbcore.session_records import (
+    PERSON,
+    Answered,
+    answered,
+    records,
+    speaker,
+    speaks_of_a_login,
+)
 from kbcore.unicode_safe import clean
 
 logger = logging.getLogger("kbworker.watcher")
@@ -55,22 +62,6 @@ NO_ID = "its record has no id"
 _GO_AHEAD = frozenset(
     "yes yep yeah sure ok okay fine good right correct agreed please thanks "
     "continue proceed go ahead on do it that now".split()
-)
-#: Beside what :func:`asks_secret` knows. Whoever types an answer to such a question may type a
-#: PIN or a login, which nothing but the question tells from other words.
-_LOGIN = (
-    r"tokens?|(?:pass)?keys?|cred(?:ential)?s?|(?:log|sign)[ -]?(?:ins?|into)|log[ -]?on|pins?"
-    r"|pwd?|passwd|passwort|kennwort|zugangsdaten|psk|otp|2fa"
-    r"|(?:one-?time|verification|security|access) codes?"
-)
-_MAY_ASK_SECRET = re.compile(rf"\b(?:{_LOGIN})\b", re.IGNORECASE)
-#: The same in somebody's own words. There such a word is as often what the answer is about ("only
-#: sessions with a token"), so the words around it must look as if a value came.
-_MAY_TELL_SECRET = re.compile(
-    rf"\b(?:{_LOGIN}) (?:(?:for|of) \S+ )?(?:is|are|ist|lautet)\b|\b(?:{_LOGIN}) ?[:=]"
-    r"|\b(?:pwd?|passwort|kennwort|zugangsdaten)\b|\b(?:pins?|codes?) \S*\d"
-    r"|\b(?:log|sign)[ -]?(?:in|into|on)\b.* with\b",
-    re.IGNORECASE,
 )
 #: What an id of a record looks like. Another one may not fit into an index of the database.
 _ID = re.compile(r"[\w-]{1,200}", re.ASCII)
@@ -273,14 +264,10 @@ def _judged(a: Answered) -> tuple[str, str]:
 
 
 def _about_a_secret(a: Answered) -> bool:
-    """Whether the words that somebody typed may be a credential. The scrubber knows one by its
-    form or by the word right before it, and here that word may stand in the question."""
-    own = _one_line(f"{a.answer} {a.note}")
-    return (
-        _MAY_ASK_SECRET.search(a.question) is not None
-        or _MAY_TELL_SECRET.search(own) is not None
-        or asks_secret(f"{a.question}\n{own}")
-    )
+    """Whether the words that somebody typed may be a credential, although nothing in them looks
+    like one (that is hidden already, :mod:`kbcore.session_records`). One word for a login is
+    enough, in any meaning: few answers are typed, and the night reads this one all the same."""
+    return speaks_of_a_login(f"{a.question}\n{_one_line(f'{a.answer} {a.note}')}")
 
 
 def _note(a: Answered) -> dict[str, str]:

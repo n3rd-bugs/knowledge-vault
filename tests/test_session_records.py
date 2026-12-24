@@ -325,6 +325,50 @@ def test_a_password_typed_as_an_answer_is_not_read():
 
 
 @pytest.mark.parametrize(
+    ("question", "typed"),
+    [
+        ("What are the DB creds for the tests?", "acme / horse7battery"),
+        ("Which user shall I test with?", "acme / horse7battery"),
+        ("Which box is it?", "the old one, log in as acme using horse7battery"),
+        ("Which box is it?", "the old one, user acme pass horse7battery"),
+        ("Which box is it?", "the old one, the PIN of the phone is 4711"),
+        ("What is the code from your app?", "482 913"),
+    ],
+)
+def test_a_login_typed_into_a_dialog_is_not_read(question, typed):
+    """Its form and one word for a login, there or in the question, tell it from a decision."""
+    assert _asked(question, typed) == f"Question: {question}\nAnswer: [REDACTED:answer]"
+    beside = _asked(f"{question} Or later?", "Now", ("Now", ""), notes=typed)
+    assert beside.endswith("Answer: Now\nNote: [REDACTED:answer]")
+
+
+@pytest.mark.parametrize(
+    ("question", "typed"),
+    [
+        ("Who may write mail?", "every session with a token of the same project"),
+        ("What do we store of a token?", "only its sha256"),
+        ("How should people get in?", "with an OAuth2 login, no accounts of our own"),
+        ("How long may a text be?", "5000 tokens: more does not fit"),
+        ("Which model shall read it?", "gemma4:31b, it needs fewer tokens than qwen3:14b"),
+        ("Which port has the login page?", "8323, as today"),
+        ("Which release do we ship?", "v2.1.0-rc1, the code of last week waits"),
+        ("Which relay shall switch the pump?", "the one on pin 12 of the esp32s3"),
+        ("What do we do with the user acme?", "leave it until 2026-12-31"),
+    ],
+)
+def test_a_decision_about_logins_is_read(question, typed):
+    assert _asked(question, typed) == f"Question: {question}\nAnswer: {typed}"
+
+
+@pytest.mark.parametrize("line", ["log in ", "key/", "session 4711 login of acme took 12 ms "])
+def test_a_long_text_that_somebody_pastes_is_judged_in_a_moment(line):
+    """While it is read nothing else happens, and a piece can hold a megabyte."""
+    began = time.process_time()
+    _asked("What did it print?", line * (1_000_000 // len(line)))
+    assert time.process_time() - began < 10  # it takes 0.2 seconds
+
+
+@pytest.mark.parametrize(
     "result",
     [
         {"answers": {"q": "from some other tool"}},

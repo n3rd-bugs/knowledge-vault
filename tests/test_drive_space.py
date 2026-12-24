@@ -113,11 +113,12 @@ def test_a_reading_that_fails_changes_nothing_about_the_backup(server, fault):
     _stub(
         server["root"] / "bin",
         "timeout",
-        '[ "$1 $2 $3" != "-k 5 60" ] || { shift 3; exec /usr/bin/timeout -k 1 1 "$@"; }\n'
+        '[ "$1 $2 $3" != "-k 5 60" ] || { > "$REMOTE/../limited"; shift 3; set -- -k 1 1 "$@"; }\n'
         'exec /usr/bin/timeout "$@"',
     )
     bad, calls, after = server["night"](STUB_ABOUT=ABOUT_FAILS[fault])
     assert calls[-1] == "about" and bad.returncode == good.returncode == 0
+    assert (server["root"] / "limited").exists(), "the backup would wait for it without an end"
 
     def told(out: str) -> list[str]:
         return re.sub(r"\d+s\b|/\S+", "", out).splitlines()
@@ -213,6 +214,18 @@ def test_the_growth_of_the_dumps_counts_when_the_account_does_not_show_it_yet():
     # And the other way round: photos fill the account faster than the backups do.
     photos = _daily(1_800_000_000_000, 9_000_000_000)
     assert 5 < backup_status.weeks_left(394 * 10**9, photos, dumps, 32) < 8
+
+
+def test_only_the_last_fifteen_days_count_and_a_gap_is_no_jump():
+    """Older dumps lie in the folder too, of the time when they hardly grew. And after a night
+    without a reading the next step is longer, not steeper."""
+    new = _daily(2_600_000_000, 60_000_000, 15)
+    before = {DAY - timedelta(days=n): min(new.values()) - n for n in range(15, 60)}
+    left = backup_status.weeks_left(394 * 10**9, {}, new, 32)
+    assert backup_status.weeks_left(394 * 10**9, {}, before | new, 32) == left
+    every_second = {day: n for day, n in new.items() if (DAY - day).days % 2 == 0}
+    gaps = backup_status.weeks_left(394 * 10**9, {}, every_second, 32)
+    assert gaps == pytest.approx(left, rel=0.1)
 
 
 def test_a_night_that_empties_the_trash_does_not_move_the_forecast():

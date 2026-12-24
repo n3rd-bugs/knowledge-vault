@@ -153,6 +153,8 @@ def test_a_second_run_of_the_migrations_must_find_nothing(monkeypatch, printed):
 
 
 def _answers(monkeypatch, notes: int, *, found: int, near: int, header: dict | None = None):
+    """The service of a vault with so many notes. Gives back the notes that were asked for."""
+    asked: list[int] = []
     items = [
         {
             "item_id": n,
@@ -171,12 +173,14 @@ def _answers(monkeypatch, notes: int, *, found: int, near: int, header: dict | N
         elif path.startswith("/api/timeline"):
             body = [{**item, "type": "summary"} for item in items] + items
         elif path.startswith("/api/similar/"):
-            body = [{"item_id": 99}] if int(path.rpartition("/")[2]) < near else []
+            asked.append(int(path.rpartition("/")[2]))
+            body = [{"item_id": 99}] if asked[-1] < near else []
         else:
             body = items[:found]
         return 200, header or {}, json.dumps(body).encode()
 
     monkeypatch.setattr(checks, "ask", ask)
+    return asked
 
 
 @pytest.mark.parametrize(
@@ -193,12 +197,11 @@ def _answers(monkeypatch, notes: int, *, found: int, near: int, header: dict | N
 def test_more_than_half_of_the_newest_notes_must_be_found(
     monkeypatch, printed, notes, found, near, verdicts
 ):
-    _answers(monkeypatch, notes, found=found, near=near)
+    asked = _answers(monkeypatch, notes, found=found, near=near)
     assert checks.check_notes() is True
     rows = [line.split("|") for line in printed() if not line.startswith("first-answer|")]
     assert [row[0] for row in rows] == [*verdicts, "ok"]
-    if notes > 5:
-        assert rows[0][3] == "5 of 5", "only the newest are asked for"
+    assert asked == list(range(notes))[::-1][:5], "the newest first, and five at most"
 
 
 def test_a_search_without_the_model_and_a_vault_without_a_note(monkeypatch, printed):

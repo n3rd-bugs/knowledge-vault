@@ -135,8 +135,9 @@ reason of a correction or of `kb archive`), queued transcripts, originals that a
   own `.env`;
 - what is set as `password`, `secret`, `token`, `api_key`, `access_key` or `secret_key` in `.env`, YAML, JSON or code, as
   `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after `--token` and `--password`;
-- the value that stands alone on a line below such a label (at most two empty lines between) or behind a bold one
-  (`**Password:** …`), and the next cell in a table (`| Password | … |`);
+- the value that stands alone on a line below such a label (at most two empty lines between), also in the patch that an
+  edit leaves in a transcript, or behind a bold label (`**Password:** …`), and the next cell in a table
+  (`| Password | … |`);
 - what follows `Password (root):`, `password for bob:`, `pass:`, `pwd:` or `passphrase:`; `<password>…</password>`;
   `PASSWORD '…'` and `IDENTIFIED BY '…'` in SQL; the password in `.netrc`, and after `mysql -p`, `sshpass -p` and
   `docker login -p`; behind `PrivateKey`, the key of a WireGuard peer or of a coin wallet;
@@ -154,6 +155,7 @@ It knows forms, not meanings. These pass:
   `curl -u` and a URL;
 - below a label, behind a bold one and behind `Password (root):`, what reads like the next setting (`name:…`, `NAME=…`),
   and a value without quotes that has other text beside it;
+- in a patch, the new value where only the line below the label changed;
 - in a table, a value that does not look random (a digit beside both cases of letters, or 16 letters and digits in a
   run), and a column under the heading "Password";
 - behind `pass:`, `pwd:` and `passphrase:`, a value of fewer than 8 characters or with one digit and one case of letters;

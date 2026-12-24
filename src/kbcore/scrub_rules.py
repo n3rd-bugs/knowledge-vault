@@ -89,6 +89,7 @@ _NOT_A_SECRET = rf"""(?! {_DONE}
   | [*.xX•\#_-]{{6,80}} {_CLOSE}                                       # ********
   | (?: \#[0-9A-Fa-f]{{3,8}} | 0x[0-9A-Fa-f]{{40}} ) {_CLOSE}          # a colour, a coin's address
   | https?:// | (?: ~ | \.{{1,2}} )? / \.?[a-z][a-z0-9._-]{{1,30}} /   # where it is kept
+  | ,{_Q}-                                                             # the next line of a patch
   | [A-Za-z_][\w.:>-]{{0,60}}+ [(\[] (?: {_END} | {_OPEN}             # a call or an index
       | [\w.,=*:(\[-]{{0,60}} (?: ,{_END} | [)\]] (?= [.,;:()\[\]}}] | {_END} ) ) )
   | (?: \w{{1,40}}+ (?: \. | ::? | -> ) ){{0,8}} _* (?: [A-Za-z0-9]{{1,12}}+ _+ ){{0,6}} {_NAME} s?
@@ -304,9 +305,10 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # minutes until a blank had to follow the label.
 
 _BREAK = r"(?: \r?\n | (?: \\{1,7}r )? \\{1,7}n )"
-# On a line below: up to two empty ones between, each with the number that a listing gives it.
-_BELOW = rf"""(?: {_BREAK} {_GAP} (?: \d{{1,6}} (?: → | \t | \\{{1,7}}(?:t|u2192) ) )?+ {_GAP}
-              ){{1,3}}"""
+# On a line below: up to two empty ones between, each with the number that a listing gives it, or
+# as strings with a sign, which is how the client writes the patch of an edit.
+_BELOW = rf"""(?: (?: {_BREAK} {_GAP} (?: \d{{1,6}} (?: → | \t | \\{{1,7}}(?:t|u2192) ) )?+
+                    | \\{{0,7}}\",\\{{0,7}}\"[+\x20-] ) {_GAP} ){{1,3}}"""
 _ALONE = rf"""(?= {_GAP} (?: {_BREAK} | \\{{0,7}} (?: \r?\n | \Z )
                 | (?: {_Q} ){{1,4}}+ (?: [{_NO},;)\]}}] | \\ | \Z ) ) )"""
 # `Password (root): …`, `password for bob: …`. Not the prompt of sudo: what follows that is the

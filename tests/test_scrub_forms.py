@@ -138,6 +138,10 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "below, short and simple": ("Password:\n%s\n", "hunter2", "credential"),
     "below a bold label": ("**Password:**\n%s\n", PW, "credential"),
     "below, in a numbered listing": ("     8→Password:\n     9→%s\n", PW, "credential"),
+    # The patch that an edit leaves in a transcript has the same lines, each a string with a sign.
+    "below, in a patch": ('{"lines":["+Password:","+%s","+User: bob"]}', PW, "credential"),
+    "below, indented in a patch": ('{"lines":["   api_key:","     \'%s\'"]}', PW, "credential"),
+    "below an empty line, in a patch": ('{"lines":["+Token:","+","+%s"]}', API, "credential"),
     # Markdown, as Claude writes a login down.
     "a bold label": ("**Password:** %s\n", PW, "credential"),
     "a bold label, the colon outside": ("* **DB password**: %s\n", PW, "credential"),
@@ -283,6 +287,16 @@ def test_a_value_below_its_label_is_found_where_the_text_ends():
         clean = scrub(text)[0]
         assert clean == text.replace(PW, "[REDACTED:credential]")
         assert json.loads(scrub(json.dumps({"text": text}))[0]) == {"text": clean}
+
+
+@pytest.mark.parametrize("sign", ["-", "+", " "])
+def test_the_patch_of_an_edit_loses_the_password_and_nothing_else(sign):
+    """A session that takes a login out of a file has it in its transcript once more, as lines of
+    the patch. There the quote that closes the label was read as one that opens a value."""
+    lines = [" # Router", f"{sign}Password:", f"{sign}{PW}", "+see the vault"]
+    clean, found = scrub(json.dumps({"lines": lines}, separators=(",", ":")))
+    assert found == {"credential": 1}
+    assert json.loads(clean)["lines"] == [*lines[:2], f"{sign}[REDACTED:credential]", lines[3]]
 
 
 def test_an_env_listing_loses_every_secret_whatever_comes_first():
@@ -440,6 +454,8 @@ LEFT_ALONE = [
     "password:\n  ${DB_PASSWORD2}",
     "if token:\n    self.count+=1",
     '{"label":"Password:\\n","id2222222":5}',
+    '{"lines":["-password:","-user2name: bob","+KB_TOKEN=","+KB_S3_ID=9"]}',
+    '{"lines":["+Password:","+********","-Token:","-${KB_TOKEN_2}"," secret:"," - db2"]}',
     # Markdown about passwords
     "- **Token:** RS256-signed, valid for 15 minutes",
     "**Token**: uint32_t",
@@ -574,6 +590,7 @@ SLOW = [
     "-u=",
     "token:\n",
     'token:\\n\\\\"→Pwd=A|',
+    '"-token:","-x1',
     "**Password:**x1",
     "**Password:** x1",
     "\n| Token | **a1B2|x1",

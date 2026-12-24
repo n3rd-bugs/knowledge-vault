@@ -45,8 +45,8 @@ OUT = ("noise", "wrong", "old")
 CONFIRM_MAX = 5
 WHY_CHARS = 120
 #: An answer is refused when it throws out this share of what a person had confirmed, and at
-#: least so many of those notes must be among the known answers.
-GATE_SHARE, GATE_MIN = 0.30, 5
+#: least so many of those notes. A batch of the usual size of a chat has only three of them.
+GATE_SHARE, GATE_MIN = 0.30, 2
 #: ... or when more than one line in ten says nothing usable.
 UNUSABLE_ONE_IN = 10
 
@@ -274,7 +274,7 @@ def _known(answer: Answer) -> dict[str, tuple[int, int]]:
             if asked.stamp["judge"] == "person" and asked.stamp["expect"] == "keep":
                 confirmed_gone.append(gone)
     thrown, of = sum(confirmed_gone), len(confirmed_gone)
-    if of >= GATE_MIN and thrown / of >= GATE_SHARE:
+    if thrown >= GATE_MIN and thrown / of >= GATE_SHARE:
         raise InvalidOperation(
             f"refused, nothing is changed: the reader threw out {thrown} of {of} notes that a "
             "person had confirmed. A stronger model may do better"

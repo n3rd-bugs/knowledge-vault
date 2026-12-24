@@ -25,6 +25,7 @@ from kbcore import (
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.supersede import supersede
+from kbmcp.tools_batches import USUAL
 from tests.review_batch_notes import (
     answer,
     carried_out,
@@ -224,7 +225,7 @@ def test_the_name_of_the_judge_is_a_plain_word():
 
 @pytest.mark.parametrize(
     ("thrown", "of", "refused"),
-    [(3, 10, True), (2, 10, False), (2, 5, True), (4, 4, False)],
+    [(3, 10, True), (2, 10, False), (2, 5, True), (2, 3, True), (1, 3, False)],
 )
 def test_a_reader_that_throws_out_what_a_person_confirmed_is_refused(
     thrown, of, refused, monkeypatch
@@ -256,6 +257,25 @@ def test_a_reader_that_throws_out_what_a_person_confirmed_is_refused(
         qid = stamps(code)[item]["qid"]
         assert set(row(qid)[1]) == {"rejected_count", "promoted", "batches"} and row(qid)[0]
     assert all(row(stamps(code)[item]["qid"])[0] for item in opened)
+
+
+@pytest.mark.parametrize("size", [50, USUAL])
+def test_a_batch_of_a_chat_is_small_but_a_bad_reader_is_refused_there_too(size):
+    """One note in ten is a known one, and a person had confirmed half of those: only two or
+    three. One of them thrown out can be a slip."""
+    for n in range(4):
+        review.promote(note(f"confirmed {n}")[1])
+        review.reject(note(f"rejected {n}")[1])
+    for n in range(size):
+        note(f"open {n}")
+    code = review_batch.open_batch(size).code
+    confirmed = [i for i, stamp in stamps(code).items() if stamp.get("expect") == "keep"]
+    assert len(stamps(code)) >= size and len(confirmed) in (2, 3)
+    one = review_verdicts.check(answer(code, {confirmed[0]: "noise: empty"}))
+    review_verdicts.plan(one, "haiku")
+    everything_out = review_verdicts.check(answer(code, others="noise: empty"))
+    with pytest.raises(InvalidOperation, match="notes that a person had confirmed"):
+        review_verdicts.plan(everything_out, "haiku")
 
 
 def test_an_answer_whose_numbers_slipped_shows_in_the_known_rows():

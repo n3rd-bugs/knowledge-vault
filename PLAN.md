@@ -567,10 +567,11 @@ the command or the owner (`--refuse`) refuses an answer, the notes are free agai
 that was shown, and how the known answers came out. *keep* closes the row, and the note stays unverified. *noise*,
 *wrong* and *old* archive the note, *dup* folds it into the close one, with the word and the reason kept on the row.
 *confirm*, at most five times, leaves the row open until the owner settles it (`kb review list --show confirm`). No
-word confirms a note. An answer is refused as a whole when it throws out 30 % of at least five notes that a person had
-confirmed, or when more than one line in ten says nothing usable. `kb review undo-auto --batch CODE` takes a batch
-back, and `kb review batches` lists them all with what each one freed. A batch may be carried out while the nightly
-pass runs: the two do not want the same rows, and each row is checked again when it is changed.
+word confirms a note. An answer is refused as a whole when it throws out at least two notes that a person had
+confirmed and 30 % of all such notes in the batch, or when more than one line in ten says nothing usable.
+`kb review undo-auto --batch CODE` takes a batch back, and `kb review batches` lists them all with what each one
+freed. A batch may be carried out while the nightly pass runs: the two do not want the same rows, and each row is
+checked again when it is changed.
 
 `kb_review_batch` and `kb_review_verdicts` do the same over MCP, for the owner only (`tools_batches.py`): the chat reads
 the text itself, at most 100 notes at a time. A client whose name is not Claude's gets no more than Codex may see.

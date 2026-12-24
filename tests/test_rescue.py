@@ -390,16 +390,23 @@ def test_originals_of_another_night_are_noticed(machine):
 
 
 def test_the_open_copies_of_the_backup_disk_will_do(machine):
-    """There only the settings are encrypted."""
-    for name in FILES[:2]:
+    """There only the settings are encrypted. And they need not be copied: links to them do."""
+    disk = machine.root / "disk"
+    disk.mkdir()
+    for name in FILES:
         sealed = machine.copies / name
-        opened = subprocess.run(
-            [shutil.which("age"), "-d", "-i", "-", str(sealed)], input=machine.key.encode(),
-            capture_output=True, check=True,
-        )  # fmt: skip
-        sealed.unlink()
-        sealed.with_suffix("").write_bytes(opened.stdout)
-    assert machine.rescue().returncode == 0
+        there = disk / name
+        sealed.rename(there)
+        if name in FILES[:2]:
+            opened = subprocess.run(
+                [shutil.which("age"), "-d", "-i", "-", str(there)], input=machine.key.encode(),
+                capture_output=True, check=True,
+            )  # fmt: skip
+            there = there.with_suffix("")
+            there.write_bytes(opened.stdout)
+        (machine.copies / there.name).symlink_to(there)
+    done = machine.rescue()
+    assert done.returncode == 0, done.stdout + done.stderr
     assert (machine.copies / f"kb-{NIGHT}.sql.zst").exists()
     assert not (machine.copies / "rescue" / "open" / f"kb-{NIGHT}.sql.zst").exists()
 

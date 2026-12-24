@@ -94,7 +94,7 @@ if ! did opened; then
   say "opening the copies of ${NIGHT}"
   rm -rf -- "${OPEN}"
   mkdir -- "${OPEN}"
-  need="$(stat -c %s -- "${SEALED[@]}" | awk '{ n += $1 } END { printf "%d", n * 1.1 }')"
+  need="$(stat -Lc %s -- "${SEALED[@]}" | awk '{ n += $1 } END { printf "%d", n * 1.1 }')"
   (( $(df -B1 --output=avail -- "${DIR}" | tail -n 1) > need )) || refuse "${DIR} has no room for the opened copies"
   bash scripts/open_copies.sh "${OPEN}" "${SEALED[@]}" || exit
   echo opened >> "${STEPS}"
@@ -102,7 +102,7 @@ fi
 if ! did looked; then
   say "reading the dump once: is it whole, and what does it hold?"
   : > "${WORK}/paths"
-  zstd -dcq -- "${DUMP}" |
+  zstd -dcq < "${DUMP}" | # by its name zstd reads no link, and these can lie on another disk
     awk -v "paths=${WORK}/paths" -f scripts/dump_counts.awk -f scripts/dump_paths.awk > "${WORK}/counts" ||
     fail "the dump is not whole"
   # The database holds full paths, and the containers see the originals only below this home folder.
@@ -143,7 +143,7 @@ mkdir -p -- "${HOME}"/kb/{raw,inbox,backups,state,webconf,cache,hook-releases} #
 docker compose up -d --wait db || fail "the database does not start"
 sql() { docker exec kb-db psql -U kb -d kb -v ON_ERROR_STOP=1 -At -c "$1"; }
 load() { # what is cut off on the way comes to no COMMIT, and leaves an empty database
-  { echo 'BEGIN;' && zstd -dcq -- "${DUMP}" && echo 'COMMIT;'; } |
+  { echo 'BEGIN;' && zstd -dcq < "${DUMP}" && echo 'COMMIT;'; } |
     docker exec -i -e PGOPTIONS='-c maintenance_work_mem=2GB -c max_parallel_maintenance_workers=0' \
       kb-db psql -U kb -d kb -q -v ON_ERROR_STOP=1 -f - >/dev/null 2>"${WORK}/errors"
 }
@@ -178,7 +178,7 @@ fi
 # --- the originals ----------------------------------------------------------------------------------
 if ! did originals; then
   say "unpacking the originals"
-  zstd -dcq -- "${RAW}" | tar -xf - -C "${HOME}/kb/raw" || fail "the originals do not unpack"
+  zstd -dcq < "${RAW}" | tar -xf - -C "${HOME}/kb/raw" || fail "the originals do not unpack"
   missing="$(while IFS= read -r path; do [[ -e "${path}" ]] || echo; done < "${WORK}/paths" | wc -l)"
   say "$(( $(wc -l < "${WORK}/paths") - missing )) of $(wc -l < "${WORK}/paths") originals are in their place"
   (( missing * 2 <= $(wc -l < "${WORK}/paths") )) || fail "the originals are not those of this dump"

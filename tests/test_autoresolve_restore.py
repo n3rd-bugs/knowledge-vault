@@ -191,6 +191,13 @@ def test_restore_vetoes_the_hidden_twin_row_too(damaged):
     assert len(damaged["calls"]) == judged and _item(new)[0] == "active"
 
 
+def test_a_secret_in_the_note_is_not_stored(damaged):
+    token = "gh" + "p_" + "0" * 36
+    restore_auto_resolved(damaged["new"], apply=True, note=f"the other one still names {token}")
+    note = _item(damaged["new"])[5]["restored"][-1]["note"]
+    assert note == "the other one still names [REDACTED:github_token]"
+
+
 def test_swap_closes_every_open_row_of_the_pair(damaged):
     old, new = damaged["old"], damaged["new"]
     twin = queue_review(new, "contradiction", {"a_id": new, "b_id": old})

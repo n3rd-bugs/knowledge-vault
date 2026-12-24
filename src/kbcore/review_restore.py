@@ -7,7 +7,7 @@ is that reverse, OWNER-ONLY and dry-run by default (``kb review restore``):
 
 * the retired item flips ``superseded -> active``; ``superseded_by`` and
   ``supersede_reason`` are cleared, and what they said is appended to
-  ``meta.restored`` with the owner's note. ``items.body`` is never touched and
+  ``meta.restored`` with the owner's note, without secrets. ``items.body`` is never touched and
   nothing is deleted: the ``supersedes`` relation stays as the audit edge of a
   supersession that DID happen (``items.status`` is the truth; the relation is
   history). A ``valid_to`` the supersession itself closed is reopened, so the
@@ -50,6 +50,7 @@ from kbcore.errors import InvalidOperation, NotFound
 from kbcore.review import queue_review_in
 from kbcore.review_moot import reopen_unmooted_in
 from kbcore.review_recency import AUTO_RESOLVE_REASON, HOLD_KEY, HOLD_RESTORED, RESOLVED_KIND
+from kbcore.scrub import scrub
 from kbcore.supersede import supersede
 
 logger = logging.getLogger("kbcore.review_restore")
@@ -169,7 +170,7 @@ def restore_auto_resolved(
         plan, detail = _plan(conn, retired_id, swap)
         record = {
             "at": at,
-            "note": note or DEFAULT_NOTE,
+            "note": scrub(note)[0] if note else DEFAULT_NOTE,
             "superseded_by": plan.kept_id,
             "supersede_reason": plan.supersede_reason,
             "swap": swap,

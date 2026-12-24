@@ -488,6 +488,15 @@ and notes that quote a question of the search test. One row in ten is settled al
 nothing in the text shows. Claude may see every project, Codex only those in `KB_REVIEW_CODEX_PROJECTS` (default none).
 A batch changes no note, and keeps its rows for a day. One that was left without an answer is handed out again.
 
+`kb review verdicts` takes the answer (`review_verdicts.py`): without `--apply` it only says what would go, how often
+that was shown, and how the known answers came out. *keep* closes the row, and the note stays unverified. *noise*,
+*wrong* and *old* archive the note, *dup* folds it into the close one, with the word and the reason kept on the row.
+*confirm*, at most five times, leaves the row open until the owner settles it (`kb review list --show confirm`). No
+word confirms a note. An answer is refused as a whole when it throws out 30 % of at least five notes that a person had
+confirmed, or when more than one line in ten says nothing usable. `kb review undo-auto --batch CODE` takes a batch
+back, and `kb review batches` lists them all with what each one freed. A batch may be carried out while the nightly
+pass runs: the two do not want the same rows, and each row is checked again when it is changed.
+
 ### 7.5 Repository documents (`reposcan.py`)
 
 A daily scan of `KB_GIT_REPOS` and `kb ingest-repo` read README and CHANGELOG files, Markdown under `docs/`,

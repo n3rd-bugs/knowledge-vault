@@ -6,8 +6,8 @@ Codex judge a batch: this module chooses the notes, the most shown first, and
 :mod:`kbcore.review_batch_text` writes them down. The KB calls no such model itself.
 
 A batch changes no note. Each of its rows carries ``review_queue.detail.batches.<code>`` =
-``{n, near, shown, at, reader}``. That stands in the database because the MCP containers do not
-see the folder of the command line.
+``{n, near, shown, places, at, reader}``, and later the verdict (:mod:`kbcore.review_verdicts`).
+That stands in the database because the MCP containers do not see the folder of the command line.
 
 One row in ten is closed already and has a known answer (``expect`` and ``judge`` in its stamp).
 Nothing in the text tells these rows apart: they show whether the reader judges well, and they
@@ -34,7 +34,12 @@ from kbcore.errors import InvalidOperation
 from kbcore.review_apply_rails import contested_items, plan_run
 from kbcore.review_batch_text import Questions
 from kbcore.review_triage import APPLIED_NOTE
-from kbcore.triage_sql import sql_judge_doubted, sql_triage_field, sql_verdict_applied
+from kbcore.triage_sql import (
+    sql_judge_doubted,
+    sql_triage_field,
+    sql_verdict_applied,
+    sql_worth_a_yes,
+)
 
 #: Who reads the text. Claude may see every project, Codex those of KB_REVIEW_CODEX_PROJECTS.
 READERS = CLAUDE, CODEX = "claude", "codex"
@@ -84,7 +89,7 @@ def _window(until: datetime) -> dict[str, Any]:
     return {"since": until - WINDOW, "until": until, "places": list(PLACES)}
 
 
-def places(until: datetime) -> int:
+def _places(until: datetime) -> int:
     """How many places notes took in results and prompts in the 30 days before ``until``."""
     with connect() as conn:
         return conn.execute(
@@ -121,10 +126,10 @@ def open_batch(
         rows[qid], stamps[qid] = item_id, stamp
     code, now = secrets.token_hex(3), datetime.now(UTC)
     text, shown = text_of.write(code, rows, questions)
-    common = {"at": now.isoformat(), "reader": reader}
+    common = {"at": now.isoformat(), "reader": reader, "places": _places(now)}
     with transaction() as conn:
         stamp_rows(conn, code, {qid: {**stamps[qid], **shown[qid], **common} for qid in rows})
-    return Batch(code, text, len(rows), sum(row.shown for row in picked), places(now))
+    return Batch(code, text, len(rows), sum(row.shown for row in picked), common["places"])
 
 
 def _projects(project: str | None, reader: str) -> list[str] | None:
@@ -152,7 +157,8 @@ def _projects(project: str | None, reader: str) -> list[str] | None:
 def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Waiting]:
     """The open rows that a batch may take, in ``order``. Left out are the sides of an open
     contradiction (two texts do not settle it), rows that the nightly automation closes by
-    itself, and the rows of every batch that was handed out in the last 24 hours."""
+    itself, those that wait for the owner's yes, and the rows of every batch that was handed out
+    in the last 24 hours."""
     if order not in ORDERS:
         raise InvalidOperation(f"the order is one of {', '.join(ORDERS)}, not {order!r}")
     now = datetime.now(UTC)
@@ -167,6 +173,7 @@ def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Wai
             WHERE rq.resolved = false AND rq.reason = 'unverified_extraction'
               AND i.status = 'active' AND COALESCE(s.trust, 'verified') = 'unverified'
               AND (%(projects)s::text[] IS NULL OR i.project = ANY(%(projects)s))
+              AND NOT {sql_worth_a_yes()}
               AND NOT EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
                               WHERE (b.value->>'at')::timestamptz > %(reserved)s)
             ORDER BY {ORDERS[order]}
@@ -277,26 +284,30 @@ def stamp_rows(conn: psycopg.Connection, code: str, stamps: dict[int, dict[str, 
     )
 
 
-def unfinished(reader: str) -> list[str]:
-    """The batches of ``reader`` that wait for an answer and still have most of their rows, the
-    oldest first. One that was handed out within the last hour may be read right now."""
+def unfinished(reader: str) -> dict[str, bool]:
+    """The batches of ``reader`` that nobody finished or took back, the oldest first, and whether
+    the text is worth reading again: it is while no verdict is stored and most of its rows are
+    open. One that was handed out within the last hour is left out: a session may be at work."""
     scope.require_owner("a review batch")
     now = datetime.now(UTC)
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT b.key FROM review_queue rq, jsonb_each(rq.detail->'batches') b
+            SELECT b.key, NOT bool_or(b.value ? 'verdict')
+                     AND 2 * count(*) FILTER (WHERE NOT rq.resolved)
+                         > count(*) FILTER (WHERE NOT b.value ? 'expect')
+            FROM review_queue rq, jsonb_each(rq.detail->'batches') b
             WHERE b.value->>'reader' = %(reader)s
             GROUP BY b.key
-            HAVING NOT bool_or(b.value ? 'verdict')
-               AND 2 * count(*) FILTER (WHERE NOT rq.resolved)
-                   > count(*) FILTER (WHERE NOT b.value ? 'expect')
+            HAVING NOT bool_or(b.value ? 'done')
+               AND NOT bool_or(COALESCE(rq.detail->'auto_resolution' ? 'undone_at'
+                                 AND rq.detail->'auto_resolution'->>'batch' = b.key, false))
                AND max((b.value->>'at')::timestamptz) BETWEEN %(oldest)s AND %(newest)s
             ORDER BY max(b.value->>'at')
             """,
             {"reader": reader, "oldest": now - LIFETIME, "newest": now - AT_WORK},
         ).fetchall()
-    return [row[0] for row in rows]
+    return dict(rows)
 
 
 def hand_out_again(code: str) -> None:

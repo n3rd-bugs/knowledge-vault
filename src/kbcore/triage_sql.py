@@ -143,3 +143,9 @@ def sql_verdict_applied(detail: str = "rq.detail", status: str = "i.status") -> 
         f"AND {status} = CASE {stamp}->>'action' WHEN 'reject_noise' THEN 'archived' "
         "WHEN 'reject_duplicate' THEN 'duplicate' END, false)"
     )
+
+
+def sql_worth_a_yes(detail: str = "rq.detail") -> str:
+    """Null-safe "a strong model would confirm the note": such a row waits for the owner
+    (:mod:`kbcore.review_verdicts` sets the mark)."""
+    return f"COALESCE({detail} ? 'confirm', false)"

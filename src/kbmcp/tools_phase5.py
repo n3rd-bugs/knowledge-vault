@@ -104,7 +104,8 @@ def register(mcp) -> None:
         show='waiting' (default) lists only what the owner alone can settle: proposals from
         the web page, a failed search test, and contradictions that a guard keeps from being
         resolved at night. 'contradiction' lists every contradiction, 'unverified_extraction'
-        the machine notes, 'all' everything. project narrows the list. limit is 1 to 100
+        the machine notes, 'confirm' those of them that a strong model would confirm, 'all'
+        everything. project narrows the list. limit is 1 to 100
         (default 25); for the next page pass before= as the last line says."""
         try:
             # Owner-only (v1): review detail JSONB can carry cross-project titles/ids

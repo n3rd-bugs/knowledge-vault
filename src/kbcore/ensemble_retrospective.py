@@ -40,6 +40,7 @@ OWNER_VERDICT = f"""CASE
        AND {sql_closed_by_hand()} AND NOT i.repaired THEN 'reject'
 END"""
 _MACHINE = f"""CASE
+  WHEN {sql_triage_field("batch")} IS NOT NULL THEN NULL  -- a strong model's, review_verdicts
   WHEN {_ACTION} = 'keep' THEN 'keep'
   WHEN {_KIND} = 'dismissed' OR {_UNDONE} THEN NULL
   WHEN {_KIND} = ANY(%(winners)s) THEN 'keep'

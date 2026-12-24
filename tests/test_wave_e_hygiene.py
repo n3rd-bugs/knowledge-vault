@@ -90,6 +90,7 @@ def test_the_shared_expiry_predicates_kept_their_bytes():
         "(\n"
         "                  COALESCE(rq.detail, '{}'::jsonb) ? 'triage'\n"
         "                  AND rq.detail->'auto_resolution'->>'undone_at' IS NULL\n"
+        "                  AND NOT COALESCE(rq.detail ? 'confirm', false)\n"
         "              )"
     )
     assert review_auto.EXAMINED_DETAIL_KEYS == ("triage", "triage_prior")

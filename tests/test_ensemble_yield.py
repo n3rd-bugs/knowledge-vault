@@ -16,6 +16,7 @@ from kbcore import (
     review_apply,
     review_apply_rows,
     review_auto,
+    review_batch,
     review_expire,
     review_promote,
     review_triage,
@@ -26,6 +27,7 @@ from kbcore.errors import ExtractionFailed
 from kbworker import ensemble, ensemble_yield
 from kbworker.digest_capacity import capacity_lines
 from kbworker.judging import EnsemblePlan
+from tests.review_batch_notes import answer, carried_out
 
 
 def test_yield_arithmetic_and_digest():
@@ -271,6 +273,18 @@ def test_a_cluster_winner_is_a_keep_and_a_waiting_mark_is_not_a_closure(kb):
     assert _counts("machine") == (1, 0, 1)
     review.reject(qid)  # the stamp stays on the row that the owner then closes
     assert _counts("owner") == (0, 1)
+
+
+def test_the_verdicts_of_a_strong_model_count_for_nobody(kb, monkeypatch):
+    """The owner started the batch but did not read the notes, and the local model did not
+    judge them."""
+    monkeypatch.setattr(settings, "kb_auto_apply_enabled", False)
+    words = {_found(None)[0]: word for word in ("keep", "noise: empty", "confirm: useful")}
+    by_the_local_model, _ = _found("keep")
+    code = review_batch.open_batch().code
+    assert carried_out(answer(code, {**words, by_the_local_model: "old: is over"})) == 0
+    assert _counts("owner") == (0, 0)
+    assert _counts("machine") == (1, 0, 0), "what it said itself still counts"
 
 
 def test_report_keeps_yield_in_meta(kb):

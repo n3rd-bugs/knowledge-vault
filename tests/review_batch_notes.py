@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from kbcore import db, review_triage
+from typer.testing import CliRunner
+
+from kbcore import db, review_triage, review_verdicts
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.review import queue_review
@@ -108,6 +112,33 @@ def handed_out(code: str, hours_ago: float) -> None:
             "WHERE detail->'batches' ? %s",
             (code, at, code),
         )
+
+
+def answer(code: str, words: dict[int, str] | None = None, others: str = "keep") -> str:
+    """The text of an answer: the words by note, and ``others`` for every other row."""
+    rows = sorted((stamp["n"], item_id) for item_id, stamp in stamps(code).items())
+    lines = [f"{n} {(words or {}).get(item_id, others)}" for n, item_id in rows]
+    return "\n".join([f"batch {code}", *lines])
+
+
+def carried_out(text: str, by: str = "sonnet") -> int:
+    """The way of an answer from its text into the notes; how many rows somebody else changed."""
+    todo = review_verdicts.plan(review_verdicts.check(text), by)
+    return review_verdicts.apply(todo)
+
+
+def kb_review(*argv: str, stdin: str | None = None, exit_code: int = 0) -> str:
+    """What ``kb review ...`` prints."""
+    from kbcli.main import app
+
+    result = CliRunner().invoke(app, ["review", *argv], input=stdin)
+    assert result.exit_code == exit_code, result.output
+    return result.output
+
+
+def file_in(output: str, name: str = "text") -> Path:
+    """The path in the line ``name: PATH`` of an output."""
+    return Path(re.search(rf"^{name}: (.+)$", output, re.M).group(1))
 
 
 def everything() -> list[tuple]:

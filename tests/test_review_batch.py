@@ -11,7 +11,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
 from kbcore import (
     db,
@@ -28,9 +27,13 @@ from kbcore.ingest import ingest
 from kbcore.supersede import supersede
 from kbcore.triage_sql import JUDGE_DOUBTED
 from tests.review_batch_notes import (
+    answer,
+    carried_out,
     close_to_x,
     everything,
+    file_in,
     handed_out,
+    kb_review,
     note,
     row,
     shown,
@@ -41,7 +44,6 @@ from tests.review_batch_notes import (
 
 pytestmark = pytest.mark.usefixtures("kb")
 
-runner = CliRunner()
 ROW = re.compile(r"^(\d+) [a-z_]+ \d{4}-\d\d-\d\d$")
 A_SECRET = "ghp_" + "0" * 36
 
@@ -69,14 +71,6 @@ def _rows(text: str) -> list[list[str]]:
         elif not line.startswith("## "):
             rows[-1].append(line)
     return rows
-
-
-def _kb(*argv: str) -> str:
-    from kbcli.main import app
-
-    result = runner.invoke(app, ["review", *argv])
-    assert result.exit_code == 0, result.output
-    return result.output
 
 
 # --- which notes ---------------------------------------------------------------
@@ -151,6 +145,15 @@ def test_the_night_keeps_the_rejects_that_it_carries_out_itself(monkeypatch):
     assert set(_picked()) == {read, unread}
 
 
+def test_a_note_that_waits_for_the_owners_yes_is_not_judged_again():
+    note("other")
+    yes, q_yes = note("worth it")
+    batch = review_batch.open_batch()
+    assert carried_out(answer(batch.code, {yes: "confirm: the only place that says so"})) == 0
+    handed_out(batch.code, hours_ago=25)
+    assert row(q_yes)[0] is False and _picked() == []
+
+
 def test_a_batch_keeps_its_notes_for_a_day():
     first, _ = note("first")
     batch = review_batch.open_batch(n=5)
@@ -196,7 +199,7 @@ def test_the_text_of_a_batch():
     batch = review_batch.open_batch()
     head, body = batch.text.split("\n=====\n")
     assert head.splitlines()[0] == f"batch {batch.code}"
-    assert f'Answer with the line "batch {batch.code}"' in head
+    assert f'Answer with the line "batch {batch.code}"' in head and "from 1 to 1," in head
     assert body.splitlines() == [
         "## motor-ctl",
         "1 gotcha 2026-11-30",
@@ -209,6 +212,7 @@ def test_the_text_of_a_batch():
         "n": 1,
         "near": {"a": old},
         "shown": 0,
+        "places": 0,
         "at": "",
         "reader": "claude",
     }
@@ -481,21 +485,17 @@ def test_only_the_owner_opens_a_batch():
 # --- the command ---------------------------------------------------------------
 
 
-def _file(output: str, name: str = "text") -> Path:
-    return Path(re.search(rf"^{name}: (.+)$", output, re.M).group(1))
-
-
 def test_the_command_writes_the_text_where_nobody_else_can_read_it():
     item, _ = note("one")
     shown(item, times=3)
     other = ingest("acme", "note", "Other", "a confirmed note")
     shown(other, times=9)
-    out = _kb("batch")
+    out = kb_review("batch")
     code = re.match(r"batch ([0-9a-f]{6}): 1 notes to judge\.", out).group(1)
     assert "3 of the 12 places" in out and "(25%)" in out
-    text = _file(out)
+    text = file_in(out)
     assert text == settings.kb_state_dir / "triage" / f"{code}.txt"
-    assert _file(out, "answer") == text.with_name(f"{code}.answer.txt")
+    assert file_in(out, "answer") == text.with_name(f"{code}.answer.txt")
     assert text.read_text().startswith(f"batch {code}\n") and "n note one: body one" in _body(
         text.read_text()
     )
@@ -503,7 +503,7 @@ def test_the_command_writes_the_text_where_nobody_else_can_read_it():
     assert stat.S_IMODE(text.parent.stat().st_mode) == 0o700
     assert "body one" not in out, "the screen of a chat does not need it"
     assert "codex" not in out
-    assert "nothing to judge" in _kb("batch")
+    assert "nothing to judge" in kb_review("batch")
 
 
 def test_the_command_drops_its_own_old_files():
@@ -514,32 +514,32 @@ def test_the_command_drops_its_own_old_files():
         (folder / name).write_text("x")
         if name != "bbbbbb.txt":
             os.utime(folder / name, (week_ago, week_ago))
-    _kb("batch")
+    kb_review("batch")
     assert {p.name for p in folder.iterdir()} == {"notes of the owner.txt", "bbbbbb.txt"}
 
 
 def test_another_day_goes_on_with_the_batch_that_was_left():
     first, _ = note("first")
-    out = _kb("batch")
+    out = kb_review("batch")
     code = stamps_code(first)
     second, _ = note("second")
-    assert f"batch {code}" not in _kb("batch"), "a second session gets other notes"
+    assert f"batch {code}" not in kb_review("batch"), "a second session gets other notes"
     handed_out(code, hours_ago=2)
-    again = _kb("batch")
-    assert again.startswith(f"batch {code}: it was not finished") and _file(again) == _file(out)
-    assert _file(again).read_text().startswith(f"batch {code}\n")
+    again = kb_review("batch")
+    assert again.startswith(f"batch {code}: it was not finished") and file_in(again) == file_in(out)
+    assert file_in(again).read_text().startswith(f"batch {code}\n")
     assert second not in stamps(code)
     note("third")
-    assert f"batch {code}" not in _kb("batch"), "handed out again just now"
+    assert f"batch {code}" not in kb_review("batch"), "handed out again just now"
 
     # an order of its own is not answered with an old batch, nor one that has lost its text
     handed_out(code, hours_ago=2)
     note("fourth")
     for argv in (["--project", "acme"], ["--n", "1"], ["--order", "newest"]):
-        assert f"batch {code}" not in _kb("batch", *argv)
+        assert f"batch {code}" not in kb_review("batch", *argv)
         note(f"after {argv[0]}")
-    _file(out).unlink()
-    assert f"batch {code}" not in _kb("batch")
+    file_in(out).unlink()
+    assert f"batch {code}" not in kb_review("batch")
 
 
 def stamps_code(item_id: int) -> str:
@@ -554,33 +554,34 @@ def stamps_code(item_id: int) -> str:
 def test_a_batch_is_not_handed_out_again_when_its_rows_are_gone_or_it_is_too_old():
     qids = [note(f"n{n}")[1] for n in range(4)]
     code = review_batch.open_batch().code
+    assert review_batch.unfinished("claude") == {}, "somebody may read it right now"
     handed_out(code, hours_ago=2)
-    assert review_batch.unfinished("claude") == [code] and review_batch.unfinished("codex") == []
+    assert review_batch.unfinished("claude") == {code: True}
+    assert review_batch.unfinished("codex") == {}
     handed_out(code, hours_ago=8 * 24)
-    assert review_batch.unfinished("claude") == []
+    assert review_batch.unfinished("claude") == {}
     handed_out(code, hours_ago=2)
     review.dismiss(qids[0])
-    assert review_batch.unfinished("claude") == [code]
+    assert review_batch.unfinished("claude") == {code: True}
     review.dismiss(qids[1])
-    assert review_batch.unfinished("claude") == [], "half of its rows were settled elsewhere"
+    assert review_batch.unfinished("claude") == {code: False}, "half of it is settled elsewhere"
 
 
 def test_inside_codex_the_text_has_only_what_codex_may_see(monkeypatch):
-    from kbcli.main import app
-
     note("open", project="acme")
     note("closed", project="globex")
     monkeypatch.setenv("CODEX_THREAD_ID", "0")
     for argv in ([], ["--for", "claude"]):
-        refused = runner.invoke(app, ["review", "batch", *argv])
-        assert refused.exit_code == 1 and "KB_REVIEW_CODEX_PROJECTS" in refused.output
+        assert "KB_REVIEW_CODEX_PROJECTS" in kb_review("batch", *argv, exit_code=1)
     monkeypatch.setattr(settings, "kb_review_codex_projects", "acme")
-    out = _kb("batch", "--for", "claude")
-    text = _file(out)
+    out = kb_review("batch", "--for", "claude")
+    text = file_in(out)
     assert "globex" not in text.read_text()
-    assert f"-o {_file(out, 'answer')} - < {text}" in out
+    judge, workplace = re.search(r"^judge: (codex exec .* -C (\S+) .*)$", out, re.M).groups()
+    assert judge.endswith(f" -o {file_in(out, 'answer')} - < {text}")
+    assert list(Path(workplace).iterdir()) == [], "the texts of other projects are not there"
     monkeypatch.delenv("CODEX_THREAD_ID")
-    assert "globex" in _file(_kb("batch")).read_text()
+    assert "globex" in file_in(kb_review("batch")).read_text()
 
 
 def test_a_batch_leaves_every_note_as_it_is():

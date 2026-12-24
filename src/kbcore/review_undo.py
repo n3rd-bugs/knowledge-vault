@@ -44,7 +44,8 @@ def undo_auto_applied(
     it has. That row carries no ``action``, so ``APPLIED_STATUS`` yields nothing
     and no item is touched — correctly, since closing a winner never touched one.
     Its ``undone_at`` is the same permanent veto against re-closing it. A row that a batch
-    closed as kept (:data:`kbcore.review_apply_rows.KEPT_STAMP_KIND`) is the same case.
+    closed as kept (:data:`kbcore.review_apply_rows.KEPT_STAMP_KIND`) is the same case. The
+    notes that such a batch left open as worth the owner's yes lose that mark.
 
     An OPEN row counts only if its item is already in the state its stamp names: a run
     that was cut off between the two. A stamped row whose item is active changed nothing.
@@ -95,4 +96,11 @@ def undo_auto_applied(
                 (Jsonb({"auto_resolution": {**prior, "undone_at": at}}), qid),
             )
         undone.append(int(qid))
+    if batch is not None:  # what its judge found worth a yes goes with the rest
+        with transaction() as conn:
+            conn.execute(
+                "UPDATE review_queue SET detail = detail - 'confirm' "
+                "WHERE detail->'confirm'->>'batch' = %s",
+                (batch,),
+            )
     return undone

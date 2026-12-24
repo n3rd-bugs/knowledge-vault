@@ -48,6 +48,8 @@ review_app.command("bulk")(bulk_cmds.review_bulk)
 review_app.command("apply-triage")(bulk_cmds.review_apply_triage)
 # Notes for a strong model to judge, a batch at a time.
 review_app.command("batch")(batch_cmds.review_batch_cmd)
+review_app.command("verdicts")(batch_cmds.review_verdicts_cmd)
+review_app.command("batches")(batch_cmds.review_batches_cmd)
 
 
 def _fail(err: Exception) -> None:
@@ -189,7 +191,9 @@ def review_auto_apply(
 @review_app.command("undo-auto")
 def review_undo_auto(
     since: str = typer.Option("", "--since", help="ISO timestamp, e.g. 2026-08-02T00:00:00+00:00"),
-    batch: str = typer.Option("", "--batch", help="one run, as `kb review bulk` printed it"),
+    batch: str = typer.Option(
+        "", "--batch", help="one run, as `kb review bulk` or `kb review verdicts` printed it"
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="report only; write nothing"),
 ) -> None:
     """Take applied rejects back (owner escape hatch): one run with --batch, or everything

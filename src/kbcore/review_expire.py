@@ -42,7 +42,7 @@ from kbcore import llm
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
-from kbcore.triage_sql import sql_has_triage, sql_triage_field
+from kbcore.triage_sql import sql_has_triage, sql_triage_field, sql_worth_a_yes
 
 logger = logging.getLogger("kbcore.review_expire")
 
@@ -85,10 +85,11 @@ QUIET_ELIGIBLE = f"""
 # be a WHERE conjunct in the sweep and a FILTER in the report's first_expiry_date
 # without a second copy. Both halves are "this row may actually close": it was
 # EXAMINED (a triage verdict is stored), and no owner has vetoed its closure by
-# undoing an earlier expiry of it.
+# undoing an earlier expiry of it. Nor does it wait for the owner's yes.
 EXPIRY_GATE = f"""(
                   {sql_has_triage()}
                   AND rq.detail->'auto_resolution'->>'undone_at' IS NULL
+                  AND NOT {sql_worth_a_yes()}
               )"""
 
 # Oldest first, capped: the victims of one run, plus the FULL eligible count in

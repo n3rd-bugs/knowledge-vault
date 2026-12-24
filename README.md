@@ -169,6 +169,9 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   the new ones.
 - `kb review batch` writes the next machine notes, the most shown first, into a private text for Claude Code or
   Codex to judge, when you have tokens left. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS`.
+  `kb review verdicts <code> --by <model>` says what the answer would do and does it with `--apply`: notes are kept
+  or taken out, and confirmed only by you. `kb review undo-auto --batch <code>` takes a batch back, and
+  `kb review batches` lists them.
 
 ### Claude Code session hooks (both directions)
 
@@ -274,7 +277,7 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 `add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`,
 `project {set,guide}`, `trace`, `similar`, `stats`, `status` (where every Claude session stands, and
 which one waits for you; off until `KB_STATUS_DAYS` is set), `scrub-audit`,
-`review {list,promote,reject,supersede,apply,batch}`, `seed`, `ingest-repo`, `ingest-session`,
+`review {list,promote,reject,supersede,apply,batch,verdicts,batches}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`.
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no
 `kb timeline` CLI command.)

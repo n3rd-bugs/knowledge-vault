@@ -92,6 +92,7 @@ _REVIEW_TABS = {
     "contradiction": "contradictions",
     "dup_cluster": "duplicates",
     "unverified_extraction": "machine notes",
+    "confirm": "worth a yes",
     ALL: "everything",
 }
 
@@ -123,7 +124,7 @@ def review_view(request: Request) -> Response:  # GET /review — cockpit (list 
             "tabs": [
                 (label, found.open[name], url(name, project), name == show)
                 for name, label in _REVIEW_TABS.items()
-                if name in (start, show, ALL) or (found.open[name] and name != WAITING)
+                if name in (start, show, ALL) or (found.open.get(name) and name != WAITING)
             ],
             "here": {"show": show, "project": project, "before": before},
             "older": url(show, project, str(found.before)) if found.before else "",

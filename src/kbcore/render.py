@@ -266,7 +266,12 @@ def render_review(entries: list[ReviewEntry]) -> str:
         if isinstance(hold, dict) and hold.get("reason"):  # kbcore.review_recency
             lines.append(f"    {hold['reason']}")
         tri = d.get("triage")
-        if isinstance(tri, dict):
+        yes = d.get("confirm")
+        if isinstance(yes, dict):  # kbcore.review_verdicts: a strong model would confirm it
+            lines.append(
+                f"    worth a yes, says {yes['by']}: {yes['why']} (kb review promote {e.queue_id})"
+            )
+        elif isinstance(tri, dict):
             # WP-2 nightly LLM triage SUGGESTION (owner decision 2026-07-18: the
             # LLM suggests, a human applies). One compact line per open row.
             dup = f" of item {tri['dup_of']}" if tri.get("dup_of") is not None else ""

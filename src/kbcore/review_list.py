@@ -18,10 +18,13 @@ from kbcore.db import connect
 from kbcore.errors import InvalidOperation
 from kbcore.models import REVIEW_REASONS, ReviewEntry, ReviewNote
 from kbcore.review_recency import HOLD_KEY, waits
+from kbcore.triage_sql import sql_worth_a_yes
 
 WAITING, ALL = "waiting", "all"
-#: What a list can show: what only the owner can settle, one kind of row, or everything.
-SHOWS = (WAITING, *REVIEW_REASONS, ALL)
+CONFIRM = "confirm"
+#: What a list can show: what only the owner can settle, one kind of row, the machine notes that
+#: a strong model would confirm (kbcore.review_verdicts), or everything.
+SHOWS = (WAITING, *REVIEW_REASONS, CONFIRM, ALL)
 PAGE, MAX_PAGE = 50, 200
 SAYS_CHARS = 400  # nearly every note is shorter
 
@@ -35,7 +38,9 @@ _FROM = """
 
 class ReviewPage(BaseModel):
     entries: list[ReviewEntry]  # the newest first
-    open: dict[str, int]  # how many rows each value of SHOWS finds, on all pages
+    #: How many rows each value of SHOWS finds, on all pages. CONFIRM is there only if it finds one
+    #: or was asked for.
+    open: dict[str, int]
     before: int | None = None  # asks for the next page; None: this is the last one
 
 
@@ -63,12 +68,17 @@ def page(
             ).fetchall()
         )
         found[ALL] = sum(found.values())
-        (found[WAITING],) = conn.execute(
-            f"SELECT count(*) {_FROM} {where} AND rq.id = ANY(%s)",  # noqa: S608
-            [*params, waiting],
+        found[WAITING], confirm = conn.execute(
+            f"SELECT count(*) FILTER (WHERE rq.id = ANY(%s)), "  # noqa: S608
+            f"count(*) FILTER (WHERE {sql_worth_a_yes()}) {_FROM} {where}",
+            [waiting, *params],
         ).fetchone()
+        if confirm or show == CONFIRM:  # some of the machine notes, already counted in ALL
+            found[CONFIRM] = confirm
         if show == WAITING:
             where, params = f"{where} AND rq.id = ANY(%s)", [*params, waiting]
+        elif show == CONFIRM:
+            where = f"{where} AND {sql_worth_a_yes()}"
         elif show != ALL:
             where, params = f"{where} AND rq.reason = %s", [*params, show]
         if before is not None:
@@ -78,7 +88,7 @@ def page(
         _add_notes(conn, entries)
     return ReviewPage(
         entries=entries,
-        open={name: found.get(name, 0) for name in SHOWS},
+        open={name: found.get(name, 0) for name in SHOWS if name != CONFIRM or name in found},
         before=entries[-1].queue_id if more else None,
     )
 

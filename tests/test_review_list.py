@@ -7,6 +7,7 @@ import re
 import httpx
 import pytest
 from fastmcp import Client
+from psycopg.types.json import Jsonb
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
@@ -259,6 +260,22 @@ def test_the_page_opens_with_what_waits(owner):
     assert "a note that triage judges" not in page
     assert "a note that triage judges" in owner.get("/review?show=unverified_extraction").text
     assert "Nothing open here" in owner.get("/review?project=globex").text
+
+
+def test_what_a_strong_model_would_confirm_has_a_tab_of_its_own(owner):
+    best = _machine_note("the best one")
+    _machine_note("a plain one")
+    tabs = ["waits for you 0", "machine notes 2", "everything 2"]
+    assert _tabs(owner.get("/review").text) == tabs
+    mark = {"confirm": {"by": "sonnet", "why": "nothing else says it", "batch": "7f3a12"}}
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE review_queue SET detail = detail || %s WHERE id = %s", (Jsonb(mark), best)
+        )
+    tabs.insert(2, "worth a yes 1")
+    assert _tabs(owner.get("/review").text) == tabs
+    page = owner.get("/review?show=confirm").text
+    assert "the best one" in page and "a plain one" not in page
 
 
 def test_a_suggestion_names_the_notes_as_the_page_does(owner):

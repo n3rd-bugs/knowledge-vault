@@ -1,4 +1,5 @@
-"""kbcli.batch_cmds — `kb review batch`: machine notes for Claude Code or Codex to judge (§7.4).
+"""kbcli.batch_cmds — `kb review batch`, `verdicts` and `batches`: machine notes that Claude Code
+or Codex judges (§7.4).
 
 The owner says "do the triage" in one of the two, and that session runs these commands (the
 instructions are contrib/claude/kb-triage and contrib/codex/kb-triage). So what they print says
@@ -10,20 +11,27 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
 import typer
 
 from kbcli.common import fail
-from kbcore import review_batch
+from kbcore import review_batch, review_batch_report, review_verdicts
 from kbcore.config import settings
-from kbcore.errors import KBError
+from kbcore.errors import InvalidOperation, KBError
 
 #: Codex sets these for the commands that it runs. What is read there goes to OpenAI, so then
-#: only the projects that Codex may see are in the text, whatever --for says.
+#: a text has only the projects that Codex may see, whatever --for says, and no dry run names the
+#: notes of a batch that was written for Claude.
 _INSIDE_CODEX = ("CODEX_THREAD_ID", "CODEX_CI", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED")
-_OWN_FILE = re.compile(r"[0-9a-f]{6}(\.answer)?\.txt")
+_CODE = re.compile(r"[0-9a-f]{6}")
+_OWN_FILE = re.compile(r"[0-9a-f]{6}(\.answer|\.refused)?\.txt")
+
+
+def _inside_codex() -> bool:
+    return any(os.environ.get(name) for name in _INSIDE_CODEX)
 
 
 def _folder() -> Path:
@@ -60,7 +68,7 @@ def review_batch_cmd(
     Changes no note. Without --n, --project and --order it goes on with a batch that was left
     without an answer: one that is older than an hour, because a younger one may be at work.
     """
-    if any(os.environ.get(name) for name in _INSIDE_CODEX):
+    if _inside_codex():
         reader = review_batch.CODEX
     try:
         folder = _folder()
@@ -70,9 +78,7 @@ def review_batch_cmd(
     except KBError as e:
         fail(e)
     if batch is None:
-        typer.echo(
-            "nothing to judge: no machine note waits, or each was in a batch of the last 24 hours"
-        )
+        typer.echo(review_batch_report.NOTHING)
         return
     _write_private(folder / f"{batch.code}.txt", batch.text)
     share = f" ({batch.shown / batch.places:.0%})" if batch.places else ""
@@ -84,23 +90,108 @@ def review_batch_cmd(
 
 
 def _go_on(folder: Path, reader: str) -> bool:
-    """Hand out the oldest batch again that has its text here and no answer."""
-    for code in review_batch.unfinished(reader):
-        path = folder / f"{code}.txt"
-        if path.is_file():
+    """Go on with the oldest batch that was left: with its answer, if there is one, else with
+    its text."""
+    for code, worth_reading in review_batch.unfinished(reader).items():
+        text, answer = _paths(folder, code)
+        if answer.is_file():
+            typer.echo(f"batch {code}: it is judged, but the answer was not carried out")
+            _next_step(folder, code, reader, judged=True)
+            return True
+        if worth_reading and text.is_file():
             review_batch.hand_out_again(code)
-            path.touch()  # its week begins again as well
+            text.touch()  # its week begins again as well
             typer.echo(f"batch {code}: it was not finished, go on with it")
             _next_step(folder, code, reader)
             return True
     return False
 
 
-def _next_step(folder: Path, code: str, reader: str) -> None:
-    text, answer = folder / f"{code}.txt", folder / f"{code}.answer.txt"
-    typer.echo(f"text: {text}\nanswer: {answer}")
-    if reader == review_batch.CODEX:
+def _paths(folder: Path, code: str) -> tuple[Path, Path]:
+    return folder / f"{code}.txt", folder / f"{code}.answer.txt"
+
+
+def _next_step(folder: Path, code: str, reader: str, judged: bool = False) -> None:
+    text, answer = _paths(folder, code)
+    if not judged:
+        typer.echo(f"text: {text}")
+    typer.echo(f"answer: {answer}")
+    if reader == review_batch.CODEX and not judged:
+        empty = folder / "empty"  # where Codex works: the texts of other projects are not there
+        empty.mkdir(exist_ok=True)
         typer.echo(
-            "Codex can judge it alone: codex exec --ephemeral --ignore-user-config "
-            f"--skip-git-repo-check --sandbox read-only -C {folder} -o {answer} - < {text}"
+            "judge: codex exec --ephemeral --ignore-user-config --skip-git-repo-check "
+            f"--sandbox read-only -C {empty} -o {answer} - < {text}"
         )
+    typer.echo(f"then: kb review verdicts {code} --by MODEL")
+
+
+def review_verdicts_cmd(
+    source: str = typer.Argument(
+        ..., metavar="ANSWER", help="the code of a batch that has an answer, a file, or - (stdin)"
+    ),
+    by: str = typer.Option(..., "--by", help="the model that judged, for example sonnet"),
+    apply: bool = typer.Option(False, "--apply", help="carry it out (default: a dry run)"),
+) -> None:
+    """Show what the verdicts on a batch would do, and with --apply do it.
+
+    keep closes the row; noise, wrong and old archive the note; dup folds it into its copy;
+    confirm leaves it to you (`kb review list --show confirm`). No verdict confirms a note, and
+    `kb review undo-auto --batch CODE` takes the whole batch back. A second --apply after a cut
+    goes on where the first one stopped.
+    """
+    try:
+        by, folder = review_verdicts.judge(by), _folder()
+        code = _batch_of(folder, source)
+        todo = _plan(folder, code, by)
+        if not apply:
+            typer.echo(review_batch_report.preview(todo))
+            typer.echo(f"carry it out with: kb review verdicts {code} --by {by} --apply")
+            return
+        # Before the first change, so that it is on the screen if the run is cut off.
+        typer.echo(f"take this batch back with: {review_batch_report.undo(code)}")
+        raced = review_verdicts.apply(todo)
+    except KBError as e:
+        fail(e)
+    for path in _paths(folder, code):
+        path.unlink(missing_ok=True)
+    typer.echo(review_batch_report.result(code, raced))
+
+
+def _batch_of(folder: Path, source: str) -> str:
+    """The code of the batch. An answer from elsewhere is kept in the folder, so that the code
+    is enough from then on."""
+    reader = review_batch.CODEX if _inside_codex() else review_batch.CLAUDE
+    if _CODE.fullmatch(source):
+        review_verdicts.rows_of(source, reader)  # refuses one that takes no answer any more
+        return source
+    try:
+        text = sys.stdin.read() if source == "-" else Path(source).expanduser().read_text("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise InvalidOperation(f"the answer cannot be read: {e}") from e
+    code = review_verdicts.code_of(text)
+    review_verdicts.rows_of(code, reader)
+    _write_private(_paths(folder, code)[1], text)
+    return code
+
+
+def _plan(folder: Path, code: str, by: str) -> review_verdicts.Plan:
+    """What the answer in the folder would do. A refused one makes room for the next: the text
+    can be judged again."""
+    _text, answer = _paths(folder, code)
+    if not answer.is_file():
+        raise InvalidOperation(f"batch {code} has no answer yet, it belongs into {answer}")
+    try:
+        said = review_verdicts.check(answer.read_text("utf-8", errors="replace"), code)
+        return review_verdicts.plan(said, by)
+    except InvalidOperation:
+        answer.replace(folder / f"{code}.refused.txt")
+        raise
+
+
+def review_batches_cmd() -> None:
+    """Every batch: who judged it, what it did and freed, and the known answers."""
+    try:
+        typer.echo(review_batch_report.table())
+    except KBError as e:
+        fail(e)

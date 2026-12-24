@@ -5,6 +5,7 @@ Written by the owner alone, and shown to whoever may read the project.
 
 from __future__ import annotations
 
+import psycopg
 import pytest
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
@@ -50,6 +51,9 @@ def test_a_guide_is_stored_changed_and_taken_away(acme):
     stored = project_guide.set_guide(acme, GUIDE)
     assert stored == project_guide.get(acme)
     assert stored.text == GUIDE and stored.set_at is not None and stored.set_at.tzinfo
+    assert project_guide.set_guide(acme, GUIDE + "\n") == stored, "it stands since the first time"
+    items.set_project(acme, description="pumps")
+    assert project_guide.get(acme) == stored
     later = project_guide.set_guide(acme, "acme builds pumps.")
     assert later.text == "acme builds pumps." and later.set_at > stored.set_at
     assert project_guide.set_guide(acme, None) == project_guide.get(acme)
@@ -75,6 +79,8 @@ def test_ten_lines_and_a_thousand_characters_fit(acme):
         (" \n\t\n", "needs a text"),
         ("\ufeff", "needs a text"),
         (f"acme deploys with {FALSE_TOKEN}.", "github_token"),
+        # Copied from a page or a draft that had to hide something.
+        ("acme deploys with [HIDDEN:github_token].", "the mark of a hidden secret"),
     ],
 )
 def test_a_text_that_cannot_be_a_guide_is_refused_and_the_old_one_stays(acme, text, why):
@@ -92,6 +98,13 @@ def test_no_guide_for_a_project_that_does_not_exist(kb):
     with pytest.raises(NotFound, match="'acmee' does not exist"):
         project_guide.get("acmee")
     assert items.list_projects() == []  # a slip of the pen registers no project
+
+
+@pytest.mark.parametrize("column", ["guide = 'acme builds pumps.'", "guide_at = now()"])
+def test_the_text_and_its_date_cannot_part(acme, column):
+    """The page shows both, so half of a guide written by hand would break it."""
+    with pytest.raises(psycopg.errors.CheckViolation), db.transaction() as conn:
+        conn.execute(f"UPDATE projects SET {column} WHERE name = 'acme'")  # noqa: S608 — see above
 
 
 def test_only_the_owner_writes_one(acme):
@@ -132,6 +145,7 @@ def test_a_secret_that_only_a_later_rule_knows_is_hidden(acme):
             (f"acme deploys with {FALSE_TOKEN}.", acme),
         )
     assert project_guide.get(acme).text == "acme deploys with [HIDDEN:github_token]."
+    assert project_guide.for_prompt(acme) == project_guide.get(acme).text, "nor told to a model"
 
 
 # --- what to write it from ------------------------------------------------------------------
@@ -196,7 +210,8 @@ def test_the_command_stores_shows_and_removes(acme, tmp_path):
     assert shown.stdout == GUIDE + "\n"  # a file again: `kb project guide acme > guide.txt`
     assert f"3 lines, {len(GUIDE)} characters, since 20" in shown.stderr
 
-    assert _run(acme, "--file", "-", input="From standard input: µs, °C.\n").exit_code == 0
+    stored = _run(acme, "--file", "-", input="From standard input: µs, °C.\n")
+    assert stored.exit_code == 0 and "stored: 1 line, 28 characters" in stored.output
     assert project_guide.get(acme).text == "From standard input: µs, °C."
 
     removed = _run(acme, "--clear")

@@ -58,8 +58,9 @@ def set_guide(project: str, text: str | None) -> Guide:
     away. Owner only.
 
     A text that the scrubber would change is refused instead of cleaned: what is stored must be
-    what its author wrote. The error names the kind of credential, never the value."""
-    scope.require_owner("a project's guide")
+    what its author wrote. The error names the kind of credential, never the value. The same text
+    once more changes nothing: it stands since it was first stored."""
+    scope.require_owner("changing a project's guide")
     if text is not None:
         text = normalize(text)
         lines = len(text.splitlines())
@@ -74,13 +75,14 @@ def set_guide(project: str, text: str | None) -> Guide:
         if clean != text:
             raise InvalidOperation(
                 f"a guide is stored word for word, but the scrubber would change this text: "
-                f"{', '.join(found)}"
+                f"{', '.join(found) or 'the mark of a hidden secret'}"
             )
     with transaction() as conn:
         row = conn.execute(
-            "UPDATE projects SET guide = %s, guide_at = CASE WHEN %s THEN now() END "
-            "WHERE name = %s RETURNING guide_at",
-            (text, text is not None, project),
+            "UPDATE projects SET guide = %(text)s, guide_at = CASE "
+            "WHEN guide = %(text)s THEN guide_at WHEN %(text)s::text IS NOT NULL THEN now() END "
+            "WHERE name = %(project)s RETURNING guide_at",
+            {"text": text, "project": project},
         ).fetchone()
     if row is None:
         raise NotFound(_missing(project))

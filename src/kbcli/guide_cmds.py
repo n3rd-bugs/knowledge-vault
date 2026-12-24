@@ -56,7 +56,8 @@ def _facts(guide: project_guide.Guide) -> str:
     lines, chars = len(guide.text.splitlines()), len(guide.text)
     since, mark = guide.set_at.date().isoformat(), guide_prompt.mark(guide.text)
     off = "" if settings.kb_project_guides else "; ignored, because KB_PROJECT_GUIDES=false"
-    return f"{lines} lines, {chars} characters, since {since}, mark {mark}{off}"
+    count = f"{lines} line{'' if lines == 1 else 's'}, {chars} characters"
+    return f"{count}, since {since}, mark {mark}{off}"
 
 
 def _print_draft(name: str) -> None:

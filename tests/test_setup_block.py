@@ -177,32 +177,56 @@ def test_scripts_of_another_set_are_replaced_by_the_newest_signed_ones(
     assert _tokens(machine) == ["KB_TOKEN_ACME", "KB_TOKEN_GLOBEX"]
 
 
-def test_it_waits_while_an_update_is_installed(machine, url, shelf, monkeypatch):  # noqa: F811
+def test_what_was_only_tried_comes_in_as_a_release(machine, url, shelf, monkeypatch):  # noqa: F811
+    """`update.sh --dry-run` leaves the scripts that it tried beside the installer. The block put
+    them in place, and the machine went on under the version from before."""
+    release(shelf, 8, monkeypatch)
+    machine.auto()
+    young = release(shelf, 1, monkeypatch, kb_mail="# yesterday")  # update.sh is the same
+    before = machine.files()
+    assert machine.update("--dry-run").returncode == 0 and machine.files() == before
+    assert _run(machine, url).returncode == 0
+    assert machine.files() == {name: (shelf / name).read_bytes() for name in before}
+    assert (machine.stamp(), machine.stamp("release")) == (young.version, str(young.released))
+    assert _tokens(machine) == ["KB_TOKEN_ACME", "KB_TOKEN_GLOBEX"]
+
+
+@pytest.mark.parametrize("moment", ["it tries the scripts", "it installs them"])
+def test_it_waits_while_an_update_runs(machine, url, shelf, monkeypatch, moment):  # noqa: F811
     """A session starts, its update runs, and the person asks for one more project. The scripts
     beside the installer are the old ones until the update has ended. They came back over the
     new ones, and the version stayed the new one."""
+    lock, previous = machine.setup / ".update.lock", machine.setup / "previous"
+    script, turn = shelf / "install.sh", machine.hooks / "turn-start.sh"
+    first, last = "place flush-session-to-kb.sh\n", "place kb-mail.sh optional\n"
+    assert all(script.read_text().count(line) == 1 for line in (first, last))
+    # The installer that the block runs gets to its files when the update has just placed its own.
+    late = f"""while [ "${{KB_SETUP_MANIFEST_FILE:-}}" = /dev/null ] && [ -e "{lock}" ] &&
+  ! grep -q '^# new$' "{turn}"; do sleep 0.1; done
+"""
+    script.write_text(script.read_text().replace(first, late + first))
     release(shelf, 9, monkeypatch, turn_start="# old")
     machine.auto()
-    installer = shelf / "install.sh"
-    placed = "place kb-mail.sh optional\n"
-    slow = f'{placed}case "$HOME" in *"a machine") sleep 3 ;; esac\n'
-    installer.write_text(installer.read_text().replace(placed, slow))
+    slow = 'case "$HOME" in *"a machine") sleep 3 ;; esac\n'
+    (shelf / "kb-selftest.sh").write_text(slow + PASSES)
+    script.write_text(script.read_text().replace(last, last + slow))
     new = release(shelf, 8, monkeypatch, turn_start="# new")
     machine.look_again()
-    going_on = machine.setup / "previous"
     real = shutil.which("sleep")
-    machine.program(  # a minute, or as long as the update takes
+    machine.program(  # ten seconds, or as long as the update takes
         "sleep",
         f"""#!/bin/sh
-[ "$1" = 60 ] || exec {real} "$1"
-for _ in $(seq 300); do [ -d "{going_on}" ] && {real} 0.1 || exec {real} 1; done
+[ "$1" = 10 ] || exec {real} "$1"
+for _ in $(seq 300); do [ -e "{lock}" ] && {real} 0.1 || exit 0; done
 """,
     )
     update = threading.Thread(target=machine.update, args=["--auto"])
     update.start()
+    going_on = lock if moment == "it tries the scripts" else previous
     deadline = time.monotonic() + 60
     while not going_on.exists() and time.monotonic() < deadline:
         time.sleep(0.02)
+    assert previous.exists() is (going_on == previous)
     done = _run(machine, url)
     update.join()
     assert done.returncode == 0, done.stderr

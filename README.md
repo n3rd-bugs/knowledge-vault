@@ -172,9 +172,12 @@ enrolment code**; the machine then fetches the scripts and credentials itself (s
 export KB_ENROL_CODE=kbe_…   KB_REST_URL=https://api.<host>
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 if [ -s ~/.claude/kb-trust/allowed_signers ]; then
-  # This machine takes signed scripts only. An update that is being installed ends first.
-  [ ! -d previous ] || sleep 60
-  cmp -s update.sh ~/.claude/hooks/update.sh || bash ~/.claude/hooks/update.sh
+  # This machine takes signed scripts only. An update that is running ends first, and if the
+  # scripts here are not the installed ones, the newest signed release comes first.
+  for i in 1 2 3 4 5 6; do [ ! -e .update.lock ] || sleep 10; done
+  if [ ! -s install.sh ] || LC_ALL=C diff -q . ~/.claude/hooks | grep -q '^Files'; then
+    bash ~/.claude/hooks/update.sh
+  fi
   KB_SETUP_MANIFEST_FILE=/dev/null bash install.sh
 else
   for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \

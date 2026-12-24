@@ -208,6 +208,22 @@ def test_it_says_when_the_notes_had_no_reranker_or_a_search_was_slow(capsys, mon
     assert "took 2.50 s in the median, 2.50 s at most - TOO SLOW\n" in printed
 
 
+def test_the_time_is_that_of_a_search_as_a_session_asks_it(capsys, monkeypatch, out):
+    """Only the trial gives a moment, and with one Postgres reads every passage: 2.3 seconds
+    instead of 0.2 on the real data."""
+    now, real = [0.0], said.search
+
+    def found(*args, before=None, **kwargs):
+        now[0] += 2.3 if before else 0.2
+        return real(*args, before=before, **kwargs)
+
+    monkeypatch.setattr(said, "search", found)
+    monkeypatch.setattr(said_trial, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    note("pump test", "The pump test ended well.")
+    asked(QUESTION)
+    assert "took 0.20 s in the median, 0.20 s at most\n" in run(capsys, "draw", "--out", out)[1]
+
+
 def test_it_leaves_no_trace_in_the_logs_that_the_search_test_is_made_from(capsys, out):
     note("pump test", "The pump test ended well.")
     talk("the pump test ended well")

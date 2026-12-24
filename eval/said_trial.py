@@ -95,8 +95,9 @@ def draw(out: Path, n: int, days: int, seed: int, golden: Path) -> None:
             break
         notes = _notes(question, asked[question])
         reranked += rerank.last_outcome() == "active"
-        begin = time.monotonic()
         passages = said.search(question, k=PASSAGES, before=asked[question], count=False)
+        begin = time.monotonic()  # as a session asks: only a trial names a moment, and that is slow
+        said.search(question, k=PASSAGES, count=False)
         seconds.append(time.monotonic() - begin)
         texts = notes + [_passage(passage) for passage in passages]
         if any(_is_private(text.text, private) for text in texts):

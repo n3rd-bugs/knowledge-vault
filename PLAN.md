@@ -136,7 +136,8 @@ authorization headers; passwords in URLs and after `curl -u`; what is set as `pa
 Session mail with such text is refused.
 
 It knows forms, not meanings. These pass: a password in a sentence, one of fewer than 6 characters, what follows a
-blank, quote or backslash inside one, a short value or a plain word under a quoted key, the inside of a binary
+blank, quote or backslash inside one, a short value or a plain word under a quoted key, a Windows login in a URL or
+after `curl -u` whose user name begins with n, r or t (`ACME\nina`: `\n` reads as a line break), the inside of a binary
 original, and the question and report of a deep-search job. Code and names stay on purpose (`token = mint_token()`,
 `${DB_PASSWORD}`). A transcript line stays valid JSON; one that a rule would break is scrubbed value by value
 (`scrub_lines.py`).

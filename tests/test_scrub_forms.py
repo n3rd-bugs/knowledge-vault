@@ -123,6 +123,7 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "an arrow": (':password=>"%s"', PW, "credential"),
     "a declaration in Go": ('password := "%s"', PW, "credential"),
     "-u with a domain": ("curl --ntlm -u ACME\\bob:%s https://a.b", PW, "basic_auth"),
+    "a URL with a domain": ("smb://ACME\\bob:%s@files.example.com/x", PW, "url_credentials"),
     "-u at the start": ("-u admin:%s \\", PW, "basic_auth"),
     "--token at the start": ("--token %s \\", API, "credential"),
 }
@@ -363,6 +364,7 @@ LEFT_ALONE = [
     "gtk_container_add() and gtk_application_new() return void",
     "Authorization: Bearer <token>",
     '{"url":"https://example.com","author":"me@example.com"}',
+    "see https://example.com\nowner:me@example.com",  # the line break is no domain
 ]
 
 

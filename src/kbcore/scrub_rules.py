@@ -174,12 +174,14 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("age_identity", re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{50,}")),
     # A Google OAuth REFRESH token (offsite_config.store_drive_token): long-lived.
     ("google_refresh_token", re.compile(r"1//0[A-Za-z0-9_\-]{20,}")),
-    # Inline URL userinfo, also without a user name (`redis://:pw@cache`). Scheme and host
-    # stay readable: the note keeps its use, the credential does not survive.
+    # Inline URL userinfo, also without a user name (`redis://:pw@cache`) and with a Windows
+    # domain (`smb://ACME\bob:pw@nas`). Scheme and host stay readable: the note keeps its use,
+    # the credential does not survive.
     (
         "url_credentials",
         _rule(
-            rf"""(://) (?!{_DONE}) [^{_NO}:/@\"`\\]{{0,64}} :
+            rf"""(://) (?!{_DONE}) [^{_NO}:/@\"`\\]{{0,64}}
+                 (?: \\{{1,7}}(?![nrt]|u00[01]) [^{_NO}:/@\"`\\]{{1,64}} )? :
                  (?! {_DONE} | \$[({{] | (?: {_VARIABLE} | \{{+[\w.!:]+\}}+ | <[\w-]+> ) @ )
                  [^{_NO}@/\"`\\] (?: (?![@/]) {_ANY} | ' ){{0,127}} (?=@)"""
         ),

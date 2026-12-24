@@ -1,0 +1,125 @@
+"""kbcore.project_guide — what a stranger has to know to read a project's sessions (PLAN.md §7.2).
+
+At most ten lines: what the project is, which words need explaining, what is worth keeping and
+what is only the state of a day. Only the owner writes one, because it decides which notes a
+project gets. Whoever may read the project may read its guide.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel
+
+from kbcore import read_mask, scope
+from kbcore.db import connect, transaction
+from kbcore.errors import InvalidOperation, NotFound
+from kbcore.ingest import normalize
+from kbcore.scrub import scrub
+from kbcore.summary_need import HOOK_TOOLS
+
+MAX_LINES = 10
+MAX_CHARS = 1000
+
+#: How the access log calls a note that a session opened, and one that it was only shown.
+OPENED = "mcp.kb_get"
+SHOWN = ("mcp.kb_search", *HOOK_TOOLS)
+#: So much of a note's text is enough to see what it is about.
+EXCERPT = 300
+
+
+class Guide(BaseModel):
+    text: str = ""  # "" = the project has none
+    set_at: datetime | None = None
+
+
+class UsedNote(BaseModel):
+    item_id: int
+    type: str
+    title: str
+    text: str
+    opened: int
+    shown: int
+
+
+def _missing(project: str) -> str:
+    return f"project {project!r} does not exist"
+
+
+def set_guide(project: str, text: str | None) -> Guide:
+    """Store ``text`` as the guide of ``project`` and return it as stored; None takes the guide
+    away. Owner only.
+
+    A text that the scrubber would change is refused instead of cleaned: what is stored must be
+    what its author wrote. The error names the kind of credential, never the value."""
+    scope.require_owner("a project's guide")
+    if text is not None:
+        text = normalize(text)
+        lines = len(text.splitlines())
+        if not text:
+            raise InvalidOperation("a guide needs a text")
+        if lines > MAX_LINES or len(text) > MAX_CHARS:
+            raise InvalidOperation(
+                f"a guide has at most {MAX_LINES} lines and {MAX_CHARS} characters; "
+                f"this text has {lines} and {len(text)}"
+            )
+        clean, found = scrub(text)
+        if clean != text:
+            raise InvalidOperation(
+                f"a guide is stored word for word, but the scrubber would change this text: "
+                f"{', '.join(found)}"
+            )
+    with transaction() as conn:
+        row = conn.execute(
+            "UPDATE projects SET guide = %s, guide_at = CASE WHEN %s THEN now() END "
+            "WHERE name = %s RETURNING guide_at",
+            (text, text is not None, project),
+        ).fetchone()
+    if row is None:
+        raise NotFound(_missing(project))
+    return Guide(text=text or "", set_at=row[0])
+
+
+@read_mask.masked
+def get(project: str) -> Guide:
+    """The guide of ``project``. One that the caller may not read looks like a missing one."""
+    scope.assert_readable(project, _missing(project))
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT guide, guide_at FROM projects WHERE name = %s", (project,)
+        ).fetchone()
+    if row is None:
+        raise NotFound(_missing(project))
+    return Guide(text=row[0] or "", set_at=row[1])
+
+
+def draft(project: str, limit: int = 40) -> list[UsedNote]:
+    """What a guide can be written from: the project's notes in use that sessions opened most,
+    then those that they were shown most. Owner only.
+
+    The texts are cut after the mask: half a token has no shape that a rule knows."""
+    scope.require_owner("a draft for a guide")
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT i.id, i.type, i.title, i.body,
+                   count(*) FILTER (WHERE a.tool = %(opened)s) AS opened,
+                   count(*) FILTER (WHERE a.tool <> %(opened)s) AS shown
+              FROM items i JOIN access_log a ON a.item_id = i.id AND a.tool = ANY(%(used)s)
+             WHERE i.project = %(project)s AND i.status = 'active'
+               AND i.type NOT IN ('summary', 'report')
+             GROUP BY i.id
+             ORDER BY opened DESC, shown DESC, i.id DESC
+             LIMIT %(limit)s
+            """,
+            {"opened": OPENED, "used": [OPENED, *SHOWN], "project": project, "limit": limit},
+        ).fetchall()
+    notes = read_mask.hidden(
+        [
+            UsedNote(item_id=id_, type=type_, title=title, text=body, opened=opened, shown=shown)
+            for id_, type_, title, body, opened, shown in rows
+        ]
+    )
+    for note in notes:
+        note.text = " ".join(note.text.split())[:EXCERPT]
+    return notes

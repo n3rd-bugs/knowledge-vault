@@ -114,6 +114,9 @@ An item has a type (`note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pat
 
 Entities come from tags and `code_ref`, without a model.
 
+A project may have a guide (`project_guide.py`): at most ten lines by the owner on what it is, which words need
+explaining and what is worth keeping. `kb project guide` writes it, and whoever may read the project sees it on its page.
+
 ## 5. Core pipeline (`kbcore`)
 
 ### 5.1 Ingest (`ingest.py`)

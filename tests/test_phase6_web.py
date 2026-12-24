@@ -55,6 +55,8 @@ WRITE_NAMES = {
     "supersede_for_review",
     # KB 68379 (2026-11-18): the triage rest stamp (a review_queue.detail write).
     "rest_failed_triage",
+    # What the models are told about a project decides which notes it gets: the page only shows it.
+    "set_guide",
 }
 
 # A11-3: the ONLY kbweb module permitted to mutate knowledge, and the EXACT set of

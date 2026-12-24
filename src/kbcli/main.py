@@ -17,6 +17,7 @@ from kbcli import (
     eval_cmds,
     graph_cmds,
     group_cmds,
+    guide_cmds,
     help_cmds,
     hooks_cmds,
     principal_cmds,
@@ -35,6 +36,7 @@ app = typer.Typer(help="Knowledge Vault CLI", no_args_is_help=True)
 project_app = typer.Typer(help="Project registry commands")
 app.add_typer(project_app, name="project")
 project_app.add_typer(group_cmds.group_app, name="group")
+project_app.command("guide")(guide_cmds.guide_cmd)
 app.add_typer(review_cmds.review_app, name="review")
 app.add_typer(principal_cmds.principal_app, name="principal")
 app.add_typer(eval_cmds.eval_app, name="eval")

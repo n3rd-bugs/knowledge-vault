@@ -265,12 +265,17 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 ## 8. CLI (`kb`)
 
 `uv run kb <cmd>`:
-`add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`, `project set`,
-`trace`, `similar`, `stats`, `scrub-audit`,
+`add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`,
+`project {set,guide}`, `trace`, `similar`, `stats`, `scrub-audit`,
 `review {list,promote,reject,supersede,apply}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`.
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no
 `kb timeline` CLI command.)
+
+**A guide for a project** says in at most ten lines what a stranger has to know to read its sessions: what the
+project is, which words need explaining, what is worth keeping. `kb project guide acme --draft` prints the
+questions and the project's most used notes, so that a session can write it. `--file F` stores it, `--clear`
+takes it away, and without an option the command shows it, as the project's page does.
 
 ## 8.5 Raw data: what is kept, and re-running the pipeline over it
 

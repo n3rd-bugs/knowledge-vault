@@ -18,6 +18,14 @@
   {% endif %}
 </div>
 
+{% if guide.text %}
+<h4>guide</h4>
+<pre>{{ guide.text }}</pre>
+<p class="prov">What a stranger has to know to read this project's sessions. Since <time>{{ guide.set_at.date().isoformat() }}</time></p>
+{% elif is_owner %}
+<p class="prov">No guide yet. Start one on the server: <span class="mono">kb project guide {{ p.name }} --draft</span></p>
+{% endif %}
+
 {% if tags %}
 <h4>tags</h4>
 <p class="tag-cloud">

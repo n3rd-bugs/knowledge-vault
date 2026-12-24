@@ -14,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from kbcore import scope
+from kbcore import project_guide, scope
 from kbcore.browse import list_tags
 from kbcore.config import settings
 from kbcore.errors import NotFound
@@ -45,6 +45,7 @@ def project_view(request: Request) -> Response:  # GET /project/{name}
         "project.html",
         {
             "p": info,
+            "guide": project_guide.get(name),
             "entries": timeline(name, limit=25),
             "tags": list_tags(project=name, limit=40),
         },

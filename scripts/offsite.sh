@@ -257,7 +257,8 @@ cmd_space() {
   # Bounded: the nightly backup waits for this answer, which is no part of the backup.
   about="$(timeout -k 5 60 "${RCLONE_BIN}" about --json "${KB_RCLONE_REMOTE}" | tr -d '[:space:]')" \
     || die "rclone about failed: the free space is not known"
-  [[ "${about}" =~ ^\{(\"[a-z]+\":[0-9]+,?)+\}$ ]] || die "rclone about gave no numbers"
+  # An account that holds more than its limit has less than nothing free.
+  [[ "${about}" =~ ^\{(\"[a-z]+\":-?[0-9]+,?)+\}$ ]] || die "rclone about gave no numbers"
   printf '%s\n' "${about}"
 }
 

@@ -136,6 +136,19 @@ def test_a_push_that_finds_no_room_still_reads_it(server):
     assert calls[-1] == "about" and status["drive"]["free"] == 100 * GB
 
 
+def test_an_account_over_its_limit_is_an_alert(server, four_weeks):
+    """As when a paid plan ends: the limit falls below what lies there."""
+    server["night"]()
+    over = {**ABOUT, "total": 15 * GB, "free": -85 * GB}
+    (server["root"] / "about.json").write_text(json.dumps(over))
+    _, _, status = server["night"]()
+    assert status["drive"]["readings"][-1][1] == 100 * GB, "what lies there has not changed"
+    counts, now = {"backup": status}, datetime.now(UTC)
+    said = "ALERT: Drive has no room for 3 more nights, -85.0 GB free"
+    assert drive_alert_lines(counts, now) == [said]
+    assert drive_line(counts, now) == ["Drive: -85 GB free of 15, 8 GB in the trash"]
+
+
 def test_the_backup_after_the_pass_keeps_the_reading(server):
     _, _, night = server["night"]()
     _, calls, after = server["night"](*POST_PASS)

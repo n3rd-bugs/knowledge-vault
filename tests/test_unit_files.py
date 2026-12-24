@@ -268,6 +268,14 @@ def test_consolidate_waits_for_readiness_not_a_phantom_target():
         assert "exit 1" in pres, f"{name}'s wait cannot fail the unit"
 
 
+def test_the_worker_has_room_for_a_pass_on_request():
+    """Such a pass runs inside kb-worker, and its scan for near notes takes about 20 KB for each
+    note of a project on top of 100 MB. A kill there leaves the request "running" for hours, so
+    there must be room for twice the 34,000 notes of the largest project (December 2026)."""
+    (limit,) = values("kb-worker.service", "Service", "MemoryMax")
+    assert limit.endswith("G") and int(limit[:-1]) * 1024**2 >= 100 * 1024 + 2 * 34_000 * 20
+
+
 def test_the_tiktoken_cache_is_persistent_across_boots():
     """The default cache lives under /tmp — tmpfs here — so every boot wiped it
     and the first chunker call re-downloaded the BPE. A catch-up with no network

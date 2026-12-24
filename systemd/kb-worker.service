@@ -26,7 +26,9 @@ ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do docker exec kb-db pg_isready -
 ExecStart=%h/kb/repo/.venv/bin/python -m kbworker.watcher
 Restart=on-failure
 RestartSec=3
-MemoryMax=1G
+# A pass on request (kb consolidate-now) runs in this process, and its scan for near notes
+# holds all vectors of a project: 784 MB for 34,000 notes. The nightly pass has its own unit.
+MemoryMax=2G
 NoNewPrivileges=true
 
 [Install]

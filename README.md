@@ -171,13 +171,20 @@ enrolment code**; the machine then fetches the scripts and credentials itself (s
 ```bash
 export KB_ENROL_CODE=kbe_…   KB_REST_URL=https://api.<host>
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
-for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
-         kb-mcp-call.sh notify-complete.sh turn-start.sh \
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
-  printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" |
-    curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
-done
-bash install.sh
+if [ -s ~/.claude/kb-trust/allowed_signers ]; then
+  # This machine takes signed scripts only. An update that is being installed ends first.
+  [ ! -d previous ] || sleep 60
+  cmp -s update.sh ~/.claude/hooks/update.sh || bash ~/.claude/hooks/update.sh
+  KB_SETUP_MANIFEST_FILE=/dev/null bash install.sh
+else
+  for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
+           kb-mcp-call.sh notify-complete.sh turn-start.sh \
+           kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+    printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" |
+      curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
+  done
+  bash install.sh
+fi
 ```
 
 `install.sh` registers **five** events (one dispatcher hook each) and auto-detects the transport,

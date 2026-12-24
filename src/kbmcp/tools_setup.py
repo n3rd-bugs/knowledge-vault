@@ -148,13 +148,20 @@ def build_setup_guide(
 export KB_REST_URL={url}
 export KB_ENROL_CODE={enrol.code}   # single use, expires in ~{mins} min
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
-for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
-         kb-mcp-call.sh notify-complete.sh turn-start.sh \
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
-  printf 'ipv4\\nheader = "Authorization: Bearer %s"\\n' "$KB_ENROL_CODE" |
-    curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
-done
-bash install.sh && {{
+if [ -s ~/.claude/kb-trust/allowed_signers ]; then
+  # This machine takes signed scripts only. An update that is being installed ends first.
+  [ ! -d previous ] || sleep 60
+  cmp -s update.sh ~/.claude/hooks/update.sh || bash ~/.claude/hooks/update.sh
+  KB_SETUP_MANIFEST_FILE=/dev/null bash install.sh
+else
+  for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
+           kb-mcp-call.sh notify-complete.sh turn-start.sh \
+           kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+    printf 'ipv4\\nheader = "Authorization: Bearer %s"\\n' "$KB_ENROL_CODE" |
+      curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
+  done
+  bash install.sh
+fi && {{
   ~/.claude/hooks/kb-flush-backfill.sh          # what this box never captured
   ~/.claude/hooks/kb-flush-backfill.sh --push   # send it
 }}
@@ -164,9 +171,10 @@ That fetches the hooks, redeems the code for {auth}, and registers the hooks. Th
 **`{enrol.project}`**: the hooks file a folder under its name in lower case, with `-` for whatever
 is no letter or digit. The installer's `config:` line says how this machine sends.
 
-**For each further project** run the block of a new `kb_setup(project=...)`: on a machine that is
-set up it adds that project's token and leaves the rest alone. `export KB_MACHINE=<name>` first if
-another machine has the same host name (Git Bash and WSL on one PC, cloned VMs).
+**For each further project** run the block of a new `kb_setup(project=...)`: on a machine that knows
+this KB's key (`~/.claude/kb-trust`) it adds that project's token and leaves the rest alone. A
+machine with older hooks gets the current scripts and the key as well. `export KB_MACHINE=<name>`
+first if another machine has the same host name (Git Bash and WSL on one PC, cloned VMs).
 
 If no token was added, the installer's last lines say why (exit code 3). A code works once and
 not for long: ask for a new one rather than reusing this message.

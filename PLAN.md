@@ -338,10 +338,12 @@ that a starting session looks for a release, once a day and beside the session, 
   machine (§9), and that release is not tried there again.
 
 So whoever controls the tunnel, a container or the network can keep a machine on its old scripts, or bring it to any
-later release that was signed once, a withdrawn one too, and no more. Whoever has the owner's account on this server has
-the key too. `KB_HOOK_AUTO_UPDATE=0` in a machine's `kb-flush.env` leaves
-updates to its owner, `KB_HOOK_UPDATE_DAYS` changes the week. A machine without the key, or with an `ssh-keygen` older
-than 8.1, is updated by hand; then the KB's own digests are the only check.
+later release that was signed once, a withdrawn one too, and no more. The block that `kb_setup` prints for one more
+project keeps to this: on a machine that knows the key it takes no script that is not signed, and runs the installer
+that the last update left there. Only the text of the block is not signed; kb-mcp prints it, and a person runs it.
+Whoever has the owner's account on this server has the key too. `KB_HOOK_AUTO_UPDATE=0` in a machine's `kb-flush.env`
+leaves updates to its owner, `KB_HOOK_UPDATE_DAYS` changes the week. A machine without the key, or with an `ssh-keygen`
+older than 8.1, is updated by hand; then the KB's own digests are the only check.
 
 ### 7.3 The nightly pass (`consolidate.py`)
 

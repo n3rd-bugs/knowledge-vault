@@ -495,6 +495,7 @@ ENROL_WHY=""
 ENROL_NOT="KB_ENROL_CODE was NOT used"
 ENROL_NEW=0    # 1 = this run writes kb-flush.env
 ENROL_PERSON=0 # 1 = the token is a person's, not this machine's own
+STOPPED=0      # 1 = kb-flush.env was moved away, which stops the hooks
 MODE=""
 TOKENS="$HOME/.claude/kb-tokens.env"
 kb_env_text() { # FILE KEY -> the value on the key's last line, read WITHOUT running the file
@@ -697,6 +698,12 @@ if [ -n "$ENROL_WHY" ] && [ ! -f "$CFG" ]; then
   # An installer that could not configure the machine must say so in its EXIT
   # CODE, not merely in its output: callers script this (KB 1198).
   exit 3
+elif [ ! -f "$CFG" ] && [ -n "${KB_SETUP_MANIFEST_FILE:-}" ]; then
+  # Only an update brings that list, and it updates machines that are set up. Whoever stopped the
+  # hooks, maybe while this update was running already, gets no new settings: they would start
+  # everything again, and nobody would know.
+  STOPPED=1
+  MODE="not there: the hooks are stopped, and an update does not start them again"
 elif [ ! -f "$CFG" ]; then
   # Create the config with owner-only perms BEFORE the bearer token is written.
   # Under the default umask 022 a plain '>' redirect would create $CFG as 0644,
@@ -1217,7 +1224,9 @@ if [ "$SWEEP_INTERVAL" = "<non-numeric>" ] || [ "$SWEEP_INTERVAL" -eq 0 ] 2>/dev
 elif [ "$SWEEP_INTERVAL" -lt 60 ] 2>/dev/null; then
   SWEEP_LOWTXT="KB_SWEEP_INTERVAL=$SWEEP_INTERVAL${SWEEP_SRC_I} is under the timer's 60s floor; the hooks' piggyback trigger still runs the sweep every ${SWEEP_INTERVAL}s"
 fi
-if kb_is_windows; then
+if [ "$STOPPED" = 1 ]; then # what the settings say about the timer cannot be read now
+  SWEEP_NOTE="left as it is (the hooks are stopped)"
+elif kb_is_windows; then
   if [ -n "$SWEEP_OFFTXT" ]; then
     SWEEP_NOTE="not scheduled (Windows; $SWEEP_OFFTXT)"
   else

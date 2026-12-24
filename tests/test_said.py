@@ -120,10 +120,10 @@ def test_a_text_of_many_sessions_leaves_room_for_the_others():
         talk(f"daily{n}", "write the report about the pump test", minute=n)
     talk("s1", "the pump test is over", minute=-60)
     talk("s2", "a pump test at last", minute=-90)
-    assert found("pump test") == [
-        "write the report about the pump test",
-        "the pump test is over",
-        "a pump test at last",
+    assert [(p.session_id, p.text) for p in said.search("pump test")] == [
+        ("daily129", "write the report about the pump test"),
+        ("s1", "the pump test is over"),
+        ("s2", "a pump test at last"),
     ]
 
 

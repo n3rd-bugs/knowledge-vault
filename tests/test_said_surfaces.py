@@ -126,8 +126,9 @@ def test_the_command_shows_what_was_said_around_a_passage():
 
 
 def test_the_command_says_so_when_nothing_is_found():
+    talk("s1", "the pump test of example", project="example")
     assert run("search", "--said", "zorblt") == (0, "no conversation holds these words\n")
-    assert run("search", "--said", "zorblt", "-p", "acme") == (
+    assert run("search", "--said", "pump test", "-p", "acme") == (
         0,
         "no conversation of project acme holds these words\n",
     )

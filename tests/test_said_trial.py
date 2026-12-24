@@ -6,10 +6,12 @@ Questions, notes and conversations are invented, the private test questions too.
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -125,6 +127,21 @@ def test_the_sheet_tells_nobody_which_side_a_text_is_from(capsys, out):
         assert (out / name).stat().st_mode & 0o777 == 0o600
 
 
+def test_the_texts_of_both_sides_are_mixed(capsys, out):
+    """If the notes always stood first, whoever marks would soon know which side is which."""
+    note("pump test", "The pump test ended well.")
+    for speaker in ("person", "summary", "agent"):
+        talk(f"the pump test ended, {speaker[0]}", speaker=speaker)
+    for n in range(9):
+        asked(f"pump test number {n}")
+    run(capsys, "draw", "--out", out)
+    places = [
+        "".join(letter for letter, source in texts.items() if "note" in source)
+        for texts in key_of(out).values()
+    ]
+    assert len(places) == 9 and len(set(places)) > 2, places
+
+
 def test_a_question_of_the_private_test_is_never_drawn_nor_shown(capsys, out):
     note("pump test", "The pump test ended well.")
     asked(QUESTION)
@@ -153,7 +170,7 @@ def test_so_many_different_questions_of_the_last_days_and_the_same_again(capsys,
     for n in range(8):
         asked(f"pump test number {n}", hours_ago=n)
     asked("Pump  test\nnumber 3", hours_ago=2)  # the same as another
-    asked("pump test of last month", hours_ago=30 * 24)
+    asked("pump test of last month", hours_ago=21 * 24 + 1)
     sheets = []
     for name, seed in (("one", 29), ("two", 29), ("three", 30)):
         code, printed = run(
@@ -165,6 +182,30 @@ def test_so_many_different_questions_of_the_last_days_and_the_same_again(capsys,
     drawn = re.findall(r"^> (pump test number \d|Pump {2}test)$", sheets[0], re.M | re.I)
     assert len(set(drawn)) == 5
     assert "last month" not in "".join(sheets)
+
+
+def test_a_question_that_found_nothing_counts_and_one_of_a_hook_does_not(capsys, out):
+    """The first is what the trial is for, and only the record of misses holds it."""
+    asked("pump test without an answer")  # there is no note yet
+    note("pump test", "The pump test ended well.")
+    search.search("pump test of a hook", tool="rest.recall")
+    code, printed = run(capsys, "draw", "--out", out)
+    assert code == 0 and "1 questions in the last 21 days" in printed
+    assert "\n> pump test without an answer\n" in (out / "sheet.md").read_text()
+
+
+def test_it_says_when_the_notes_had_no_reranker_or_a_search_was_slow(capsys, monkeypatch, tmp_path):
+    note("pump test", "The pump test ended well.")
+    asked(QUESTION)
+    printed = run(capsys, "draw", "--out", tmp_path / "one")[1]
+    assert "NOT FAIR: the notes had no reranker for 1 of 1 questions" in printed
+    assert "TOO SLOW" not in printed
+    monkeypatch.setattr(said_trial.rerank, "last_outcome", lambda: "active")
+    clock = itertools.count(step=2.5)  # each look at it is 2.5 seconds later
+    monkeypatch.setattr(said_trial, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    printed = run(capsys, "draw", "--out", tmp_path / "two")[1]
+    assert "NOT FAIR" not in printed
+    assert "took 2.50 s in the median, 2.50 s at most - TOO SLOW\n" in printed
 
 
 def test_it_leaves_no_trace_in_the_logs_that_the_search_test_is_made_from(capsys, out):

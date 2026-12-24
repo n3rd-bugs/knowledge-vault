@@ -20,7 +20,7 @@ from typer.testing import CliRunner
 
 from kbcli.main import app
 from kbcore import db, ingest_queue, said, scope, scrub_audit
-from kbcore.config import settings
+from kbcore.config import Settings, settings
 from kbcore.errors import InvalidOperation
 from kbworker import container_watch, said_build, silence_watch, watcher
 from kbworker.consolidate import ADVISORY_KEY
@@ -233,30 +233,32 @@ def test_messages_of_one_speaker_go_together_up_to_a_thousand_characters():
             0,
             assistant("a" * 400),
             tool_result("TOOL OUTPUT"),
-            assistant("b" * 400),
+            assistant("b" * 598),
             assistant("c" * 400),
+            assistant("d" * 599),
             user("one"),
             user("two"),
-            assistant("d"),
+            assistant("e"),
         )
     )
     build()
     assert passages() == [
-        ("s1", "claude", "", "a" * 400 + "\n\n" + "b" * 400),
+        ("s1", "claude", "", "a" * 400 + "\n\n" + "b" * 598),
         ("s1", "claude", "", "c" * 400),
-        ("s1", "person", "c" * 300, "one"),
+        ("s1", "claude", "", "d" * 599),
+        ("s1", "person", "d" * 300, "one"),
         ("s1", "person", "one", "two"),
-        ("s1", "claude", "", "d"),
+        ("s1", "claude", "", "e"),
     ]
 
 
 def test_a_bare_yes_carries_the_question_also_from_the_row_before_it():
     """The hooks send after a reply, so the answer to a question usually opens the next row."""
-    queue(said_at(0, assistant("Shall I delete the old valve table?")))
+    queue(said_at(0, user("hello"), assistant("Shall I delete the old valve table?")))
     queue(said_at(5, user("yes")))
     queue(said_at(5, user("yes")), uri="session:s2")
     build()
-    assert passages()[1:] == [
+    assert passages()[2:] == [
         ("s1", "person", "Shall I delete the old valve table?", "yes"),
         ("s2", "person", "", "yes"),
     ]
@@ -267,8 +269,12 @@ def test_a_session_name_counts_only_within_its_project():
     front of another's."""
     queue(said_at(0, assistant("Shall I ship it to Globex?")), uri="chat 1", project="globex")
     queue(said_at(5, user("yes")), uri="chat 1", project="acme")
+    queue(said_at(5, user("yes")), uri="chat 1", project="globex")
     build()
-    assert passages()[1] == ("chat 1", "person", "", "yes")
+    assert passages()[1:] == [
+        ("chat 1", "person", "", "yes"),
+        ("chat 1", "person", "Shall I ship it to Globex?", "yes"),  # no copy of the other one
+    ]
 
 
 def test_what_was_before_ends_where_the_person_begins_to_speak():
@@ -330,14 +336,17 @@ def test_a_text_that_is_a_little_long_stays_whole():
 def test_a_secret_from_an_old_row_is_never_stored():
     """Also not when it lies across a cut, or has a NUL in it: half a secret has no form that a
     rule knows, and the row is from before the rule."""
-    across = "x " * 490 + FAKE_TOKEN + " y" * 490
+    across = "the-long-name-" * 70 + f",{FAKE_TOKEN}," + "-of-a-valve" * 30
+    assert not any(FAKE_TOKEN in piece for piece in said_build.cut(across))
+    lines = f"{'0' * 64}\n" * 25
+    key = f"-----BEGIN RSA PRIVATE KEY-----\n{lines}-----END RSA PRIVATE KEY-----"
     with_nul = f"the token is {FAKE_TOKEN[:20]}\x00{FAKE_TOKEN[20:]}"
-    queue(said_at(0, assistant(across), user(with_nul), user("and now?")))
+    queue(said_at(0, assistant(across), user(with_nul), assistant(key), user("and now?")))
     queue(f"the login of the old bench is {FAKE_TOKEN}\n" * 40, uri="/home/me/x/s2.jsonl:0-900")
     build()
     whole = json.dumps(passages())
     assert "ghp_" not in whole and "0" * 8 not in whole
-    assert "[REDACTED:github_token]" in whole
+    assert "[REDACTED:github_token]" in whole and "[REDACTED:private_key]" in whole
     assert rows("SELECT count(*) FROM said_passages WHERE text LIKE '%%and now?%%'") == [(1,)]
 
 
@@ -406,6 +415,14 @@ def test_an_old_row_of_plain_text_has_no_speaker_and_shows_no_path():
     assert said_rows() == {row: 1}
 
 
+def test_a_short_piece_of_plain_text_is_known_by_its_name():
+    """Two lines that do not parse could also be the ends of two records that were cut."""
+    text = "It was the timeout.\nThe valve stays closed now."
+    queue(text, uri="/home/me/.claude/projects/-srv-acme/0b1c2d3e.jsonl:4096-8192#p2")
+    build()
+    assert passages() == [("0b1c2d3e", "unknown", "", text)]
+
+
 def test_what_the_program_puts_into_plain_text_goes_also_without_a_line_of_its_own():
     """The error output of a command follows its output at once, and an older client indents
     the parts of a command."""
@@ -452,6 +469,14 @@ def test_a_part_of_a_long_record_is_not_taken_for_plain_text(piece):
     assert said_rows() == {row: 0}
 
 
+def test_half_written_lines_between_whole_ones_make_no_plain_text():
+    """A full disk, a computer that went off: the other lines still say who spoke."""
+    lines = [said_at(n, user(f"question {n}")) + '{"type":"user","mess\n' for n in range(4)]
+    queue("".join(lines))
+    build()
+    assert [row[1::2] for row in passages()] == [("person", f"question {n}") for n in range(4)]
+
+
 def test_somebody_who_writes_about_a_tag_loses_nothing():
     text = "The prompt begins with\n<system-reminder>\nand nobody closes it.\nWhat now?"
     queue(said_at(0, user(text)))
@@ -496,6 +521,15 @@ def test_two_processes_at_once_leave_the_same_passages_once():
         worker.join(60)
     assert passages() == alone
     assert said.status().cut == 24
+
+
+def test_the_slower_of_two_processes_changes_nothing():
+    row, pieces = said.Row(1, "acme", "", None, NOON), [said.Piece(NOON, "person", "hello")]
+    with db.connect() as conn:
+        assert said.store_passages(conn, row, "s1", pieces)
+        assert not said.store_passages(conn, row, "s1", pieces)
+        assert not said.store_passages(conn, row, "s1", None)
+    assert texts() == ["hello"] and said_rows() == {1: 1}
 
 
 def test_a_session_that_is_sent_again_in_other_pieces_stays_once():
@@ -553,6 +587,24 @@ def test_a_transaction_that_breaks_leaves_nothing_of_its_row(monkeypatch):
         with pytest.raises(psycopg.IntegrityError):
             said.store_passages(conn, row, "s1", bad)
     assert passages() == [] and said_rows() == {}
+
+
+def test_a_moment_of_trouble_with_the_database_costs_no_row(monkeypatch):
+    """Somebody holds the table, or the disk is full: no fault of the row, so it is cut later."""
+    row = queue(said_at(0, user("hello")))
+    store, trouble = said.store_passages, [psycopg.errors.LockNotAvailable("lock timeout")]
+
+    def first_no_then_yes(*args):
+        if trouble:
+            raise trouble.pop()
+        return store(*args)
+
+    monkeypatch.setattr(said, "store_passages", first_no_then_yes)
+    with pytest.raises(psycopg.errors.LockNotAvailable):
+        build()
+    assert said_rows() == {}
+    build()
+    assert said_rows() == {row: 1}
 
 
 def test_the_queue_itself_is_never_changed():
@@ -678,16 +730,18 @@ def test_kb_worker_goes_on_at_once_or_looks_again_later(monkeypatch, clock, done
     assert calls == [1000.0, 1000.0 + again_after]
 
 
+def test_it_is_off_until_the_owner_switches_it_on():
+    assert Settings.model_fields["kb_said"].default is False
+    assert "\nKB_SAID=false\n" in (ROOT / ".env.example").read_text()
+
+
 def test_switched_off_nothing_is_cut_and_nothing_asked(monkeypatch):
     monkeypatch.setattr(settings, "kb_said", False)
     _conversation("s1")
-
-    def never(*_args, **_kw):
-        raise AssertionError("asked although it is off")
-
-    monkeypatch.setattr(said_build, "connect", never)
+    asked: list[str] = []  # an error in here would be caught by keep_up, and nobody would see it
+    monkeypatch.setattr(said_build, "connect", lambda: asked.append("the database"))
     said_build.keep_up()
-    assert said_rows() == {}
+    assert asked == [] and said_rows() == {}
 
 
 def _loop(monkeypatch, tmp_path, ticks: int) -> list[str]:

@@ -29,6 +29,8 @@ from tests.review_batch_notes import (
 
 pytestmark = pytest.mark.usefixtures("kb")
 
+A_SECRET = "ghp_" + "0" * 36
+
 
 @pytest.fixture(autouse=True)
 def _knobs(monkeypatch) -> Iterator[None]:
@@ -114,6 +116,16 @@ def test_the_dry_run_names_the_twenty_that_were_shown_most():
     assert named == [(str(n), f"{n:02}") for n in range(22, 2, -1)]
     assert "  ... and 3 more, shown less often" in out
     assert "0 would be kept. Worth your yes: 0." in out
+
+
+def test_the_dry_run_hides_a_secret_in_a_title():
+    item, _qid = note("one")
+    with db.transaction() as conn:  # as a version without the rule for it stored the note
+        conn.execute("UPDATE items SET title = %s WHERE id = %s", (f"key {A_SECRET}", item))
+    code, _text, reply = _opened()
+    reply.write_text(answer(code, others="noise: empty"))
+    out = kb_review("verdicts", code, "--by", "sonnet")
+    assert "ghp_" not in out and '  0x acme "key ' in out
 
 
 def test_an_answer_may_come_from_a_file_or_from_the_command_before_it(tmp_path):
@@ -222,6 +234,26 @@ def test_a_cut_run_is_finished_on_another_day(monkeypatch):
     assert "it is judged" in kb_review("batch")
     kb_review("verdicts", code, "--by", "sonnet", "--apply")
     assert status(item)[0] == "archived" and row(qid)[0]
+
+
+def test_a_cut_run_that_was_taken_back_is_not_offered_again(monkeypatch):
+    from kbcore import review_verdicts
+
+    gone, _qid = note("gone")
+    note("kept")
+    code, _text, reply = _opened()
+    reply.write_text(answer(code, {gone: "noise: empty"}))
+
+    def power_cut(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(review_verdicts, "close_kept", power_cut)
+        kb_review("verdicts", code, "--by", "sonnet", "--apply", exit_code=130)
+    kb_review("undo-auto", "--batch", code)
+    handed_out(code, hours_ago=2)
+    assert status(gone)[0] == "active" and reply.is_file()
+    assert kb_review("batch").startswith("nothing to judge"), "its verdicts would be refused"
 
 
 # --- beside the nightly pass, and switched off ---------------------------------

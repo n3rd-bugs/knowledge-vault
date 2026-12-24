@@ -274,23 +274,32 @@ def test_a_note_cannot_pass_for_another_row():
     assert [line for line in text.splitlines() if line.startswith("## ")] == ["## acme"]
 
 
-def test_secrets_are_hidden_also_across_a_cut():
-    old = ingest("acme", "note", "Old", "old " * 58 + A_SECRET + " tail")
-    item, _ = note("secret", body="body " * 78 + A_SECRET, quote="quote " * 32 + A_SECRET)
+@pytest.mark.parametrize("cut", [False, True], ids=["in the text", "where it is cut"])
+def test_secrets_are_hidden(cut):
+    old = ingest("acme", "note", "Old", "an old note")
+    item, _ = note("secret")
     close_to_x(old, 1.0)
     close_to_x(item, 1.0)
     with db.transaction() as conn:  # as a version without the rule for it stored them
-        for column, words, i in (("body", "old " * 58, old), ("body", "body " * 78, item)):
-            conn.execute(
-                f"UPDATE items SET {column} = %s WHERE id = %s", (words + A_SECRET + " tail", i)
+        for column, shown_chars, i in (
+            ("title", 100, item),
+            ("body", 400, item),
+            ("quote", 200, item),
+            ("title", 100, old),
+            ("body", 240, old),
+        ):
+            text = f"{'word ' * (shown_chars // 5 - 1 if cut else 1)}{A_SECRET} tail"
+            change = (
+                "meta = meta || jsonb_build_object('quote', %s::text)"
+                if column == "quote"
+                else f"{column} = %s"
             )
-        conn.execute(
-            "UPDATE items SET meta = meta || jsonb_build_object('quote', %s::text) WHERE id = %s",
-            ("quote " * 32 + A_SECRET + " tail", item),
-        )
+            conn.execute(f"UPDATE items SET {change} WHERE id = %s", (text, i))
     text = review_batch.open_batch().text
     assert "ghp_" not in text
-    assert len(_rows(text)[0]) == 4, "the note, its quote and the old one"
+    lines = _rows(text)[0]
+    assert [line.split()[0] for line in lines] == ["1", "n", "q", "a"]
+    assert all("word" in line for line in lines[1:])
 
 
 def test_long_texts_are_cut_at_a_word():
@@ -440,6 +449,17 @@ def test_the_known_rows_follow_the_project_and_the_size():
     assert batch.rows == 1, "no row of another project"
 
 
+def test_what_a_batch_decided_is_no_known_answer():
+    """The reader would only be compared with its like."""
+    gone, _ = note("gone")
+    _kept, q_kept = note("kept")
+    verdict(q_kept, "keep")
+    carried_out(answer(review_batch.open_batch().code, {gone: "noise: empty"}))
+    assert status(gone)[0] == "archived" and row(q_kept)[0]
+    note("next")
+    assert review_batch.open_batch(n=20).rows == 1
+
+
 def test_a_known_row_can_serve_twice():
     _item, q_known = note("promoted")
     review.promote(q_known)
@@ -563,7 +583,10 @@ def test_another_day_goes_on_with_the_batch_that_was_left():
     second, _ = note("second")
     assert f"batch {code}" not in kb_review("batch"), "a second session gets other notes"
     handed_out(code, hours_ago=2)
+    nearly_a_week = time.time() - 6.9 * 86400
+    os.utime(file_in(out), (nearly_a_week, nearly_a_week))
     again = kb_review("batch")
+    assert file_in(out).stat().st_mtime > nearly_a_week + 86400, "its week begins again"
     assert again.startswith(f"batch {code}: it was not finished") and file_in(again) == file_in(out)
     assert file_in(again).read_text().startswith(f"batch {code}\n")
     assert second not in stamps(code)

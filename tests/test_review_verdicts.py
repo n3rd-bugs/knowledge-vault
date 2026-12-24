@@ -223,7 +223,8 @@ def test_the_name_of_the_judge_is_a_plain_word():
 
 
 @pytest.mark.parametrize(
-    ("thrown", "of", "refused"), [(3, 10, True), (2, 10, False), (4, 4, False)]
+    ("thrown", "of", "refused"),
+    [(3, 10, True), (2, 10, False), (2, 5, True), (4, 4, False)],
 )
 def test_a_reader_that_throws_out_what_a_person_confirmed_is_refused(
     thrown, of, refused, monkeypatch
@@ -242,7 +243,8 @@ def test_a_reader_that_throws_out_what_a_person_confirmed_is_refused(
     words |= dict.fromkeys(confirmed[thrown:], "confirm: right")
     before = everything()
     if refused:
-        with pytest.raises(InvalidOperation, match="threw out 3 of 10 notes that a person had"):
+        said = f"threw out {thrown} of {of} notes that a person had"
+        with pytest.raises(InvalidOperation, match=said):
             carried_out(answer(code, words))
         assert everything() == before
         return

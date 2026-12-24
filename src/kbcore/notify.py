@@ -46,7 +46,9 @@ TITLE = "KB nightly"
 MAX_BODY_CHARS = 3500
 
 
-def push_digest(lines: list[str], *, title: str = TITLE, priority: str = "default") -> bool:
+def push_digest(
+    lines: list[str], *, title: str = TITLE, priority: str = "default", unanswered: bool = False
+) -> bool:
     """POST ``lines`` as one ntfy message. True iff delivered.
 
     Defaults are byte-identical to the historical behavior (title "KB nightly",
@@ -59,6 +61,9 @@ def push_digest(lines: list[str], *, title: str = TITLE, priority: str = "defaul
     Returns False WITHOUT contacting anything when the channel is not configured
     (empty ``kb_notify_url``/``kb_notify_topic`` — the documented "feature off"
     state) or when there is nothing to say. Never raises.
+
+    ``unanswered`` is the result for a message that was sent and got no answer in time. It
+    has most likely arrived, so a caller that tries again until it hears True passes True.
     """
     global _lost
     _lost = False
@@ -83,7 +88,7 @@ def push_digest(lines: list[str], *, title: str = TITLE, priority: str = "defaul
         logger.warning("digest push failed (%s: %s)", e.__class__.__name__, redacted)
         status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else 0
         _lost = isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) or status >= 500
-        return False
+        return unanswered and isinstance(e, httpx.ReadTimeout)
     return True
 
 

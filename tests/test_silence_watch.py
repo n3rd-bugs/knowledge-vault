@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from kbcore import consolidation, db, notify
@@ -25,7 +27,7 @@ def _fresh_worker(monkeypatch):
 def pushes(monkeypatch):
     sent: list[tuple[list[str], str, str]] = []
 
-    def push(lines, *, title="KB nightly", priority="default"):
+    def push(lines, *, title="KB nightly", priority="default", unanswered=False):
         sent.append((list(lines), title, priority))
         return True
 
@@ -107,6 +109,54 @@ def test_a_push_that_failed_is_tried_again(kb, monkeypatch, pushes):
     assert silence_watch.check(NOW) is False
     monkeypatch.setattr(notify, "push_digest", delivered)
     assert silence_watch.check(NOW) is True
+
+
+@pytest.fixture()
+def server(monkeypatch):
+    """The push server: what reached it, and how it answers. The last answer stays."""
+    monkeypatch.setattr(settings, "kb_notify_url", "https://push.example.com")
+    monkeypatch.setattr(settings, "kb_notify_topic", "t")
+    seen = SimpleNamespace(asked=0, answers=[])
+
+    def post(url, **_how):
+        seen.asked += 1
+        answer = seen.answers.pop(0) if len(seen.answers) > 1 else seen.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(notify.httpx, "post", post)
+    return seen
+
+
+def _six_hours() -> list[bool]:
+    step = timedelta(seconds=silence_watch.CHECK_INTERVAL)
+    return [silence_watch.check(NOW + n * step) for n in range(36)]
+
+
+def test_a_server_that_answers_too_late_gets_the_push_once(kb, monkeypatch, server):
+    """The message had arrived every time: 36 in six hours."""
+    _report(49)
+    server.answers = [httpx.ReadTimeout("no answer in 8 s")]
+    assert _six_hours() == [True] + [False] * 35
+    _restart(monkeypatch)
+    assert silence_watch.check(NOW + timedelta(hours=7)) is False
+    assert server.asked == 1
+
+
+def test_a_push_that_cannot_have_arrived_is_sent_until_one_does(kb, server):
+    _report(49)
+    server.answers = [
+        403,
+        429,
+        503,
+        httpx.ConnectError("refused"),
+        httpx.ConnectTimeout("no line"),
+        httpx.WriteTimeout("half sent"),
+        200,
+    ]
+    assert _six_hours() == [False] * 6 + [True] + [False] * 29
+    assert server.asked == 7
 
 
 def test_a_state_folder_that_cannot_be_written_does_not_repeat_the_push(

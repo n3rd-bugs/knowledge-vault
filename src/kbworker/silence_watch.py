@@ -8,7 +8,8 @@ nightly report is and says so once it passes ``KB_SILENCE_ALERT_HOURS``.
 ONE PUSH PER INCIDENT. An incident is "no report since THAT one": the marker
 ``$KB_STATE_DIR/nightly-silence.json`` names the report the owner was told about, so a
 restart of the worker does not repeat the push, and the next report ends the incident by
-itself. A push that was not delivered leaves no marker and is tried again.
+itself. A push that was refused or never got through leaves no marker and is tried again. One
+that was sent and only got no answer in time counts as told, or it would come every ten minutes.
 
 The loop has one thread: while it runs a requested pass or a deep search, this check waits.
 """
@@ -99,6 +100,7 @@ def check(now: datetime | None = None) -> bool:
             ],
             title="KB ALERT",
             priority="high",
+            unanswered=True,
         )
         if sent:
             _remember(report, now)

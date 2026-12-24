@@ -174,3 +174,54 @@ def test_verify_item_defaults_are_settings_driven(monkeypatch):
     payload = store["payload"]
     assert payload["model"] == settings.kb_extract_model
     assert payload["keep_alive"] == settings.kb_llm_keep_alive
+
+
+# --- quick_check: the two short questions of KB_JUDGE_QUICK -------------------
+
+
+@pytest.mark.parametrize("question", ["differs", "facts"])
+def test_a_quick_check_asks_without_thinking_and_sees_what_the_judge_sees(monkeypatch, question):
+    store: dict = {}
+    content = '{"says": "mode 1", "differs": null, "facts": [], "supported": true}'
+    monkeypatch.setattr(llm.httpx, "post", _capture_post(store, content))
+    out = llm.quick_check(question, "SPI mode", "Use mode 1.", "we chose mode 1", judge_model="j")
+    assert out == {"supported": True, "reason": ""}
+    payload = store["payload"]
+    assert (payload["model"], payload["think"], payload["format"]) == ("j", False, "json")
+    assert payload["options"]["seed"] == llm._draw_seed("SPI mode", "Use mode 1.")
+    system, user = (m["content"] for m in payload["messages"])
+    assert f'"{question}"' in system and system == llm.QUICK_CHECKS[question]
+    assert user.startswith("Transcript:\nwe chose mode 1\n\n")
+    assert "Item title: SPI mode\nItem body: Use mode 1." in user
+
+
+@pytest.mark.parametrize(
+    ("reply", "out"),
+    [
+        ('"differs": "mode 0, not 1", "supported": false', (False, "mode 0, not 1")),
+        ('"differs": "mode 0,\\n not 1", "supported": true', (False, "mode 0, not 1")),
+        ('"differs": null, "supported": false', (False, "")),
+        ('"differs": "null", "supported": true', (True, "")),  # the word for the value
+        ('"differs": "None.", "supported": true', (True, "")),
+        (
+            '"facts": [{"same": true}], "supported": true, "reason": "all there"',
+            (True, "all there"),
+        ),
+        ('"facts": [{"same": true}, {"same": false}], "supported": true', (False, "")),
+        ('"facts": [{"same": true}], "supported": false, "reason": "no"', (False, "no")),
+        ('"facts": "none", "supported": true', (True, "")),
+        ('"facts": ["a", null, {}], "supported": true', (True, "")),
+    ],
+)
+def test_a_named_difference_counts_whatever_stands_beside_it(monkeypatch, reply, out):
+    _judge_says(monkeypatch, "{" + reply + "}")
+    assert tuple(llm.quick_check("facts", "t", "b", "transcript").values()) == out
+
+
+def test_a_quick_check_is_asked_once_more_and_then_gives_no_verdict(monkeypatch):
+    calls = _judge_says(monkeypatch, '{"differs": null}', '{"differs": null, "supported": true}')
+    assert llm.quick_check("differs", "t", "b", "transcript")["supported"] is True
+    assert calls[1]["seed"] == calls[0]["seed"] + 1
+    _judge_says(monkeypatch, "", "no")
+    with pytest.raises(ExtractionFailed):
+        llm.quick_check("differs", "t", "b", "transcript")

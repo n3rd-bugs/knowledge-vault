@@ -49,12 +49,13 @@ logger = logging.getLogger(__name__)
 CUT_COUNTERS: dict[str, int] = {}
 
 
-def options(**extra: Any) -> dict[str, Any]:
+def options(limit: int | None = None, **extra: Any) -> dict[str, Any]:
     """Ollama ``options`` for one generation request: ``extra`` (a seed), the context
-    window, and the output cap unless it is disabled (``KB_LLM_NUM_PREDICT`` < 0)."""
+    window, and the output cap: the setting (none when ``KB_LLM_NUM_PREDICT`` < 0) or the
+    ``limit`` of a question with a short answer, whichever is smaller."""
     opts = {**extra, "num_ctx": settings.kb_llm_num_ctx}
-    if (cap := settings.llm_num_predict) is not None:
-        opts["num_predict"] = cap
+    if caps := [cap for cap in (settings.llm_num_predict, limit) if cap is not None]:
+        opts["num_predict"] = min(caps)
     return opts
 
 

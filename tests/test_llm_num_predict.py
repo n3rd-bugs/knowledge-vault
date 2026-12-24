@@ -21,7 +21,7 @@ import logging
 
 import pytest
 
-from kbcore import llm, llm_caps
+from kbcore import llm, llm_caps, llm_verify
 from kbcore.config import settings
 from kbcore.errors import ExtractionFailed
 
@@ -299,6 +299,19 @@ def test_a_lowered_cap_classifies_by_num_predict_not_the_window(script, monkeypa
     assert llm.verify_item("t", "b", "tr")["supported"] is True  # from the second draw
     assert len(script["payloads"]) == 2, "the capped verdict was not trusted"
     assert llm_caps.take_counts() == {"chat_cap": 1, "chat_window": 1}
+
+
+def test_a_short_question_has_a_smaller_cap_of_its_own(script, monkeypatch):
+    limit = llm_verify.QUICK_REPLY_TOKENS
+    for knob, sent in ((0, limit), (100, 100), (-1, limit)):
+        monkeypatch.setattr(settings, "kb_llm_num_predict", knob)
+        script["queue"] = [
+            _reply('{"says": "aaaa', done_reason="length", eval_count=sent),
+            _reply('{"differs": null, "supported": true}'),
+        ]
+        assert llm.quick_check("differs", "t", "b", "tr")["supported"] is True  # the second draw
+        assert [p["options"]["num_predict"] for p in script["payloads"][-2:]] == [sent, sent]
+    assert llm_caps.take_counts() == {"chat_cap": 3}
 
 
 def test_a_length_cut_without_eval_count_reads_as_a_cap_cut(script):

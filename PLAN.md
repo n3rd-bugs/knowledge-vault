@@ -279,7 +279,9 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 Hooks on each machine send new transcript text before a compaction and at the end of a session. It is scrubbed
 and queued at once, without the graphics card. At night language models extract items with a word-for-word quote. A
 quote too short to point at one passage is refused, and so is a repaired one that differs from the source in a number
-or a negation (`quote_rules.py`). The survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
+or a negation (`quote_rules.py`). An item that only an additional model found is stored only if the main model finds
+it in the text again (`judging.py`): by one question that it thinks about, or by short ones (`KB_JUDGE_QUICK`). The
+survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
 session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
 notices about background commands. A piece of a session without words is closed unread; one over 100 KB fails, and more

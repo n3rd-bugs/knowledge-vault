@@ -20,6 +20,8 @@ only (CLAUDE.md hard rule), and nothing else may import it.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic_settings import BaseSettings
 
 
@@ -105,6 +107,12 @@ class LLMSettings(BaseSettings):
     # singletons pass unjudged (the pre-secondary behavior). A judge FAIL still ingests, flagged
     # verified_by='secondary-judge-failed' for triage (demote, never drop).
     kb_ensemble_secondary_judge: str = ""
+    # How the primary checks a note that only an additional model found (fail-closed). Empty: one
+    # question, and the model thinks first (6 s a note). "differs": one short question without
+    # thinking, what the note says differently (1 s); it judges as well as the long one.
+    # "differs,facts": after a yes also what the transcript says of each fact (3 s). That finds
+    # more errors, and it refuses 2 % of the good notes. Figures: kbcore.llm_prompts.
+    kb_judge_quick: Literal["", "differs", "differs,facts"] = ""
     # Contradiction pairs the 14B may judge per NIGHT, across all projects — the sibling of
     # kbworker.consolidate.EVIDENCE_PAIR_CAP for the step BEFORE it. The step had no bound at all
     # and grew 4,972s -> 8,194s in two days. It is a per-night budget rather than a per-project one

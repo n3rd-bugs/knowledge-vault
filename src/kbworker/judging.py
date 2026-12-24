@@ -41,10 +41,12 @@ consolidate's rule that an outage never burns a row's retry budget.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from functools import partial
+from typing import Any, NamedTuple
 
 from kbcore import llm
 from kbcore.config import settings
@@ -132,6 +134,46 @@ def _group_keep_alive(model: str, primary: str) -> int:
     return phase
 
 
+class _Question(NamedTuple):
+    """One call to a judge: whether the item is supported, or one of the short questions."""
+
+    idx: int
+    judgement: Judgement
+    quick: str | None = None
+    last: bool = True  # a yes to an earlier one decides nothing
+
+
+def _questions(batch: list[tuple[int, Judgement]]) -> list[_Question]:
+    """What a judge model is asked, in order: whether each item is supported.
+
+    With ``kb_judge_quick`` a fail-closed judgement gets the short questions that it names
+    instead (:data:`kbcore.llm.QUICK_CHECKS`), and only a yes to each of them lets it through. A
+    job is asked the first one for all its items before the second: the model keeps the transcript
+    it has read only while the text in front of it stays the same, and the question stands there.
+    """
+    asked: list[_Question] = []
+    names = [name for name in settings.kb_judge_quick.split(",") if name]
+    for _, run in itertools.groupby(batch, key=lambda pair: pair[0]):
+        job = [_Question(idx, judgement) for idx, judgement in run]
+        if names:
+            short = [q for q in job if q.judgement.fail_closed]
+            for name in names:
+                asked += [q._replace(quick=name, last=name == names[-1]) for q in short]
+            job = [q for q in job if not q.judgement.fail_closed]
+        asked += job
+    return asked
+
+
+def _refused(judgement: Judgement) -> bool:
+    return judgement.fail_closed and not judgement.entry["survives"]
+
+
+def _open(questions: Sequence[_Question]) -> list[tuple[int, Judgement]]:
+    """The judgements that still wait for an answer, each once."""
+    waiting = {id(q.judgement): (q.idx, q.judgement) for q in questions}
+    return [pair for pair in waiting.values() if not _refused(pair[1])]
+
+
 def _run_group(
     model: str,
     batch: list[tuple[int, Judgement]],
@@ -145,11 +187,15 @@ def _run_group(
     or job A's judge error would surface in job B's shadow line and review
     detail.
     """
-    for pos, (idx, judgement) in enumerate(batch):
+    questions = _questions(batch)
+    for pos, (idx, judgement, quick, last) in enumerate(questions):
+        if _refused(judgement):
+            continue  # the first short question settled it
         plan = plans[idx]
         item = judgement.entry["rep"]["item"]
+        ask = partial(llm.quick_check, quick) if quick else llm.verify_item
         try:
-            verdict = llm.verify_item(
+            verdict = ask(
                 str(item.get("title") or ""),
                 str(item.get("body") or ""),
                 plan.text,
@@ -172,7 +218,7 @@ def _run_group(
             # this group would fail identically. Abandon the rest of the GROUP
             # (not the cohort — the other judge may still be alive) and let each
             # plan decide its own fate from its undecided list.
-            remaining = batch[pos:]
+            remaining = _open(questions[pos:])
             logger.warning(
                 "judge model %s unreachable (%s); abandoning %d judgement(s) across %d plan(s)",
                 model,
@@ -188,13 +234,12 @@ def _run_group(
                     stranded.outage = f"judge {model} unreachable: {e}"
             return False
         supported = bool(verdict.get("supported"))
-        if judgement.fail_closed:
-            if supported:
-                judgement.entry["verified_by"] = "primary-judge"
-            else:
-                judgement.entry["survives"] = False
-        else:
+        if not judgement.fail_closed:
             judgement.entry["verified_by"] = "secondary-judge" if supported else JUDGE_DOUBTED
+        elif not supported:
+            judgement.entry["survives"] = False
+        elif last:
+            judgement.entry["verified_by"] = "primary-judge"
     return True
 
 

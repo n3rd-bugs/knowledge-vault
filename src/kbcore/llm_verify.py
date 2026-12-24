@@ -16,6 +16,7 @@ from kbcore.errors import ExtractionFailed
 from kbcore.llm_json import JSON_COUNTERS, parse_model_json, recover_items  # noqa: F401
 from kbcore.llm_prompts import CONTRADICT_SYSTEM as _CONTRADICT_SYSTEM  # noqa: F401
 from kbcore.llm_prompts import EVIDENCE_SYSTEM as _EVIDENCE_SYSTEM  # noqa: F401
+from kbcore.llm_prompts import QUICK_DIFFERS_SYSTEM, QUICK_FACTS_SYSTEM
 from kbcore.llm_prompts import TRIAGE_SYSTEM as _TRIAGE_SYSTEM
 
 _VERIFY_SYSTEM = (
@@ -31,6 +32,57 @@ _VERIFY_SYSTEM = (
 )
 
 
+#: The short questions that ``kb_judge_quick`` can name (:func:`quick_check`).
+QUICK_CHECKS = {"differs": QUICK_DIFFERS_SYSTEM, "facts": QUICK_FACTS_SYSTEM}
+#: The longest good reply to one of them had 947 tokens. One in 350 goes on without an end, and
+#: took 105 seconds until the window was full; asked again, it is as short as the others.
+QUICK_REPLY_TOKENS = 2048
+
+
+def _ask_support(
+    system: str,
+    title: str,
+    body: str,
+    transcript: str,
+    *,
+    judge_model: str | None,
+    keep_alive: int | None,
+    think: bool | None,
+    last_line: str,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """The judge's reply with a boolean ``supported``. A reply without one is asked ONCE more at
+    the next seed: the failure belongs to the draw, not to the item (a judge that thinks first
+    can run out of room). Two of them raise :class:`ExtractionFailed`."""
+    from kbcore import llm
+
+    item = f"Item title: {title}\nItem body: {body}"
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"Transcript:\n{transcript}\n\n{item}\n\n{last_line}"},
+    ]
+    seed, problem = llm._draw_seed(title, body), ""
+    for draw in (seed, seed + 1):
+        content = llm._chat(
+            messages,
+            json_format=True,
+            model=judge_model,
+            keep_alive=keep_alive,
+            seed=draw,
+            think=think,
+            limit=limit,
+        )
+        try:
+            parsed = parse_model_json(content)
+        except (ValueError, TypeError) as e:
+            problem = f"verifier returned unparseable output: {e.__class__.__name__}: {e}"
+            continue
+        if isinstance(parsed, dict) and isinstance(parsed.get("supported"), bool):
+            return parsed
+        problem = "verifier verdict lacks a boolean 'supported' field"
+    raise ExtractionFailed(problem)
+
+
 def verify_item(
     title: str,
     body: str,
@@ -44,48 +96,61 @@ def verify_item(
 
     Returns ``{"supported": bool, "reason": str}``. Strict parsing: malformed or
     unparseable output — including a non-bool ``supported`` (the string "true", a
-    number) — is no verdict, NEVER coerced to a truthy one. Such a reply is asked ONCE
-    more at the next seed: the failure belongs to the draw, not to the item (a judge that
-    thinks first can run out of room). Two of them raise :class:`ExtractionFailed`; the
-    caller isolates the item. Connectivity failures surface as
+    number) — is no verdict, NEVER coerced to a truthy one (:func:`_ask_support` asks
+    twice, then raises :class:`ExtractionFailed`; the caller isolates the item).
+    Connectivity failures surface as
     :class:`ExtractorUnavailable` via ``_chat``. Deterministic per-content seed
     (:func:`_draw_seed`) so re-judging the same item reproduces the same draw;
     ``judge_model``/``keep_alive``/``think`` default to the settings-driven behavior.
     """
-    from kbcore import llm
+    parsed = _ask_support(
+        _VERIFY_SYSTEM,
+        title,
+        body,
+        transcript,
+        judge_model=judge_model,
+        keep_alive=keep_alive,
+        think=think,
+        last_line="Answer with the JSON verdict.",
+    )
+    reason = " ".join(str(parsed.get("reason") or "").split())
+    return {"supported": parsed["supported"], "reason": reason}
 
-    messages = [
-        {"role": "system", "content": _VERIFY_SYSTEM},
-        {
-            "role": "user",
-            "content": (
-                f"Transcript:\n{transcript}\n\n"
-                f"Item title: {title}\n"
-                f"Item body: {body}\n\n"
-                "Answer with the JSON verdict."
-            ),
-        },
-    ]
-    seed, problem = llm._draw_seed(title, body), ""
-    for draw in (seed, seed + 1):
-        content = llm._chat(
-            messages,
-            json_format=True,
-            model=judge_model,
-            keep_alive=keep_alive,
-            seed=draw,
-            think=think,
-        )
-        try:
-            parsed = parse_model_json(content)
-        except (ValueError, TypeError) as e:
-            problem = f"verifier returned unparseable output: {e.__class__.__name__}: {e}"
-            continue
-        if isinstance(parsed, dict) and isinstance(parsed.get("supported"), bool):
-            reason = " ".join(str(parsed.get("reason") or "").split())
-            return {"supported": parsed["supported"], "reason": reason}
-        problem = "verifier verdict lacks a boolean 'supported' field"
-    raise ExtractionFailed(problem)
+
+def quick_check(
+    question: str,
+    title: str,
+    body: str,
+    transcript: str,
+    *,
+    judge_model: str | None = None,
+    keep_alive: int | None = None,
+) -> dict[str, Any]:
+    """One of :data:`QUICK_CHECKS`, never with thinking. Same contract as :func:`verify_item`.
+
+    A difference that the reply names, or a fact that is not the same, counts as a no, also when
+    it says "supported" beside it.
+    """
+    parsed = _ask_support(
+        QUICK_CHECKS[question],
+        title,
+        body,
+        transcript,
+        judge_model=judge_model,
+        keep_alive=keep_alive,
+        think=False,
+        last_line="Answer with the JSON.",
+        limit=QUICK_REPLY_TOKENS,
+    )
+    facts = parsed.get("facts") if isinstance(parsed.get("facts"), list) else []
+    changed = any(isinstance(f, dict) and f.get("same") is False for f in facts)
+    difference = " ".join(str(parsed.get("differs") or "").split())
+    if difference.lower().rstrip(".") in ("null", "none", "nothing"):  # the word, not the value
+        difference = ""
+    return {
+        "supported": parsed["supported"] and not changed and not difference,
+        "reason": difference or " ".join(str(parsed.get("reason") or "").split()),
+    }
 
 
 # --- Review-queue triage (WP-2, owner decision 2026-07-18) --------------------

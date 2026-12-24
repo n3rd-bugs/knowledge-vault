@@ -206,6 +206,7 @@ def _chat(
     keep_alive: int | str | None = None,
     seed: int | None = None,
     think: bool | None = None,
+    limit: int | None = None,
 ) -> str:
     """POST /api/chat; return the message content ('' for some length cuts: llm_caps).
 
@@ -220,6 +221,9 @@ def _chat(
     ``think`` (review #8 H3) is INERT unless set: Ollama's ``think`` key is emitted
     ONLY when it is a real bool, so a caller that does not pass it sends the
     byte-identical request it always did. Never a per-model policy.
+
+    ``limit``: the most tokens that a good reply can need, where that is known to be few. One
+    that reaches it has run away and reads as empty (llm_caps).
     """
     payload: dict[str, Any] = {
         "model": model or settings.kb_extract_model,
@@ -233,7 +237,7 @@ def _chat(
         payload["think"] = think
     # Same explicit-num_ctx rule as extract_items: the runtime default truncates
     # long judge/summary inputs and cuts output mid-JSON (bench 2026-07-18).
-    payload["options"] = llm_caps.options()  # + the output cap (KB 68363)
+    payload["options"] = llm_caps.options(limit)  # + the output cap (KB 68363)
     if seed is not None:
         payload["options"]["seed"] = seed
     try:
@@ -286,8 +290,10 @@ from kbcore.llm_judges import (  # noqa: E402, F401
 from kbcore.llm_verify import (  # noqa: E402, F401
     _TRIAGE_BODY_CAP,
     _VERIFY_SYSTEM,
+    QUICK_CHECKS,
     TRIAGE_ACTIONS,
     _validate_triage,
+    quick_check,
     triage_extraction,
     verify_item,
 )

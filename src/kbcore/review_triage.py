@@ -43,6 +43,7 @@ from kbcore.triage_sql import (
     sql_has_triage,
     sql_not_triaged,  # noqa: F401 — re-exported (tests/test_wave_e_hygiene.py pins it)
     sql_retire_failure_stamp,
+    sql_worth_a_yes,
 )
 
 logger = logging.getLogger("kbcore.review_triage")
@@ -272,7 +273,8 @@ def apply_triage(
     :func:`_apply_duplicate_clusters`. An invalid ``dup_of`` — or any raise —
     becomes an ``'error: …'`` outcome and LEAVES THE ROW OPEN for a human
     (per-row isolation). Returns ``[(queue_id, outcome)]`` ordered by queue id.
-    An EMPTY ``queue_ids`` is refused: it once meant every row there is.
+    An EMPTY ``queue_ids`` is refused: it once meant every row there is. Without them, rows
+    that wait for the owner's yes (:mod:`kbcore.review_verdicts`) are left out.
     """
     if queue_ids is not None and not queue_ids:
         raise InvalidOperation("queue_ids is empty; name the rows")
@@ -298,6 +300,8 @@ def apply_triage(
     if queue_ids:
         sql.append("AND rq.id = ANY(%s)")
         params.append(list(queue_ids))
+    else:  # their stored "keep" must not close them unseen
+        sql.append(f"AND NOT {sql_worth_a_yes()}")
     if project:
         sql.append("AND i.project = %s")
         params.append(project)

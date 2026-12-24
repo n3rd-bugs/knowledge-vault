@@ -536,6 +536,18 @@ def test_a_note_worth_a_yes_does_not_expire():
     assert row(q_other)[0] and not row(q_yes)[0]
 
 
+def test_a_note_worth_a_yes_is_closed_only_by_its_number():
+    """Its stored "keep" is one of the suggestions that `kb review apply-triage --all` applies."""
+    yes, q_yes = note("yes")
+    carried_out(answer(_batch(), {yes: "confirm: x"}))
+    _other, q_other = note("kept by the local model")
+    verdict(q_other, "keep")
+    assert [qid for qid, _done in review_triage.apply_triage()] == [q_other]
+    assert row(q_other)[0] and not row(q_yes)[0]
+    review_triage.apply_triage(queue_ids=[q_yes])
+    assert row(q_yes)[0]
+
+
 # --- who may, and the switch ---------------------------------------------------
 
 

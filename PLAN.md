@@ -139,13 +139,17 @@ reason of a correction or of `kb archive`), queued transcripts, originals that a
   (`**Password:** …`), and the next cell in a table (`| Password | … |`);
 - what follows `Password (root):`, `password for bob:`, `pass:`, `pwd:` or `passphrase:`; `<password>…</password>`;
   `PASSWORD '…'` and `IDENTIFIED BY '…'` in SQL; the password in `.netrc`, and after `mysql -p`, `sshpass -p` and
-  `docker login -p`.
+  `docker login -p`; behind `PrivateKey`, the key of a WireGuard peer or of a coin wallet;
+- all of the text that was marked in the editor (it travels with the next prompt), when the name of its file says that it
+  holds logins or keys: `box-login.txt`, `passwords.csv`, `.env`, `id_ed25519`. The path and the line numbers stay.
 
 The count goes into `meta.redactions`. Session mail with such text is refused.
 
 It knows forms, not meanings. These pass:
 
 - a password in a sentence, one of fewer than 6 characters, and what follows a blank, quote or backslash inside one;
+- a login without any label (`bob hunter2`) that comes from a file in another way than marked in the editor, or that was
+  marked in a file with another name;
 - a short value under a quoted key, and a plain word (no digit, no two special signs) in every form but `password=…`,
   `curl -u` and a URL;
 - below a label, behind a bold one and behind `Password (root):`, what reads like the next setting (`name:…`, `NAME=…`),

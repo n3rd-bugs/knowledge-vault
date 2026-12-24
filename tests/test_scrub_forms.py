@@ -37,6 +37,7 @@ AWS = fake("c", 38) + "/+"
 API = fake("f", 32, HEX)
 GHO = "gh" + "o_" + fake("i", 36)
 QUOTED = "can't4get-2024"  # a password that holds a quote
+WIREGUARD = fake("V", 42) + "8="
 
 # name -> (text with %s where the secret stands, the secret, the label it must be counted under)
 FORMS: dict[str, tuple[str, str, str]] = {
@@ -161,6 +162,19 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "sshpass -p": ("sshpass -p '%s' ssh bob@db01", PW, "credential"),
     "docker login -p": ("docker login -u bob -p %s r.example.com", PW, "credential"),
     ".netrc": ("machine db01\n  login bob\n  password %s\n", PW, "credential"),
+    # Keys that are known by their length behind the label.
+    "a WireGuard key": ("[Interface]\nPrivateKey = %s\n", WIREGUARD, "credential"),
+    "a WireGuard key between peers": ("PresharedKey=%s\n", WIREGUARD, "credential"),
+    "a WireGuard key in a command": ("wg genkey; private-key %s\n", WIREGUARD, "credential"),
+    "the key of a wallet": ('PRIVATE_KEY="%s"', "0x" + fake("W", 64, HEX), "credential"),
+    "the key of a wallet in JSON": ('{"privateKey":"%s"}', "0x" + fake("W", 64, HEX), "credential"),
+    # No label says what this is, but the name of the file does (tests/test_scrub_selection.py).
+    "marked in a file of logins": (
+        "<ide_selection>The user selected the lines 1 to 1 from /home/me/box-login.txt:\n%s\n\n"
+        "This may or may not be related to the current task.</ide_selection>",
+        "bob hunter2",
+        "selection",
+    ),
 }
 # What can stand directly before it. In a row the first five end in a letter.
 LEADS = {
@@ -385,6 +399,9 @@ LEFT_ALONE = [
     "CACHE_KEY=deps-v2-linux-x64-20261201",
     "VAPID_PUBLIC_KEY=BEl62iUYgUivxIkv69yViEuiBIa40HI",
     "SESSION_LOCK_KEY = 0x6B62746573744142",
+    f"PublicKey = {WIREGUARD}",
+    "PrivateKey = /etc/wireguard/wg0.key",
+    f"private key fingerprint {fake('Y', 64, HEX)}",
     'SORT_KEY = settings.sort_key_v2 or "created_at"',
     "OLD_PWD=/home/dev/shop2026/app",
     "kb principal create ci-reporter --token --expires 2026-12-31",

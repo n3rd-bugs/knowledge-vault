@@ -142,10 +142,40 @@ PRIVATE_KEY = _rule(
 # private key cannot begin in one text and end in the next.
 NEXT_TEXT = '"}\n'
 
+# What was marked in the editor travels with the next prompt. In a file of logins no label says
+# what a line is (`bob hunter2`), so here the name of the file decides, and all of the marked
+# text goes; the path and the line numbers stay. Not for documents and code: `login.md` and
+# `tokens.json` are as often about something else.
+_LIST = r"\.(?:txt|csv|tsv|env|ini|conf|cfg|rtf)"
+_OF_LOGINS = r"(?: passw(?:or)?ds? | passwort | passphrases? | credentials? | creds | secrets? )"
+_LOGIN_FILE = rf"""(?i:
+      (?: log-?ins? | tokens? | (?:(?<![a-z])|(?<=api))keys? ) [\d\x20()_-]{{0,8}} (?:{_LIST})?
+    | {_OF_LOGINS} [\d\x20()_-]{{0,8}} (?: {_LIST} | \.(?:json|ya?ml|toml|properties|xml) )?
+    | (?: log-?ins? | {_OF_LOGINS} ) (?![a-z]) [^/\\\r\n\":]{{0,40}}? {_LIST}
+    | (?<=[/\\])\.env (?: \. (?! example | sample | template | dist ) [\w.-]{{1,30}} )?
+    | \.(?: envrc | netrc | pgpass | htpasswd | git-credentials | npmrc | pypirc )
+    | id_(?: rsa | dsa | ecdsa | ed25519 )(?:_sk)? | \.(?: pem | key | ppk | pfx | p12 )
+)"""
+# Up to the sentence that the editor writes below the text; to the end of the string, or of the
+# line when the hooks made one line of it, where the text was cut before that.
+_MARKED = r"""(?! \[(?:REDACTED|HIDDEN):selection\] )
+    (?: (?! (?: \s | \\{1,7}[nrt] ){0,8} (?: This\x20may\x20or\x20may\x20not | </?ide_sel ) )"""
+SELECTION = _rule(
+    rf"""( <ide_selection>The\x20user\x20selected\x20the\x20lines\x20\d+\x20to\x20\d+\x20from\x20
+           (?: [A-Za-z]: (?=[/\\]) )? (?: [^\r\n\":] | : (?! \s | \\{{1,7}}[nr] ) ){{0,400}}?
+           {_LOGIN_FILE} : )
+         (?: ( \\{{1,7}}[nr] (?: \\{{1,7}}[nrt] | [^\S\r\n] )*+ )       # in a row
+             {_MARKED} (?: [^\"\r\n\\] | \\[^\r\n] ) )++
+           | ( [^\S\r\n]++ ) (?![\r\n]) {_MARKED} [^\r\n] ){{1,4000}}+   # as one line
+           | ( \s++ ) {_MARKED} [\s\S] ){{1,20000}}+ )                    # as it was
+    """
+)
+
 # Order matters: exact token shapes first, the loose forms last, so that `token=ghp_…` is
 # labelled as a GitHub token. One label may have several rules.
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("private_key", PRIVATE_KEY),
+    ("selection", SELECTION),
     # A Google OAuth ACCESS token: what the public MCP's Google sign-in verifies on every
     # cache miss, and what httpx's INFO request line wrote into journald until 2026-10-28.
     # A working bearer for an hour wherever a copy lands. It runs BEFORE the short shapes: a
@@ -239,6 +269,18 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         _rule(
             rf"""( _K(?<=[A-Z0-9]_K)EY(?<!PUBLIC_KEY) {_IS} (?:{_OPEN})? )
                  (?=(?:base64:)?[A-Za-z0-9+/=]{{16}}) (?!0x) {_MIXED} {_NOT_A_SECRET} {_V}+"""
+        ),
+    ),
+    # The key of a WireGuard peer and of a coin wallet. Behind their label only a value of
+    # exactly this shape counts, so no fingerprint and no path is taken for one.
+    (
+        "credential",
+        _rule(
+            rf"""( [kK] (?i: (?: (?<=privatek) | (?<=private[\x20_-]k) | (?<=presharedk)
+                       | (?<=preshared[\x20_-]k) ) ey )
+                   (?:{_Q}\]?)? (?: {_IS_OR} | {_B}++ ) (?:{_OPEN})? )
+                 (?: [A-Za-z0-9+/]{{42}} [AEIMQUYcgkosw048] = | (?:0x)? [0-9a-fA-F]{{64}} )
+                 (?![A-Za-z0-9+/=])"""
         ),
     ),
     # `--token X`, `--db-password X` on a command line.

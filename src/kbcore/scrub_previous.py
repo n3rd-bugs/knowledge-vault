@@ -19,6 +19,7 @@ from kbcore.scrub_rules import SECRET_PATTERNS
 # The private-key rule is left out: the old one took seconds on text made to slow it down, and
 # both remove the same from a complete key. A PGP key or a cut one, unknown then, counts as new.
 _BEFORE = {
+    "selection": "",
     "github_token": r"ghp_[A-Za-z0-9]{36}",
     "gitlab_token": "",
     "slack_token": "",

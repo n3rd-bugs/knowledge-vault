@@ -103,6 +103,13 @@ def test_it_names_store_rule_and_rows_and_reads_every_store():
         "VALUES (1, 'acme', 's', now(), 'person', %s)",
         LOGIN,
     )
+    with db.transaction() as conn:
+        for number, asks in (("session:a\x1b[2J", LOGIN), ("session:b", "Which pump?")):
+            conn.execute(
+                "INSERT INTO session_states (project, session, last_at, asks) "
+                "VALUES ('acme', %s, now(), %s)",
+                (number, asks),
+            )
 
     found = {name: (r.rows, r.hits, r.ids) for name, r in _reports().items()}
     assert found == {
@@ -131,6 +138,7 @@ def test_it_names_store_rule_and_rows_and_reads_every_store():
             {"credential": ["acme"], "github_token": ["globex"]},
         ),
         "said_passages": (1, {"credential": 1}, {"credential": [passage]}),
+        "session_states": (2, {"credential": 1}, {"credential": ["session:a?[2J"]}),
     }
     assert tuple(found) == scrub_audit.STORE_NAMES
 

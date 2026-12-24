@@ -41,7 +41,7 @@ class Store:
 
 # Also what was stored without a scrub until now (supersede_reason, deep_search_jobs), and the
 # searches that are logged. A chunk is named by its item, because that is what `kb get` takes,
-# and a project by its name.
+# a project by its name and a session by its number, which is the sender's own text.
 STORES: tuple[Store, ...] = (
     Store("items", "title, body, tags::text, supersede_reason, meta::text", "created_at"),
     Store(
@@ -68,6 +68,14 @@ STORES: tuple[Store, ...] = (
         shown_id="name",
     ),
     Store("said_passages", "lead_in, text", "said_at"),
+    Store(
+        "session_states",
+        "title, first_words, answer, asks",
+        "last_at",
+        source="(SELECT row_number() OVER (ORDER BY project, session) AS id, "
+        "regexp_replace(session, '[^ -~]', '?', 'g') AS number, * FROM session_states) AS s",
+        shown_id="number",
+    ),
 )
 STORE_NAMES = tuple(store.name for store in STORES)
 

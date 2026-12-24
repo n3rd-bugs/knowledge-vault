@@ -11,6 +11,7 @@ import asyncio
 
 import pytest
 from fastmcp import Client
+from mcp.types import Implementation
 from psycopg.types.json import Jsonb
 from starlette.testclient import TestClient
 
@@ -64,7 +65,9 @@ def _tool(name: str, args: dict) -> str:
     from kbmcp.server import mcp
 
     async def run():
-        async with Client(mcp) as client:
+        async with Client(
+            mcp, client_info=Implementation(name="claude-code", version="0")
+        ) as client:
             return (await client.call_tool(name, args)).content[0].text
 
     return asyncio.run(run())
@@ -97,6 +100,7 @@ def test_no_other_tool_prints_a_stored_line():
         "kb_trace": _tool("kb_trace", {"node_id": item_id}),
         "kb_similar": _tool("kb_similar", {"item_id": fix}),
         "kb_review_list": _tool("kb_review_list", {"show": "all"}),
+        "kb_review_batch": _tool("kb_review_batch", {}),
         "kb_get, relations": kb_get(fix),
     }
     assert all(FORGED in text for text in answers.values()), "the premise: each one shows it"

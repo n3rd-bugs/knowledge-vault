@@ -45,6 +45,8 @@ _WRITE_TOOLS = {
     "kb_link",
     "kb_supersede",
     "kb_review_resolve",
+    "kb_review_batch",
+    "kb_review_verdicts",
     "kb_consolidate",
     "kb_deep_search",
     "kb_setup",

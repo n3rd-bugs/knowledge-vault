@@ -153,6 +153,7 @@ from kbmcp import (  # noqa: E402
     prompts,
     resources,
     tool_count,
+    tools_batches,
     tools_core,
     tools_deepsearch,
     tools_docs,
@@ -180,6 +181,7 @@ from kbmcp.tools_items import (  # noqa: E402, F401
 tools_core.register(mcp)
 tools_items.register(mcp)
 tools_phase5.register(mcp)
+tools_batches.register(mcp)
 tools_deepsearch.register(mcp)
 tools_setup.register(mcp)
 tools_docs.register(mcp)

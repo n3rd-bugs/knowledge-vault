@@ -498,6 +498,10 @@ confirmed, or when more than one line in ten says nothing usable. `kb review und
 back, and `kb review batches` lists them all with what each one freed. A batch may be carried out while the nightly
 pass runs: the two do not want the same rows, and each row is checked again when it is changed.
 
+`kb_review_batch` and `kb_review_verdicts` do the same over MCP, for the owner only (`tools_batches.py`): the chat reads
+the text itself, at most 100 notes at a time. A client whose name is not Claude's gets no more than Codex may see.
+The containers do not have the questions of the search test, so the project `kb-system` is left out there.
+
 ### 7.5 Repository documents (`reposcan.py`)
 
 A daily scan of `KB_GIT_REPOS` and `kb ingest-repo` read README and CHANGELOG files, Markdown under `docs/`,

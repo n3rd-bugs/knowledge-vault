@@ -78,6 +78,8 @@ tokens are long-lived and refresh silently.
 | `kb_review_list(show?, project?, before?, limit?)` | Open rows of the review queue with the text of their notes; first those that only the owner can settle, `show=` for the rest |
 | `kb_review_resolve(queue_id, action, new_item_id?)` | Settle one of them: promote, reject, dismiss, or supersede by `new_item_id` |
 | `kb_review_bulk(action, queue_ids?, project?, actions?)` | The same for many rows, or `action="apply_triage"`: apply the nightly suggestions of the rows you name |
+| `kb_review_batch(n?, project?, order?)` | "Do the triage" in a chat: the next machine notes to judge, those first that sessions see most, with the rules for judging them (see §6) |
+| `kb_review_verdicts(answer, by, apply?)` | Hand in the verdicts: says what they would do, and does it with `apply=true`; each batch can be taken back |
 | `kb_ingest_session(project, transcript?, transcript_gz?, kind?, session_uri?, repo?, branch?, commit?)` | **Submit a conversation or memory dump** (see §6), as text or compressed |
 | `kb_consolidate()` | Request an on-demand nightly refine pass (dedupe, summaries, contradictions, archive, re-embed) |
 | `kb_setup(project?, rest_url?, include_scripts?)` | Returns a short setup guide **plus a one-time enrolment code** so a machine credentials itself (see §6). Name the project; without it there is no code. The hook scripts are fetched, not embedded — pass `include_scripts=true` only for a machine with no HTTP access to the KB |
@@ -173,6 +175,7 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   it: `kb review batch` writes the notes into a private text for the model to judge, `kb review verdicts <code>
   --by <model>` says what its answer would do and does it with `--apply`, `kb review batches` lists all batches, and
   `kb review undo-auto --batch <code>` takes one back. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS`.
+  On claude.ai, on the phone and on other machines the same goes with `kb_review_batch` and `kb_review_verdicts`.
 
 ### Claude Code session hooks (both directions)
 

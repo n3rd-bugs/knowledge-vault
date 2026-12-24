@@ -310,12 +310,43 @@ def test_grantee_token_walls_reads_over_real_http(mcp_server):
             projs = (await client.call_tool("kb_projects", {})).content[0].text
             assert "share-ok" in projs and "share-hidden" not in projs
 
-            # owner-only review tool is refused for the grantee
-            with pytest.raises(ToolError) as ei:
-                await client.call_tool("kb_review_list", {})
-            assert "owner only" in str(ei.value).lower()
+            # owner-only review tools are refused for the grantee
+            for tool, args in (
+                ("kb_review_list", {}),
+                ("kb_review_batch", {}),
+                ("kb_review_verdicts", {"answer": "batch 000000\n1 keep", "by": "x"}),
+            ):
+                with pytest.raises(ToolError) as ei:
+                    await client.call_tool(tool, args)
+                assert "owner only" in str(ei.value).lower()
 
     asyncio.run(roundtrip())
+
+
+def test_the_name_of_the_client_decides_what_a_review_batch_shows(mcp_server):
+    """Over real HTTP: the name that the client gave at the handshake reaches the tool."""
+    from fastmcp import Client
+    from fastmcp.client.transports import StreamableHttpTransport
+    from fastmcp.exceptions import ToolError
+    from mcp.types import Implementation
+
+    from kbcore.ingest import ingest
+    from kbcore.review import queue_review
+
+    item = ingest("acme", "note", "a machine note", "of a session", trust="unverified", uri="m-1")
+    queue_review(item, "unverified_extraction", {"rejected_count": 0})
+
+    async def ask(name: str) -> str:
+        transport = StreamableHttpTransport(
+            mcp_server, headers={"Authorization": f"Bearer {TEST_TOKEN}"}
+        )
+        who = Implementation(name=name, version="0")
+        async with Client(transport, client_info=who) as client:
+            return (await client.call_tool("kb_review_batch", {})).content[0].text
+
+    with pytest.raises(ToolError, match="calls itself 'codex-mcp-client'"):
+        asyncio.run(ask("codex-mcp-client"))
+    assert "n a machine note: of a session" in asyncio.run(ask("claude-code"))
 
 
 def test_unknown_grantee_token_401(mcp_server):

@@ -152,7 +152,8 @@ prompts bring them back. [DATA_FLOW.md](DATA_FLOW.md) §1 says exactly what is s
 **"Do the triage" (optional).** The notes that your sessions see most wait for you, because the nightly pass leaves
 alone what somebody read lately. With this skill you say "do the triage" in Claude Code on this server whenever you
 have tokens left. A cheaper Claude model then works through them in batches: it keeps a note or takes it out, and each
-batch can be taken back ([PLAN.md](../PLAN.md) §7.4). Link it once, then it follows every update:
+batch can be taken back ([PLAN.md](../PLAN.md) §7.4). Link it once, and it follows every update. Sessions that you open
+afterwards know it:
 
 ```bash
 mkdir -p ~/.claude/skills ~/.claude/agents

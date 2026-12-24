@@ -18,8 +18,8 @@ _MARK = re.compile(rf"(?:\uff1f|[?\u061f](?=\s|$|{_CLOSING})){_CLOSING}*")
 _BELOW = re.compile(r"\s|[|>]|[-*+•]\s|\(?(?:\d{1,2}|[A-Za-z])[.)]\s")
 #: Asks nobody: a row of a table, a quotation (the draft of a letter), a heading.
 _NO_QUESTION = re.compile(r"\s*[|>#]")
-_BULLET = re.compile(r"\s*[-*+•]\s+")
-_FENCED = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+_BULLET = re.compile(r"^\s*[-*+•]\s+")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})([^`]*)$")
 _CODE = re.compile(r"`[^`\n]*`")
 
 
@@ -29,8 +29,7 @@ def question(answer: str) -> str:
     The question stands in the last paragraph, or in the one before it if the last one only
     adds a remark. A list, a table, a quotation or code goes with the paragraph above it: the
     choices with their question, the questions with their heading."""
-    lines = _FENCED.sub("", answer).replace("**", "").split("\n")
-    lines = [line for line in lines if re.search(r"\w", line)]
+    lines = [line for line in _outside_code(answer.replace("**", "")) if re.search(r"\w", line)]
     for _ in range(2):
         paragraph = []
         while lines:
@@ -41,6 +40,23 @@ def question(answer: str) -> str:
         if asked:
             return " ".join(asked)
     return ""
+
+
+def _outside_code(answer: str) -> list[str]:
+    """The lines of ``answer`` without its blocks of code. One that nothing closes is none: an
+    answer is complete, so that is the last fence of a block that had another one inside."""
+    lines: list[str] = []
+    fence, begin = "", 0
+    for line in answer.split("\n"):
+        mark = _FENCE.match(line)
+        if mark and not fence:
+            fence, begin = mark[1], len(lines)
+        elif mark and mark[1].startswith(fence) and not mark[2].strip():
+            fence = ""
+            del lines[begin:]
+        else:
+            lines.append(line)
+    return lines
 
 
 def _asks(line: str) -> str:

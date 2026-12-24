@@ -293,6 +293,9 @@ def test_a_dialog_of_an_unknown_shape_still_waits(given):
         ("Done.\n\n(Shall I push it now?)", "(Shall I push it now?)"),
         ("Shall I push it? It is one commit.", "Shall I push it?"),
         ("- Shall I push it?", "Shall I push it?"),
+        ("Shall I take port 9090 - the free one?", "Shall I take port 9090 - the free one?"),
+        ("Is a + b the same as 2 * c?", "Is a + b the same as 2 * c?"),
+        ("```acme``` is its name. Shall I push it?", "```acme``` is its name. Shall I push it?"),
         ("کیا میں اسے بھیج دوں؟", "کیا میں اسے بھیج دوں؟"),
         ("要我现在推送吗？如果是，我需要令牌。", "要我现在推送吗？"),
         # What stands below a question belongs to it, and so do questions below a heading.
@@ -300,6 +303,9 @@ def test_a_dialog_of_an_unknown_shape_still_waits(given):
         ("Which port?\n- 9090\n  (free)\n- 9191", "Which port?"),
         ("Which one?\n\n| Port | Free? |\n|---|---|\n| 9090 | yes |", "Which one?"),
         ("Shall I run this?\n\n```bash\ncurl http://x/?a=1 # why?\n```", "Shall I run this?"),
+        ("Shall I add this?\n\n````md\n```sh\nmake\n```\nIs it on?\n````", "Shall I add this?"),
+        ("Shall I add this?\n\n```md\n```sh\nIs it on?\n```\n```", "Shall I add this?"),
+        ("Shall I add this?\n~~~\n```\nIs it on?\n~~~", "Shall I add this?"),
         ("Two things:\n1. Port 9090? Free.\n\n2. Push? One commit.", "1. Port 9090? 2. Push?"),
         # A remark may follow, but only one.
         ("Shall I push it?\n\nUntil then I leave it alone.", "Shall I push it?"),

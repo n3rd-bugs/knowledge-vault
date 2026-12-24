@@ -93,17 +93,23 @@ _BLANK = re.compile(r"[ \t\r]*(?:\n|\Z)")
 
 #: A note of this length or less that holds the words below says nothing else.
 SHORT_CHARS = 400
+_TEXT = r"(?:content|text|messages?|material|instructions?|requests?)"
+#: What foreign text is called. Not "relayed" alone: a gateway relays frames.
 _FOREIGN = re.compile(
     r"\bartifact(?:'s)?[ -]content\b"
     r"|\bcontent (?:\w+ ){0,3}(?:authored|written) by (?:others|other|someone|people)\b"
-    r"|\brelayed\b|\bcross-session messages?\b"
+    rf"|\brelayed (?:\w+ ){{0,2}}{_TEXT}\b|\b{_TEXT} (?:\w+ ){{0,3}}relayed\b"
+    r"|\bcross-session messages?\b"
     r"|\bmessages? from (?:other|another|peer) (?:\w+ )?(?:sessions?|agents?)\b"
     r"|\bpeer (?:messages?|requests?|sessions?|agents?)\b"
     r"|\bsystem[- ]reminders?\b|\btask[- ]notifications?\b",
     re.IGNORECASE,
 )
+#: How to treat it. What is sent "as raw data" or "as data frames" is only described.
 _HOW_TO_TREAT = re.compile(
-    r"\bas (?:\w+ )?data\b|\bnot (?:as )?(?:\w+ )?instructions?\b"
+    r"\bas (?:(?:untrusted|external|foreign|mere|inert) ){0,2}data\b"
+    r"(?! (?:block|byte|field|file|frame|message|packet|point|row|stream|type)s?\b)"
+    r"|\bnot (?:as )?(?:\w+ )?instructions?\b"
     r"|\bnon-instruction(?:al|s)?\b"
     r"|\bnever (?:as )?(?:an? |your |the )?(?:\w+'s )?"
     r"(?:authori[sz]ation|approval|permission|consent)\b",

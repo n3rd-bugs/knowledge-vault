@@ -14,7 +14,8 @@ machine.
   ordinary answers, never an error.
 * WHAT SOMEBODY WROTE IS SEARCHED FOR (``KB_PROGRAM_TEXT``, off by default): the sentences that
   Claude Code puts around a prompt are not (:mod:`kbcore.program_text`), and a prompt that names
-  no topic (:mod:`kbcore.recall_topic`) brings no notes, only the word about unread mail.
+  no topic (:mod:`kbcore.recall_topic`) brings no notes, only the word about unread mail. A note
+  about those sentences, or about the address of a session, makes room for the next hit.
 """
 
 from __future__ import annotations
@@ -47,9 +48,9 @@ TOOL = "rest.recall"  # in access_log and search_misses
 QUERY_CHARS = 240
 #: How many notes one event may bring.
 PLACES = {"prompt": 3, "start": 5}
-#: With a floor so many hits are looked at, because what falls below it makes room. Without one a
-#: note that was shown before leaves its place empty: the next hits are weaker, and nothing says
-#: whether they answer the prompt at all.
+#: So many hits are looked at when some make room for what they are: with a floor, or with
+#: ``KB_PROGRAM_TEXT``. Without a floor a note that was shown before leaves its place empty: the
+#: next hits are weaker, and nothing says whether they answer the prompt at all.
 LOOK_AT = 8
 #: So many seconds the hook waits for an answer (ST in kb-session-brief.sh).
 PATIENCE = {"prompt": 26, "start": 20}
@@ -61,7 +62,9 @@ REMEMBER_SECONDS = 24 * 3600
 class Recalled:
     text: str = ""  # ready to print; empty if there is nothing to say
     ids: list[int] = field(default_factory=list)
-    left_out: int = 0  # hits that this session was shown before, or that are not relevant enough
+    #: Hits that this session was shown before, that are not relevant enough, or that are only
+    #: about the program's own words.
+    left_out: int = 0
 
 
 class _Shown:
@@ -124,16 +127,19 @@ def recall(
         if time.monotonic() - began > PATIENCE[event] - 1:  # a second for the way there and back
             return []
         relevance = rerank.last_scores()  # empty if the reranker did not run: then all may pass
-        new = [h for h in hits if h.item_id not in seen and relevance.get(h.item_id, 1.0) >= floor]
-        left_out = len(hits) - len(new)
+        bodies = _short_bodies(hits)
+        fit = _on_a_subject(hits, bodies)
+        near = fit if floor > 0 else fit[:places]
+        new = [h for h in near if h.item_id not in seen and relevance.get(h.item_id, 1.0) >= floor]
+        left_out = len(hits) - len(fit) + len(near) - len(new)
         best = new[:places]
-        found.extend(recall_text.lines(best, _short_bodies(best)))
+        found.extend(recall_text.lines(best, bodies))
         return best[: len(found)]
 
     hits = _search(
         query,
         boost_project=project or None,
-        k=LOOK_AT if floor > 0 else places,
+        k=LOOK_AT if floor > 0 or settings.kb_program_text else places,
         tool=TOOL,
         summaries=False,
         pick=pick,
@@ -159,6 +165,13 @@ def _query(event: str, text: str) -> str:
 def _search(query: str, **options: Any) -> list[SearchHit]:
     """What was not asked is not a search that found nothing: no row says so."""
     return search(query, **options) if query else []
+
+
+def _on_a_subject(hits: list[SearchHit], bodies: dict[int, str]) -> list[SearchHit]:
+    """Without the notes about the program's own sentences and about the address of a session."""
+    if not settings.kb_program_text:
+        return hits
+    return [h for h in hits if program_text.about(h.title, bodies.get(h.item_id)) is None]
 
 
 @masked

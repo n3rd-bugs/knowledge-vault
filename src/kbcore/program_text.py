@@ -3,7 +3,7 @@
 A prompt, a message of another session, the report of an agent and the text after a compaction
 reach the KB with fixed sentences and tags around them. Whoever searches with them finds notes
 about these sentences, and the models of the night make new ones out of them. This is the one
-list of them, for recall and for the night.
+list of them, for recall and for the night, and :func:`about` knows the notes.
 
 A line enters it only if it stood word for word in three sessions or more and the program wrote
 it. If a new version of Claude Code puts it in other words, the text is searched and read as it
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Literal
 
 logger = logging.getLogger("kbcore.program_text")
 
@@ -58,6 +59,30 @@ _LINE = re.compile(
 _LONGEST = 2_000  # so much of a line is compared: none of these is half as long
 _BLANK = re.compile(r"[ \t\r]*(?:\n|\Z)")
 
+#: A note of this length or less that holds the words below says nothing else.
+SHORT_CHARS = 400
+_FOREIGN = re.compile(
+    r"\bartifact(?:'s)?[ -]content\b"
+    r"|\bcontent (?:\w+ ){0,3}(?:authored|written) by (?:others|other|someone|people)\b"
+    r"|\brelayed\b|\bcross-session messages?\b"
+    r"|\bmessages? from (?:other|another|peer) (?:\w+ )?(?:sessions?|agents?)\b"
+    r"|\bpeer (?:messages?|requests?|sessions?|agents?)\b"
+    r"|\bsystem[- ]reminders?\b|\btask[- ]notifications?\b",
+    re.IGNORECASE,
+)
+_HOW_TO_TREAT = re.compile(
+    r"\bas (?:\w+ )?data\b|\bnot (?:as )?(?:\w+ )?instructions?\b"
+    r"|\bnon-instruction(?:al|s)?\b"
+    r"|\bnever (?:as )?(?:an? |your |the )?(?:\w+'s )?"
+    r"(?:authori[sz]ation|approval|permission|consent)\b",
+    re.IGNORECASE,
+)
+_SESSION_TITLE = re.compile(
+    r"\bsession(?:'s)? (?:address(?:es)?|communication)\b|\bcross-session messag\w+",
+    re.IGNORECASE,
+)
+_SESSION_ID = re.compile(r"\bsession_[0-9A-Za-z]{20,}\b")
+
 
 def inner(text: str, cut_open: bool = False) -> str:
     """``text`` without the program's sentences, tags and reminders; the rest byte for byte.
@@ -76,6 +101,18 @@ def asked(text: str) -> str:
     lines = (line.strip() for line in text.split("\n"))
     first = next((ln for ln in lines if ln and ln != _MARKER and not ln.endswith(_AS_DATA)), "")
     return "" if said.startswith(NOTICE) or first.startswith(_CONTINUED) else said
+
+
+def about(title: str, body: str | None) -> Literal["wrapper", "address"] | None:
+    """Whether a note is only about the words of the program: ``wrapper`` if it repeats how
+    foreign text is to be treated, ``address`` if it says where one session is reached. It is
+    judged by its words, so nothing has to be written to a note, and the next one is known too.
+    ``body``: None for one that is longer than :data:`SHORT_CHARS`."""
+    short = body is not None and len(body) <= SHORT_CHARS
+    text = f"{title}\n{body}" if short else ""
+    if _FOREIGN.search(text) and _HOW_TO_TREAT.search(text):
+        return "wrapper"
+    return "address" if _SESSION_TITLE.search(title) or _SESSION_ID.search(text) else None
 
 
 def report(notice: str) -> str:

@@ -179,8 +179,9 @@ class LLMSettings(BaseSettings):
     # A search that somebody asks for never leaves anything out.
     kb_recall_min_relevance: float = 0.0
     # Tell the sentences that Claude Code itself writes from what somebody wrote
-    # (kbcore.program_text). A prompt is then searched for without them, and one that names no
-    # topic, such as "continue", brings no notes (kbcore.recall). False = every text as it came.
+    # (kbcore.program_text). A prompt is then searched for without them, notes about them are not
+    # shown unasked, and a prompt that names no topic, such as "continue", brings no notes
+    # (kbcore.recall). False = every text as it came.
     kb_program_text: bool = False
 
     @property

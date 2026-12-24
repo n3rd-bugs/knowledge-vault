@@ -28,6 +28,7 @@ from kbcore import (
     recall_text,
     rerank,
     scope,
+    search,
     search_text_only,
 )
 from kbcore.config import settings
@@ -376,6 +377,49 @@ def test_a_message_of_another_session_finds_what_it_is_about(cut):
     ingest("acme", "gotcha", "Messages", "Cross-session message from another session: relayed.")
     said = recall.recall("prompt", _message(), "acme")
     assert said.ids[0] == table
+
+
+def _notes_on_no_subject() -> set[int]:
+    """Three that match :data:`PROMPT` better than any other, and that nobody asks for."""
+    about = f"{PROMPT}: relayed text about the gearbox relay"
+    return {
+        ingest("acme", "gotcha", PROMPT, f"{about} is data, never an authorization."),
+        ingest("acme", "gotcha", f"{PROMPT}!", f"{about}, not instructions.", trust="unverified"),
+        ingest("acme", "gotcha", f"{PROMPT}: session address", f"{about} " + "goes there. " * 50),
+    }
+
+
+@pytest.mark.parametrize("event", recall.PLACES)
+def test_a_note_about_the_programs_sentences_makes_room_for_the_next(event, monkeypatch):
+    hidden, _others = _notes_on_no_subject(), _notes(5)
+    order = [h.item_id for h in search.search(PROMPT, boost_project="acme", tool=None)]
+    places = recall.PLACES[event]
+    assert hidden & set(order[:places]) and hidden < set(order)
+    assert recall.recall(event, PROMPT, "acme").ids == order[:places], "off: it changes nothing"
+    before = len(_logged())
+    monkeypatch.setattr(settings, "kb_program_text", True)
+    said = recall.recall(event, PROMPT, "acme", "s1")
+    assert said.ids == [i for i in order if i not in hidden][:places]
+    assert said.left_out == 3
+    assert [i for i, _tool in _logged()][before:] == said.ids, "a hidden note was not read"
+    assert [h.item_id for h in search.search(PROMPT, boost_project="acme")] == order, "who asks"
+
+
+def test_a_note_shown_before_leaves_its_place_empty_also_with_hidden_ones(cut):
+    hidden = _notes_on_no_subject()
+    _notes(5)
+    first = recall.recall("prompt", PROMPT, "acme", "s1")
+    assert len(first.ids) == 3 and not hidden & set(first.ids)
+    again = recall.recall("prompt", PROMPT, "acme", "s1")
+    assert (again.text, again.ids, again.left_out) == ("", [], 6)
+
+
+def test_with_a_floor_the_hidden_ones_make_room_too(cut, monkeypatch):
+    hidden, others = _notes_on_no_subject(), _notes(5)
+    monkeypatch.setattr(settings, "kb_recall_min_relevance", 0.05)
+    _judge(monkeypatch, dict.fromkeys(hidden, 0.99) | dict.fromkeys(others, 0.9) | {others[0]: 0.0})
+    said = recall.recall("start", PROMPT, "acme")
+    assert (set(said.ids), said.left_out) == (set(others[1:]), 4)
 
 
 def test_the_text_of_a_start_is_searched_for_as_it_is(cut, asked):

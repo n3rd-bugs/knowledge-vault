@@ -81,6 +81,10 @@ class World:
     def text(self) -> str:
         return f"Part {self.random.randrange(10**6)}, as planned."
 
+    def word(self) -> str:
+        """No number, because the night leaves a confirmed note alone that has another one."""
+        return "".join(self.random.choices("abcdefgh", k=9))
+
     # --- a day
 
     def change_git(self) -> None:
@@ -95,7 +99,7 @@ class World:
             case "write":
                 self.tree[place] = self.text()
             case "edit":
-                self.tree[source] = f"{subject(text)}, changed {self.random.random()}."
+                self.tree[source] = f"{subject(text)}, changed: {self.word()}."
             case "copy":
                 self.tree[place] = text
             case "move":
@@ -136,7 +140,7 @@ class World:
                 ingest(project, "note", text[:20], text, kind="session", trust="unverified")
             case "correct" if mine := [id_ for id_ in visible if id_ in self.notes]:
                 old = self.random.choice(mine)
-                body = f"{self.items[old].body} No, {self.random.random()}."
+                body = f"{self.items[old].body} Better: {self.word()}."
                 self.notes.add(supersede(old, new_body=body, reason="wrong"))
             case "archive" if visible:
                 archive_item(self.random.choice(visible), reason="noise")
@@ -254,7 +258,7 @@ def play(world: World, days: int) -> None:
         world.embedder_works = True
 
 
-@pytest.mark.parametrize("seed", [3, 17, 35])
+@pytest.mark.parametrize("seed", [20, 61, 95])
 def test_after_every_scan_the_kb_shows_what_git_has(kb, tmp_path, monkeypatch, seed):
     world = World(seed, tmp_path, monkeypatch)
     play(world, days=10)

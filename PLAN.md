@@ -158,9 +158,9 @@ It knows forms, not meanings. These pass:
   break);
 - the inside of a binary original, and the question and report of a deep-search job.
 
-Code, names, web addresses and paths stay on purpose (`token = mint_token()`, `${DB_PASSWORD}`,
-`password: /run/secrets/db`). A transcript line stays valid JSON; one that a rule would break is scrubbed value by value
-(`scrub_lines.py`).
+Code, names, placeholders, web addresses and paths stay on purpose (`token = mint_token()`, `${DB_PASSWORD}`,
+`<your-token>`, `password: /run/secrets/db`). A transcript line stays valid JSON; one that a rule would break is
+scrubbed value by value (`scrub_lines.py`).
 
 A new rule does not reach what is stored, because that is never rewritten. So the rules run again on what a reader
 gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search (`read_mask.py`). The

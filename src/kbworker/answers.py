@@ -90,7 +90,10 @@ def collect() -> int:
 
 def _stored(answer: Answer) -> bool:
     """Whether a note was made. An answer that cannot be stored costs one warning."""
-    if answer.no_note or machine(answer.sent_by) not in settings.answer_machines:
+    if machine(answer.sent_by) not in settings.answer_machines or answer.no_note == NOBODY:
+        return False
+    if answer.no_note:
+        answers.close_earlier(answer)
         return False
     for again in (True, False):
         try:
@@ -199,7 +202,7 @@ def _answers(row: Row, record: dict[str, Any]) -> Iterator[Answer]:
             no_note = NOBODY
         uri = f"dialog:{call}#{a.place}" if call else ""
         no_note = no_note or ("" if uri else NO_ID)
-        note = {} if no_note else _note(a)
+        note = {"key": _key(a)} if no_note else _note(a)
         yield Answer(
             queue_id=row.queue_id,
             project=row.project,
@@ -271,12 +274,17 @@ def _note(a: Answered) -> dict[str, str]:
     the answer: a search result and a recalled line show only the beginning of a long body."""
     question, said = clean(a.question), clean(a.text[len(f"Question: {a.question}\n") :])
     line = _one_line(question)
-    asked = [line.lower(), *sorted(_one_line(label).lower() for label in a.labels)]
     return {
         "title": _cut(line),
         "body": said if len(line) <= TITLE_CHARS else f"{said}\n\nQuestion: {question}",
-        "key": hashlib.sha256(clean("\n".join(asked)).encode()).hexdigest(),
+        "key": _key(a),
     }
+
+
+def _key(a: Answered) -> str:
+    labels = sorted(_one_line(label).lower() for label in a.labels)
+    asked = [_one_line(clean(a.question)).lower(), *labels]
+    return hashlib.sha256(clean("\n".join(asked)).encode()).hexdigest()
 
 
 def _one_line(text: str) -> str:

@@ -31,12 +31,14 @@ from kbcore.config import settings
 from kbcore.db import connect, fail_fast, transaction
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest_in
+from kbcore.items import archive_item
 from kbcore.supersede import supersede
 
 #: Stands in every record of an answered dialog. In a text that only quotes one the marks are
 #: escaped, so hardly any other line is fetched.
 _ANSWERS = '"answers":'
 NEWER = "auto: a newer answer to the same question"
+NEWER_WITHOUT = "auto: a newer answer to the same question, which has no note"
 _NOTES = "the notes of answers"  # what only the owner may list and make
 _HINT = (
     "[KB] Before you ask your user to decide something, look for an earlier answer: kb_search "
@@ -64,7 +66,7 @@ class Answer(NamedTuple):
     uri: str  # the same in every copy of the dialog
     quote: str  # the passage as the night reads it
     no_note: str  # why it is not worth a note; empty if it is
-    title: str = ""  # these three only when it is
+    title: str = ""  # these two only when it is
     body: str = ""
     key: str = ""  # the same for the same question with the same options
 
@@ -173,6 +175,23 @@ def _leave_the_latest(conn: psycopg.Connection, note: int, answer: Answer) -> No
     for other, _given_at, confirmed in others:
         if not confirmed:
             supersede(other, new_item_id=note, reason=NEWER, conn=conn)
+
+
+def close_earlier(answer: Answer) -> int:
+    """Archive the earlier answers to the question of ``answer``, which gets no note itself: they
+    are not the owner's last word any more. A confirmed one stays. Returns how many."""
+    scope.require_owner(_NOTES)
+    with connect() as conn:
+        earlier = conn.execute(
+            """
+            SELECT i.id FROM items i JOIN sources s ON s.id = i.source_id
+             WHERE i.project = %s AND i.status = 'active' AND i.type = 'decision'
+               AND i.meta->>'said_by' = %s AND i.meta->'dialog'->>'key' = %s
+               AND i.valid_from < %s AND s.trust <> 'verified'
+            """,
+            (answer.project, OWNER, answer.key, answer.given_at),
+        ).fetchall()
+    return sum(archive_item(note, reason=NEWER_WITHOUT) for (note,) in earlier)
 
 
 def notes(uris: Collection[str]) -> dict[str, Note]:

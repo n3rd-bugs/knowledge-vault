@@ -642,6 +642,30 @@ def test_of_two_answers_of_the_same_moment_the_one_that_is_read_later_is_in_use(
     assert second["status"] == "active" and first["valid_from"] == second["valid_from"]
 
 
+@pytest.mark.parametrize(
+    "later", ["yes", "Yes, go ahead", "no", "yes, with the key of the test account"]
+)
+def test_a_new_answer_that_gets_no_note_ends_the_old_one_too(desk, later):
+    ask, options = "Shall the import run on the live server?", (("Yes", ""), ("No", ""))
+    sent(dialog((ask, "yes, but only the orders of last week", *options), call="old", at=at(3)))
+    assert answers.collect() == 1
+    sent(dialog((ask, later, *options), call="new", at=at(9)))
+    assert answers.collect() == answers.collect() == 0
+    (old,) = notes()
+    assert (old["status"], old["meta"]["archived"]["reason"]) == ("archived", store.NEWER_WITHOUT)
+
+
+def test_an_answer_without_a_note_ends_no_later_and_no_confirmed_one_and_no_other_question(desk):
+    ask, options = "Shall the import run on the live server?", (("Yes", ""), ("No", ""))
+    sent(dialog((ask, "yes, but only the orders of last week", *options), call="new", at=at(9)))
+    sent(dialog((ask, "no", *options), call="old", at=at(3)), postgres(call="other", at=at(3)))
+    assert answers.collect() == 2
+    promote(queue_review(notes()[0]["id"], "unverified_extraction"))
+    sent(dialog((ask, "no", *options), call="newest", at=at(12)))
+    assert answers.collect() == 0
+    assert [n["status"] for n in notes()] == ["active"] * 2
+
+
 def test_a_confirmed_answer_is_not_replaced_by_itself(desk):
     sent(postgres(call="old", at=at(3)))
     assert answers.collect() == 1

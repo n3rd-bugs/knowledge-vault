@@ -17,7 +17,7 @@ from kbcore.errors import InvalidOperation, NotFound
 from kbcore.ingest import ingest
 from kbcore.search_rank import COLLAPSE_PARITY_SUFFIX
 
-GUIDE = "acme steers <pumps>.\nHBRG = the half-bridge board, revision C.\nKeep: every limit."
+GUIDE = "acme steers <pumps>.\nACMB = the motor board of acme, revision C.\nKeep: every limit."
 TOKEN = "kbtest-" + "0" * 32
 FALSE_TOKEN = "ghp_" + "0" * 36
 
@@ -298,7 +298,7 @@ def test_the_page_shows_the_guide_to_the_project_s_readers_only(acme, web):
     for token in (TOKEN, inside):
         page = web(token).get("/project/acme")
         assert page.status_code == 200
-        assert "<pre>acme steers &lt;pumps&gt;.\nHBRG = the half-bridge board" in page.text
+        assert "<pre>acme steers &lt;pumps&gt;.\nACMB = the motor board" in page.text
         assert "--draft" not in page.text
     stranger = web(outside)
     withheld, missing = stranger.get("/project/acme"), stranger.get("/project/acmee")

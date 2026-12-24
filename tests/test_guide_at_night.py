@@ -38,7 +38,7 @@ from kbworker.windows import TOKENIZER_SAFETY, _fit_windows
 
 pytestmark = pytest.mark.usefixtures("kb")
 
-GUIDE = "acme steers the pumps of a waterworks.\nHBRG = the half-bridge board, revision C."
+GUIDE = "acme steers the pumps of a waterworks.\nACMB = the motor board of acme, revision C."
 READER_WITH_GUIDE = llm.SYSTEM_PROMPT + guide_prompt._FOR_READER + GUIDE
 JUDGE_WITH_GUIDE = llm_verify._VERIFY_SYSTEM + guide_prompt._FOR_JUDGE + GUIDE
 READER, JUDGE = llm.SYSTEM_PROMPT, llm_verify._VERIFY_SYSTEM
@@ -46,8 +46,8 @@ READER, JUDGE = llm.SYSTEM_PROMPT, llm_verify._VERIFY_SYSTEM
 #: What was said in one session of each project; every reader takes a sentence of its own.
 SAID = {
     "acme": (
-        "The pump stalled below 4 bar because the HBRG limits the current to 9 A.",
-        "We set HBRG_ILIM to 12 A, and the pump started at 2 bar in all ten runs.",
+        "The pump stalled below 4 bar because the ACMB limits the current to 9 A.",
+        "We set ACMB_LIMIT to 12 A, and the pump started at 2 bar in all ten runs.",
     ),
     "globex": (
         "The importer skips a row without a customer number since version 3.",
@@ -353,7 +353,7 @@ def test_a_project_that_nobody_registered_has_no_guide_and_no_warning(caplog):
 
 @pytest.mark.parametrize(
     "line",
-    ["HBRG is the half-bridge board; keep every limit we set. ", "每一个限制值都值得保留。"],
+    ["ACMB is the motor board; keep every limit we set. ", "每一个限制值都值得保留。"],
     ids=["few tokens", "a token for each character"],
 )
 def test_the_longest_guide_leaves_the_cut_as_it_is(line):

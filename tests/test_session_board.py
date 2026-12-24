@@ -421,16 +421,17 @@ def test_kb_status_fill_reads_the_pieces_that_are_there_already(monkeypatch):
 # --------------------------------------------------------- a state, no knowledge
 
 
-def test_only_two_modules_touch_the_table():
+def test_one_module_writes_the_table_and_only_the_list_and_the_audit_read_it():
     named = {
         path.relative_to(SRC).as_posix()
         for path in SRC.rglob("*")
         if path.suffix in {".py", ".sql", ".html", ".sh"}
         and "session_states" in path.read_text(encoding="utf-8")
     }
-    assert named == {"kbcore/session_state.py", "kbcore/session_board.py"}
+    readers = {"kbcore/session_board.py", "kbcore/scrub_audit.py"}
+    assert named == {"kbcore/session_state.py"} | readers
     writes = re.compile(r"(INSERT INTO|UPDATE|DELETE FROM) session_states")
-    assert not writes.search((SRC / "kbcore/session_board.py").read_text(encoding="utf-8"))
+    assert not any(writes.search((SRC / name).read_text(encoding="utf-8")) for name in readers)
 
 
 def test_nothing_else_finds_a_word_that_stands_only_there(monkeypatch):

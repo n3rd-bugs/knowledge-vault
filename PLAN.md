@@ -288,28 +288,28 @@ types in `watcher_parsers.py`. Trust is `verified`, because a person put them th
 
 ### 7.2 Sessions (`sessions.py`, `recall.py`, `contrib/claude/kb-session-flush`)
 
-**What goes in.** Hooks on each machine send new transcript text, with the output of tools: before a compaction, at the
-end of a session, and during a long one once enough has piled up ([docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1). A
+**What goes in.** Hooks on each machine send new transcript text, with the output of tools: before a compaction, at
+the end of a session, and during a long one once enough has piled up ([docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1). A
 session files under its repository's name, or under its folder's without one; the home folder's name holds only until
 something was sent. What the KB refuses stays in the hook's log in the KB's own words, and the next session is told,
-with the call to make when a token is missing or refused. A machine without `~/.claude/kb-flush.env` sends nothing
-and asks for nothing, so moving that file away stops all of it, and an update that is running then writes no new one.
-The text is scrubbed and queued at once, without the graphics card. At night language models extract items with a
-word-for-word quote. A quote too short to point at one
-passage is refused, and so is a repaired one that differs from the source in a number or a negation
-(`quote_rules.py`). An item that only an additional model found is stored only if the main model finds it in the text
-again (`judging.py`): by one question that it thinks about, or by short ones (`KB_JUDGE_QUICK`). The survivors are
-stored as `unverified` and go to the review queue. The models read what a person or an agent said: the conversation,
-what arrived while the session was working (a typed message, an agent's report, a message from another session), the
-answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the notices about
-background commands. A piece of a session without words is closed unread; one over 100 KB fails, and more than 0.2 MB of
-them in a night raises an ALERT, because then the transcript format has changed.
-A fork begins with a copy of all that was said before. The hooks send what was said in the fork itself, once its
-original has sent the rest. What they send twice all the same is not read again under the fork, and a piece that holds
-nothing else is not stored (`kbcore/session_copies.py`).
-An item about the KB's own tooling moves to `kb-system` only if the owner sent the text, or a machine whose
-project shares a group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that
-several senders added to counts as nobody's. Only sessions of machines that were set up for it are read.
+with the call to make when a token is missing or refused. A machine without `~/.claude/kb-flush.env` sends nothing and
+asks for nothing, so moving that file away stops all of it: a transfer that is running then ends with the piece that
+it sends, a session that waits for mail stops waiting, and an update writes no new file. The text is scrubbed and
+queued at once, without the graphics card. At night language models extract items with a word-for-word quote. A quote
+too short to point at one passage is refused, and so is a repaired one that differs from the source in a number or a
+negation (`quote_rules.py`). An item that only an additional model found is stored only if the main model finds it in
+the text again (`judging.py`): by one question that it thinks about, or by short ones (`KB_JUDGE_QUICK`). The
+survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
+conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
+session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
+notices about background commands. A piece of a session without words is closed unread; one over 100 KB fails, and
+more than 0.2 MB of them in a night raises an ALERT, because then the transcript format has changed. A fork begins
+with a copy of all that was said before. The hooks send what was said in the fork itself, once its original has sent
+the rest. What they send twice all the same is not read again under the fork, and a piece that holds nothing else is
+not stored (`kbcore/session_copies.py`). An item about the KB's own tooling moves to `kb-system` only if the owner
+sent the text, or a machine whose project shares a group with `kb-system` (§10); any other stays where it is, marked
+`meta.kb_tooling`. A session that several senders added to counts as nobody's. Only sessions of machines that were set
+up for it are read.
 
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the

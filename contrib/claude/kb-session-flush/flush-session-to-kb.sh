@@ -2125,6 +2125,9 @@ elif { [ -n "${KB_MCP_URL:-}" ] || [ -n "${KB_REST_URL:-}" ]; } && { [ -n "${KB_
           fi
         fi
       fi
+      # Whoever stopped the hooks meanwhile (kb-flush.env is gone) gets silence now. The rest
+      # goes out once the file is back.
+      [ -f "$CFG" ] || { rm -f "$TMPC"; break; }
       WHY=""   # the reason of a refusal, printable
       # From here on the KB may have the text, whatever becomes of the answer. Only a 401
       # and a 400 take that back: the KB says both before it stores anything.
@@ -2419,6 +2422,7 @@ elif [ "${KB_CONNECTOR:-0}" = "1" ] && [ -n "${CLAUDE_BIN:-}" ]; then
           fi
         fi
       fi
+      [ -f "$CFG" ] || { rm -f "$TMPC"; break; }   # stopped meanwhile, as in the bearer loop
       # BOUNDED: this was the only unbounded network call in the script, and the
       # one place where hanging is invisible — every summary line below is
       # written AFTER the loop, so a wedged relay reports nothing at all, ever.

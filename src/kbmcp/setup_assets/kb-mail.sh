@@ -439,8 +439,12 @@ case "$CMD" in
     last=$(date +%s)
     waited=0
     down=-1
+    settings=0 # 1 = this machine has the file, so moving it away stops this too
+    [ ! -f "$CFG" ] || settings=1
     while :; do
-      # Both are asked before each look, because a look says "somebody listens here".
+      # All three are asked before each look, because a look says "somebody listens here".
+      [ "$settings" = 0 ] || [ -f "$CFG" ] || { sleep 1 && [ -f "$CFG" ]; } ||
+        die "the KB hooks are stopped on this machine ($CFG is gone), so this session is not waiting for mail any more." 4
       [ "$(cat "$turn" 2>/dev/null)" = "$mine" ] ||
         die "a newer 'wait' took over this address. If it is another session's, give each session its own name with --as." 4
       if [ "$watch" = 1 ] && ! alive "$CLAUDE_PID" && sleep 1 && ! alive "$CLAUDE_PID"; then

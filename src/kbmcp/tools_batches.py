@@ -61,7 +61,7 @@ def register(mcp: FastMCP) -> None:
             batch = review_batch.open_batch(min(n, MOST), project, order, _reader(client))
         except KBError as e:
             raise _refusal("kb_review_batch", client, e) from e
-        return batch.text if batch else review_batch_report.NOTHING
+        return batch.text if batch else review_batch_report.nothing(project, _reader(client))
 
     @mcp.tool(annotations=ANNOTATIONS_WRITE)
     def kb_review_verdicts(ctx: Context, answer: str, by: str, apply: bool = False) -> str:

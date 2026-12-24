@@ -43,9 +43,10 @@ Add up the batches of this session and say, in the user's language and in about 
 
 ## Stop in the middle, and go on another day
 
-The user can stop at any moment, also with Esc. What was carried out stays. A batch that was not finished waits for a
-week, with its text and its answer, and the next "do the triage" goes on with it, in any session. There is nothing to
-write down. `kb review batches` shows every batch, what it did, and how the known answers came out.
+The user can stop at any moment, also with Esc. What was carried out stays, and there is nothing to write down. A batch
+that was not finished waits for a week, with its text and its answer. In this session go on from the step where it
+stopped. In any later one `kb review batch` goes on with it by itself, once it is an hour old. `kb review batches`
+shows every batch, what it did, and how the known answers came out.
 
 ## Rules
 
@@ -57,5 +58,7 @@ write down. `kb review batches` shows every batch, what it did, and how the know
 ## On another machine
 
 Use the KB's MCP tools. `kb_review_batch()` returns the text, here you judge it yourself, and
-`kb_review_verdicts(answer=…, by=…)` is the dry run; the same answer with `apply=true` carries it out. All the rest is
-as above. The commands that list notes or take a batch back run on the server: give them to the user.
+`kb_review_verdicts(answer=…, by=…)` is the dry run; the same answer with `apply=true` carries it out.
+`kb_review_list(show="confirm")` lists what is worth a yes. All the rest is as above, but a batch is taken back on the
+server: give the user that command. If the tools are for the "owner only", this machine is signed in for its own
+projects: tell the user to do it on the server or on claude.ai, and stop.

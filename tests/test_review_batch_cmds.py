@@ -77,10 +77,10 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
     before = everything()
     assert kb_review("verdicts", code, "--by", "Sonnet").splitlines() == [
         f"batch {code}, judged by sonnet: 4 notes. Dry run, nothing is changed.",
-        "2 would go (1 noise, 1 copies). They took 4 of the 12 places in the last 30 days (33.3%).",
+        "2 would go (noise 1, copies 1). They took 4 of the 12 places in the last 30 days (33.3%).",
         '  3x acme "note empty" noise: says nothing',
         f'  1x acme "note copy" copy of item {notes["useful"][0]}: the same in other words',
-        "1 would be kept, 1 more are worth your yes.",
+        "1 would be kept. Worth your yes: 1.",
         "Known answers: a person's 1 of 1",
         f"carry it out with: kb review verdicts {code} --by sonnet --apply",
     ]
@@ -89,7 +89,7 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
     assert kb_review("verdicts", code, "--by", "sonnet", "--apply").splitlines() == [
         f"take this batch back with: kb review undo-auto --batch {code}",
         f"batch {code} is done: sonnet read 4 notes.",
-        "kept 1, turned down 2 (1 noise, 1 copies), worth your yes 1.",
+        "kept 1, turned down 2 (noise 1, copies 1), worth your yes 1.",
         "Worth your yes: kb review list --show confirm",
         "The notes turned down took 4 of the 12 places in the last 30 days (33.3%).",
         "Known answers: a person's 1 of 1",
@@ -113,7 +113,7 @@ def test_the_dry_run_names_the_twenty_that_were_shown_most():
     named = re.findall(r'^  (\d+)x acme "note n(\d\d)" noise: empty$', out, re.M)
     assert named == [(str(n), f"{n:02}") for n in range(22, 2, -1)]
     assert "  ... and 3 more, shown less often" in out
-    assert "0 would be kept, 0 more are worth your yes." in out
+    assert "0 would be kept. Worth your yes: 0." in out
 
 
 def test_an_answer_may_come_from_a_file_or_from_the_command_before_it(tmp_path):
@@ -258,9 +258,9 @@ def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
     third = _opened()[0]
 
     assert kb_review("batches").splitlines() == [
-        f"{first}  {_day(first)}  sonnet read 4: kept 1, turned down 2 (1 noise, 1 copies), "
-        "settled by somebody else 1; 33.3% of the places freed; known answers: a person's 0 of 1",
-        f"{second}  {_day(second)}  haiku read 1: kept 0, turned down 1 (1 wrong), still open 1; "
+        f"{first}  {_day(first)}  sonnet read 4: kept 1, turned down 2 (noise 1, copies 1), "
+        "settled elsewhere 1; 33.3% of the places freed; known answers: a person's 0 of 1",
+        f"{second}  {_day(second)}  haiku read 1: kept 0, turned down 1 (wrong 1), still open 1; "
         "40.0% of the places freed; known answers: none in this batch",
         f"{third}  {_day(third)}  1 notes, no answer yet",
         "together: 5 notes read, 3 turned down, 73.3% of the places freed",
@@ -271,7 +271,7 @@ def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
     table = kb_review("batches").splitlines()
     assert table[0] == (
         f"{first}  {_day(first)}  TAKEN BACK. sonnet read 4: kept 0, turned down 0, taken back 3, "
-        "settled by somebody else 1; 0.0% of the places freed; known answers: a person's 0 of 1"
+        "settled elsewhere 1; 0.0% of the places freed; known answers: a person's 0 of 1"
     )
     assert table[3] == "together: 5 notes read, 1 turned down, 40.0% of the places freed"
 

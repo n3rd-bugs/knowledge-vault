@@ -78,7 +78,7 @@ def review_batch_cmd(
     except KBError as e:
         fail(e)
     if batch is None:
-        typer.echo(review_batch_report.NOTHING)
+        typer.echo(review_batch_report.nothing(project, reader))
         return
     _write_private(folder / f"{batch.code}.txt", batch.text)
     share = f" ({batch.shown / batch.places:.0%})" if batch.places else ""

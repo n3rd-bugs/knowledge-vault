@@ -525,7 +525,8 @@ def test_the_command_writes_the_text_where_nobody_else_can_read_it():
     assert stat.S_IMODE(text.parent.stat().st_mode) == 0o700
     assert "body one" not in out, "the screen of a chat does not need it"
     assert "codex" not in out
-    assert "nothing to judge" in kb_review("batch")
+    assert kb_review("batch").startswith("nothing to judge: no machine note waits")
+    assert "nothing to judge in acme-typo:" in kb_review("batch", "--project", "acme-typo")
 
 
 def test_the_command_drops_its_own_old_files():
@@ -602,6 +603,7 @@ def test_inside_codex_the_text_has_only_what_codex_may_see(monkeypatch):
     judge, workplace = re.search(r"^judge: (codex exec .* -C (\S+) .*)$", out, re.M).groups()
     assert judge.endswith(f" -o {file_in(out, 'answer')} - < {text}")
     assert list(Path(workplace).iterdir()) == [], "the texts of other projects are not there"
+    assert kb_review("batch").startswith("nothing to judge in acme:")
     monkeypatch.delenv("CODEX_THREAD_ID")
     assert "globex" in file_in(kb_review("batch")).read_text()
 

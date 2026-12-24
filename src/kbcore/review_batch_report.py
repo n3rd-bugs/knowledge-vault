@@ -17,7 +17,6 @@ from kbcore.render import one_line
 from kbcore.review_apply_rails import STAMP_KIND
 from kbcore.review_verdicts import Plan
 
-NOTHING = "nothing to judge: no machine note waits, or each was in a batch of the last 24 hours"
 #: Notes that the dry run names, the most shown first.
 PREVIEW = 20
 TITLE = 80
@@ -47,9 +46,22 @@ class Done(NamedTuple):
 
     @property
     def later(self) -> int:
-        """Rows that somebody else settled: the owner, the night, or another batch."""
+        """Rows that were settled elsewhere: by the owner, by the night or in another batch."""
         done = self.kept + self.out.total() + self.confirm + self.undone + self.still_open
         return self.rows - done
+
+
+def nothing(project: str | None, reader: str) -> str:
+    """What stands in the place of a batch when no note waits. It names the projects that were
+    asked for: a wrong name would look the same otherwise."""
+    named = settings.review_codex_projects if reader == review_batch.CODEX else []
+    if project:
+        named = [project]
+    where = f" in {', '.join(named)}" if named else ""
+    return (
+        f"nothing to judge{where}: no machine note waits, "
+        "or each was in a batch of the last 24 hours"
+    )
 
 
 def preview(todo: Plan) -> str:
@@ -70,7 +82,7 @@ def preview(todo: Plan) -> str:
         lines.append(f'  {todo.shown[r.qid]}x {project} "{title}" {word}: {said.why}')
     if len(out) > PREVIEW:
         lines.append(f"  ... and {len(out) - PREVIEW} more, shown less often")
-    lines.append(f"{kept} would be kept, {len(todo.confirm)} more are worth your yes.")
+    lines.append(f"{kept} would be kept. Worth your yes: {len(todo.confirm)}.")
     lines += [f"{n} left as they are: {why}" for why, n in sorted(todo.untouched.items())]
     return "\n".join([*lines, f"Known answers: {_known(todo.known)}"])
 
@@ -190,13 +202,13 @@ def _what(done: Done) -> str:
         "worth your yes": done.confirm,
         "taken back": done.undone,
         "still open": done.still_open,
-        "settled by somebody else": done.later,
+        "settled elsewhere": done.later,
     }
     return ", ".join([*parts, *(f"{name} {n}" for name, n in rest.items() if n)])
 
 
 def _by_word(words: Counter[str]) -> str:
-    parts = [f"{words[word]} {name}" for word, name in _WORDS.items() if words[word]]
+    parts = [f"{name} {words[word]}" for word, name in _WORDS.items() if words[word]]
     return f" ({', '.join(parts)})" if parts else ""
 
 

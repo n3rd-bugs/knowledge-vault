@@ -57,9 +57,10 @@ Add up the batches of this session and say, in the user's language and in about 
 
 ## Stop in the middle, and go on another day
 
-The user can stop at any moment, also with Esc. What was carried out stays. A batch that was not finished waits for a
-week, with its text and its answer, and the next "do the triage" goes on with it, in any session. There is nothing to
-write down. `kb review batches` shows every batch, what it did, and how the known answers came out.
+The user can stop at any moment, also with Esc. What was carried out stays, and there is nothing to write down. A batch
+that was not finished waits for a week, with its text and its answer. In this session go on from the step where it
+stopped. In any later one `kb review batch --for codex` goes on with it by itself, once it is an hour old.
+`kb review batches` shows every batch, what it did, and how the known answers came out.
 
 ## Rules
 

@@ -161,9 +161,16 @@ ln -sfn ~/kb/repo/contrib/claude/kb-triage ~/.claude/skills/kb-triage
 ln -sfn ~/kb/repo/contrib/claude/kb-triage/kb-judge.md ~/.claude/agents/kb-judge.md
 ```
 
-Claude Code asks before it touches files outside the folder that you work in. To let it read the texts and write the
-answers without a question, add `"Read(~/kb/state/triage/**)"` and `"Edit(~/kb/state/triage/**)"` to `permissions.allow`
-in `~/.claude/settings.json`.
+Claude Code asks before it runs a command, and before it touches files outside the folder that you work in. To let it go
+from batch to batch without these questions, add four lines to `permissions.allow` in `~/.claude/settings.json`. The
+skill itself still shows you what the first batch would do, and waits for your yes:
+
+```json
+"Bash(uv run --directory ~/kb/repo kb review batch *)",
+"Bash(uv run --directory ~/kb/repo kb review verdicts *)",
+"Read(~/kb/state/triage/**)",
+"Edit(~/kb/state/triage/**)"
+```
 
 Codex can do the same. What it reads goes to OpenAI, so it gets notes only of the projects that you name in `.env`, for
 example `KB_REVIEW_CODEX_PROJECTS=acme,globex`:

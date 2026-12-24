@@ -91,3 +91,11 @@ def test_the_install_step_links_what_is_there():
     ]
     for path, _owner, target in linked:
         assert (REPO / path).exists() and Path(path).name == Path(target).name
+
+
+def test_the_install_step_allows_no_command_that_confirms_a_note():
+    rules = re.findall(r'^"Bash\((.*) \*\)",?$', INSTALL.read_text("utf-8"), re.M)
+    assert rules == [
+        f"uv run --directory ~/kb/repo kb review {name}" for name in ("batch", "verdicts")
+    ]
+    assert all(rule.rpartition(" ")[0] in CLAUDE.read_text("utf-8") for rule in rules)

@@ -87,7 +87,37 @@ FORMS: dict[str, tuple[str, str, str]] = {
         f"{fake('D', 18, '123456789')}/{fake('q', 68)}",
         "webhook",
     ),
+    "Slack webhook, the slashes escaped": (
+        r"url:https:\/\/hooks.slack.com\/services\/%s",
+        rf"T{fake('T', 9, UPPER)}\/B{fake('B', 10, UPPER)}\/{fake('w', 24)}",
+        "webhook",
+    ),
+    "Slack webhook in another address": (
+        "https://a.example.com/r?to=https%%3A%%2F%%2Fhooks.slack.com%%2Fservices%%2F%s&x=1",
+        f"T{fake('T', 9, UPPER)}%2FB{fake('B', 10, UPPER)}%2F{fake('w', 24)}",
+        "webhook",
+    ),
+    "Discord webhook, the slashes escaped": (
+        r"url:https:\/\/discord.com\/api\/v10\/webhooks\/%s",
+        rf"{fake('D', 18, '123456789')}\/{fake('q', 68)}",
+        "webhook",
+    ),
+    "Discord webhook in another address": (
+        "https://a.example.com/r?to=https%%3A%%2F%%2Fdiscord.com%%2Fapi%%2Fwebhooks%%2F%s&x=1",
+        f"{fake('D', 18, '123456789')}%2F{fake('q', 68)}",
+        "webhook",
+    ),
     "Telegram bot": ("bot number 987654321%s", ":AA" + fake("t", 33), "telegram_token"),
+    "Telegram bot in an address": (
+        "https://api.telegram.org/bot987654321%s/getMe",
+        "%3AAA" + fake("t", 33),
+        "telegram_token",
+    ),
+    "Telegram bot in .env": (
+        "TELEGRAM_BOT_TOKEN=987654321%s",
+        ":AA" + fake("t", 33),
+        "telegram_token",
+    ),
     "Stripe": ("%s", "sk" + "_live_" + fake("d", 24), "stripe_key"),
     "Stripe, restricted": ("%s", "rk" + "_live_" + fake("d", 24), "stripe_key"),
     "Google API key": ("%s", "AI" + "za" + fake("e", 35), "google_api_key"),
@@ -100,6 +130,8 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "a header": ('curl -H "Authorization: Bearer %s"', API, "auth_header"),
     "curl -u": ("curl -u admin:%s https://x.example.com", PW, "basic_auth"),
     "a URL with a user name": ("postgres://app:%s@db/app", PW, "url_credentials"),
+    "a URL as PHP writes it in JSON": (r"url:postgres:\/\/app:%s@db\/app", PW, "url_credentials"),
+    "and without a user name": (r"url:redis:\/\/:%s@cache:6379\/0", PW, "url_credentials"),
     "TOKEN=gho_": ("GH_TOKEN=%s", GHO, "github_token"),
     "OpenAI, Anthropic": ("%s", "s" + "k-ant-api03-" + fake("u", 60), "api_key"),
     "ntfy": ("%s", "t" + "k_" + fake("v", 29), "ntfy_token"),
@@ -642,6 +674,8 @@ SLOW = [
     "--token a1 ",
     "-u a:",
     "://:",
+    ":\\\\/\\\\/:",
+    ":\\",
     "eyJ",
     'password\\"',
     "password:\\t",
@@ -671,6 +705,10 @@ SLOW = [
     "-----BEGIN PRIVATE KEY-----" + "A" * 39 + " ",
     "-----BEGIN PRIVATE KEY-----" + "A" * 40 + "\\n" + "A" * 20 + " ",
     "-----BEGIN PRIVATE KEY-----" + "12 ab, " * 40,
+    "hooks.slack.com/services/",
+    "hooks.slack.com\\/a\\/" + "a" * 19 + "\\\\",
+    "discord.com/api/webhooks/123456789012345678/",
+    "12345678:AA" + "a" * 34 + " ",
 ]
 
 

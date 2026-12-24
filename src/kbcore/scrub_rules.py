@@ -75,6 +75,9 @@ def _not_in_a_word(head: str, letter: str = "[a-z]") -> str:
     return rf"{head} (?: (?<!{letter}{head}) {''.join(f'| (?<={end}{head})' for end in ends)} )"
 
 
+# Also escaped, as PHP and the answers of some web services write it in JSON, and as it stands in
+# an address that is a part of another one.
+_SLASH = r"(?:\\{0,7}/|%2[Ff])"
 _OPTION = _not_in_a_word("-", r"[\w-]")
 _USER = rf"[^{_NO}:/@\"'`\\\[]{{1,64}}+"
 # Already replaced, here or by the mask on reading: replacing it again would count it twice.
@@ -85,7 +88,7 @@ _VARIABLE = r"\$ (?: [A-Z_][A-Z0-9_]{0,60} | [A-Za-z_]{1,40} (?: (?:->|\.) [A-Za
 
 # What stands where a secret could stand but is none. A branch that is only a word needs the
 # value's whole shape, so a password that merely starts like code is still removed.
-_NOT_A_SECRET = rf"""(?! {_DONE}
+_NOT_A_SECRET = rf"""(?! (?: \d{{8,12}} )? {_DONE}               # also behind the number of a bot
   | [-=?+}}]{{0,3}} {_VARIABLE} {_CLOSE}                               # $VAR $this->token
   | [-=?+}}]{{0,3}} [$%][({{] | \{{+ [\w.!:]{{1,60}} [}}(\[)]          # ${{VAR}} $(cmd) {{name}}
   | [<\[] [\w|:/-]{{1,60}} [>\]] {_CLOSE}                              # <placeholder> [MASK]
@@ -192,9 +195,20 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("gitlab_token", re.compile(r"glpat-[A-Za-z0-9_\-]{20,}")),
     ("slack_token", re.compile(r"xox[abeoprs]-[A-Za-z0-9\-]{20,}")),
     # Whoever has such an address can write into the channel, and a bot's token is the whole bot.
-    ("webhook", re.compile(r"(hooks\.slack\.com/[a-z]{1,20}/)[A-Za-z0-9/]{20,}")),
-    ("webhook", re.compile(r"(discord(?:app)?\.com/api/(?:v\d+/)?webhooks/)\d{15,20}/[\w-]{40,}")),
-    ("telegram_token", re.compile(r"(?<=\d{8}):AA[\w-]{33}(?![\w-])")),
+    (
+        "webhook",
+        re.compile(
+            rf"(hooks\.slack\.com{_SLASH}[a-z]{{1,20}}{_SLASH})(?:[A-Za-z0-9]|{_SLASH}){{20,}}"
+        ),
+    ),
+    (
+        "webhook",
+        re.compile(
+            rf"(discord(?:app)?\.com{_SLASH}api{_SLASH}(?:v\d+{_SLASH})?webhooks{_SLASH})"
+            rf"\d{{15,20}}{_SLASH}[\w-]{{40,}}"
+        ),
+    ),
+    ("telegram_token", re.compile(r"(?<=\d{8})(?::|%3[Aa])AA[\w-]{33}(?![\w-])")),
     ("stripe_key", re.compile(r"sk_live_[A-Za-z0-9]{16,}")),
     ("stripe_key", re.compile(r"rk_live_[A-Za-z0-9]{16,}")),
     ("google_api_key", re.compile(r"AIza[A-Za-z0-9_\-]{35}")),
@@ -213,15 +227,15 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("age_identity", re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{50,}")),
     # A Google OAuth REFRESH token (offsite_config.store_drive_token): long-lived.
     ("google_refresh_token", re.compile(r"1//0[A-Za-z0-9_\-]{20,}")),
-    # Inline URL userinfo, also without a user name (`redis://:pw@cache`) and with a Windows
-    # domain (`smb://ACME\bob:pw@nas`). Scheme and host stay readable: the note keeps its use,
-    # the credential does not survive. Every sign of the password may fit one branch only: when
-    # the apostrophe fitted two, the time doubled with each, and the log filter runs this rule on
-    # request lines that anyone can send.
+    # Inline URL userinfo, also without a user name (`redis://:pw@cache`), with a Windows domain
+    # (`smb://ACME\bob:pw@nas`) and with the slashes that PHP escapes in JSON (`redis:\/\/:pw@h`).
+    # Scheme and host stay readable: the note keeps its use, the credential does not survive. Every
+    # sign of the password may fit one branch only: when the apostrophe fitted two, the time doubled
+    # with each, and the log filter runs this rule on request lines that anyone can send.
     (
         "url_credentials",
         _rule(
-            rf"""(://) (?!{_DONE}) [^{_NO}:/@\"`\\]{{0,64}}
+            rf"""(: (?:\\{{0,7}}/){{2}} ) (?!{_DONE}) [^{_NO}:/@\"`\\]{{0,64}}
                  (?: \\{{1,7}}(?![nrt]|u00[01]) [^{_NO}:/@\"`\\]{{1,64}} )? :
                  (?! {_DONE} | \$[({{] | (?: {_VARIABLE} | \{{+[\w.!:]+\}}+ | <[\w-]+> ) @ )
                  [^{_NO}@/\"`\\] (?: (?![@/']) {_ANY} | ' ){{0,127}} (?=@)"""

@@ -6,6 +6,7 @@ database; the words are invented, only the sentences of the program are real.
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -184,6 +185,18 @@ def test_a_report_has_no_envelope_and_other_notices_have_none():
     assert program_text.report(NOTICE) == f"Agent finished\n{ROW}"
     assert program_text.report(NOTICE.replace("result>", "output>")) == ""
     assert program_text.report(NOTICE.replace("<result>", "<event>x</event>\n<result>")) == ""
+
+
+@pytest.mark.parametrize(
+    ("notice", "says"),
+    [("<result>" * 50_000, ""), ("<summary>" * 50_000 + "<result>ok</result>", "ok")],
+)
+def test_a_long_notice_takes_one_pass(notice, says):
+    """It is anybody's text too. With a pattern that looked for the end from every beginning
+    this took a minute."""
+    began = time.perf_counter()
+    assert program_text.report(program_text.NOTICE + notice) == says
+    assert time.perf_counter() - began < 5
 
 
 def test_a_mistake_in_the_cutting_costs_no_text(monkeypatch, caplog):

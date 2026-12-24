@@ -22,8 +22,6 @@ logger = logging.getLogger("kbcore.program_text")
 
 #: How a notice about a background task begins.
 NOTICE = "<task-notification>"
-_RESULT = re.compile(r"<result>(.*)</result>", re.DOTALL)
-_SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
 
 #: Elements that go with all they hold. A reminder with ``_TYPED`` in it stays: it may pass on
 #: what a person typed.
@@ -159,11 +157,11 @@ def report(notice: str) -> str:
     """An agent's report without its envelope. Empty for the other notices of the program: a
     command that ended, or an ``<event>``, which is a line that a watched command printed and
     therefore tool output, whatever it says."""
-    found = _RESULT.search(notice)
-    if found is None or "<event>" in notice[: found.start()]:
+    begin, end = notice.find("<result>"), notice.rfind("</result>")
+    if not 0 <= begin < end or "<event>" in notice[:begin]:
         return ""
-    title = _SUMMARY.search(notice, 0, found.start())
-    parts = (title[1].strip() if title else "", found[1].strip())
+    title, ended, _ = notice[:begin].partition("<summary>")[2].partition("</summary>")
+    parts = (title.strip() if ended else "", notice[begin + len("<result>") : end].strip())
     return "\n".join(part for part in parts if part)
 
 

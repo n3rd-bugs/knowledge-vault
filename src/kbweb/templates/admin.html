@@ -81,12 +81,16 @@
       <li style="display:flex;gap:.5rem;align-items:center;margin:.2rem 0">
         <span class="tag">{{ project }}</span>
         <span class="badge">{{ "read-write" if rw else "read-only" }}</span>
+        {% if (p.name, project) in captures %}
+        {% if not p.revoked_at %}<span class="prov">its sessions go here; <code>kb principal revoke {{ p.name }}</code> shuts it out</span>{% endif %}
+        {% else %}
         <form method="post" action="/admin/revoke" style="display:inline;margin:0">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="name" value="{{ p.name }}">
           <input type="hidden" name="project" value="{{ project }}">
           <button type="submit" class="danger">revoke</button>
         </form>
+        {% endif %}
       </li>
       {% endfor %}
     </ul>

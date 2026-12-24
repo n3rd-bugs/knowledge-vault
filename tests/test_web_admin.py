@@ -152,6 +152,32 @@ def test_a_machines_token_is_not_for_the_sharing_form(owner):
     assert _grants_of("proj-x@laptop") == (("proj-x", True),)
 
 
+def test_a_click_does_not_end_a_machines_capture(owner, monkeypatch):
+    """There was a revoke button beside the project that a machine sends its sessions to. After
+    one click they stayed unsent, and the page could not give the right back."""
+    monkeypatch.setattr(settings, "kb_project_groups", "acme=proj-x,proj-y")
+    project_tokens.issue("proj-x", machine="laptop")
+    page = owner.get("/admin").text
+    card = page.split(">proj-x@laptop</h3>")[1].split("</ul>")[0]
+    assert card.count('action="/admin/revoke"') == 1, "the other project can be taken away"
+    assert "kb principal revoke proj-x@laptop" in card
+
+    def click(name: str, project: str):
+        form = {"name": name, "project": project, "csrf": _csrf_from(page)}
+        return owner.post("/admin/revoke", data=form, follow_redirects=False)
+
+    refused = click("proj-x@laptop", "proj-x")
+    assert refused.status_code == 400 and "kb principal revoke proj-x@laptop" in refused.text
+    assert _grants_of("proj-x@laptop") == (("proj-x", True), ("proj-y", False))
+    assert click("proj-x@laptop", "proj-y").status_code == 303
+    assert _grants_of("proj-x@laptop") == (("proj-x", True),)
+
+    principals.create_principal("alice", kind="token")
+    principals.grant("alice", "proj-x", rw=True)
+    assert click("alice", "proj-x").status_code == 303
+    assert _grants_of("alice") == (), "a person's right to write can be taken away here"
+
+
 def test_owner_grant_unknown_principal_is_404(owner):
     ingest("proj-x", "note", "seed", "seed body")  # so the page renders a form + CSRF
     principals.create_principal("alice", kind="token")

@@ -295,6 +295,9 @@ now; it is not recoverable (use `kb principal rotate` if lost).
 An **owner-only** web admin at `https://kb.example.com/admin` covers the
 human-collaborator flow point-and-click. It lists every principal and their
 project grants, and offers forms to grant a project (read-only) or revoke one.
+It does not take from a machine the project that its sessions go to: they would
+stay unsent, and this page could not give the right back
+(`kb principal revoke <project>@<machine>` shuts a machine out).
 Since the 2026-07-19 extension (Invariant 11 carve-out, Amendment A11-2) it can
 also **create a `google` grantee**: one form takes the name (slug), their
 Google email, an optional note, and a multi-select of projects — the principal

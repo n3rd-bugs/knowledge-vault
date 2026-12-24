@@ -109,6 +109,17 @@ def owner_form(work: Callable[[Request, FormData], Response]) -> Callable:
     return endpoint
 
 
+def _captures(infos: list[principals.PrincipalInfo]) -> set[tuple[str, str]]:
+    """(token, project) for each machine that sends its sessions there. This page cannot give
+    that right back, and without it they stay unsent while the token still works."""
+    return {
+        (p.name, project)
+        for p in infos
+        for project, rw in p.grants
+        if rw and principals.is_machine(p) and project == p.name.split("@", 1)[0]
+    }
+
+
 def _admin_page(request: Request, *, error: str | None = None, status_code: int = 200) -> Response:
     """Render the dashboard (also the re-render target for form errors — no
     oracle concern: only the owner can ever see this page)."""
@@ -119,6 +130,7 @@ def _admin_page(request: Request, *, error: str | None = None, status_code: int 
         {
             "principals": infos,
             "readers": [p for p in infos if not (p.revoked_at or principals.is_machine(p))],
+            "captures": _captures(infos),
             "projects": [p.name for p in list_projects()],
             "csrf": auth.issue_csrf(auth.OWNER_IDENTITY),
             "invites": views_admin_invite.invite_blocks(infos),
@@ -156,6 +168,12 @@ def grant_share(request: Request, form: FormData) -> Response:  # POST /admin/gr
 def revoke_share(request: Request, form: FormData) -> Response:  # POST /admin/revoke
     name = str(form.get("name") or "").strip()
     project = str(form.get("project") or "").strip()
+    if (name, project) in _captures(principals.list_principals()):
+        error = (
+            f"{name} sends its sessions to {project} with this right, and it cannot be given back "
+            f"here. To shut the machine out: kb principal revoke {name}"
+        )
+        return _admin_page(request, error=error, status_code=400)
     principals.ungrant(name, project)
     return RedirectResponse("/admin", status_code=303)
 

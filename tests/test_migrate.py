@@ -9,6 +9,8 @@ migrate printed "applied" but persisted nothing.
 from __future__ import annotations
 
 import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -92,3 +94,43 @@ def test_a_lookup_for_each_item_has_an_index(kb_schema, lookup, index):
         conn.execute("SET LOCAL enable_seqscan = off")  # the test tables are nearly empty
         rows = conn.execute(f"EXPLAIN {lookup}", (["1"],)).fetchall()
     assert index in "\n".join(r[0] for r in rows)
+
+
+@needs_db
+def test_a_note_can_be_saved_while_the_symbol_indexes_are_built(kb):
+    """Whoever saves a note writes items first and chunks second. A migration that takes the
+    two tables the other way round and a save wait for each other; Postgres then ends one."""
+    sql = (MIGRATIONS_DIR / "026_symbol_index.sql").read_text(encoding="utf-8")
+
+    def build() -> None:
+        with db.transaction() as conn:
+            conn.execute(sql)
+
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO projects (name) VALUES ('acme')")
+        conn.execute("DROP INDEX chunks_text_trgm_idx, items_title_trgm_idx")
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            with db.transaction() as save:
+                item = save.execute(
+                    "INSERT INTO items (project, type, title, body) "
+                    "VALUES ('acme', 'note', 'the bus', 'It has two lines.') RETURNING id"
+                ).fetchone()[0]
+                building = pool.submit(build)
+                for _ in range(500):
+                    if save.execute(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted "
+                        "AND relation = 'items'::regclass AND database = "
+                        "(SELECT oid FROM pg_database WHERE datname = current_database()))"
+                    ).fetchone()[0]:
+                        break
+                    time.sleep(0.02)
+                else:
+                    pytest.fail("the migration never waited for the save")
+                save.execute(
+                    "INSERT INTO chunks (item_id, ord, text, text_hash) VALUES (%s, 0, 't', 'h')",
+                    (item,),
+                )
+            building.result(30)
+    finally:
+        build()  # the other tests need both indexes

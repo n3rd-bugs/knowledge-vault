@@ -170,7 +170,7 @@ def test_a_repair_names_the_release_that_machines_are_just_installing(deploy):
     all of them within a day. The others go on to get it until the repair is a week old."""
 
     def goes_out_now(said: str, day: float) -> bool:
-        (row,) = [line for line in said.splitlines() if "still goes out" in line] or [""]
+        *_, row = [line for line in said.splitlines() if "still goes out" in line] or [""]
         return f"older release {_at(day)} (" in row and row.endswith(
             f" still goes out now. If it is bad: uv run kb hooks withdraw {_at(day)}"
         )
@@ -186,6 +186,11 @@ def test_a_repair_names_the_release_that_machines_are_just_installing(deploy):
     assert not goes_out_now(deploy(59, "and better"), 50), "machines had two days to install it"
     deploy(70, "urgent again", "--stable")
     assert not goes_out_now(deploy(72, "and better still"), 70)
+
+    deploy(80, "bad for the last time")
+    deploy(85, "no better")
+    said = deploy(87.5, "repaired for good")
+    assert goes_out_now(said, 80) and f"withdraw {_at(85)}\n" in said, "both of them go out"
 
 
 def test_the_way_back_to_the_scripts_from_before_takes_back_what_came_between(deploy):

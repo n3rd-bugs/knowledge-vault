@@ -185,25 +185,32 @@ def _on_a_subject(hits: list[SearchHit], bodies: dict[int, str]) -> list[SearchH
 
 
 def _echoes(hits: list[SearchHit], places: int) -> set[int]:
-    """What the night wrote from the same dialog as an answer of the owner that is shown too: its
-    quote lies in the quote of that answer. It says the same and would take another note's place.
-    One that a person has confirmed stays."""
+    """What the night wrote from the same dialog as an answer of the owner that is shown too: it
+    comes from the same session, and its quote lies in the quote of that answer. It says the same
+    and would take another note's place. The quote alone names no dialog: "Answer: Keep both"
+    stands in many. One that a person has confirmed stays."""
     said = [h.item_id for h in hits[:places] if h.said_by]
     if not said:
         return set()
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, coalesce(meta->>'quote', '') FROM items WHERE id = ANY(%s)",
+            """
+            SELECT i.id, coalesce(i.meta->>'quote', ''),
+                   coalesce(btrim(q.meta->>'source_uri'), s.uri)  -- of an answer, of any other
+              FROM items i LEFT JOIN sources s ON s.id = i.source_id
+              LEFT JOIN ingest_queue q ON q.id = (i.meta->'dialog'->>'queue_id')::bigint
+             WHERE i.id = ANY(%s)
+            """,
             ([h.item_id for h in hits],),
         ).fetchall()
-    quotes = {item_id: " ".join(quote.split()) for item_id, quote in rows}
-    answers = [quotes.get(item_id, "") for item_id in said]
+    quotes = {item_id: " ".join(quote.split()) for item_id, quote, _ in rows}
+    session = {item_id: uri for item_id, _, uri in rows}
     others = [h.item_id for h in hits if not h.said_by and h.trust != "verified"]
     return {
         item_id
         for item_id in others
         if "Answer: " in (quote := quotes.get(item_id, ""))
-        and any(quote in answer for answer in answers)
+        and any(session[item_id] == session.get(a) and quote in quotes.get(a, "") for a in said)
     }
 
 

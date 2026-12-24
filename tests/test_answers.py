@@ -457,7 +457,7 @@ def test_what_the_night_wrote_from_the_same_dialog_takes_no_second_place(desk):
     from the question alone tells something else, and one that a person confirmed stays."""
     sent(postgres())
     assert answers.collect() == 1
-    how = {"trust": "unverified", "kind": "session"}
+    how = {"trust": "unverified", "kind": "session", "uri": "session:1b2c"}
     quote = {"quote": f"{DATABASE}\nAnswer:  Postgres"}
     said = "The database is Postgres."
     twin = ingest("acme", "decision", "acme uses Postgres", said, meta=quote, **how)
@@ -483,6 +483,25 @@ def test_what_the_night_wrote_from_the_same_dialog_takes_no_second_place(desk):
         conn.execute("UPDATE sources SET trust = 'unverified'")
         conn.execute("UPDATE items SET status = 'archived' WHERE meta->>'said_by' = 'owner'")
     assert said in recalled("s3").text
+
+
+def test_the_same_short_answer_in_another_dialog_hides_no_note(desk):
+    """A quote can be the answer alone, and one label is chosen in many dialogs."""
+    both = ("Keep both ports open", "It costs nothing")
+    sent(
+        dialog(("What about the ports of the valve?", both[0], both)),
+        by="globex@desk",
+        project="globex",
+        session="9f8e",
+    )
+    assert answers.collect() == 1
+    said = "The old panels read port 9091 of the pump."
+    how = {"trust": "unverified", "kind": "session", "uri": "session:1b2c"}
+    ingest(
+        "acme", "decision", "Ports of the pump", said, meta={"quote": f"Answer: {both[0]}"}, **how
+    )
+    shown = recall.recall("prompt", "which ports of the pump stay open", "acme")
+    assert said in shown.text and "ports of the valve" in shown.text and shown.left_out == 0
 
 
 def test_the_copies_of_a_dialog_make_no_second_note(desk):

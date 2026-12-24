@@ -26,6 +26,7 @@ from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.items import set_project
+from kbcore.review import queue_review
 from kbcore.supersede import supersede
 from kbcore.triage_sql import JUDGE_DOUBTED
 from tests.review_batch_notes import (
@@ -432,14 +433,13 @@ def _settled() -> dict[str, list[int]]:
     settled["none"].append(item)
     item, qid = note("no quote", project="globex")
     review.promote(qid)
-    item2, qid2 = note("an earlier batch", project="globex")
-    review.promote(qid2)
-    settled["none"] += [item, item2]
+    old, q_old = note("promoted long ago", project="globex")
+    review.promote(q_old)
+    settled["none"] += [item, old]
     with db.transaction() as conn:
         conn.execute("UPDATE items SET meta = meta - 'quote' WHERE id = %s", (item,))
         conn.execute(
-            "UPDATE review_queue SET detail = detail || %s::jsonb WHERE id = %s",
-            ('{"batches": {"aaaaaa": {"n": 1, "verdict": "keep"}}}', qid2),
+            "UPDATE items SET created_at = now() - interval '91 days' WHERE id = %s", (old,)
         )
     return settled
 
@@ -453,11 +453,11 @@ def test_one_row_in_ten_has_a_known_answer_and_nothing_shows_which():
     known = {i: (s["expect"], s["judge"]) for i, s in found.items() if "expect" in s}
     assert set(found) - set(known) == opened
     assert sorted(known.values()) == [
-        ("gone", "model"),
         ("gone", "person"),
         ("keep", "person"),
         ("keep", "person"),
-    ], "half of each kind, and what a person decided comes first"
+        ("keep", "person"),
+    ], "two of three were kept, and what a person decided comes first"
     assert not set(known) & set(settled["none"])
 
     rows = _rows(batch.text)
@@ -502,15 +502,40 @@ def test_a_known_row_comes_from_the_projects_of_the_batch_if_there_is_one():
         assert [i for i, stamp in found.items() if "expect" in stamp] == [here]
 
 
-def test_what_a_batch_decided_is_no_known_answer():
-    """The reader would only be compared with its like."""
+def test_what_an_earlier_batch_decided_is_a_known_answer_until_it_is_taken_back():
     gone, _ = note("gone")
-    _kept, q_kept = note("kept")
-    verdict(q_kept, "keep")
-    carried_out(answer(review_batch.open_batch().code, {gone: "noise: empty"}))
-    assert status(gone)[0] == "archived" and row(q_kept)[0]
-    note("next")
-    assert review_batch.open_batch(n=20).rows == 1
+    kept, q_kept = note("kept")
+    verdict(q_kept, "keep")  # the local model said so too, but the strong one counts
+    older, copy = note("older")[0], note("copy")[0]
+    for item in (older, copy):
+        close_to_x(item, 0.0, axis=2)
+    first = review_batch.open_batch().code
+    words = {gone: "noise: empty", copy: "dup a: the same", older: "confirm: useful"}
+    carried_out(answer(first, words))
+    assert (status(gone)[0], status(copy)[0]) == ("archived", "duplicate") and row(q_kept)[0]
+    for n in range(27):
+        note(f"open {n}")
+
+    def known(code: str) -> dict[int, tuple[str, str]]:
+        found = stamps(code).items()
+        return {i: (s["expect"], s["judge"]) for i, s in found if "expect" in s}
+
+    second = review_batch.open_batch(n=30).code
+    assert known(second) == {gone: ("gone", "batch"), kept: ("keep", "batch")}, "no copy"
+    review_apply.undo_auto_applied(batch=first)
+    handed_out(second, hours_ago=25)
+    assert not known(review_batch.open_batch(n=30).code)
+
+
+def test_a_note_with_two_closed_rows_stands_once_in_a_batch():
+    item, qid = note("promoted")
+    review.promote(qid)
+    again = queue_review(item, "unverified_extraction", {"rejected_count": 0})
+    review.dismiss(again)
+    for n in range(27):
+        note(f"open {n}")
+    batch = review_batch.open_batch(n=30)
+    assert batch.rows == 28 and "expect" in stamps(batch.code)[item]
 
 
 def test_a_known_row_can_serve_twice():

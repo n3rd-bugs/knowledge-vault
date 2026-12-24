@@ -13,8 +13,8 @@ of the batch. ``kb review undo-auto --batch CODE`` takes all of it back.
 ==================  ==============================================================
 
 No word confirms a note: only the owner does (Invariant 10). An answer is the text of a model
-that read stored data, so it can only choose among these words. One that throws out what a
-person had confirmed is refused as a whole.
+that read stored data, so it can only choose among these words. One that throws out most of what
+a person or an earlier batch had kept is refused as a whole.
 
 This does not take the lock of the nightly pass, as the bulk run does: at the weekend the pass
 holds it until Sunday afternoon, which is when the owner has tokens left. The two do not want the
@@ -44,9 +44,10 @@ from kbcore.scrub import scrub
 OUT = ("noise", "wrong", "old")
 CONFIRM_MAX = 5
 WHY_CHARS = 120
-#: An answer is refused when it throws out this share of what a person had confirmed, and at
-#: least so many of those notes. A batch of the usual size of a chat has only three of them.
-GATE_SHARE, GATE_MIN = 0.30, 2
+#: An answer is refused when it throws out this share of what a person or an earlier batch had
+#: kept, and at least so many of those notes. What one strong model keeps, another throws out in
+#: 7 to 30 of 100 cases; one that reads nothing does so in 75.
+GATE_SHARE, GATE_MIN = 0.70, 3
 #: ... or when more than one line in ten says nothing usable.
 UNUSABLE_ONE_IN = 10
 
@@ -213,7 +214,7 @@ def _read(line: str, asked: Asked) -> Said | str:
 
 def plan(answer: Answer, by: str) -> Plan:
     """What the answer of the model ``by`` would do, read-only. Refuses it when the reader threw
-    out too much of what a person had confirmed: then the rest is not worth more."""
+    out too much of what was kept before: then the rest is not worth more."""
     by, known = judge(by), _known(answer)
     said: dict[int, Said] = {}
     go: list[Row] = []
@@ -265,19 +266,19 @@ def plan(answer: Answer, by: str) -> Plan:
 
 def _known(answer: Answer) -> dict[str, tuple[int, int]]:
     """How the reader did on the rows whose answer is known."""
-    right: dict[str, list[bool]] = {"person": [], "model": []}
-    confirmed_gone = []
+    right: dict[str, list[bool]] = {judge: [] for judge in review_batch.JUDGES}
+    kept_gone = []
     for n, asked in answer.rows.items():
         if "expect" in asked.stamp and n in answer.said:
-            gone = answer.said[n].word not in ("keep", "confirm")
-            right[asked.stamp["judge"]].append(gone == (asked.stamp["expect"] == "gone"))
-            if asked.stamp["judge"] == "person" and asked.stamp["expect"] == "keep":
-                confirmed_gone.append(gone)
-    thrown, of = sum(confirmed_gone), len(confirmed_gone)
+            gone, judge = answer.said[n].word not in ("keep", "confirm"), asked.stamp["judge"]
+            right[judge].append(gone == (asked.stamp["expect"] == "gone"))
+            if asked.stamp["expect"] == "keep" and judge != review_batch.MODEL:
+                kept_gone.append(gone)
+    thrown, of = sum(kept_gone), len(kept_gone)
     if thrown >= GATE_MIN and thrown / of >= GATE_SHARE:
         raise InvalidOperation(
             f"refused, nothing is changed: the reader threw out {thrown} of {of} notes that a "
-            "person had confirmed. A stronger model may do better"
+            "person or an earlier batch had kept. A stronger model may do better"
         )
     return {judge: (sum(answers), len(answers)) for judge, answers in right.items()}
 

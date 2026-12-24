@@ -191,10 +191,10 @@ def test_a_batch_takes_one_answer_and_for_a_week():
     carried_out(answer(code))
     with pytest.raises(InvalidOperation, match="finished already"):
         review_verdicts.check(answer(code))
-    note("second")
+    second, qid = note("second")
     note("third")
     code = _batch()
-    (qid, _other) = (stamp["qid"] for stamp in stamps(code).values())
+    assert stamps(code)[second]["qid"] == qid
     review_apply_rows.close_kept(qid, code, "batch: sonnet")  # cut off after its first row
     review_apply.undo_auto_applied(batch=code)
     with pytest.raises(InvalidOperation, match="was taken back"):
@@ -227,11 +227,12 @@ def test_the_name_of_the_judge_is_a_plain_word():
 
 @pytest.mark.parametrize(
     ("thrown", "of", "refused"),
-    [(3, 10, True), (2, 10, False), (2, 5, True), (2, 3, True), (1, 3, False)],
+    [(7, 10, True), (6, 10, False), (4, 5, True), (3, 5, False), (3, 3, True), (2, 2, False)],
 )
-def test_a_reader_that_throws_out_what_a_person_confirmed_is_refused(
+def test_a_reader_that_throws_out_most_of_what_a_person_kept_is_refused(
     thrown, of, refused, monkeypatch
 ):
+    """What one good reader keeps, another throws out in up to 30 of 100 cases."""
     monkeypatch.setattr(review_batch, "KNOWN_ONE_IN", 2)  # as many known answers as questions
     confirmed = []
     for n in range(of):
@@ -246,13 +247,14 @@ def test_a_reader_that_throws_out_what_a_person_confirmed_is_refused(
     words |= dict.fromkeys(confirmed[thrown:], "confirm: right")
     before = everything()
     if refused:
-        said = f"threw out {thrown} of {of} notes that a person had"
+        said = f"threw out {thrown} of {of} notes that a person or an earlier batch had kept"
         with pytest.raises(InvalidOperation, match=said):
             carried_out(answer(code, words))
         assert everything() == before
         return
     todo = review_verdicts.plan(review_verdicts.check(answer(code, words)), "sonnet")
-    assert todo.known == {"person": (of - thrown, of), "model": (0, 0)} and not todo.confirm
+    assert todo.known == {"person": (of - thrown, of), "batch": (0, 0), "model": (0, 0)}
+    assert not todo.confirm
     assert review_verdicts.apply(todo) == 0
     for item in confirmed:
         assert status(item) == ("active", "verified")
@@ -263,21 +265,47 @@ def test_a_reader_that_throws_out_what_a_person_confirmed_is_refused(
 
 @pytest.mark.parametrize("size", [50, USUAL])
 def test_a_batch_of_a_chat_is_small_but_a_bad_reader_is_refused_there_too(size):
-    """One note in ten is a known one, and a person had confirmed half of those: only two or
-    three. One of them thrown out can be a slip."""
-    for n in range(4):
+    """One note in ten is a known one, and two of three of those were kept before. Two of them
+    thrown out can be a difference of opinion."""
+    for n in range(8):
         review.promote(note(f"confirmed {n}")[1])
         review.reject(note(f"rejected {n}")[1])
     for n in range(size):
         note(f"open {n}")
     code = review_batch.open_batch(size).code
     confirmed = [i for i, stamp in stamps(code).items() if stamp.get("expect") == "keep"]
-    assert len(stamps(code)) >= size and len(confirmed) in (2, 3)
-    one = review_verdicts.check(answer(code, {confirmed[0]: "noise: empty"}))
-    review_verdicts.plan(one, "haiku")
+    assert len(stamps(code)) >= size and len(confirmed) in (4, 7)
+    two = review_verdicts.check(answer(code, dict.fromkeys(confirmed[:2], "noise: empty")))
+    review_verdicts.plan(two, "haiku")
     everything_out = review_verdicts.check(answer(code, others="noise: empty"))
-    with pytest.raises(InvalidOperation, match="notes that a person had confirmed"):
+    with pytest.raises(InvalidOperation, match="notes that a person or an earlier batch had kept"):
         review_verdicts.plan(everything_out, "haiku")
+
+
+def test_the_second_batch_is_measured_by_the_first():
+    """Nobody has to confirm notes for that. A batch that was taken back says nothing."""
+    kept = [note(f"kept {n}")[0] for n in range(6)]
+    first = _batch()
+    assert carried_out(answer(first)) == 0
+    for n in range(60):
+        note(f"open {n}")
+    second = _batch()
+    known = {i: (s["expect"], s["judge"]) for i, s in stamps(second).items() if "expect" in s}
+    assert len(known) >= 4 and known == dict.fromkeys(known, ("keep", "batch"))
+    assert set(known) <= set(kept)
+    everything_out = answer(second, others="old: that day is over")
+    with pytest.raises(InvalidOperation, match="an earlier batch had kept"):
+        review_verdicts.plan(review_verdicts.check(everything_out), "haiku")
+    todo = review_verdicts.plan(review_verdicts.check(answer(second)), "haiku")
+    assert todo.known["batch"] == (len(known), len(known))
+    review_apply.undo_auto_applied(batch=first)
+    assert not any("expect" in s for s in stamps(_batch_of_others(second)).values())
+
+
+def _batch_of_others(code: str) -> str:
+    """Another batch, as a day later."""
+    handed_out(code, hours_ago=25)
+    return review_batch.open_batch(60).code
 
 
 def test_an_answer_whose_numbers_slipped_shows_in_the_known_rows():
@@ -285,14 +313,14 @@ def test_an_answer_whose_numbers_slipped_shows_in_the_known_rows():
     gone, q_gone = note("gone")
     verdict(q_gone, "reject_noise")
     assert review_apply.auto_apply_rejects()["applied_noise"] == 1
-    for n in range(10):
+    for n in range(20):
         note(f"open {n}")
     code = _batch()
     assert stamps(code)[gone]["expect"] == "gone"
     todo = review_verdicts.plan(review_verdicts.check(answer(code)), "sonnet")
-    assert todo.known == {"person": (0, 0), "model": (0, 1)}
+    assert todo.known == {"person": (0, 0), "batch": (0, 0), "model": (0, 1)}
     todo = review_verdicts.plan(review_verdicts.check(answer(code, {gone: "old: x"})), "sonnet")
-    assert todo.known == {"person": (0, 0), "model": (1, 1)}
+    assert todo.known == {"person": (0, 0), "batch": (0, 0), "model": (1, 1)}
     review_verdicts.apply(todo)
     assert status(gone)[0] == "archived"
     assert row(q_gone)[1]["auto_resolution"].get("by") is None, "still the night's work"

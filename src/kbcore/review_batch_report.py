@@ -22,7 +22,11 @@ PREVIEW = 20
 TITLE = 80
 
 _WORDS = {"noise": "noise", "wrong": "wrong", "old": "old", "dup": "copies"}
-_JUDGES = {"person": "a person's", "model": "the local model's"}
+_JUDGES = {
+    review_batch.PERSON: "a person's",
+    review_batch.BATCH: "from earlier batches",
+    review_batch.MODEL: "the local model's",
+}
 
 
 class Done(NamedTuple):
@@ -84,7 +88,10 @@ def preview(todo: Plan) -> str:
         lines.append(f"  ... and {len(out) - PREVIEW} more, shown less often")
     lines.append(f"{kept} would be kept. Worth your yes: {len(todo.confirm)}.")
     lines += [f"{n} left as they are: {why}" for why, n in sorted(todo.untouched.items())]
-    return "\n".join([*lines, f"Known answers: {_known(todo.known)}"])
+    lines.append(f"Known answers: {_known(todo.known)}")
+    if not any(todo.known[judge][1] for judge in (review_batch.PERSON, review_batch.BATCH)):
+        lines.append("Nothing sure to compare the reader with yet: look at some of these notes.")
+    return "\n".join(lines)
 
 
 def result(code: str, raced: int = 0) -> str:
@@ -155,7 +162,7 @@ def _read(code: str | None = None) -> list[Done]:
 
 def _sum_up(code: str, rows: list[tuple[dict[str, Any], bool, dict[str, Any], str | None]]) -> Done:
     asked = [row for row in rows if "expect" not in row[0]]
-    known: dict[str, list[bool]] = {"person": [], "model": []}
+    known: dict[str, list[bool]] = {judge: [] for judge in review_batch.JUDGES}
     for stamp, *_ in rows:
         if "expect" in stamp and "verdict" in stamp:
             gone = stamp["verdict"] not in ("keep", "confirm")

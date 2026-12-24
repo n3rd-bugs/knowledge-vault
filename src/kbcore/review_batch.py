@@ -11,7 +11,8 @@ That stands in the database because the MCP containers do not see the folder of 
 
 One row in ten is closed already and has a known answer (``expect`` and ``judge`` in its stamp).
 Nothing in the text tells these rows apart: they show whether the reader judges well, and they
-catch an answer whose numbers slipped.
+catch an answer whose numbers slipped. Two good readers differ on one in four of the notes that
+one of them kept, and one that reads nothing throws out three in four.
 """
 
 from __future__ import annotations
@@ -61,6 +62,12 @@ ORDERS = {
     "oldest": "rq.id",
 }
 KNOWN_ONE_IN, KNOWN_MAX = 10, 20
+#: Whose decision a known answer is, the surest first: the owner's, a strong model's in an earlier
+#: batch, the local model's.
+JUDGES = PERSON, BATCH, MODEL = "person", "batch", "model"
+#: Of older notes nobody knows the answer: most that a person had confirmed five months ago told
+#: the state of a day that is over, and every good reader threw them out.
+KNOWN_YOUNG = timedelta(days=90)
 
 _SEEN = """
     SELECT item_id, count(*) AS times FROM access_log
@@ -231,40 +238,47 @@ def _pick(n: int, projects: list[str] | None, order: str, questions: Questions) 
 def _known(
     n: int, projects: list[str] | None, here: set[str], questions: Questions
 ) -> list[tuple[int, int, dict[str, str]]]:
-    """At most ``n`` closed rows as (queue id, item id, stamp), half of them kept and half thrown
-    out. What a person decided comes first, then the verdicts of the local model, and those of
-    the projects in ``here`` before others. A row that an earlier batch judged is never one:
-    the reader would only be compared with its like."""
+    """At most ``n`` closed rows as (queue id, item id, stamp), one for each note, two of three
+    kept and the others thrown out. What a person decided comes first, then what a strong model
+    did in an earlier batch that stands, then the verdicts of the local model, and those of the
+    projects in ``here`` before others."""
     if n < 1:
         return []
     allowed, values = visible(projects)
+    earlier = "rq.detail->'batches'->(rq.detail->'auto_resolution'->>'batch')->>'verdict'"
     with connect() as conn:
         rows = conn.execute(
             f"""
             WITH closed AS (
-              SELECT rq.id AS qid, i.id AS item_id, i.project, i.status,
-                     {OWNER_VERDICT} AS person,
-                     CASE WHEN i.status = 'active' AND {sql_triage_field("action")} = 'keep'
+              SELECT rq.id AS qid, i.id AS item_id, i.project, {OWNER_VERDICT} AS person,
+                     CASE WHEN rq.detail->'auto_resolution' ? 'undone_at' THEN NULL
+                          WHEN i.status = 'active' AND {earlier} = 'keep' THEN 'keep'
+                          WHEN i.status = 'archived' AND {earlier} IN ('noise', 'wrong', 'old')
+                            THEN 'reject'
+                     END AS batch,
+                     CASE WHEN {earlier} IS NOT NULL THEN NULL
+                          WHEN i.status = 'active' AND {sql_triage_field("action")} = 'keep'
                             THEN 'keep'
                           WHEN i.status = 'archived' AND {sql_verdict_applied()} THEN 'reject'
-                     END AS model
+                     END AS model, i.status
               FROM review_queue rq
               JOIN (SELECT i.*, s.trust, COALESCE(i.meta, '{{}}'::jsonb) ? 'repair' AS repaired
                     FROM items i LEFT JOIN sources s ON s.id = i.source_id) i ON i.id = rq.item_id
               WHERE rq.resolved AND rq.reason = 'unverified_extraction' AND i.meta ? 'quote'
-                AND {allowed}
-                AND NOT EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
-                                WHERE b.value ? 'verdict' AND NOT b.value ? 'expect')
+                AND i.created_at > %(young)s AND {allowed}
             ), judged AS (
-              SELECT qid, item_id, project, COALESCE(person, model) AS verdict,
-                     person IS NOT NULL AS by_person
+              SELECT DISTINCT ON (item_id) qid, item_id, project,
+                     COALESCE(person, batch, model) AS verdict,
+                     CASE WHEN person IS NOT NULL THEN 1 WHEN batch IS NOT NULL THEN 2 ELSE 3
+                     END AS judge
               FROM closed
-              WHERE COALESCE(person, model) = 'reject'
-                 OR (COALESCE(person, model) = 'keep' AND status = 'active')
+              WHERE COALESCE(person, batch, model) = 'reject'
+                 OR (COALESCE(person, batch, model) = 'keep' AND status = 'active')
+              ORDER BY item_id, judge, qid DESC
             )
-            SELECT qid, item_id, verdict, by_person FROM (
+            SELECT qid, item_id, verdict, judge FROM (
               SELECT *, row_number() OVER (PARTITION BY verdict
-                ORDER BY by_person DESC, project = ANY(%(here)s) DESC, random()) AS place
+                ORDER BY judge, project = ANY(%(here)s) DESC, random()) AS place
               FROM judged) ranked
             WHERE place <= %(look)s ORDER BY verdict, place
             """,  # noqa: S608 — constant fragments; every value is bound
@@ -272,19 +286,20 @@ def _known(
                 **values,
                 "here": sorted(here),
                 "applied": APPLIED_NOTE,
+                "young": datetime.now(UTC) - KNOWN_YOUNG,
                 "look": 3 * n,  # some are left out below, because they quote the test
             },
         ).fetchall()
     notes = text_of.notes([r[1] for r in rows])
     found: dict[str, list[tuple[int, int, dict[str, str]]]] = {"keep": [], "reject": []}
-    for qid, item_id, verdict, by_person in rows:
+    for qid, item_id, verdict, judge in rows:
         if not text_of.quotes_the_test(notes[item_id], questions):
             stamp = {
                 "expect": "keep" if verdict == "keep" else "gone",
-                "judge": "person" if by_person else "model",
+                "judge": JUDGES[judge - 1],
             }
             found[verdict].append((qid, item_id, stamp))
-    return found["keep"][: n - n // 2] + found["reject"][: n // 2]
+    return found["keep"][: n - n // 3] + found["reject"][: n // 3]
 
 
 # --- the stamps, and going on another day --------------------------------------

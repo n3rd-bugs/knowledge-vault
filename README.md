@@ -275,7 +275,8 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 **A guide for a project** says in at most ten lines what a stranger has to know to read its sessions: what the
 project is, which words need explaining, what is worth keeping. `kb project guide acme --draft` prints the
 questions and the project's most used notes, so that a session can write it. `--file F` stores it, `--clear`
-takes it away, and without an option the command shows it, as the project's page does.
+takes it away, and without an option the command shows it. Whoever may read the project sees it on the project's
+page, so nothing belongs in it that they should not know.
 
 From then on it is added to the instructions of the models that read the project's sessions and judge the notes. It
 is background only: every note still needs its quote from the session. Say in it what to keep, not only what to leave

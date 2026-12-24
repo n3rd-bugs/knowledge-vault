@@ -315,12 +315,14 @@ about the KB's own tooling moves to `kb-system` only if the owner sent the text,
 group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that several senders
 added to counts as nobody's. Only sessions of machines that were set up for it are read.
 
-**What the models are told.** The guide of a project (§4) is added to the instructions of every model that reads or
-judges one of its texts (`guide_prompt.py`). The readers learn from it what names mean and what is worth keeping, the
-judge only the names. It is no part of the text: an item that quotes it is refused, and a new guide has nothing read
-again. `kb reprocess` reads an old text with today's guide. An item keeps the mark of the guide that its readers had
-(`meta.extraction_pipeline.guide`), and `kb project guide` shows the mark. A guide that cannot be looked up is left
-out for that text. `KB_PROJECT_GUIDES=false` ignores all guides and keeps them.
+**What the models are told.** The guide of a project (§4) is added to the instructions of the models that take items
+from its texts, and of the judge that checks such an item against the text (`guide_prompt.py`). The readers learn from
+it what names mean and what is worth keeping, the judge only the names. Triage, summaries and deep search do not get
+it. It is no part of the text: an item that quotes it is refused, and a new guide has nothing read again. A session
+that the pass has taken up keeps the guide of that moment until the pass ends. `kb reprocess` reads an old text with
+today's guide. An item keeps the mark of the guide that its readers had (`meta.extraction_pipeline.guide`), and
+`kb project guide` shows the mark. A guide that cannot be looked up is left out for that text.
+`KB_PROJECT_GUIDES=false` ignores all guides and keeps them.
 
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the

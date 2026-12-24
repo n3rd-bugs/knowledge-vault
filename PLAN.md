@@ -131,16 +131,18 @@ Removes credentials in a known form before they are stored: from items (title, b
 reason of a correction), queued transcripts, originals that are text, and logged searches. The forms: private keys;
 tokens of AWS, GitHub, GitLab, Slack, Stripe, Google and ntfy, and `sk-…`; our own `kbg_` and `kbe_`; age keys; JWTs;
 authorization headers; passwords in URLs and after `curl -u`; what is set as `password`, `secret`, `token`, `api_key`,
-`access_key` or `secret_key` in `.env`, YAML, JSON or code, as `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after
-`--token` and `--password`; and the secret values of this server's own `.env`. The count goes into `meta.redactions`.
-Session mail with such text is refused.
+`access_key` or `secret_key` in `.env`, YAML, JSON or code, also when the value stands alone on a line below (`Password:`,
+at most two empty lines, the value); what is set as `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after `--token` and
+`--password`; and the secret values of this server's own `.env`. The count goes into `meta.redactions`. Session mail with
+such text is refused.
 
 It knows forms, not meanings. These pass: a password in a sentence, one of fewer than 6 characters, what follows a
 blank, quote or backslash inside one, a short value or a plain word under a quoted key, a Windows login in a URL or
 after `curl -u` whose user name begins with n, r or t (`ACME\nina`: `\n` reads as a line break), the inside of a binary
-original, and the question and report of a deep-search job. Code and names stay on purpose (`token = mint_token()`,
-`${DB_PASSWORD}`). A transcript line stays valid JSON; one that a rule would break is scrubbed value by value
-(`scrub_lines.py`).
+original, and the question and report of a deep-search job. On a line below its label also these pass: a plain word, what
+reads like the next setting (`name:…`, `NAME=…`), and a value with other text beside it. Code, names, web addresses and
+paths stay on purpose (`token = mint_token()`, `${DB_PASSWORD}`, `password: /run/secrets/db`). A transcript line stays
+valid JSON; one that a rule would break is scrubbed value by value (`scrub_lines.py`).
 
 A new rule does not reach what is stored, because that is never rewritten. So the rules run again on what a reader
 gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search (`read_mask.py`). The

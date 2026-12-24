@@ -126,6 +126,17 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "a URL with a domain": ("smb://ACME\\bob:%s@files.example.com/x", PW, "url_credentials"),
     "-u at the start": ("-u admin:%s \\", PW, "basic_auth"),
     "--token at the start": ("--token %s \\", API, "credential"),
+    # On a line below the label, as a hosting mail or a web page shows a login.
+    "on the next line": ("Password:\n%s\n", PW, "credential"),
+    "below an empty line": ("API token:\n\n%s\n", API, "credential"),
+    "below Windows line breaks": ("Password:\r\n\r\n%s\r\n", PW, "credential"),
+    "below a setting without a value": ("PASSWORD=\n%s\n", PW, "credential"),
+    "below, indented and in quotes": ('token:\n    "%s",\n', PW, "credential"),
+    "below, in backticks": ("Secret:\n\n`%s`\n", QUOTED, "credential"),
+    "below, in base64": ("Token:\n%s\n", fake("t", 43) + "=", "credential"),
+    "below, short and simple": ("Password:\n%s\n", "hunter2", "credential"),
+    "below a bold label": ("**Password:**\n%s\n", PW, "credential"),
+    "below, in a numbered listing": ("     8→Password:\n     9→%s\n", PW, "credential"),
 }
 # What can stand directly before it. In a row the first five end in a letter.
 LEADS = {
@@ -190,7 +201,7 @@ def test_a_row_and_its_text_are_scrubbed_alike():
     rng = random.Random(20261223)
     names = ["password", "DB_PASSWORD", '"password"', "'token'", "api_key", "SMTP_PASS", "--token"]
     names += ["-u admin", "https://u", "Authorization", "the secret", "sk-", "tk_", "word"]
-    signs = "=|: |:| = |:\t| |\t|=>|==|:\u00a0|: Bearer |\n|: \x1b[32m".split("|")
+    signs = "=|: |:| = |:\t| |\t|=>|==|:\u00a0|: Bearer |\n|: \x1b[32m|:\n|:\r\n\r\n  ".split("|")
     between = " |\n|\t||\\|, | don't |C:\\new|@h/x |}|\"|\x1b[0m|\x07".split("|")
     changed = 0
     for _ in range(4000):
@@ -226,6 +237,13 @@ def test_what_says_where_the_secret_stood_stays():
         'KB_DB_PASSWORD=[REDACTED:credential] and {"token": "[REDACTED:credential]"} '
         "and curl -u [REDACTED:basic_auth] x"
     )
+
+
+def test_a_value_below_its_label_is_found_where_the_text_ends():
+    for text in (f"Password:\n{PW}", f"He wrote 'Password:\n{PW}'", f"Password: \n{PW}  "):
+        clean = scrub(text)[0]
+        assert clean == text.replace(PW, "[REDACTED:credential]")
+        assert json.loads(scrub(json.dumps({"text": text}))[0]) == {"text": clean}
 
 
 def test_an_env_listing_loses_every_secret_whatever_comes_first():
@@ -365,6 +383,21 @@ LEFT_ALONE = [
     "Authorization: Bearer <token>",
     '{"url":"https://example.com","author":"me@example.com"}',
     "see https://example.com\nowner:me@example.com",  # the line break is no domain
+    # the line below a label
+    "Password:\nrequired",
+    "Send me the password:\nversion2 is what we use",
+    "Password:\nbob@db01:~$ ls -l",
+    "Password:\n********",
+    "Valid token:\n2026-12-24",
+    "Create a token:\nhttps://example.com/settings/tokens?type=beta2",
+    "Create a token:\n[step2](https://example.com/settings/tokens?type=beta2)",
+    "Create a token:\n===============",
+    "KB_TOKEN=\nKB_PORT=8080\nKB_S3_ID=\nKB_DIR=/srv/kb2",
+    "     3→KB_TOKEN=\n     4→KB_PORT=8080",
+    "secret:\n  acme-tls-2026:\n    optional: true",
+    "password:\n  ${DB_PASSWORD2}",
+    "if token:\n    self.count+=1",
+    '{"label":"Password:\\n","id2222222":5}',
 ]
 
 
@@ -466,6 +499,8 @@ SLOW = [
     "password:\\t",
     "token=abcde'f",
     "-u=",
+    "token:\n",
+    'token:\\n\\\\"→Pwd=A|',
     "-----BEGIN PRIVATE KEY-----",
     "-----BEGIN PRIVATE KEY-----" + "A" * 39 + " ",
     "-----BEGIN PRIVATE KEY-----" + "A" * 40 + "\\n" + "A" * 20 + " ",
@@ -475,9 +510,10 @@ SLOW = [
 
 @pytest.mark.parametrize("unit", SLOW)
 def test_a_megabyte_made_to_be_slow_is_not(unit):
-    """A queue row has up to 1 MB. Each of these takes 0.05 to 0.35 s; a rule that starts over
-    at every position takes minutes. The bound leaves room for a busy machine."""
+    """A queue row has up to 1 MB. Each of these takes 0.05 to 0.9 s; a rule that starts over
+    at every position takes minutes. Measured is the time of this process, not the clock: other
+    work on a busy machine does not count."""
     text = (unit * (1_000_000 // len(unit) + 1))[:1_000_000]
-    started = time.perf_counter()
+    started = time.process_time()
     scrub(text)
-    assert time.perf_counter() - started < 2.0
+    assert time.process_time() - started < 2.0

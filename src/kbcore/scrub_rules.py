@@ -10,9 +10,9 @@ Three things hold for every rule:
   ``-u ``) and stay in the text; only the rest is replaced.
 * A transcript arrives as raw JSON lines, so in it a quote is ``\\"``, a tab ``\\t`` and a line
   break ``\\n``, each two characters. A value therefore ends at a space, a quote or a backslash
-  (between quotes less early, see :func:`_inside`) and never starts on the next line: a rule
-  that reads on eats the end of the record, and with it the whole message. And a letter in
-  front of a token may be the end of an escape.
+  (between quotes less early, see :func:`_inside`), and it starts on a line below only when it
+  stands there alone (``_BELOW``): a rule that reads on eats the end of the record, and with it
+  the whole message. And a letter in front of a token may be the end of an escape.
 * A search result, a note and a mail pass here too, and most text about passwords holds none.
   So a rule for a loose form asks for a minimum length and for more than a plain word, and all
   of them leave code alone (``token = mint_token()``, ``password: ${DB_PASSWORD}``).
@@ -119,7 +119,7 @@ def _rule(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern, re.VERBOSE)
 
 
-# The only rule that reads across lines, in three ways. Up to the END line; it stops at the next
+# This rule reads across lines, in three ways. Up to the END line; it stops at the next
 # BEGIN, which keeps it linear, and where a JSON string ends, so that two texts that only
 # mention the first and the last line of a key do not lose what lies between them. Up to an END
 # that is a string of its own, like every line before it: so the client writes the patch of an
@@ -248,6 +248,40 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
             rf"""( {_OPTION}- (?i: [a-z-]{{0,30}}? (?: passw(?:or)?d | token
                    | (?:api|access)-?key | secret(?:-?key)? ) ) {_B}++ (?:{_Q})? )
                  (?! - | id= ) {_NO_WORD} {_NOT_A_SECRET} {_value(8)}"""
+        ),
+    ),
+]
+
+
+# --- how a person writes a login down -------------------------------------------------
+#
+# The value does not follow its label directly. What is written ABOUT passwords looks much the
+# same, so a rule here also wants to see where the value ends: with its line or its quotes.
+
+_BREAK = r"(?: \r?\n | (?: \\{1,7}r )? \\{1,7}n )"
+# On a line below: up to two empty ones between, each with the number that a listing gives it.
+_BELOW = rf"""(?: {_BREAK} {_GAP} (?: \d{{1,6}} (?: → | \t | \\{{1,7}}(?:t|u2192) ) )?+ {_GAP}
+              ){{1,3}}"""
+_ALONE = rf"""(?= {_GAP} (?: {_BREAK} | \\{{0,7}} (?: \r?\n | \Z )
+                | (?: {_Q} ){{1,4}}+ (?: [{_NO},;)\]}}] | \\ | \Z ) ) )"""
+# What else can stand there and is no secret.
+_NOR = rf"""(?!
+    [-+*>]{{0,3}} [\w./@-]{{1,60}}+ \*{{0,2}} {_GAP} (?: : | [+*|&^%]?=(?!=?{_END}) )  # x: x= x+=
+  | [A-Z][A-Z0-9_]*+ =                               # a setting that is empty
+  | [^{_NO}\"'`\\:(]{{0,60}}+ (?: :// | (?<=\])\( )    # a link
+  | (?: [^\w{_NO}\"'`\\] | _ ){{6,80}} {_END}          # the line under a heading
+  | \d++ (?: [.,:/-] \d++ )++ {_END}                   # a date, a version, an address
+  | (?i: u?int\d | base\d | sha-?\d | argon2 | pbkdf2 | oauth | jwt )
+)"""
+
+SECRET_PATTERNS += [
+    # `Password:` and the value on a line below.
+    (
+        "credential",
+        _rule(
+            rf"""( {_KEY} `? \*{{0,3}} {_GAP} [=:] \*{{0,3}}+ {_GAP} {_BELOW}
+                   (?: {_OPEN} (?! [,:}}\]] ) )? )
+                 {_NOR} {_NO_WORD} {_NOT_A_SECRET} (?> {_value(6)} ) {_ALONE}"""
         ),
     ),
 ]

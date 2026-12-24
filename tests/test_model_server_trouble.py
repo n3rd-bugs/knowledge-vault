@@ -12,9 +12,10 @@ import json as js
 import httpx
 import pytest
 
-from kbcore import ingest_queue, items, llm_silence, notify
+from kbcore import ingest_queue, items, llm, llm_silence, notify
 from kbcore.config import settings
 from kbcore.db import connect
+from kbcore.errors import ExtractorUnavailable
 from kbworker import consolidate, digest_health_lines
 
 SESSIONS = 12  # of one window each, in three cohorts of four
@@ -248,15 +249,32 @@ def test_no_transaction_is_open_while_it_waits(server, monkeypatch, cohort):
     assert len(in_transaction) >= 20 and not any(in_transaction)
 
 
-def test_a_server_that_stays_away_puts_off_one_cohort_only(server):
-    server.breaks = {26: FOREVER}
+@pytest.mark.parametrize(
+    ("cohort", "request_no"), [(4, 26), (1, 7)], ids=["by cohort", "one at a time"]
+)
+def test_a_server_that_stays_away_puts_off_one_cohort_only(server, monkeypatch, cohort, request_no):
+    monkeypatch.setattr(settings, "kb_drain_cohort", cohort)
+    server.breaks = {request_no: FOREVER}
     counts = _read()
-    assert _rows() == [("extracted", 0, 0, 4), ("pending", 0, 0, 4), ("pending", 0, 1, 4)]
+    assert _rows() == [
+        ("extracted", 0, 0, cohort),
+        ("pending", 0, 0, SESSIONS - 2 * cohort),
+        ("pending", 0, 1, cohort),
+    ]
     assert server.slept == llm_silence.WAIT_SECONDS == 600
     assert counts["stopped"]["queued_drained"]["reason"] == "model unavailable"
     assert digest_health_lines.health_alert_lines(counts) == [
-        "ALERT: a model did not answer: 4 window(s) not read"
+        f"ALERT: a model did not answer: {cohort} window(s) not read"
     ]
+
+
+def test_after_the_reading_nobody_waits(server):
+    """The later steps of the pass, and deep search in the same process, fail at once."""
+    _read()
+    server.back_at = FOREVER
+    with pytest.raises(ExtractorUnavailable):
+        llm.chat([{"role": "user", "content": "x"}])
+    assert server.slept == 0
 
 
 def test_the_ten_minutes_are_for_the_whole_reading(server):

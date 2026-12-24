@@ -45,6 +45,29 @@ def test_every_setting_is_documented():
     } <= fields | shell_only
 
 
+@pytest.mark.parametrize(
+    ("setting", "services"),
+    [
+        ("KB_STATUS_DAYS", "kb-mcp kb-rest kb-web"),
+        ("KB_SAID", "kb-mcp kb-web"),
+        ("KB_PROGRAM_TEXT", "kb-rest"),
+        ("KB_REVIEW_BATCH_MAX", "kb-mcp"),
+        ("KB_ANSWER_MACHINES", "kb-mcp kb-rest"),
+        ("KB_SAVE_REQUEST_PROJECTS", "kb-rest"),
+    ],
+)
+def test_the_template_says_what_makes_a_change_known_to_the_containers(setting, services):
+    """They read it when they are created. Until then the list of KB_STATUS_DAYS stands still and
+    looks as if nobody had answered, while `kb status` in a shell shows it."""
+    text = (ROOT / ".env.example").read_text()
+    (above,) = re.findall(rf"((?:^# .*\n)+)(?:# )?{setting}=", text, re.MULTILINE)
+    assert f"`docker compose up -d --no-deps {services}`" in above.replace("\n# ", " ")
+    if "kb-mcp" in services:
+        assert "kb-mcp-public" in above
+    if "kb status --fill" in above:
+        assert above.index("docker compose") < above.index("kb status --fill"), "or a gap stays"
+
+
 def test_every_line_of_the_template_works_when_it_is_uncommented(tmp_path):
     """People take the `# ` away and save. Bash (the backup scripts) and python-dotenv (the
     services) must both read the line then, and to the same value. A comment that wraps into

@@ -137,13 +137,18 @@ def _open_contradictions() -> list[tuple[int, int]]:
 
 
 @pytest.mark.parametrize(
-    "newer", ["The gateway listens on port 8431.", "The gateway does not listen on port 8421."]
+    ("title", "body"),
+    [
+        ("gateway port", "The gateway listens on port 8431."),
+        ("gateway port", "The gateway does not listen on port 8421."),
+        ("gateway port since v3", "The gateway listens on port 8421."),
+    ],
 )
-def test_two_confirmed_notes_with_another_fact_stay_and_go_to_review_once(kb, newer):
+def test_two_confirmed_notes_with_another_fact_stay_and_go_to_review_once(kb, title, body):
     """The newer one can be a correction that somebody saved as a new note. Folded into the older
     one, the current value left search, and the older note could not be corrected with it."""
     old = ingest("p", "note", "gateway port", "The gateway listens on port 8421.", uri="a")
-    new = ingest("p", "note", "gateway port", newer, uri="b")
+    new = ingest("p", "note", title, body, uri="b")
     _force_lead(old, _vec(1.0))
     _force_lead(new, _vec(0.98, 0.199))  # cosine 0.98 >= threshold
 

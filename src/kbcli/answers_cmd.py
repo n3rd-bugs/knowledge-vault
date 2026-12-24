@@ -5,6 +5,7 @@ A thin shell over :mod:`kbworker.answers` and :mod:`kbcore.answers` (Invariant 2
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 import typer
@@ -15,6 +16,9 @@ from kbcore.answers import Answer, Note
 from kbcore.config import settings
 from kbcore.errors import KBError
 from kbcore.read_mask import hidden
+
+#: What a terminal obeys instead of showing it. Any machine can send such a text.
+_CONTROL = re.compile(r"\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 def answers_cmd(
@@ -53,7 +57,7 @@ def answers_cmd(
     for answer, (_, state) in zip(found, states, strict=True):
         where = answers.machine(answer.sent_by) or f"{answer.sent_by or 'unknown'} (no machine)"
         head = f"{answer.given_at:%Y-%m-%d}  {answer.project}  {where}  [{state}]"
-        typer.echo("\n" + hidden(f"{head}\n{answer.quote}"))
+        typer.echo("\n" + _CONTROL.sub("\ufffd", hidden(f"{head}\n{answer.quote}")))
 
 
 def _state(answer: Answer, note: Note | None, machine: str, too_old: bool) -> tuple[str, str]:

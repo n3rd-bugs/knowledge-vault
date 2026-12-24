@@ -778,6 +778,12 @@ def test_an_answer_that_was_stored_before_a_rule_existed_is_masked(kb):
     assert "[no note: it may hold a secret]" in text
 
 
+def test_the_command_shows_no_character_that_a_terminal_obeys(kb):
+    """Any machine may send a text, and the owner reads it in his terminal."""
+    sent(dialog(("Which one?", "\x1b]0;title\x07red\rgreen\tblue\x9b2J\r\nand more")))
+    assert "Answer: \ufffd]0;title\ufffdred\ufffdgreen\tblue\ufffd2J\nand more\n" in kb_answers()
+
+
 def test_the_command_says_what_became_of_each_answer(desk):
     arrived_days_ago(sent(dialog(("Which port?", "port 9090"), call="e")), 20)
     sent(postgres(call="a", at="2026-12-20T09:00:00Z"))

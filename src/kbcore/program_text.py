@@ -23,15 +23,10 @@ logger = logging.getLogger("kbcore.program_text")
 #: How a notice about a background task begins.
 NOTICE = "<task-notification>"
 
-#: Elements that go with all they hold. A reminder with ``_TYPED`` in it stays: it may pass on
-#: what a person typed.
-_WHOLE = (
-    "system-reminder",
-    "ide_opened_file",
-    "local-command-caveat",
-    "tools-used-before-summary",
-)
-_TYPED = "user sent"
+#: A reminder with ``_TYPED`` in it stays: it may pass on what a person typed.
+_REMINDER, _TYPED = "system-reminder", "user sent"
+#: Elements that go with all they hold.
+_WHOLE = (_REMINDER, "ide_opened_file", "local-command-caveat", "tools-used-before-summary")
 #: Elements around the words of somebody: only the two tags go.
 _SHELLS = ("cross-session-message", "agent-message", "pasted_content")
 #: The lines that a person marked in the editor. Nobody typed them, so recall does not search
@@ -228,7 +223,7 @@ def _cut(text: str, whole: tuple[str, ...], cut_open: bool) -> str:
             if end >= 0:
                 shells.append((end, after))
             drop(tag.end())
-        elif _TYPED in text[tag.end() : after].lower():
+        elif name == _REMINDER and _TYPED in text[tag.end() : after].lower():
             at = after
             continue
         else:

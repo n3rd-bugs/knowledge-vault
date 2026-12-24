@@ -164,6 +164,7 @@ def test_lines_that_were_marked_in_the_editor_are_read_but_not_searched_for():
     assert inner(marked + ROW) == marked + ROW
     assert asked(marked + ROW) == ROW
     assert asked(marked) == ""
+    assert asked(marked.replace("int pump", "// what the user sent") + ROW) == ROW
 
 
 @pytest.mark.parametrize(

@@ -163,6 +163,13 @@ def test_another_account_starts_with_no_history(server):
     assert done.returncode == 0 and "drive" not in status
 
 
+def test_without_offsite_copies_the_old_reading_goes(server):
+    server["night"]()
+    server["settings"] += "KB_OFFSITE_ENABLED=false\n"
+    _, calls, status = server["night"]()
+    assert calls == [] and "drive" not in status
+
+
 def test_a_damaged_status_file_costs_the_forecast_only(server):
     server["night"]()
     path, status = _status(server)

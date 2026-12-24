@@ -107,6 +107,7 @@ names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run w
 | `access_log`, `search_misses` | What was read, and searches that found nothing |
 | `tool_calls` | How often each MCP tool was called and failed, per day; numbers only (`kb tools`) |
 | `mail_*` | Session mail: boxes, messages, pools, channels |
+| `session_states` | The last words of each session, for its owner; a state, no knowledge (§7.2) |
 
 An item has a type (`note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pattern`, `runbook`, `qa`,
 `config`, and from the machine `summary`, `report`), a status (`active`, `superseded`, `archived`,
@@ -323,6 +324,15 @@ that the pass has taken up keeps the guide of that moment until the pass ends. `
 today's guide. An item keeps the mark of the guide that its readers had (`meta.extraction_pipeline.guide`), and
 `kb project guide` shows the mark. A guide that cannot be looked up is left out for that text.
 `KB_PROJECT_GUIDES=false` ignores all guides and keeps them.
+
+**Where a session stands.** With `KB_STATUS_DAYS` above 0 (off by default) every piece that is queued also leaves the
+state of its session in `session_states` (`session_state.py`), one row that the next piece writes over: machine, title,
+the first typed words, the time, the last answer, and what it asks. Only the words of Claude and of the person who types
+count, not those of agents, of other sessions, of the program or of a summary, nor what a copy (a fork) took over. A
+session waits for its owner while a question dialog is open, or when its last answer asks something at its end and
+nothing came after it; `session_question.py` knows that by the form, without a model. A copy that goes on ends the
+waiting of its original. This is a state and no knowledge: never indexed, embedded, recalled or extracted, and only the
+owner reads it. If it fails, the piece is queued all the same.
 
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the

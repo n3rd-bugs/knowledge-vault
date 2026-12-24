@@ -385,6 +385,7 @@ _KB_TEST_TABLES = (
     "mail_pool_projects",
     "mail_pools",
     "tool_calls",
+    "session_states",
 )
 
 

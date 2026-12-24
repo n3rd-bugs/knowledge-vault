@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -79,6 +80,10 @@ class FleetSettings(BaseSettings):
     # owner uses from claude.ai: new mail for it is always announced. Empty = there is none.
     kb_mail_hub: str = ""
 
+    # The owner's list of all sessions (kbcore.session_state): for how many days a session stands
+    # on it with its last words; older ones are folded. 0 or empty = off: nothing is noted.
+    kb_status_days: int = 0
+
     # Projects of one client that read each other: "acme=acme-api,acme-web;globex=...".
     # Tells kbcore which read grants to write (kb project group sync, and new tokens);
     # the grants are the authority. The nightly drain also asks it whose items may be filed
@@ -87,3 +92,8 @@ class FleetSettings(BaseSettings):
     # Ask the search test's questions once more as a session hook of such a group would
     # (kbworker.eval_group): one more search per question and night, figures in the report only.
     kb_eval_group_variant: bool = False
+
+    @field_validator("kb_status_days", mode="before")
+    @classmethod
+    def _empty_is_off(cls, value: object) -> object:
+        return 0 if isinstance(value, str) and not value.strip() else value

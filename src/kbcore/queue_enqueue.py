@@ -32,7 +32,7 @@ from typing import Any, NamedTuple
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import queue_guard, scope, scrub_previous, session_copies
+from kbcore import queue_guard, scope, scrub_previous, session_copies, session_state
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
@@ -203,6 +203,7 @@ def enqueue(
     # Both hashes the chunk may be stored under (its own, and the one from before the scrub
     # rules changed), taken before a connection is held.
     hashes = (content_hash, scrub_previous.content_hash(content)) if guarded_uri else ()
+    state = session_state.arriving(kind, uri, clean)
 
     with transaction() as conn:
         if guarded_uri is not None:
@@ -228,6 +229,8 @@ def enqueue(
             if prior is None:
                 raise InvalidOperation("submission could not be queued; retry") from e
             return _refuse(conn, prior, kind=queue_guard.KIND_RACE, uri=guarded_uri, **refuse_kw)
+        if row is not None and state is not None:
+            session_state.note(conn, project, meta, state)
     if row is None:
         return EnqueueResult(None, requeued=False)
     id_, was_update, reopened = int(row[0]), bool(row[1]), bool(row[2])

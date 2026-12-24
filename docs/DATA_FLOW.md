@@ -103,6 +103,9 @@ it was written. An original that the KB does not know changes nothing: then the 
 On 24 December 2026 this was 8.6 of the 18.8 million characters that waited. The report counts
 it (`copied_rows`, `copied_mb` in `resend_summary`, `copied_chars` in `transcripts`).
 
+With `KB_STATUS_DAYS` set, a piece of a session also leaves the session's last words in
+`session_states`, for the owner's list of all sessions (PLAN.md §7.2). No model reads that table.
+
 The rows of a session flip together, after its last window. A session that was cut off
 part way keeps what was read: the first row carries `extract_checkpoint`, a short hash of
 the text of every finished window (with `upto_id`, the newest row it covers, and `cut`, if they

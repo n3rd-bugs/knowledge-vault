@@ -231,8 +231,6 @@ def new_texts(conn, ids: list[int]) -> list[str]:
     project's NEW rows concatenated in id order — the drain groups by (project, uri)
     and joins a group the same way, so a line split across two rows is whole there
     even when another project's row sits between them by id."""
-    from kbworker.sessions import assemble_text
-
     if not ids:
         return []
     by_project: dict[str, list[str]] = {}
@@ -242,8 +240,16 @@ def new_texts(conn, ids: list[int]) -> list[str]:
         {"ids": list(ids)},
     ).fetchall():
         by_project.setdefault(str(project), []).append(str(content))
-        texts.append(assemble_text(str(content), notices=True))
+        texts += _as_it_was_read(str(content))
     for contents in by_project.values():
         if len(contents) > 1:
-            texts.append(assemble_text("".join(contents), notices=True))
+            texts += _as_it_was_read("".join(contents))
     return texts
+
+
+def _as_it_was_read(content: str) -> list[str]:
+    """With the notices of the program, as until December 2026, and as KB_PROGRAM_TEXT reads it:
+    a quote can go across a tag that is left out there, and is not found with the tag between."""
+    from kbworker.sessions import assemble_text
+
+    return [assemble_text(content, notices=True), assemble_text(content, cut=True)]

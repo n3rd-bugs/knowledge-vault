@@ -734,8 +734,19 @@ def test_a_repair_finds_a_quote_from_a_notice_that_is_no_longer_read(kb):
     qid = _queue(jsonl(user(ended), user("hello")))
     assert sessions.assemble_text(jsonl(user(ended), user("hello"))) == "hello"
     with db.connect() as conn:
-        (text,) = resend_repair_replay_rows.new_texts(conn, [qid])
-    assert "Background command" in text
+        texts = resend_repair_replay_rows.new_texts(conn, [qid])
+    assert "Background command" in texts[0]
+
+
+def test_a_repair_finds_a_quote_that_goes_across_a_tag_that_was_left_out(kb):
+    """With KB_PROGRAM_TEXT the night reads a pasted text without its tags, and quotes it so."""
+    pasted = "Fix this:\n<pasted_content>\nThe pump stalls at 40 volts.\n</pasted_content>"
+    read = sessions.assemble_text(jsonl(user(pasted)), cut=True)
+    quote = read[: read.index(" at 40")]
+    assert quote.startswith("Fix this:") and quote not in pasted, "the premise"
+    with db.connect() as conn:
+        texts = resend_repair_replay_rows.new_texts(conn, [_queue(jsonl(user(pasted)))])
+    assert any(quote in text for text in texts)
 
 
 def test_reprocessing_a_piece_that_was_read_raw_asks_no_model(kb, quiet):

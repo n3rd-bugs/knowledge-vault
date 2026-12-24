@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from kbcli import bulk_cmds
 from kbcli.main import app
-from kbcore import db, review, review_program_text
+from kbcore import db, review, review_program_text, review_promote
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
@@ -126,13 +126,15 @@ def test_a_named_item_that_is_no_unverified_note_stops_the_run(case):
     assert _rows() == before and _status(rule) == ["active"]
 
 
-def test_a_note_that_was_confirmed_meanwhile_stays():
+def test_a_note_that_was_confirmed_meanwhile_stays_and_nothing_is_open_about_it():
     rule, late = _note("Relayed content", RULE), _note("Relayed text", f"{RULE} Always.")
+    no_row = _note("Relayed messages", f"{RULE} Every time.", row=False)
     notes = review_program_text.listed()
-    review.promote(next(n["queue_id"] for n in notes if n["item_id"] == late))
+    review_promote.promote_batch([late, no_row])
     done = review_program_text.reject(notes, "run-1")
-    assert (done.archived, done.failed) == (1, 1)
-    assert _status(rule, late) == ["archived", "active"]
+    assert (done.archived, done.failed) == (1, 2)
+    assert _status(rule, late, no_row) == ["archived", "active", "active"]
+    assert all(resolved for _id, _item, resolved, _d in _rows())
 
 
 def test_it_never_works_beside_the_nightly_pass():

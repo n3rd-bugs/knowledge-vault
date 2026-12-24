@@ -74,9 +74,13 @@ def reject(notes: list[dict[str, Any]], batch: str) -> BulkResult:
     scope.require_owner("review bulk --program-text")
     done: Counter[bool] = Counter()
     for note in notes:
-        qid = note["queue_id"] or review.queue_review(
-            note["item_id"], "unverified_extraction", {"program_text": {"minted": True}}
-        )
+        qid = note["queue_id"]
+        if opened := qid is None:
+            detail = {"program_text": {"minted": True}}
+            qid = review.queue_review(note["item_id"], "unverified_extraction", detail)
         row = Row(qid, note["item_id"], "reject_noise", None, None, note["accessed"])
-        done[review_apply._apply_one(row, 0, batch, by="owner bulk")] += 1
+        archived = review_apply._apply_one(row, 0, batch, by="owner bulk")
+        if opened and not archived:  # else it would ask for ever about a note that is confirmed
+            review.resolve_review(qid, "program_text: nothing was changed")
+        done[archived] += 1
     return BulkResult(archived=done[True], folded=0, kept=0, failed=done[False])

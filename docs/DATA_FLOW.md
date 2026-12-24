@@ -132,8 +132,9 @@ with the warning after it; the tags around a pasted text; the reminders of the p
 about the open file; the sentences around the summary after a compaction; the size of an image; and
 the line that calls foreign text data. Such a sentence goes only where it fills a line, word for
 word; what Claude wrote and the lines that somebody marked in the editor stay as they are. The
-model, the check of the quotes and the stored source see the same text, and the queued rows stay
-whole. A piece that held nothing else is closed unread. A session that was half read when the
+model, the check of the quotes and the stored source see the same text. What the hooks send stays
+whole in the queue; `kb ingest-session --queue` puts only the words there, already without these
+sentences. A piece that held nothing else is closed unread. A session that was half read when the
 setting changed is read to its end in the form in which it was begun, because its finished windows
 are known by their text.
 

@@ -538,6 +538,20 @@ def test_a_note_with_two_closed_rows_stands_once_in_a_batch():
     assert batch.rows == 28 and "expect" in stamps(batch.code)[item]
 
 
+def test_of_two_judges_the_surer_one_counts_whatever_came_last():
+    """The local model may keep a note once more that an earlier batch had kept."""
+    item, _qid = note("kept twice")
+    first = review_batch.open_batch().code
+    carried_out(answer(first))
+    again = queue_review(item, "unverified_extraction", {"rejected_count": 0})
+    verdict(again, "keep")
+    review.resolve_review(again)
+    for n in range(27):
+        note(f"open {n}")
+    found = stamps(review_batch.open_batch(n=30).code)
+    assert (found[item]["expect"], found[item]["judge"]) == ("keep", "batch")
+
+
 def test_a_known_row_can_serve_twice():
     _item, q_known = note("promoted")
     review.promote(q_known)

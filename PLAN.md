@@ -569,7 +569,7 @@ a second Codex without a shell, if one can be started. `kb review batch` writes 
 machine notes into a private text, the most shown first, each with its quote and at most two close notes of its
 project that are confirmed or older. Left out are the sides of an open contradiction, what the night takes out itself,
 and notes that quote a question of the search test. One row in ten is settled already and has a known answer, which
-nothing in the text shows: a decision of the last 90 days, by a person, by an earlier batch or by the local model.
+nothing in the text shows: the note is of the last 90 days, and a person, an earlier batch or the local model decided.
 Claude may see every project, Codex only those in `KB_REVIEW_CODEX_PROJECTS` (default none).
 A batch changes no note, and keeps its rows for a day. One that was left without an answer is handed out again; when
 the command or the owner (`--refuse`) refuses an answer, the notes are free again after that day.
@@ -579,8 +579,9 @@ that was shown, and how the known answers came out. *keep* closes the row, and t
 *wrong* and *old* archive the note, *dup* folds it into the close one, with the word and the reason kept on the row.
 *confirm*, at most five times, leaves the row open until the owner settles it (`kb review list --show confirm`). No
 word confirms a note. An answer is refused as a whole when it throws out 70 % of the known notes that a person or an
-earlier batch had kept, and at least three of them, or when more than one line in ten says nothing usable. The first
-batch has nothing to be measured by, and its dry run says so.
+earlier batch had kept, and at least three of them, or when more than one line in ten says nothing usable. Where fewer
+than three such notes stand in a batch, as in the first one, nothing refuses a bad reader. The command says so, and also
+when half of them or more are thrown out: a reader that reads nothing gets through in one of four batches.
 `kb review undo-auto --batch CODE` takes a batch back, and `kb review batches` lists them all with what each one
 freed. A batch may be carried out while the nightly pass runs: the two do not want the same rows, and each row is
 checked again when it is changed.

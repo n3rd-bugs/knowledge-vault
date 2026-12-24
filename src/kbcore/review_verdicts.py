@@ -48,6 +48,9 @@ WHY_CHARS = 120
 #: kept, and at least so many of those notes. What one strong model keeps, another throws out in
 #: 7 to 30 of 100 cases; one that reads nothing does so in 75.
 GATE_SHARE, GATE_MIN = 0.70, 3
+#: Of 14 such notes a reader that reads nothing throws out nine or fewer in one of four batches, so
+#: it is not refused there. From this share on the report asks the owner to look.
+DOUBT_SHARE = 0.50
 #: ... or when more than one line in ten says nothing usable.
 UNUSABLE_ONE_IN = 10
 
@@ -98,7 +101,7 @@ class Plan(NamedTuple):
     untouched: dict[str, int]  # why nothing is done with a row -> how many
     shown: dict[int, int]  # queue id -> places in the 30 days before the batch
     places: int
-    known: dict[str, tuple[int, int]]  # person, model -> right answers, of how many
+    known: review_batch.Known
 
 
 # --- reading an answer ---------------------------------------------------------
@@ -226,7 +229,7 @@ def plan(answer: Answer, by: str) -> Plan:
     for n, asked in sorted(answer.rows.items()):
         verdict = answer.said.get(n)
         if "expect" in asked.stamp:
-            if verdict:
+            if verdict and _stands(asked):
                 said[asked.qid] = verdict
             continue
         ours = asked.closed_by.get("batch") == answer.code
@@ -264,23 +267,41 @@ def plan(answer: Answer, by: str) -> Plan:
     )
 
 
-def _known(answer: Answer) -> dict[str, tuple[int, int]]:
+def _known(answer: Answer) -> review_batch.Known:
     """How the reader did on the rows whose answer is known."""
-    right: dict[str, list[bool]] = {judge: [] for judge in review_batch.JUDGES}
-    kept_gone = []
+    agree: dict[tuple[str, str], list[bool]] = defaultdict(list)
     for n, asked in answer.rows.items():
-        if "expect" in asked.stamp and n in answer.said:
-            gone, judge = answer.said[n].word not in ("keep", "confirm"), asked.stamp["judge"]
-            right[judge].append(gone == (asked.stamp["expect"] == "gone"))
-            if asked.stamp["expect"] == "keep" and judge != review_batch.MODEL:
-                kept_gone.append(gone)
-    thrown, of = sum(kept_gone), len(kept_gone)
+        if "expect" in asked.stamp and n in answer.said and _stands(asked):
+            gone, expect = answer.said[n].word not in ("keep", "confirm"), asked.stamp["expect"]
+            agree[asked.stamp["judge"], expect].append(gone == (expect == "gone"))
+    known = {key: (sum(answers), len(answers)) for key, answers in agree.items()}
+    kept, of = kept_before(known)
+    thrown = of - kept
     if thrown >= GATE_MIN and thrown / of >= GATE_SHARE:
+        why = "A stronger model may do better"
+        if (review_batch.BATCH, "keep") in known:
+            why += "; if not, the earlier batch may have kept too much (kb review batches)"
         raise InvalidOperation(
             f"refused, nothing is changed: the reader threw out {thrown} of {of} notes that a "
-            "person or an earlier batch had kept. A stronger model may do better"
+            f"person or an earlier batch had kept. {why}"
         )
-    return {judge: (sum(answers), len(answers)) for judge, answers in right.items()}
+    return known
+
+
+def kept_before(known: review_batch.Known) -> tuple[int, int]:
+    """Of the notes that a person or an earlier batch had kept: how many the reader kept too, of
+    how many. Only these can refuse an answer. The local model's verdicts are no truth, and to
+    agree on what was thrown out is no art for a reader that throws out everything."""
+    sure = [
+        known.get((judge, "keep"), (0, 0)) for judge in (review_batch.PERSON, review_batch.BATCH)
+    ]
+    return sum(kept for kept, _of in sure), sum(of for _kept, of in sure)
+
+
+def _stands(asked: Asked) -> bool:
+    """Whether the known answer of a row still holds. Until the verdicts come, somebody can have
+    taken back the batch that it is from, or changed the note."""
+    return asked.resolved and (asked.status == "active") == (asked.stamp["expect"] == "keep")
 
 
 def _why_not(

@@ -65,6 +65,9 @@ KNOWN_ONE_IN, KNOWN_MAX = 10, 20
 #: Whose decision a known answer is, the surest first: the owner's, a strong model's in an earlier
 #: batch, the local model's.
 JUDGES = PERSON, BATCH, MODEL = "person", "batch", "model"
+#: How a reader did on the rows with a known answer: by whose decision it is and what it says
+#: ("keep" or "gone"), how many verdicts agree, of how many.
+Known = dict[tuple[str, str], tuple[int, int]]
 #: Of older notes nobody knows the answer: most that a person had confirmed five months ago told
 #: the state of a day that is over, and every good reader threw them out.
 KNOWN_YOUNG = timedelta(days=90)

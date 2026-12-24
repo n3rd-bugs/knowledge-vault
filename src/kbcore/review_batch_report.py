@@ -15,7 +15,7 @@ from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.render import one_line
 from kbcore.review_apply_rails import STAMP_KIND
-from kbcore.review_verdicts import Plan
+from kbcore.review_verdicts import DOUBT_SHARE, GATE_MIN, Plan, kept_before
 
 #: Notes that the dry run names, the most shown first.
 PREVIEW = 20
@@ -46,7 +46,7 @@ class Done(NamedTuple):
     still_open: int
     freed: int  # the places of the notes that are out, in the 30 days before the batch
     places: int  # and those of all notes
-    known: dict[str, tuple[int, int]]
+    known: review_batch.Known
 
     @property
     def later(self) -> int:
@@ -88,9 +88,7 @@ def preview(todo: Plan) -> str:
         lines.append(f"  ... and {len(out) - PREVIEW} more, shown less often")
     lines.append(f"{kept} would be kept. Worth your yes: {len(todo.confirm)}.")
     lines += [f"{n} left as they are: {why}" for why, n in sorted(todo.untouched.items())]
-    lines.append(f"Known answers: {_known(todo.known)}")
-    if not any(todo.known[judge][1] for judge in (review_batch.PERSON, review_batch.BATCH)):
-        lines.append("Nothing sure to compare the reader with yet: look at some of these notes.")
+    lines += _measured(todo.known)
     return "\n".join(lines)
 
 
@@ -104,7 +102,7 @@ def result(code: str, raced: int = 0) -> str:
     if raced:
         lines.append(f"{raced} were changed by somebody else at the same time and left alone.")
     lines.append(f"The notes turned down {_took(done.freed, done.places)}")
-    lines.append(f"Known answers: {_known(done.known)}")
+    lines += _measured(done.known)
     may_see = None if done.reader == review_batch.CLAUDE else settings.review_codex_projects
     waiting = review_batch.waiting(may_see)
     seen = sum(row.shown > 0 for row in waiting)
@@ -162,11 +160,11 @@ def _read(code: str | None = None) -> list[Done]:
 
 def _sum_up(code: str, rows: list[tuple[dict[str, Any], bool, dict[str, Any], str | None]]) -> Done:
     asked = [row for row in rows if "expect" not in row[0]]
-    known: dict[str, list[bool]] = {judge: [] for judge in review_batch.JUDGES}
+    known: dict[tuple[str, str], list[bool]] = {}
     for stamp, *_ in rows:
         if "expect" in stamp and "verdict" in stamp:
-            gone = stamp["verdict"] not in ("keep", "confirm")
-            known[stamp["judge"]].append(gone == (stamp["expect"] == "gone"))
+            gone, expect = stamp["verdict"] not in ("keep", "confirm"), stamp["expect"]
+            known.setdefault((stamp["judge"], expect), []).append(gone == (expect == "gone"))
     out: Counter[str] = Counter()
     kept = undone = freed = confirm = still_open = 0
     for stamp, resolved, closed_by, yes in asked:
@@ -196,7 +194,7 @@ def _sum_up(code: str, rows: list[tuple[dict[str, Any], bool, dict[str, Any], st
         still_open=still_open,
         freed=freed,
         places=stamps[0]["places"],
-        known={judge: (sum(right), len(right)) for judge, right in known.items()},
+        known={key: (sum(agree), len(agree)) for key, agree in known.items()},
     )
 
 
@@ -224,6 +222,32 @@ def _took(freed: int, places: int) -> str:
     return f"took {freed} of the {places} places in the last 30 days{share}."
 
 
-def _known(known: dict[str, tuple[int, int]]) -> str:
-    parts = [f"{_JUDGES[judge]} {right} of {of}" for judge, (right, of) in known.items() if of]
+def _measured(known: review_batch.Known) -> list[str]:
+    lines = [f"Known answers: {_known(known)}"]
+    kept, of = kept_before(known)
+    if of < GATE_MIN:
+        lines.append(
+            "Too few notes that were kept before, so nothing refuses a bad reader here: "
+            "look at some of these notes."
+        )
+    elif of - kept >= GATE_MIN and (of - kept) / of >= DOUBT_SHARE:
+        lines.append(
+            f"It threw out {of - kept} of {of} notes that were kept before, more than a good "
+            "reader does: look at some of these notes."
+        )
+    return lines
+
+
+def _known(known: review_batch.Known) -> str:
+    """What was kept and what was turned down stand apart: added up, a reader that keeps
+    everything would look like a good one."""
+    parts = []
+    for judge, whose in _JUDGES.items():
+        words = [
+            f"{agree} of {of} {word}"
+            for expect, word in (("keep", "kept"), ("gone", "turned down"))
+            for agree, of in [known.get((judge, expect), (0, 0))]
+            if of
+        ]
+        parts += [f"{whose} {' and '.join(words)}"] if words else []
     return ", ".join(parts) or "none in this batch"

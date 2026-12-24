@@ -3,6 +3,7 @@ and taken back. Real DB in kb_test; no model is called anywhere here, an answer 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -17,6 +18,7 @@ from kbcore import (
     review_apply_rails,
     review_apply_rows,
     review_batch,
+    review_batch_report,
     review_expire,
     review_rejects,
     review_triage,
@@ -227,7 +229,10 @@ def test_the_name_of_the_judge_is_a_plain_word():
 
 @pytest.mark.parametrize(
     ("thrown", "of", "refused"),
-    [(7, 10, True), (6, 10, False), (4, 5, True), (3, 5, False), (3, 3, True), (2, 2, False)],
+    [
+        *[(7, 10, True), (6, 10, False), (5, 10, False), (4, 10, False)],
+        *[(4, 5, True), (3, 5, False), (3, 3, True), (2, 2, False)],
+    ],
 )
 def test_a_reader_that_throws_out_most_of_what_a_person_kept_is_refused(
     thrown, of, refused, monkeypatch
@@ -253,7 +258,9 @@ def test_a_reader_that_throws_out_most_of_what_a_person_kept_is_refused(
         assert everything() == before
         return
     todo = review_verdicts.plan(review_verdicts.check(answer(code, words)), "sonnet")
-    assert todo.known == {"person": (of - thrown, of), "batch": (0, 0), "model": (0, 0)}
+    assert todo.known == {("person", "keep"): (of - thrown, of)}
+    doubt = f"It threw out {thrown} of {of} notes that were kept before"
+    assert (doubt in review_batch_report.preview(todo)) == (thrown >= 3 and thrown * 2 >= of)
     assert not todo.confirm
     assert review_verdicts.apply(todo) == 0
     for item in confirmed:
@@ -294,10 +301,11 @@ def test_the_second_batch_is_measured_by_the_first():
     assert len(known) >= 4 and known == dict.fromkeys(known, ("keep", "batch"))
     assert set(known) <= set(kept)
     everything_out = answer(second, others="old: that day is over")
-    with pytest.raises(InvalidOperation, match="an earlier batch had kept"):
+    with pytest.raises(InvalidOperation, match="an earlier batch had kept") as refused:
         review_verdicts.plan(review_verdicts.check(everything_out), "haiku")
+    assert "may have kept too much (kb review batches)" in str(refused.value)
     todo = review_verdicts.plan(review_verdicts.check(answer(second)), "haiku")
-    assert todo.known["batch"] == (len(known), len(known))
+    assert todo.known == {("batch", "keep"): (len(known), len(known))}
     review_apply.undo_auto_applied(batch=first)
     assert not any("expect" in s for s in stamps(_batch_of_others(second)).values())
 
@@ -306,6 +314,66 @@ def _batch_of_others(code: str) -> str:
     """Another batch, as a day later."""
     handed_out(code, hours_ago=25)
     return review_batch.open_batch(60).code
+
+
+def test_a_batch_that_is_taken_back_measures_nobody_any_more():
+    """Its notes may be in the next batch already, as known ones."""
+    for n in range(6):
+        note(f"kept {n}")
+    first = _batch()
+    assert carried_out(answer(first)) == 0
+    for n in range(60):
+        note(f"open {n}")
+    second = _batch()
+    known = [i for i, stamp in stamps(second).items() if "expect" in stamp]
+    review_apply.undo_auto_applied(batch=first)
+    said = answer(second, dict.fromkeys(known, "noise: says nothing"))
+    todo = review_verdicts.plan(review_verdicts.check(said), "opus")
+    assert len(known) >= 4 and todo.known == {}
+    assert review_verdicts.apply(todo) == 0
+    assert review_batch_report._read(second)[0].known == {}, "and the table says the same"
+
+
+def test_what_the_local_model_kept_refuses_nobody():
+    kept = [note(f"kept {n}") for n in range(6)]
+    for _item, qid in kept:
+        verdict(qid, "keep")
+        review.resolve_review(qid)
+    for n in range(60):
+        note(f"open {n}")
+    everything_out = review_verdicts.check(answer(_batch(), others="noise: empty"))
+    todo = review_verdicts.plan(everything_out, "sonnet")
+    ((judge, right),) = todo.known.items()
+    assert judge == ("model", "keep") and right[0] == 0 and right[1] >= 4
+
+
+@pytest.mark.parametrize("kept", [0, 2, 3])
+def test_where_nothing_could_refuse_a_bad_reader_the_owner_is_told(kept):
+    """A reader that throws out everything agrees with whatever was thrown out before, also with
+    its own first batch. Added up, that looked like the best of all readers."""
+    for n in range(kept):
+        review.promote(note(f"confirmed {n}")[1])
+    for n in range(8):
+        review.reject(note(f"rejected {n}")[1])
+    for n in range(60):
+        note(f"open {n}")
+    code = _batch()
+    everything_out = review_verdicts.check(answer(code, others="noise: empty"))
+    doubt = "so nothing refuses a bad reader here: look at some of these notes."
+    if kept == 3:
+        with pytest.raises(InvalidOperation, match="threw out 3 of 3 notes") as refused:
+            review_verdicts.plan(everything_out, "haiku")
+        assert "kept too much" not in str(refused.value), "all of them are a person's"
+        good = review_verdicts.plan(review_verdicts.check(answer(code)), "sonnet")
+        assert doubt not in review_batch_report.preview(good)
+        return
+    todo = review_verdicts.plan(everything_out, "haiku")
+    known = [word for word in review_batch_report.preview(todo).splitlines() if "Known" in word]
+    of_kept = f"0 of {kept} kept and " if kept else ""
+    assert re.fullmatch(rf"Known answers: a person's {of_kept}(\d) of \1 turned down", known[0])
+    assert doubt in review_batch_report.preview(todo)
+    review_verdicts.apply(todo)
+    assert doubt in review_batch_report.result(code), "later batches have no dry run"
 
 
 def test_an_answer_whose_numbers_slipped_shows_in_the_known_rows():
@@ -318,9 +386,9 @@ def test_an_answer_whose_numbers_slipped_shows_in_the_known_rows():
     code = _batch()
     assert stamps(code)[gone]["expect"] == "gone"
     todo = review_verdicts.plan(review_verdicts.check(answer(code)), "sonnet")
-    assert todo.known == {"person": (0, 0), "batch": (0, 0), "model": (0, 1)}
+    assert todo.known == {("model", "gone"): (0, 1)}
     todo = review_verdicts.plan(review_verdicts.check(answer(code, {gone: "old: x"})), "sonnet")
-    assert todo.known == {"person": (0, 0), "batch": (0, 0), "model": (1, 1)}
+    assert todo.known == {("model", "gone"): (1, 1)}
     review_verdicts.apply(todo)
     assert status(gone)[0] == "archived"
     assert row(q_gone)[1]["auto_resolution"].get("by") is None, "still the night's work"

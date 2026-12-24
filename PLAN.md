@@ -334,6 +334,13 @@ nothing came after it; `session_question.py` knows that by the form, without a m
 waiting of its original. This is a state and no knowledge: never indexed, embedded, recalled or extracted, and only the
 owner reads it. If it fails, the piece is queued all the same.
 
+The owner sees the list with `kb status` (`session_board.py`): first how the KB itself is, that is what waits in the
+queue and what the newest nightly report says; then the sessions that wait; then the others by project, always the newest
+first. A session is on it for `KB_STATUS_DAYS` days, waiting or not. Every line begins with its age, because the text
+arrives 5 to 35 minutes after a session falls quiet, and a short typed answer is only seen with the next piece.
+`kb status --fill DAYS` reads the pieces that are in the queue already, once after switching it on. Every look is counted
+(`kb tools`).
+
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the
 wording change without an update on any machine (`recall.py`, `recall_text.py`):

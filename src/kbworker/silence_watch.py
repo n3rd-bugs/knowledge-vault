@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from kbcore import consolidation, drainsched, notify
@@ -63,18 +63,6 @@ def _remember(report: str, now: datetime) -> None:
         logger.warning("%s not writable; a restart may repeat the push", path, exc_info=True)
 
 
-def _limit(last: datetime, now: datetime) -> timedelta:
-    """How old the newest report may be. A day longer if the wait touches a day without a
-    deadline: there one pass may read for two days before it reports."""
-    limit = timedelta(hours=settings.kb_silence_alert_hours)
-    day, today = last.astimezone(), now.astimezone().date()
-    while day.date() <= today:
-        if drainsched.is_unbounded_day(day):
-            return limit + timedelta(days=1)
-        day += timedelta(days=1)
-    return limit
-
-
 def check(now: datetime | None = None) -> bool:
     """Push the alert if the newest nightly report is too old; True iff one was sent.
 
@@ -86,7 +74,7 @@ def check(now: datetime | None = None) -> bool:
     now = now or datetime.now(UTC)
     try:
         last = consolidation.last_consolidation_at()
-        if last is None or now - last <= _limit(last, now):
+        if last is None or now - last <= drainsched.report_limit(last, now):
             return False
         report = last.astimezone(UTC).isoformat()
         if _already_told(report):

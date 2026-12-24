@@ -266,7 +266,8 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 
 `uv run kb <cmd>`:
 `add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`,
-`project {set,guide}`, `trace`, `similar`, `stats`, `scrub-audit`,
+`project {set,guide}`, `trace`, `similar`, `stats`, `status` (where every Claude session stands, and
+which one waits for you; off until `KB_STATUS_DAYS` is set), `scrub-audit`,
 `review {list,promote,reject,supersede,apply}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`.
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no

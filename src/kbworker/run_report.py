@@ -32,6 +32,9 @@ from kbcore.config import settings
 from kbcore.db import check_lock, lock_retaken
 from kbcore.ingest import ingest
 from kbworker import ensemble_yield
+from kbworker.digest_backup_lines import backup_alert_lines
+from kbworker.digest_health_lines import disk_lines, health_alert_lines
+from kbworker.digest_lines import _eval_red_line
 
 logger = logging.getLogger("kbworker.consolidate")
 
@@ -201,6 +204,20 @@ def _capacity(counts: dict[str, Any]) -> None:
     counts["capacity"] = flow
 
 
+def _note_alerts(counts: dict[str, Any]) -> None:
+    """``counts["alerts"]``: what broke, in the words of the morning push, for the owner's status
+    page (kbcore.session_board). A list, so meta only and for the owner alone. No test question
+    is in it: of a red search test it has the line with the numbers."""
+    try:
+        alerts = health_alert_lines(counts) + backup_alert_lines(counts) + disk_lines(counts)
+        if counts.get("eval_regression") or counts.get("eval_regression_open"):
+            alerts.append(_eval_red_line(counts))
+    except Exception:  # noqa: BLE001 — a report without them is still written
+        logger.exception("the alerts of this run were not noted")
+        return
+    counts["alerts"] = alerts
+
+
 def _write_report(counts: dict[str, Any]) -> int:
     if retaken := lock_retaken():  # a re-take after the last step still reaches the report
         counts["advisory_lock_retaken"] = retaken
@@ -221,6 +238,8 @@ def _write_report(counts: dict[str, Any]) -> int:
             counts[key] = {"missing": True}
         except (OSError, ValueError, UnicodeError):
             pass  # Optional telemetry must never prevent a report.
+    if settings.kb_status_days > 0:
+        _note_alerts(counts)
     ts = datetime.now(UTC)
     # BODY = scalar counts ONLY (review #9a follow-up, 2026-09-09). The body is
     # chunked + embedded like any item; nested telemetry (per-case ranks keyed by

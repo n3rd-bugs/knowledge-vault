@@ -26,6 +26,7 @@ from kbcli import (
     repair_cmds,
     review_cmds,
     scrub_audit_cmd,
+    status_cmd,
     write_cmds,
 )
 from kbcli.common import fail
@@ -54,6 +55,7 @@ app.command("archive")(write_cmds.archive_cmd)
 app.command("link")(write_cmds.link_cmd)
 app.command("stats")(graph_cmds.stats_cmd)
 app.command("tools")(graph_cmds.tools_cmd)
+app.command("status")(status_cmd.status_cmd)
 app.command("deep-search")(deepsearch_cmd.deep_search_cmd)
 app.command("trace")(graph_cmds.trace_cmd)
 app.command("similar")(graph_cmds.similar_cmd)

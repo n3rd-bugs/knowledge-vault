@@ -52,6 +52,17 @@ FROM ingest_queue
 """
 
 
+def waiting() -> tuple[int, int, datetime | None]:
+    """What waits now: rows, bytes, and since when the oldest does. Without the rest of
+    :func:`queue_flow`, which reads every row of the table: a page asks for this one."""
+    with connect() as conn:
+        return conn.execute(
+            "SELECT count(*), COALESCE(sum(octet_length(content)), 0), min(created_at) "
+            f"FROM ingest_queue WHERE {_WAITING}",  # noqa: S608 — a constant fragment
+            {"maxa": MAX_ATTEMPTS},
+        ).fetchone()
+
+
 def queue_flow(since: datetime) -> dict[str, Any]:
     """The queue's figures: what waits now, what was read since ``since`` (the run's
     start), the daily rates in and out, and the days until the queue is empty at those

@@ -86,6 +86,19 @@ def is_unbounded_day(now: datetime | None = None) -> bool:
     return not effective_deadline(now)
 
 
+def report_limit(last: datetime, now: datetime) -> timedelta:
+    """How old the newest nightly report, written at ``last``, may be before it is missed:
+    ``KB_SILENCE_ALERT_HOURS``. A day longer if the wait touches a day without a deadline:
+    there one pass may read for two days before it reports."""
+    limit = timedelta(hours=settings.kb_silence_alert_hours)
+    day, today = last.astimezone(), now.astimezone().date()
+    while day.date() <= today:
+        if is_unbounded_day(day):
+            return limit + timedelta(days=1)
+        day += timedelta(days=1)
+    return limit
+
+
 def triage_batch(now: datetime | None = None) -> int:
     """Tonight's review-triage batch — day-aware (review #6, 300 weekday / 500 unbounded).
 

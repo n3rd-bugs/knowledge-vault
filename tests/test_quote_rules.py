@@ -61,6 +61,24 @@ def test_prose_needs_fifteen_characters():
         ("you cannot read it", "you can not read it", None),
         ("Stop it. Write the key.", "1. Stop it.\n2. Write the key.", None),
         ("1. Stop it. 2. Write the key.", "1. Stop it.\n2. Write the key.", None),
+        ("ports 8321, 8322, 8323", "ports 8321,8322,8323", None),
+        ("ports 8321,8322,8323", "ports 8321, 8322, 8323", None),
+        ("ports 8321 8322 8323", "ports 8321, 8322, 8323", None),
+        ("pins = [4, 5, 6, 7]", "pins=[4,5,6,7]", None),
+        ("after 100, 200, 400 ms", "after 100,200,400 ms", None),
+        ("from 192.0.2.1, 192.0.2.2", "from 192.0.2.1,192.0.2.2", None),
+        ("until Dec 23, 2026", "until Dec 23,2026", None),
+        ("160 000 rows", "160,000 rows", None),
+        ("ports 8321, 8322, 8324", "ports 8321,8322,8323", "a number"),
+        ("ports 8321, 8323", "ports 8321,8322,8323", "a number"),
+        ("ports 83218322", "ports 8321,8322", "a number"),
+        ("1.234 rows", "1,234 rows", "a number"),
+        ("wait 50 s", "wait 5.0 s", "a number"),
+        ("it does not retry", "it does _not_ retry", None),
+        ("it does _not_ retry", "it does not retry", None),
+        ("never reset it", "__never__ reset it", None),
+        ("it does retry", "it does _not_ retry", "a negation"),
+        ("the flag ready", "the flag not_ready", None),
     ],
 )
 def test_only_another_number_or_a_negation_is_another_fact(quote, source, changed):
@@ -149,3 +167,22 @@ def test_the_gate_refuses_a_changed_fact_and_an_empty_quote_and_keeps_the_rest(k
         ("a full stop", "quote too short to prove anything"),
         ("said yes", "quote too short to prove anything"),
     ]
+
+
+def test_the_gate_stores_a_copy_that_says_the_same(kb):
+    text = (
+        "The servers of the vault listen on this host alone, on the ports 8321,8322,8323.\n\n"
+        "The watcher does _not_ read a file twice when its digest has been stored before, also "
+        "after the folder was mounted again under another name."
+    )
+    ports, twice = text.split("\n\n")
+    items = [
+        _item("the ports", ports.replace(",", ", ")),
+        _item("another port", ports.replace(",", ", ").replace("8323", "8324")),
+        _item("read once", twice.replace("_", "")),
+        _item("the opposite", twice.replace("_not_ ", "")),
+    ]
+    assert extract_and_ingest(text, "acme", "test://slips", extractor=lambda _t: items) == (2, 2)
+    with connect() as conn:
+        stored = dict(conn.execute("SELECT title, meta->>'quote' FROM items").fetchall())
+    assert stored == {"the ports": ports, "read once": twice}

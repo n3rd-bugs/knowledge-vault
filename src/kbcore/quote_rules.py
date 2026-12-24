@@ -22,15 +22,15 @@ _MAX_WORD = 40  # how far a span may grow to the end of a word: not along a blob
 
 # A dropped or added negation turns a sentence round. English, Urdu in both scripts, German,
 # French and Spanish; other languages have only the numbers. A word that both texts have
-# counts on both sides and changes nothing.
+# counts on both sides and changes nothing. "_not_" is the word with emphasis, "not_ready" a name.
 _NEGATION = re.compile(
-    r"\b(?:not|no|never|none|nor|neither|without|cannot|nothing|nobody"
+    r"(?<!\w)_*(?:not|no|never|none|nor|neither|without|cannot|nothing|nobody"
     r"|(?:do|does|did|is|are|was|were|ca|wo|has|have|had|should|would|could|must|need)n['’]?t"
     r"|نہیں|نہ|مت|بغیر|nahi|nahin|nahien|mat|baghair|bina"
-    r"|nicht|kein\w*|nie|niemals|ohne|pas|jamais|sans|nunca|sin)\b",
+    r"|nicht|kein\w*|nie|niemals|ohne|pas|jamais|sans|nunca|sin)_*(?!\w)",
     re.IGNORECASE,
 )
-_NUMBER = re.compile(r"0x[0-9a-f]+|\d+(?:[.,:]\d+)*", re.IGNORECASE)
+_NUMBER = re.compile(r"0x[0-9a-f]+|\d+(?:[.:]\d+)*", re.IGNORECASE)
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d+[.)][ \t]+")
 # How a model says that the passage goes on: no word of it, and nothing that it changed.
@@ -114,8 +114,8 @@ def changed_fact(quote: str, span: str) -> str | None:
     """What the model's ``quote`` says differently from the true ``span``: a number or a
     negation; None when they agree. The number in front of a list entry is no fact."""
     quote = _LEFT_OUT.sub("", quote)
-    if _numbers(quote) != _numbers(span) and _numbers(_LIST_NUMBER.sub("", quote)) != _numbers(
-        _LIST_NUMBER.sub("", span)
+    if not _same_numbers(quote, span) and not _same_numbers(
+        _LIST_NUMBER.sub("", quote), _LIST_NUMBER.sub("", span)
     ):
         return "a number"
     if len(_NEGATION.findall(quote)) != len(_NEGATION.findall(span)):
@@ -123,7 +123,15 @@ def changed_fact(quote: str, span: str) -> str | None:
     return None
 
 
+def _same_numbers(a: str, b: str) -> bool:
+    """A comma, with or without a space, divides the numbers of a list or the thousands of one
+    number. The texts agree when they do so in one of the two readings."""
+    return _numbers(a) == _numbers(b) or (
+        _numbers(_THOUSANDS.sub("", a)) == _numbers(_THOUSANDS.sub("", b))
+    )
+
+
 def _numbers(text: str) -> list[str]:
-    """The numbers in order, in ASCII digits and without thousands separators."""
-    found = _NUMBER.findall(_THOUSANDS.sub("", text).lower())
+    """The numbers in order, in ASCII digits."""
+    found = _NUMBER.findall(text.lower())
     return ["".join(str(int(c)) if c.isdecimal() else c for c in n) for n in found]

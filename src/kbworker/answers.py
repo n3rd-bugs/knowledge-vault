@@ -54,9 +54,18 @@ _GO_AHEAD = frozenset(
 )
 #: Beside what :func:`asks_secret` knows. Whoever types an answer to such a question may type a
 #: PIN or a login, which nothing but the question tells from other words.
-_MAY_ASK_SECRET = re.compile(
-    r"\b(?:tokens?|(?:pass)?keys?|credentials?|log-?ins?|sign[ -]?in|pins?|pwd|passwd|psk|otp|2fa"
-    r"|(?:one-?time|verification|security|access) codes?)\b",
+_LOGIN = (
+    r"tokens?|(?:pass)?keys?|cred(?:ential)?s?|(?:log|sign)[ -]?(?:ins?|into)|log[ -]?on|pins?"
+    r"|pwd?|passwd|passwort|kennwort|zugangsdaten|psk|otp|2fa"
+    r"|(?:one-?time|verification|security|access) codes?"
+)
+_MAY_ASK_SECRET = re.compile(rf"\b(?:{_LOGIN})\b", re.IGNORECASE)
+#: The same in somebody's own words. There such a word is as often what the answer is about ("only
+#: sessions with a token"), so the words around it must look as if a value came.
+_MAY_TELL_SECRET = re.compile(
+    rf"\b(?:{_LOGIN}) (?:(?:for|of) \S+ )?(?:is|are|ist|lautet)\b|\b(?:{_LOGIN}) ?[:=]"
+    r"|\b(?:pwd?|passwort|kennwort|zugangsdaten)\b|\b(?:pins?|codes?) \S*\d"
+    r"|\b(?:log|sign)[ -]?(?:in|into|on)\b.* with\b",
     re.IGNORECASE,
 )
 #: What an id of a record looks like. Another one may not fit into an index of the database.
@@ -250,8 +259,11 @@ def _judged(a: Answered) -> tuple[str, str]:
 def _about_a_secret(a: Answered) -> bool:
     """Whether the words that somebody typed may be a credential. The scrubber knows one by its
     form or by the word right before it, and here that word may stand in the question."""
-    return _MAY_ASK_SECRET.search(a.question) is not None or asks_secret(
-        f"{a.question}\n{a.answer}\n{a.note}"
+    own = _one_line(f"{a.answer} {a.note}")
+    return (
+        _MAY_ASK_SECRET.search(a.question) is not None
+        or _MAY_TELL_SECRET.search(own) is not None
+        or asks_secret(f"{a.question}\n{own}")
     )
 
 

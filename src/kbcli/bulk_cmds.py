@@ -10,6 +10,8 @@ promote_cmds pattern. The legacy selector mode (``--action`` + ``--ids`` /
 immediately, as existing scripts rely on. Thin shell over kbcore (Invariant 2):
 :mod:`kbcore.review_bulk_rejects` selects, keeps one copy of every duplicate and
 stamps each change, so that ``kb review undo-auto --batch`` can take the run back.
+``--program-text`` works the same way (:mod:`kbcore.review_program_text`), but shows
+every note in full, because no model and no reviewer has judged it.
 """
 
 from __future__ import annotations
@@ -17,11 +19,14 @@ from __future__ import annotations
 import typer
 
 from kbcli.repair_shared import _locked_apply
-from kbcore import review_auto, review_bulk_rejects, review_triage
+from kbcore import review_auto, review_bulk_rejects, review_program_text, review_triage
 from kbcore.errors import KBError
+from kbcore.render import one_line
 
 #: Rows shown in full in the dry-run/apply preview; the rest are summarized.
 PREVIEW_ROWS = 20
+#: So much of a note is shown by --program-text. Only one named by hand can be longer.
+NOTE_CHARS = 400
 
 
 def _fail(err: Exception) -> None:
@@ -43,30 +48,54 @@ def review_bulk(
     limit: int = typer.Option(
         0, "--limit", help="bound the --suggested-rejects selection (0 = all)"
     ),
+    program_text: bool = typer.Option(
+        False,
+        "--program-text",
+        help="archive the notes that only repeat Claude Code's own sentences (dry run by default)",
+    ),
+    items: str = typer.Option(
+        "", "--items", help='--program-text only: archive these items too, e.g. "1,2,3"'
+    ),
     apply: bool = typer.Option(
-        False, "--apply", help="--suggested-rejects only: write after confirming"
+        False, "--apply", help="--suggested-rejects, --program-text: write after confirming"
     ),
     dry_run: bool = typer.Option(
-        False, "--dry-run", help="--suggested-rejects only: explicit dry run (the default)"
+        False, "--dry-run", help="--suggested-rejects, --program-text: a dry run (the default)"
     ),
 ) -> None:
     """Batch-drain open review rows (owner tool).
 
-    Two modes. ``--action`` + ``--ids``/``--project`` applies one action
+    Three modes. ``--action`` + ``--ids``/``--project`` applies one action
     immediately (WP-1 behavior, unchanged). ``--suggested-rejects`` selects the
     open rows whose stored triage verdict is reject_*: noise is archived, a
-    duplicate is folded into the copy that stays, and one copy always stays. Dry
-    run unless ``--apply``, which asks first; ``kb review undo-auto --batch`` takes it back.
+    duplicate is folded into the copy that stays, and one copy always stays.
+    ``--program-text`` selects the unverified notes that only repeat how Claude Code wants
+    foreign text to be treated, and archives them. These two are a dry run unless
+    ``--apply``, which asks first; ``kb review undo-auto --batch`` takes a run back.
     """
+    if program_text:
+        if action is not None or ids or suggested_rejects or limit:
+            _fail(
+                KBError(
+                    "--program-text picks its own notes; drop --action/--ids/--suggested-rejects/"
+                    "--limit"
+                )
+            )
+        _program_text(project, items, write=apply and not dry_run)
+        return
+    if items:
+        _fail(KBError("--items applies to --program-text only"))
     if suggested_rejects:
         if action is not None or ids:
             _fail(KBError("--suggested-rejects picks its own rows; drop --action/--ids"))
         _suggested_rejects(project, limit, write=apply and not dry_run)
         return
     if apply or dry_run:
-        _fail(KBError("--apply/--dry-run apply to --suggested-rejects mode only"))
+        _fail(KBError("--apply/--dry-run apply to --suggested-rejects and --program-text only"))
     if action is None:
-        _fail(KBError("pass --action promote|reject|dismiss, or --suggested-rejects"))
+        _fail(
+            KBError("pass --action promote|reject|dismiss, --suggested-rejects or --program-text")
+        )
     try:
         queue_ids = [int(x) for x in ids.split(",") if x.strip()] or None
     except ValueError:
@@ -128,6 +157,42 @@ def _suggested_rejects(project: str | None, limit: int, *, write: bool) -> None:
         f"bulk reject: {done.archived} archived, {done.failed} error(s), {done.folded} folded, "
         f"{done.kept} closed as the copy that stays"
     )
+
+
+def _program_text(project: str | None, items: str, *, write: bool) -> None:
+    """Show every note in full, then optionally archive exactly these."""
+    try:
+        named = [int(x) for x in items.split(",") if x.strip()]
+    except ValueError:
+        _fail(KBError(f"--items must be comma-separated integers, got {items!r}"))
+    try:
+        notes = review_program_text.listed(project, named)
+    except KBError as e:
+        _fail(e)
+    if not notes:
+        typer.echo("no note only repeats the program's own sentences")
+        return
+    for note in notes:
+        read = " [read in the last 30 days]" if note["accessed"] else ""
+        body = one_line(note["body"])
+        rest = f" ... ({len(body)} characters)" if len(body) > NOTE_CHARS else ""
+        typer.echo(f"item {note['item_id']} {note['project']}{read}: {one_line(note['title'])}")
+        typer.echo(f"    {body[:NOTE_CHARS]}{rest}")
+    if not write:
+        typer.echo(
+            f"dry run: {len(notes)} note(s) would be archived - re-run with --apply to write"
+        )
+        return
+    typer.confirm(f"archive {len(notes)} note(s)?", abort=True)
+
+    def _write() -> review_bulk_rejects.BulkResult:
+        batch = review_bulk_rejects.new_batch()
+        # Before the first change, so that it is on the screen if the run is cut off.
+        typer.echo(f"take this run back with: kb review undo-auto --batch {batch}")
+        return review_program_text.reject(notes, batch)
+
+    done = _locked_apply(_write)  # never beside the nightly, as for --suggested-rejects
+    typer.echo(f"program text: {done.archived} archived, {done.failed} error(s)")
 
 
 def review_apply_triage(

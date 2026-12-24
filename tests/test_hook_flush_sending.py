@@ -137,7 +137,48 @@ def test_a_finished_sweep_holds_the_next_one_back_for_the_interval(tmp_path: Pat
     # A clock that was a day ahead once must not turn the sweep off for a day.
     os.utime(last, (now + 86400, now + 86400))
     assert _closed_stop(hook, home, transcript, runs, 3) == 3, "a future record blocks the sweep"
+    # Nor must the trigger of a run that was cut off then: nobody else deletes it.
+    os.utime(last, (now - 1801, now - 1801))
+    trigger = _state(home) / ".sweep.trigger"
+    trigger.touch()
+    os.utime(trigger, (now + 86400, now + 86400))
+    assert _closed_stop(hook, home, transcript, runs, 4) == 4, "a future trigger blocks the sweep"
     assert set(runs.read_text().split()) == {"--auto"}
+
+
+@pytest.mark.parametrize(
+    ("age", "ran"), [(86400, True), (30, False), (-86400, True)], ids=["old", "fresh", "ahead"]
+)
+def test_a_sweep_that_was_cut_off_blocks_the_next_one_for_a_while_only(
+    tmp_path: Path, monkeypatch, age: int, ran: bool
+):
+    """Without flock (Git Bash, macOS) its lock is a folder, and that stays behind. It counts for
+    some minutes, because a child of the dead run may still send. One that was made while the
+    clock was a day ahead counted for a day."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for folder in reversed(os.environ["PATH"].split(":")):
+        for tool in Path(folder).glob("*"):
+            (tools / tool.name).unlink(missing_ok=True)
+            (tools / tool.name).symlink_to(tool)
+    (tools / "flock").unlink(missing_ok=True)
+    monkeypatch.setenv("PATH", str(tools))
+    home = _hook_home(tmp_path)
+    hook, _ = _counted_sweep(home)
+    (home / ".claude" / "kb-flush.env").write_text(
+        f"KB_REST_URL=http://127.0.0.1:9\nKB_TOKEN={FAKE_PROJECT_TOKEN}\n"
+    )
+    _grow(home, tmp_path)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    lock = _state(home) / ".sweep.lock.d"
+    lock.mkdir()
+    (lock / "pid").write_text(str(gone.pid))
+    then = time.time() - age
+    os.utime(lock, (then, then))
+    done = _run_hook(hook.with_name("kb-flush-backfill.sh"), "", home, args=("--auto",))
+    assert done.returncode == (0 if ran else 3), done.stdout + done.stderr
+    assert (_state(home) / ".sweep-last").exists() is ran and lock.exists() is not ran
 
 
 # ---------------------------------------------------------------------------

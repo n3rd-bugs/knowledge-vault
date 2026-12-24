@@ -1439,9 +1439,9 @@ kb_stop_gate() {
 # the installed backfill understands --auto, detach one sweep run. The touch
 # comes BEFORE the detach so the Backfill firings it provokes cannot re-trigger
 # it. A finished run deletes the trigger, so its record (.sweep-last) counts as
-# well: without that every turn would walk all transcripts again. A record from
-# the future (the clock was wrong once) does not count, or the sweep would stay
-# off. Cost on the hot path: a stat or two. Never from a Backfill firing itself.
+# well: without that every turn would walk all transcripts again. A trigger or a
+# record from the future (the clock was wrong once) does not count, or the sweep
+# would stay off. Cost on the hot path: a stat or two. Never from a Backfill firing itself.
 kb_sweep_trigger() {
   [ "$EV" = Backfill ] && return 0
   [ "$KB_SWEEP_INTERVAL" -gt 0 ] 2>/dev/null || return 0
@@ -1449,7 +1449,8 @@ kb_sweep_trigger() {
   _swt="$STATE/.sweep.trigger"
   _swm=$(stat -c %Y "$_swt" 2>/dev/null || stat -f %m "$_swt" 2>/dev/null || echo 0)
   case "$_swm" in '' | *[!0-9]*) _swm=0 ;; esac
-  [ "$(($(kb_now) - _swm))" -ge "$KB_SWEEP_INTERVAL" ] || return 0
+  _swa=$(($(kb_now) - _swm))
+  [ "$_swa" -lt 0 ] || [ "$_swa" -ge "$KB_SWEEP_INTERVAL" ] || return 0
   if [ -f "$STATE/.sweep-last" ] && _swm=$(kb_mtime_s "$STATE/.sweep-last"); then
     _swa=$(($(kb_now) - _swm))
     [ "$_swa" -lt 0 ] || [ "$_swa" -ge "$KB_SWEEP_INTERVAL" ] || return 0

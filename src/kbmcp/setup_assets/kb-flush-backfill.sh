@@ -1219,12 +1219,14 @@ BF_SWEEP_LOCK=""
 # ONE age expression for the mkdir path, shared by the taker and the --status
 # probe so they can never disagree: a dead-pid dir is reclaimable only past the
 # run's own wall budget (a run that died mid-drain may still have a child
-# holding a session lock for up to that long).
+# holding a session lock for up to that long). One from the future (the clock was
+# wrong once) would never get that old.
 bf_sweep_stale_min() { printf '%s' "$(((BF_MAXSEC + BF_TIMEOUT) / 60 + 1))"; }
 bf_sweep_dir_reclaimable() { # <dir> -> 0 when the pid is dead/absent AND the dir is past the window
   _bsp=$(cat "$1/pid" 2>/dev/null)
   { [ -z "$_bsp" ] || ! kill -0 "$_bsp" 2>/dev/null; } &&
-    [ -n "$(find "$1" -maxdepth 0 -mmin +"$(bf_sweep_stale_min)" 2>/dev/null)" ]
+    { [ -n "$(find "$1" -maxdepth 0 -mmin +"$(bf_sweep_stale_min)" 2>/dev/null)" ] ||
+      [ "$(bf_mtime "$1")" -gt "$((NOW + 60))" ]; }
 }
 bf_sweep_lock() { # 0 = ours, 1 = another run holds it
   _bsl="$STATE/.sweep.lock"

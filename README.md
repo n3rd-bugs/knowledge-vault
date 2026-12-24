@@ -167,11 +167,12 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   web proposal corrects was replaced, `kb review promote <id> --replaces <item>` applies the proposal to
   another one. Each promotion records when and by which sign-in it was made, and the morning push counts
   the new ones.
-- `kb review batch` writes the next machine notes, the most shown first, into a private text for Claude Code or
-  Codex to judge, when you have tokens left. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS`.
-  `kb review verdicts <code> --by <model>` says what the answer would do and does it with `--apply`: notes are kept
-  or taken out, and confirmed only by you. `kb review undo-auto --batch <code>` takes a batch back, and
-  `kb review batches` lists them.
+- When you have tokens left, say "do the triage" to Claude Code or Codex on the server
+  ([INSTALL.md](docs/INSTALL.md) step 5 links the skill). It works through the machine notes in batches, those first
+  that your sessions see most, and keeps a note or takes it out; confirming one is left to you. The commands behind
+  it: `kb review batch` writes the notes into a private text for the model to judge, `kb review verdicts <code>
+  --by <model>` says what its answer would do and does it with `--apply`, `kb review batches` lists all batches, and
+  `kb review undo-auto --batch <code>` takes one back. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS`.
 
 ### Claude Code session hooks (both directions)
 

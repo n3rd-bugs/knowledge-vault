@@ -149,6 +149,29 @@ From then on every session's text goes into the queue, the nightly pass takes no
 prompts bring them back. [DATA_FLOW.md](DATA_FLOW.md) §1 says exactly what is sent, and
 [SKILL.md](../contrib/claude/kb-session-flush/SKILL.md) how to see that it works.
 
+**"Do the triage" (optional).** The notes that your sessions see most wait for you, because the nightly pass leaves
+alone what somebody read lately. With this skill you say "do the triage" in Claude Code on this server whenever you
+have tokens left. A cheaper Claude model then works through them in batches: it keeps a note or takes it out, and each
+batch can be taken back ([PLAN.md](../PLAN.md) §7.4). Link it once, then it follows every update:
+
+```bash
+mkdir -p ~/.claude/skills ~/.claude/agents
+ln -sfn ~/kb/repo/contrib/claude/kb-triage ~/.claude/skills/kb-triage
+ln -sfn ~/kb/repo/contrib/claude/kb-triage/kb-judge.md ~/.claude/agents/kb-judge.md
+```
+
+Claude Code asks before it touches files outside the folder that you work in. To let it read the texts and write the
+answers without a question, add `"Read(~/kb/state/triage/**)"` and `"Edit(~/kb/state/triage/**)"` to `permissions.allow`
+in `~/.claude/settings.json`.
+
+Codex can do the same. What it reads goes to OpenAI, so it gets notes only of the projects that you name in `.env`, for
+example `KB_REVIEW_CODEX_PROJECTS=acme,globex`:
+
+```bash
+mkdir -p ~/.codex/skills
+ln -sfn ~/kb/repo/contrib/codex/kb-triage ~/.codex/skills/kb-triage
+```
+
 Backups are in `~/kb/backups`, on the same disk. For a copy elsewhere, see `KB_OFFSITE_ENABLED` and
 `KB_ARCHIVE_DIR` in `.env.example`; for an encrypted copy of the settings files and sign-in stores, set
 `KB_SECRETS_RECIPIENT` there to the public half of an age key kept off this box. Without that copy every morning push

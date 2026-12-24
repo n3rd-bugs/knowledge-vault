@@ -1,0 +1,93 @@
+"""The texts that a session follows when the owner says "do the triage" (contrib/*/kb-triage):
+each command in them exists, with its options, and so does each file that the install step links."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import typer
+import yaml
+
+from kbcli.main import app
+from kbcore import review_batch, review_list
+
+REPO = Path(__file__).resolve().parents[1]
+CLAUDE = REPO / "contrib/claude/kb-triage/SKILL.md"
+CODEX = REPO / "contrib/codex/kb-triage/SKILL.md"
+JUDGE = REPO / "contrib/claude/kb-triage/kb-judge.md"
+INSTALL = REPO / "docs/INSTALL.md"
+
+REVIEW = typer.main.get_command(app).commands["review"].commands
+
+
+def _front_matter(path: Path) -> dict[str, str]:
+    head = re.match(r"---\n(.*?)\n---\n", path.read_text("utf-8"), re.S).group(1)
+    return yaml.safe_load(head)
+
+
+def _options(command: str) -> set[str]:
+    return {opt for param in REVIEW[command].params for opt in param.opts}
+
+
+@pytest.mark.parametrize("path", [CLAUDE, CODEX], ids=["claude", "codex"])
+def test_every_command_in_the_skill_can_be_run(path):
+    text = path.read_text("utf-8")
+    commands = re.findall(r"kb review ([a-z][a-z-]*)([^`\n]*)", text)
+    assert {name for name, _rest in commands} == {
+        "batch",
+        "verdicts",
+        "batches",
+        "list",
+        "promote",
+        "undo-auto",
+    }
+    for name, rest in commands:
+        assert set(re.findall(r"--[a-z][a-z-]*", rest)) <= _options(name), f"kb review {name}{rest}"
+    # an option that stands alone belongs to the batch, or to the verdicts
+    alone = set(re.findall(r"`(--[a-z][a-z-]*)[^`]*`", text)) - {"--directory"}
+    assert alone <= _options("batch") | _options("verdicts")
+    for option, known in (
+        ("--for", review_batch.READERS),
+        ("--order", review_batch.ORDERS),
+        ("--show", review_list.SHOWS),
+    ):
+        assert set(re.findall(rf"{option} ([a-z]+)", text)) <= set(known)
+
+
+@pytest.mark.parametrize("path", [CLAUDE, CODEX], ids=["claude", "codex"])
+def test_the_skill_is_found_by_the_words_of_the_owner(path):
+    head = _front_matter(path)
+    assert set(head) == {"name", "description"} and head["name"] == path.parent.name
+    assert '"do the triage"' in head["description"]
+    text = path.read_text("utf-8")
+    for heading in ("At the end, in plain words", "Stop in the middle, and go on another day"):
+        assert f"## {heading}\n" in text
+    # what the command says when it goes on with an old batch, and when none is left
+    assert '"it is judged"' in text and "nothing to judge" in text
+
+
+def test_the_judge_may_read_and_write_and_no_more():
+    head = _front_matter(JUDGE)
+    assert head["tools"] == "Read, Write" and head["model"] == "sonnet"
+    assert f"`{head['name']}`" in CLAUDE.read_text("utf-8") and JUDGE.stem == head["name"]
+
+
+def test_codex_is_told_to_ask_for_its_own_projects_only():
+    text = CODEX.read_text("utf-8")
+    batches = re.findall(r"kb review batch(?![a-z])([^`\n]*)", text)
+    assert batches and all(rest.startswith(" --for codex") for rest in batches)
+
+
+def test_the_install_step_links_what_is_there():
+    linked = re.findall(
+        r"^ln -sfn ~/kb/repo/(\S+) ~/\.(claude|codex)/(\S+)$", INSTALL.read_text(), re.M
+    )
+    assert [(owner, target) for _path, owner, target in linked] == [
+        ("claude", "skills/kb-triage"),
+        ("claude", "agents/kb-judge.md"),
+        ("codex", "skills/kb-triage"),
+    ]
+    for path, _owner, target in linked:
+        assert (REPO / path).exists() and Path(path).name == Path(target).name

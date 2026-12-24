@@ -78,6 +78,22 @@ def test_two_listed_folders_of_one_name_store_nothing_twice(kb, tmp_path, monkey
     }
 
 
+def test_a_folder_of_the_same_name_in_another_project_changes_nothing(kb, tmp_path, monkeypatch):
+    """Each project has its own documents, so a change that was taken back is seen there."""
+    one, other = (
+        _repo(tmp_path / where / "firmware", {"README.md": f"The board of {where}."})
+        for where in ("a", "b")
+    )
+    set_project("acme", repos=[str(one)])
+    _listed(monkeypatch, one, other)
+    for text in ("It has two lines.", "It has three lines.", "It has two lines."):
+        _write(one, {"docs/bus.md": text})
+        reposcan.scan_all()
+        assert _shown("acme") == {"README.md": "The board of a.", "docs/bus.md": text}
+    assert [s.saved for s in reposcan.scan_all()] == [0, 0]
+    assert _shown("firmware") == {"README.md": "The board of b."}
+
+
 def test_one_repository_that_is_listed_twice_is_followed(kb, tmp_path, monkeypatch):
     repo = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": "It has two lines."})
     link = tmp_path / "links" / "web"

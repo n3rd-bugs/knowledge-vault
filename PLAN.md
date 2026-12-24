@@ -440,9 +440,9 @@ A document whose change was taken back is stored again with today's date, so the
 repositories are read, the daily scan archives the documents that one of them no longer has, and shows them again
 when they come back. A document that became a symbolic link counts as gone. While no embedder answers it archives
 nothing in a project where a document could not be stored: if that one was moved, its old address is all that shows
-it. Two listed repositories whose folders have the same name share their addresses, so for them no old text is stored
-again and nothing is archived. `kb ingest-repo` archives nothing either. It refuses a repository whose folder has the
-name of a listed one of the same project, because the daily scan would archive its documents.
+it. Two listed repositories whose folders have the same name share their addresses, so nothing of them is archived,
+and within one project no old text is stored again. `kb ingest-repo` archives nothing either. It refuses a repository
+whose folder has the name of a listed one of the same project, because the daily scan would archive its documents.
 
 At night a document can be marked as the duplicate of a note that says nearly the same (§7.3). When that note is
 archived or its text replaced, the next scan looks for another visible one that says the same and marks the document

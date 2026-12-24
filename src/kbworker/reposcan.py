@@ -201,7 +201,7 @@ def _project(repo: Path) -> str:
 
 def _namesakes(repo: Path) -> list[Path]:
     """The other repositories on the list whose folder has the same name. Documents are known by
-    that name, so where both have a path, the KB shows the text that was stored last."""
+    that name, so where two in one project have a path, the KB shows what was stored last."""
     listed = {path.resolve() for path in settings.git_repos}
     return sorted(path for path in listed if path.name == repo.name and path != repo)
 
@@ -236,7 +236,7 @@ def scan_repo(path: str | Path) -> RepoScanSummary:
 def _store_docs(repo: Path) -> _Scan:
     repo_name = repo.name
     project = _project(repo)
-    namesakes = _namesakes(repo)
+    shared = any(_project(other) == project for other in _namesakes(repo))  # its addresses
     commit = _short_head(repo)
 
     ingested: list[str] = []
@@ -265,7 +265,7 @@ def _store_docs(repo: Path) -> _Scan:
                 raw_content=raw,
             )
             item_id = store()
-            if item_id is None and not namesakes and shows_another_text(project, uri, text):
+            if item_id is None and not shared and shows_another_text(project, uri, text):
                 # A change was taken back. The old text is true again from now on: with that
                 # date it is a revision of its own, and the history stays a line. (Between two
                 # folders of one name the other text is the other's, and they would take turns.)

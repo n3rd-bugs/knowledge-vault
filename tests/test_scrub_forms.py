@@ -138,6 +138,13 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "below, short and simple": ("Password:\n%s\n", "hunter2", "credential"),
     "below a bold label": ("**Password:**\n%s\n", PW, "credential"),
     "below, in a numbered listing": ("     8→Password:\n     9→%s\n", PW, "credential"),
+    "below, bold and in backticks": ("Password:\n**`%s`** and more", PW, "credential"),
+    "below, before a full stop": ("Password:\n`%s`.\n", PW, "credential"),
+    # In a block of code, as Claude hands a login over.
+    "below, in a block": ("Password:\n\n```\n%s\n```\n", PW, "credential"),
+    "below, in a block with a language": ("**Token:**\r\n```text\r\n%s\r\n```", API, "credential"),
+    "below, in a numbered block": ("     8→Secret:\n     9→```\n    10→%s\n", PW, "credential"),
+    "below, a block in a patch": ('{"lines":["+Token:","+```","+%s","+```"]}', API, "credential"),
     # The patch that an edit leaves in a transcript has the same lines, each a string with a sign.
     "below, in a patch": ('{"lines":["+Password:","+%s","+User: bob"]}', PW, "credential"),
     "below, indented in a patch": ('{"lines":["   api_key:","     \'%s\'"]}', PW, "credential"),
@@ -147,9 +154,16 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "a bold label, the colon outside": ("* **DB password**: %s\n", PW, "credential"),
     "a bold label and backticks": ("- **Token:** `%s` (change it)", PW, "credential"),
     "a bold name of a setting": ("**`KB_TOKEN`**: `%s`", PW, "credential"),
+    "a bold label, before a full stop": ("**Password:** `%s`.", PW, "credential"),
+    "a bold label without a blank": ("**Password:**`%s`", PW, "credential"),
+    "a bold line": ("**Password: `%s`**", PW, "credential"),
+    "bold and in backticks": ("Password: **`%s`**", PW, "credential"),
+    "in three backticks": ("Password: ```%s```", QUOTED, "credential"),
+    "in three quotes": ('password = """%s"""', PW, "credential"),
     "a row of a table": ("| Password | %s |", PW, "credential"),
     "a row of a table, marked up": ("| **Admin password** | `%s` | once |", PW, "credential"),
     "a token in a table": ("|API token|%s|", API, "credential"),
+    "a label with a colon in a table": ("| **Password:** | `%s` |", PW, "credential"),
     # Other labels, and the places in SQL and in commands that need none.
     "a label that says whose": ("Password (root): %s\n", PW, "credential"),
     "a label that says for whom": ("the password for bob@db01: %s\n", PW, "credential"),
@@ -245,17 +259,19 @@ def test_a_row_and_its_text_are_scrubbed_alike():
     names += ["-u admin", "https://u", "Authorization", "the secret", "sk-", "tk_", "word"]
     names += ["**Password:**", "**Token**", "Password (a)", "pass", "Passphrase", "mysql -p"]
     signs = "=|: |:| = |:\t| |\t|=>|==|:\u00a0|: Bearer |\n|: \x1b[32m|:\n|:\r\n\r\n  ".split("|")
+    signs += [":\n```\n", ":\n\n```sh\n"]
     between = " |\n|\t||\\|, | don't |C:\\new|@h/x |}|\"|\x1b[0m|\x07".split("|")
     changed = 0
     for _ in range(4000):
         text = ""
         for _ in range(rng.randint(1, 4)):
-            quote = rng.choice(["", "", '"', "'", "`"])
+            quote = rng.choice(["", "", "", '"', "'", "`", "**`", "```", '"""', "'``"])
             letters = rng.choice([ALNUM, ALNUM + string.punctuation])
             value = "".join(rng.choices(letters, k=rng.choice([5, 8, 12, 24, 40])))
-            text += rng.choice(names) + rng.choice(signs) + quote + value + quote
+            text += rng.choice(names) + rng.choice(signs) + quote + value + quote[::-1]
             text += rng.choice(between)
         clean, _ = scrub(text)
+        assert scrub(clean) == (clean, {}), text
         row, _ = scrub(json.dumps({"c": text}, separators=(",", ":"), ensure_ascii=False))
         assert json.loads(row)["c"] == clean, text
         changed += clean != text
@@ -283,7 +299,9 @@ def test_what_says_where_the_secret_stood_stays():
 
 
 def test_a_value_below_its_label_is_found_where_the_text_ends():
-    for text in (f"Password:\n{PW}", f"He wrote 'Password:\n{PW}'", f"Password: \n{PW}  "):
+    texts = [f"Password:\n{PW}", f"He wrote 'Password:\n{PW}'", f"Password: \n{PW}  "]
+    texts += [f"Password:\n`{PW}`.", f"Password:\n**`{PW}`**.", f"Password:\n```\n{PW}\n```"]
+    for text in texts:
         clean = scrub(text)[0]
         assert clean == text.replace(PW, "[REDACTED:credential]")
         assert json.loads(scrub(json.dumps({"text": text}))[0]) == {"text": clean}
@@ -431,6 +449,8 @@ LEFT_ALONE = [
     '"password": "Passwort*", "token": "Zugangscode?"',
     '"token": "string", "secret": "client_secret", "api_key": "Your API key"',
     '"token_uri": "https://oauth2.googleapis.com/token"',
+    '{"say":"it holds KB_TOKEN=\\"\\"","session2026":"b"}',  # three quotes, but not of one value
+    'connect(user="bob", password="",database="shop2026")',
     '"input_token":1234567890123456,"output":12',
     "The access key: ask the owner. The secret key is not in the vault.",
     "The password: isn't it on the note? The token: doesn't expire.",
@@ -453,6 +473,8 @@ LEFT_ALONE = [
     "secret:\n  acme-tls-2026:\n    optional: true",
     "password:\n  ${DB_PASSWORD2}",
     "if token:\n    self.count+=1",
+    "Create a token:\n```sh\n./setup2.sh --print\n```",
+    "```yaml\npassword:\n```\n\n## Step 2\n",
     '{"label":"Password:\\n","id2222222":5}',
     '{"lines":["-password:","-user2name: bob","+KB_TOKEN=","+KB_S3_ID=9"]}',
     '{"lines":["+Password:","+********","-Token:","-${KB_TOKEN_2}"," secret:"," - db2"]}',

@@ -136,9 +136,9 @@ logged searches. The forms:
   own `.env`;
 - what is set as `password`, `secret`, `token`, `api_key`, `access_key` or `secret_key` in `.env`, YAML, JSON or code, as
   `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after `--token` and `--password`;
-- the value that stands alone on a line below such a label (at most two empty lines between), also in the patch that an
-  edit leaves in a transcript, or behind a bold label (`**Password:** …`), and the next cell in a table
-  (`| Password | … |`);
+- the value that stands alone on a line below such a label (at most two lines between, empty or the start of a block of
+  code), also in the patch that an edit leaves in a transcript, or behind a bold label (`**Password:** …`), and the next
+  cell in a table (`| Password | … |`);
 - what follows `Password (root):`, `password for bob:`, `pass:`, `pwd:` or `passphrase:`; `<password>…</password>`;
   `PASSWORD '…'` and `IDENTIFIED BY '…'` in SQL; the password in `.netrc`, and after `mysql -p`, `sshpass -p` and
   `docker login -p`; behind `PrivateKey`, the key of a WireGuard peer or of a coin wallet;
@@ -155,12 +155,15 @@ It knows forms, not meanings. These pass:
 - a short value under a quoted key, and a plain word (no digit, no two special signs) in every form but `password=…`,
   `curl -u` and a URL;
 - below a label, behind a bold one and behind `Password (root):`, what reads like the next setting (`name:…`, `NAME=…`),
-  and a value without quotes that has other text beside it;
+  a date or a version, or begins with the name of a method (`oauth…`, `argon2…`), and a value without quotes that has
+  other text beside it;
+- in HTML, a value behind the closing tag of its label (`<b>Password:</b> …`) or on the line below a `<br>`;
 - in a patch, the new value where only the line below the label changed;
 - in a table, a value that does not look random (a digit beside both cases of letters, or 16 letters and digits in a
-  run), and a column under the heading "Password";
-- behind `pass:`, `pwd:` and `passphrase:`, a value of fewer than 8 characters or with one digit and one case of letters;
-  in `<password>`, one without a digit;
+  run) or shares its cell with other text, and a column under the heading "Password";
+- behind `pass:`, `pwd:` and `passphrase:`, a value of fewer than 8 characters or with one digit and one case of letters,
+  and every one behind `PASS` or behind `pass` and `pwd` after another word (`SMTP pass:`); in `<password>`, one without
+  a digit;
 - a Windows login in a URL or after `curl -u` whose user name begins with n, r or t (`ACME\nina`: `\n` reads as a line
   break);
 - the inside of a binary original, and the question and report of a deep-search job.

@@ -36,16 +36,19 @@ _B = r"(?:[^\S\r\n]|\\{1,7}(?:t|u00a0)|(?:\x1b|\\{1,7}u001b)\[[\d;]{0,12}m)"
 _GAP = rf"{_B}*+"
 _IS = rf"{_GAP}[=:]{_GAP}"
 _IS_OR = rf"{_GAP}(?:=>|={{1,3}}|:=?){_GAP}"  # also `==`, `:=` and the arrow of Ruby and PHP
-_OPEN = rf"[bBfFLrRuU@$]{{0,2}}{_Q}"  # b"…" and f"…" too
+# Also b"…", f"…" and three quotes; but not `x=""` at the end of a JSON string: there it goes on.
+_THREE = r"(?:(?<=\")(?:\\{0,7}\"){2}|(?<=')''|(?<=`)``)(?![,:}\]])"
+_OPEN = rf"[bBfFLrRuU@$]{{0,2}}{_Q}(?:{_THREE})?"
 
 
-def _inside(ends: str) -> str:
+def _inside(ends: str, closing: str = "") -> str:
     """One character of a value between quotes, where only the quotes ``ends`` can close it. Any
     other quote is part of the value (`"it's4ever"`), and so is one of these when neither a
     blank nor a closing sign follows; behind the end of a JSON string there is always one of the
     two. A backslash is part of it, unless it makes an escape or belongs to a regular
     expression."""
-    return rf"""(?: [^{_NO}{ends}\\] | \\{{0,7}}[{ends}] (?! [{_NO}\"'`\\,;:.)\]}}>/|&+] | \Z )
+    return rf"""(?: [^{_NO}{ends}\\]
+                 | \\{{0,7}}[{ends}] (?! [{_NO}\"'`\\,;:.)\]}}>/|&+{closing}] | \Z )
                  | \\{{1,8}} (?! [{_NO}{ends}\\bBdDfnrsStwW] | u00(?:[01]|a0) | \Z ) )"""
 
 
@@ -57,7 +60,7 @@ def _value(least: int) -> str:
     one, `'+pw+'` is no value but a string that is put together. Without one, a quote is part of
     it only between two letters or digits (`can't4get`, but not `isn't`)."""
     quoted = [
-        rf"(?<={quote}) (?! {_Q}[+.&|%] ) {_inside(ends)}{{{least},}}"
+        rf"(?<={quote}) (?! {_Q}[+.&|%] ) {_inside(ends, '*')}{{{least},}}"
         for quote, ends in (('\\"', '\\"'), ("'", "\\\"'"), ("`", '\\"`'))
     ]
     quote = r"(?<=\w) \\{0,7}[\"'`] (?=\w) (?! (?:[stdm]|ll|re|ve)\b )"
@@ -250,7 +253,7 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         "credential",
         _rule(
             rf"""( {_KEY} ) (?:
-                  {_SHORT_KEY} ( {_IS} (?:{_OPEN})? ) {_NOT_A_SECRET} {_value(6)}
+                  {_SHORT_KEY} ( {_IS} (?:\*{{0,4}}{_OPEN})? ) {_NOT_A_SECRET} {_value(6)}
                 | ( (?:{_Q}\]?)? {_IS_OR} (?: (?: [A-Za-z_][\w.:]{{0,40}}+ \( {_GAP} )? {_OPEN} )? )
                   (?: (?<=[\"'`]) {_NO_WORD} | (?={_V}{{16}}) {_MIXED} )
                   {_NOT_A_SECRET} {_value(8)} )"""
@@ -306,12 +309,13 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # minutes until a blank had to follow the label.
 
 _BREAK = r"(?: \r?\n | (?: \\{1,7}r )? \\{1,7}n )"
-# On a line below: up to two empty ones between, each with the number that a listing gives it, or
-# as strings with a sign, which is how the client writes the patch of an edit.
+# On a line below: up to two between that are empty or open a block of code, each with the number
+# that a listing gives it, or as strings with a sign, as the client writes the patch of an edit.
 _BELOW = rf"""(?: (?: {_BREAK} {_GAP} (?: \d{{1,6}} (?: → | \t | \\{{1,7}}(?:t|u2192) ) )?+
-                    | \\{{0,7}}\",\\{{0,7}}\"[+\x20-] ) {_GAP} ){{1,3}}"""
+                    | \\{{0,7}}\",\\{{0,7}}\"[+\x20-] ) {_GAP}
+                  (?: ``` [\w+-]{{0,15}}+ {_GAP} (?= {_BREAK} | \\{{0,7}}\", ) )? ){{1,3}}"""
 _ALONE = rf"""(?= {_GAP} (?: {_BREAK} | \\{{0,7}} (?: \r?\n | \Z )
-                | (?: {_Q} ){{1,4}}+ (?: [{_NO},;)\]}}] | \\ | \Z ) ) )"""
+                | (?: {_Q} ){{1,4}}+ \*{{0,3}} \.? (?: [{_NO}\"'`,;)\]}}] | \\ | \Z ) ) )"""
 # `Password (root): …`, `password for bob: …`. Not the prompt of sudo: what follows that is the
 # output of the command.
 _WHOSE = r"""(?<!\[sudo\]\x20password) \x20
@@ -346,7 +350,7 @@ SECRET_PATTERNS += [
                     (?: `? \*{{0,3}} {_GAP} [=:] \*{{0,3}}+ {_GAP} {_BELOW}
                       | `? (?: \*{{1,3}} {_GAP} [=:] | {_GAP} [=:] \*{{1,3}} ) {_B}++
                       | (?<=[dD]) {_WHOSE} \*{{0,3}} {_GAP} [=:] \*{{0,3}} {_B}++
-                    ) (?: {_OPEN} (?! [,:}}\]] ) )?
+                    ) (?: \*{{0,3}} {_OPEN} (?! [,:}}\]] ) )?
                   | (?<=[dD]) {_B}++ {_Q} (?! [+.%,:;)}}\]] ) ) )
                  {_NOR} {_NO_WORD} {_NOT_A_SECRET} (?> {_value(6)} ) {_ALONE}"""
         ),
@@ -358,7 +362,7 @@ SECRET_PATTERNS += [
         _rule(
             rf"""( \| (?<!\|\|) [\w./@\x20*`-]{{0,40}}? (?i: passw(?:or)?d | passphrase | secret
                      | token | (?:api|access|secret)[\x20_-]?key )
-                   (?:{_WHOSE})? [*`]{{0,3}} {_GAP} \| (?!\|) {_GAP} [*`]{{0,3}} )
+                   (?:{_WHOSE})? [*`:]{{0,4}} {_GAP} \| (?!\|) {_GAP} [*`]{{0,3}} )
                  {_NOR} {_holds("0-9")} (?: {_holds("a-z")} {_holds("A-Z")}
                    | {_holds("A-Za-z")} (?= [^{_NO}|\"'`\\]{{0,20}}? [A-Za-z0-9]{{16}} ) )
                  {_NOT_A_SECRET} [^{_NO}|\"'`\\]{{8,128}}+ (?= [*`]{{0,3}} {_GAP} \| )"""

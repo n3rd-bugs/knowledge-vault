@@ -181,6 +181,27 @@ def test_two_sessions_that_ask_at_the_same_moment_get_different_notes(monkeypatc
     assert [len(items) for items in found] == [2, 2] and found[0] | found[1] == notes
 
 
+def test_nobody_else_waits_while_a_batch_is_written(monkeypatch):
+    """With many notes that takes seconds. And it holds no advisory lock: the night warns about
+    every one that it does not know, as if two of its own runs could work at once."""
+    _, qid = note("n")
+    write = review_batch_text.write
+    locks = """SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND database =
+               (SELECT oid FROM pg_database WHERE datname = current_database())"""
+    with db.connect() as conn:
+        before = conn.execute(locks).fetchall()  # the one of this test run
+
+    def meanwhile(*args):
+        with db.transaction() as conn:
+            conn.execute("SET LOCAL lock_timeout = '2s'")
+            conn.execute("UPDATE review_queue SET detail = detail WHERE id = %s", (qid,))
+            assert conn.execute(locks).fetchall() == before
+        return write(*args)
+
+    monkeypatch.setattr(review_batch_text, "write", meanwhile)
+    assert review_batch.open_batch().rows == 1
+
+
 def test_one_project_alone():
     here, q_here = note("here", project="acme")
     close_to_x(here, 1.0)

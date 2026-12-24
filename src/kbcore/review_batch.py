@@ -120,8 +120,9 @@ def open_batch(
     known = min(KNOWN_MAX, size // KNOWN_ONE_IN)
     with transaction() as conn:
         # Two sessions that ask at the same moment must not get the same notes: the second one
-        # waits here until the first has stamped its rows.
-        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('kbcore.review_batch', 0))")
+        # waits here until the first has stamped its rows. This mode stops nobody else: neither
+        # who reads the queue nor who writes to it.
+        conn.execute("LOCK TABLE review_queue IN SHARE UPDATE EXCLUSIVE MODE")
         picked = _pick(size - known, projects, order, questions)
         if not picked:
             return None

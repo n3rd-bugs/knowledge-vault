@@ -185,10 +185,6 @@ class LLMSettings(BaseSettings):
     # (kbcore.recall). The nightly pass reads sessions without them and makes no notes of them
     # (kbcore.session_records, kbcore.session_noise). False = every text as it came.
     kb_program_text: bool = False
-    # The guide that the owner wrote for a project (kbcore.project_guide) is added to the
-    # instructions of the models that read and judge its texts. Without a guide nothing changes.
-    # False = every guide is ignored, but kept and still shown.
-    kb_project_guides: bool = True
 
     @property
     def llm_num_predict(self) -> int | None:

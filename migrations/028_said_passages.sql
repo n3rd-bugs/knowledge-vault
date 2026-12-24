@@ -1,4 +1,4 @@
--- 029_said_passages.sql — what was said in conversations, in pieces that a word search can find.
+-- 028_said_passages.sql — what was said in conversations, in pieces that a word search can find.
 -- ADDITIVE only (CLAUDE.md rule 5): two new tables, no change to an existing one.
 --
 -- A copy, no knowledge: every word here also stands in ingest_queue.content. Both tables can be

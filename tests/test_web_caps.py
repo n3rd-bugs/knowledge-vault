@@ -183,8 +183,6 @@ READ_ALLOWLIST = {
     "principals.sign_in_mark",
     "principals.resolve_token",
     "principals.ungrant",
-    # A project's guide on its page. Writing one is the owner's, in the CLI (see WRITE_NAMES).
-    "project_guide.get",
     # One page of the review queue, and the names of its lists (read only).
     "review_list.ALL",
     "review_list.SHOWS",
@@ -402,7 +400,6 @@ PHASE1_WRITE_EXPANSION = {
     "archive_item": "kbcore.items",
     "set_project": "kbcore.items",
     "rest_failed_triage": "kbcore.triage_rest",
-    "set_guide": "kbcore.project_guide",
 }
 
 

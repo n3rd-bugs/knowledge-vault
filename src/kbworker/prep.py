@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from kbcore import ingest_queue, project_guide, session_copies
+from kbcore import ingest_queue, session_copies
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.session_records import FEW_WORDS, SILENT_MAX_CHARS
@@ -194,7 +194,6 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "checkpoint": bool(settings.kb_drain_window_checkpoint and len(windows) > 1),
                 "cut": cut,
             }
-            guide = project_guide.for_prompt(row["project"])
             for i, window in enumerate(windows):
                 if i in resumed:
                     continue  # extracted on an earlier run; its items are stored
@@ -212,9 +211,6 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "uri": uri,
                         "branch": meta.get("branch"),
                         "text": window,
-                        # Beside the text, never in it: the checkpoint is the text's hash,
-                        # and a quote must stand in the text (kbcore.guide_prompt).
-                        "guide": guide,
                         "window_tokens": capacity_stats.tokens(window),
                         # FIX 6 (audit 2026-07-26): a queued session/memory window
                         # anchors no FILE — repo/commit ride the item meta as

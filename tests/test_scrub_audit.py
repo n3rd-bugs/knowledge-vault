@@ -96,7 +96,7 @@ def test_it_names_store_rule_and_rows_and_reads_every_store():
         "INSERT INTO access_log (item_id, tool, query) VALUES (%s, 'cli', %s)", in_body, LOGIN
     )
     miss = _add("INSERT INTO search_misses (query, tool) VALUES (%s, 'cli')", LOGIN)
-    _project("acme", guide=LOGIN, guide_at="now")
+    _project("acme", description=LOGIN)
     _project("globex", description=f"was {GHO}")
     passage = _add(
         "INSERT INTO said_passages (queue_id, project, session_id, said_at, speaker, text) "
@@ -170,14 +170,13 @@ def test_days_leaves_older_rows_out():
     new = _queue(LOGIN + " again")
     old_item = _item(body=LOGIN, created_at=old)
     _add(CHUNK, old_item, 0, LOGIN)
-    _project("acme", guide=LOGIN, created_at=old, guide_at="now")
-    _project("globex", guide=LOGIN, created_at=old, guide_at=old)
+    _project("acme", description=LOGIN, created_at=old)
     last_week = _reports(days=7)
     assert last_week["ingest_queue"].ids == {"credential": [new]}
     assert last_week["items"].rows == last_week["chunks"].rows == 0
-    assert last_week["projects"].ids == {"credential": ["acme"]}, "an old project, a new guide"
+    assert last_week["projects"].ids == {"credential": ["acme"]}, "it may be from today"
     assert _reports()["chunks"].ids == {"credential": [old_item]}
-    assert _reports()["projects"].ids == {"credential": ["acme", "globex"]}
+    assert _reports()["projects"].ids == {"credential": ["acme"]}
     with pytest.raises(InvalidOperation):
         _reports(days=0)
 

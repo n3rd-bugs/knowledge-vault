@@ -62,8 +62,8 @@ STORES: tuple[Store, ...] = (
     Store("search_misses", "query", "at"),
     Store(
         "projects",
-        "description, guide",
-        "GREATEST(created_at, guide_at)",
+        "description",
+        "now()",  # nobody knows when a description was changed, so `--days` reads them all
         source="(SELECT row_number() OVER (ORDER BY name) AS id, * FROM projects) AS p",
         shown_id="name",
     ),

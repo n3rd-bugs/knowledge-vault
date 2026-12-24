@@ -284,25 +284,14 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 ## 8. CLI (`kb`)
 
 `uv run kb <cmd>`:
-`add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`,
-`project {set,guide}`, `trace`, `similar`, `stats`, `status` (where every Claude session stands, and
-which one waits for you; off until `KB_STATUS_DAYS` is set), `scrub-audit`, `answers`,
+`add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`, `project set`,
+`trace`, `similar`, `stats`, `status` (where every Claude session stands, and which one waits for you;
+off until `KB_STATUS_DAYS` is set), `scrub-audit`, `answers`,
 `review {list,promote,reject,supersede,apply,batch,verdicts,batches}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`,
 `search --said` and `said {build,status,show,clear}` (the words of past conversations, `KB_SAID`).
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no
 `kb timeline` CLI command.)
-
-**A guide for a project** says in at most ten lines what a stranger has to know to read its sessions: what the
-project is, which words need explaining, what is worth keeping. `kb project guide acme --draft` prints the
-questions and the project's most used notes, so that a session can write it. `--file F` stores it, `--clear`
-takes it away, and without an option the command shows it. Whoever may read the project sees it on the project's
-page, so nothing belongs in it that they should not know.
-
-From then on it is added to the instructions of the models that read the project's sessions and judge the notes. It
-is background only: every note still needs its quote from the session. Say in it what to keep, not only what to leave
-out, or the models may overlook everything that it does not name. What was read before is not read again;
-`kb reprocess` (§8.5) does that with today's guide. `KB_PROJECT_GUIDES=false` ignores all guides.
 
 ## 8.5 Raw data: what is kept, and re-running the pipeline over it
 

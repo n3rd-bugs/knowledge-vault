@@ -1,7 +1,7 @@
 """kbcore.said — what was said in past conversations, for the owner alone (PLAN.md §5.4).
 
 ``ingest_queue`` keeps every transcript, but as JSON between tool output, where no search finds
-a sentence. :mod:`kbworker.said_build` cuts the words out of it into passages (migration 029),
+a sentence. :mod:`kbworker.said_build` cuts the words out of it into passages (migration 028),
 and this module is the only one that reads or writes them.
 
 A passage is a copy and no knowledge: it has no trust, no item number and no embedding. Recall,

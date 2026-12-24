@@ -116,9 +116,6 @@ An item has a type (`note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pat
 
 Entities come from tags and `code_ref`, without a model.
 
-A project may have a guide (`project_guide.py`): at most ten lines by the owner on what it is, which words need
-explaining and what is worth keeping. `kb project guide` writes it, and whoever may read the project sees it on its page.
-
 ## 5. Core pipeline (`kbcore`)
 
 ### 5.1 Ingest (`ingest.py`)
@@ -182,11 +179,11 @@ Code, names, placeholders, web addresses and paths stay on purpose (`token = min
 scrubbed value by value (`scrub_lines.py`).
 
 A new rule does not reach what is stored, because that is never rewritten. So the rules run again on what a reader
-gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search, a project's guide
-(`read_mask.py`). The marker there is `[HIDDEN:label]`; in stored text it is `[REDACTED:label]`. The database, the
-dumps, `~/kb/raw` with `kb_read_raw`, and session mail still show the value. `kb scrub-audit` counts what is left, per
-table and rule, with row ids and never a value. A new kind of credential needs a rule here first. The rules before it
-move to `scrub_previous.py`, so that a chunk stored under them is still recognised when it is sent again.
+gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search (`read_mask.py`). The
+marker there is `[HIDDEN:label]`; in stored text it is `[REDACTED:label]`. The database, the dumps, `~/kb/raw` with
+`kb_read_raw`, and session mail still show the value. `kb scrub-audit` counts what is left, per table and rule, with
+row ids and never a value. A new kind of credential needs a rule here first. The rules before it move to
+`scrub_previous.py`, so that a chunk stored under them is still recognised when it is sent again.
 
 ### 5.4 Search (`search.py`)
 
@@ -359,15 +356,6 @@ piece that holds nothing else is not stored (`kbcore/session_copies.py`). An ite
 `kb-system` only if the owner sent the text, or a machine whose project shares a group with `kb-system` (§10); any
 other stays where it is, marked `meta.kb_tooling`. A session that several senders added to counts as nobody's. Only
 sessions of machines that were set up for it are read.
-
-**What the models are told.** The guide of a project (§4) is added to the instructions of the models that take items
-from its texts, and of the judge that checks such an item against the text (`guide_prompt.py`). The readers learn from
-it what names mean and what is worth keeping, the judge only the names. Triage, summaries and deep search do not get
-it. It is no part of the text: an item that quotes it is refused, and a new guide has nothing read again. A session
-that the pass has taken up keeps the guide of that moment until the pass ends. `kb reprocess` reads an old text with
-today's guide. An item keeps the mark of the guide that its readers had (`meta.extraction_pipeline.guide`), and
-`kb project guide` shows the mark. A guide that cannot be looked up is left out for that text.
-`KB_PROJECT_GUIDES=false` ignores all guides and keeps them.
 
 **Where a session stands.** With `KB_STATUS_DAYS` above 0 (off by default) every piece that is queued also leaves the
 state of its session in `session_states` (`session_state.py`), one row that the next piece writes over: machine, title,

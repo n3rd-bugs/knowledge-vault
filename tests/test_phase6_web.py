@@ -55,8 +55,6 @@ WRITE_NAMES = {
     "supersede_for_review",
     # KB 68379 (2026-11-18): the triage rest stamp (a review_queue.detail write).
     "rest_failed_triage",
-    # What the models are told about a project decides which notes it gets: the page only shows it.
-    "set_guide",
     # The passages of conversations: kb-worker makes them, the owner's command removes them.
     "store_passages",
     "clear_passages",

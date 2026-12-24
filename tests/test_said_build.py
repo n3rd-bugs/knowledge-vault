@@ -973,5 +973,5 @@ def test_only_one_module_touches_the_passages():
     assert named == {
         "src/kbcore/said.py",
         "src/kbcore/scrub_audit.py",
-        "migrations/029_said_passages.sql",
+        "migrations/028_said_passages.sql",
     }

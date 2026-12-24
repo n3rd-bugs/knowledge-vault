@@ -70,7 +70,7 @@ def test_the_template_says_what_makes_a_change_known_to_the_containers(setting, 
 
 @pytest.mark.parametrize(
     "setting",
-    "KB_STATUS_DAYS KB_SAID KB_ANSWER_MACHINES KB_PROGRAM_TEXT KB_PROJECT_GUIDES".split(),
+    "KB_STATUS_DAYS KB_SAID KB_ANSWER_MACHINES KB_PROGRAM_TEXT".split(),
 )
 def test_the_template_says_where_kb_worker_must_be_restarted(setting):
     """It reads the settings at its start only, and a pass on request runs in it: without a restart

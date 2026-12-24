@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +39,9 @@ STEP = 500  # queue numbers read at once
 #: Every run starts this many numbers before the last one: a row can appear after a row with a
 #: higher number, when the transaction that brought it took longer.
 OVERLAP = 50
+#: Seconds after which a run stops at the next new note. The first one can find hundreds of answers,
+#: and while a nightly pass has the model server, each of them waits most of a minute for it.
+SLICE = 20.0
 TITLE_CHARS = 160
 
 #: Why an answer gives no note.
@@ -75,15 +79,21 @@ _MASTER = "owner"  # the name of the master token; it belongs to no machine
 
 def collect() -> int:
     """Make notes of the answers that came in since the last run; returns how many. Never raises:
-    when the embedder or the database is away, the next run goes on at the same place."""
+    when the embedder or the database is away, or the time is up, the next run goes on at the same
+    place."""
     if not settings.answer_machines:
         return 0
-    made = 0
+    made, began = 0, time.monotonic()
     try:
         last = _last_read()
         for upto, some in in_steps(_behind(last)):
+            time_is_up = False
             for answer in some:
                 made += _stored(answer)
+                if time_is_up := made > 0 and time.monotonic() - began > SLICE:
+                    break
+            if time_is_up:  # the marker stays: the next run finds these notes and goes on behind
+                break
             if upto != last:
                 _remember(upto)
     except Exception:  # noqa: BLE001 — the loop of the worker goes on whatever happens here

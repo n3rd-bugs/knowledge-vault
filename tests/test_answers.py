@@ -601,6 +601,15 @@ def asked(name: str, **more) -> dict:
     return dialog((f"Which {name}?", "Postgres", SERVER), call=name, **more)
 
 
+def test_many_answers_at_once_do_not_hold_up_the_worker(desk, monkeypatch):
+    """Its loop also asks whether the containers run and whether last night's report came."""
+    for n in range(3):
+        sent(asked(f"number {n}"), asked(f"number {n}, too"))
+    monkeypatch.setattr(answers, "SLICE", 0.0)
+    assert [answers.collect() for _ in range(7)] == [1, 1, 1, 1, 1, 1, 0]
+    assert len(notes()) == 6 and json.loads(marker().read_text())["queue_id"] > 0
+
+
 def test_while_the_embedder_is_away_the_answers_wait(desk, monkeypatch, caplog):
     sent(asked("one"))
     sent(asked("two"), asked("three"))

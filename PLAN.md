@@ -442,7 +442,8 @@ filter for secrets would take that for a setting, as in a folder named `service-
 
 A document whose change was taken back is stored again with today's date, so the KB shows what git has. When all
 repositories are read, the daily scan archives the documents that one of them no longer has, and shows them again
-when they come back. A document that became a symbolic link counts as gone. While no embedder answers it archives
+when they come back. A document that became a symbolic link counts as gone, but not one that cannot be read; neither
+that one nor a repository that cannot be read stops the scan of the others. While no embedder answers it archives
 nothing in a project where a document could not be stored: if that one was moved, its old address is all that shows
 it. Two listed repositories whose folders have the same name share their addresses, so nothing of them is archived,
 and within one project no old text is stored again. `kb ingest-repo` archives nothing either. It refuses a repository

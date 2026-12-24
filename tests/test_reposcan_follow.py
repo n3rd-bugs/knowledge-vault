@@ -18,7 +18,7 @@ from kbcore.supersede import supersede
 from kbworker import dedupe, reposcan, watcher
 from kbworker.reposcan import scan_repo
 from tests.conftest import fake_vector
-from tests.test_phase3_reposcan import _commit, _init_bare_git
+from tests.test_phase3_reposcan import _commit, _git, _init_bare_git
 
 pytestmark = pytest.mark.usefixtures("kb")
 
@@ -139,6 +139,33 @@ def test_a_document_that_became_a_link_is_gone(kb, tmp_path, monkeypatch):
     (summary,) = reposcan.scan_all()
     assert (summary.saved, summary.gone) == (1, 1)
     assert _shown("web") == {"README.md": "A shop.", "AGENTS.md": "Use tabs. And run the tests."}
+
+
+def test_what_cannot_be_looked_at_does_not_stop_the_scan(kb, tmp_path, monkeypatch):
+    """A file name from a Mac can be too long for this disk: git lists it, but even a look at it
+    is an error. So is one at a repository in a folder that the worker may not enter. Either
+    ended the scan of all repositories, and nothing that was deleted anywhere was hidden."""
+    odd, web = (
+        _repo(tmp_path / name, {"README.md": f"This is {name}.", "docs/old.md": f"A plan: {name}."})
+        for name in ("odd", "web")
+    )
+    _listed(monkeypatch, odd, web)
+    reposcan.scan_all()
+    for repo in (odd, web):
+        _write(repo, {"docs/old.md": None, "docs/new.md": f"The next plan: {repo.name}."})
+    blob = reposcan._git(odd, "rev-parse", "HEAD:README.md").strip()
+    _git(odd, "update-index", "--add", "--cacheinfo", f"100644,{blob},docs/{'ن' * 130}.md")
+    _listed(monkeypatch, tmp_path / ("x" * 300), odd, web)
+    assert [(s.errors, s.saved, s.gone) for s in reposcan.scan_all()] == [(1, 1, 1), (0, 1, 1)]
+    now = {"README.md": "This is odd.", "docs/new.md": "The next plan: odd."}
+    assert _shown("odd") == now
+
+    (odd / "docs").chmod(0)  # what the KB has from there stays
+    try:
+        assert [s.gone for s in reposcan.scan_all()] == [0, 0]
+    finally:
+        (odd / "docs").chmod(0o755)
+    assert _shown("odd") == now
 
 
 @pytest.fixture()

@@ -10,6 +10,7 @@ so daily re-runs are no-ops (DATA-1/OPS-5). All SQL is in kbcore.
 from __future__ import annotations
 
 import logging
+import os.path
 import subprocess
 from datetime import UTC, datetime
 from functools import partial
@@ -246,10 +247,10 @@ def _store_docs(repo: Path) -> _Scan:
     no_embedder = False
     docs = {rel: address(repo_name, rel) for rel in _tracked_files(repo) if is_doc_path(rel)}
     for rel, uri in docs.items():
-        file_path = _safe_repo_file(repo, rel)
-        if file_path is None:
-            continue
         try:
+            file_path = _safe_repo_file(repo, rel)
+            if file_path is None:
+                continue
             raw = file_path.read_bytes()
             text = raw.decode("utf-8", errors="replace")
             store = partial(
@@ -296,8 +297,9 @@ def _store_docs(repo: Path) -> _Scan:
         superseded=superseded,
     )
     # A link is no document, so one that became a link is gone. One that only the working tree
-    # misses is not: git still has it.
-    here = {uri for rel, uri in docs.items() if not (repo / rel).is_symlink()}
+    # misses is not, nor one that cannot be looked at (there Path.is_symlink would raise an
+    # error): git still has it.
+    here = {uri for rel, uri in docs.items() if not os.path.islink(repo / rel)}
     return _Scan(repo, summary, here, no_embedder)
 
 
@@ -309,12 +311,12 @@ def scan_all() -> list[RepoScanSummary]:
     nothing is hidden until the next scan: the old address may be all that still shows it."""
     scans: list[_Scan] = []
     for repo in settings.git_repos:
-        if not (repo / ".git").exists():
-            logger.warning("skipping %s: not a git repository", repo)
-            continue
         try:
+            if not (repo / ".git").exists():
+                logger.warning("skipping %s: not a git repository", repo)
+                continue
             scans.append(_store_docs(repo.resolve()))
-        except KBError:
+        except (KBError, OSError):  # OSError: in a folder that the worker may not enter
             logger.exception("repo docs scan failed for %s", repo)
     waiting = {scan.summary.project for scan in scans if scan.no_embedder}
     for repo, summary, here, _no_embedder in scans:

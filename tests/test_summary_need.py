@@ -226,7 +226,9 @@ def test_a_corrected_note_leads_to_one_new_summary_without_the_wrong_one(monkeyp
     assert status(old) == "superseded"
 
 
-@pytest.mark.parametrize("how", ["rejected", "archived by the owner", "replaced"])
+@pytest.mark.parametrize(
+    "how", ["rejected", "archived by the owner", "replaced", "replaced after the archive took it"]
+)
 def test_a_summary_goes_out_of_use_when_its_notes_were_turned_down(monkeypatch, how):
     """Two are left, too few for a new one, and search went on showing what the others said."""
     monkeypatch.setattr(llm, "summarize_items", lambda *_: "The pumps stop.")
@@ -236,10 +238,13 @@ def test_a_summary_goes_out_of_use_when_its_notes_were_turned_down(monkeypatch, 
     for item_id in sources[:3]:
         if how == "rejected":
             reject(item_id)
-        elif how == "replaced":
-            supersede(item_id, new_item_id=notes(1, "hw:valve")[0], reason="it is the valve")
-        else:
+        elif how == "archived by the owner":
             items.archive_item(item_id, reason="noise")
+        else:
+            if how != "replaced":
+                older([item_id], 180)
+                assert archive() == 1
+            supersede(item_id, new_item_id=notes(1, "hw:valve")[0], reason="it is the valve")
     assert nights(3) == [0, 0, 0]
     assert status(old) == "archived" and items.get_item(old).meta["archived"]["reason"]
     assert [status(item_id) for item_id in sources[3:]] == ["active", "active"]
@@ -247,7 +252,7 @@ def test_a_summary_goes_out_of_use_when_its_notes_were_turned_down(monkeypatch, 
     assert nights(2) == [1, 0], "with a third note the topic has a summary again"
 
 
-@pytest.mark.parametrize("turned_down", [0, 3])
+@pytest.mark.parametrize("turned_down", [0, 3, 5])
 def test_a_summary_stays_when_the_archive_took_one_of_its_notes(turned_down):
     """It is what is left of that note. The nightly pass closes the review row of an archived
     note as well, so a closed row does not say that somebody rejected it."""
@@ -297,6 +302,7 @@ def test_only_the_summary_of_that_topic_in_that_project_goes_out_of_use():
         reject(item_id)
     assert consolidation.retire_summary("acme", "hw:pump")
     assert [status(i) for i in (old, valve, other)] == ["archived", "active", "active"]
+    assert not consolidation.retire_summary("acme", "hw:pump"), "the log names each one once"
 
 
 def test_a_summary_stays_when_its_notes_were_only_merged():

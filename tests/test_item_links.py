@@ -181,6 +181,8 @@ def test_kb_get_names_the_ten_newest_sources_of_a_summary_and_counts_the_others(
     assert replaced.startswith(f"  -supersedes-> [summary {ten} ")
     assert sources == [*lines[3:], "  and 3 older sources"]
     assert _relations(kb_get(ten))[-10:] == lines[:10], "ten are named without a count"
+    eleven = consolidation.create_summary("acme", "hw:coil", "Relays chatter.", notes[:11])
+    assert _relations(kb_get(eleven)) == [*lines[1:11], "  and 1 older source"]
 
     stored = rest.get(f"/api/items/{made}", headers=AUTH).json()["relations"]
     assert [r["dst_id"] for r in stored if r["rel"] == "derived_from"] == notes
@@ -188,8 +190,10 @@ def test_kb_get_names_the_ten_newest_sources_of_a_summary_and_counts_the_others(
     assert all(f'href="/item/{i}"' in page for i in notes)
 
     graph.link(ingest("acme", "runbook", "Warm the relays", "Heat them."), "derived_from", made)
+    graph.link(made, "contradicts", notes[0])
     named = _relations(kb_get(made))
-    assert named[1:11] == lines[3:], "what somebody made from the summary is none of its sources"
+    assert named[1] == lines[0].replace("derived_from", "contradicts"), "a link of its own stays"
+    assert named[2:12] == lines[3:], "what somebody made from the summary is none of its sources"
     assert "  and 3 older sources" in named
 
 

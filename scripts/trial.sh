@@ -47,18 +47,14 @@ fail() { VERDICT="failed: $*"; echo "trial: FAILED — $*" >&2; exit 1; }
 
 TREE="${REPO_DIR}"; SETTINGS="${REPO_DIR}"; DUMP=""; RAW=""; CARD=1; NIGHT=0; COMMAND=""; CLEAN=0
 while (( $# > 0 )); do
+  [[ -n "${2:-}" || ! "$1" =~ ^--(tree|dump|raw|settings|night|run)$ ]] || refuse "$1 needs a value"
   case "$1" in
-    --tree | --dump | --raw | --settings | --night | --run)
-      [[ -n "${2:-}" ]] || refuse "$1 needs a value"
-      case "$1" in
-        --tree) TREE="$2" ;;
-        --dump) DUMP="$2" ;;
-        --raw) RAW="$2" ;;
-        --settings) SETTINGS="$2" ;;
-        --night) NIGHT="$2" ;;
-        --run) COMMAND="$2" ;;
-      esac
-      shift 2 ;;
+    --tree) TREE="$2"; shift 2 ;;
+    --dump) DUMP="$2"; shift 2 ;;
+    --raw) RAW="$2"; shift 2 ;;
+    --settings) SETTINGS="$2"; shift 2 ;;
+    --night) NIGHT="$2"; shift 2 ;;
+    --run) COMMAND="$2"; shift 2 ;;
     --no-card) CARD=0; shift ;;
     --clean) CLEAN=1; shift ;;
     --help) sed -n '2,/^set -/{/^set -/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -219,10 +215,7 @@ docker run -d --name "${CONT}" --label "kb.trial=${TRIAL_DIR}" --network none \
 # The image first starts a server that listens on the socket only, so a port that answers is the
 # real one. It is a port inside the container: nobody outside can reach it.
 ready() { docker exec "${CONT}" pg_isready -q -h 127.0.0.1 -U kb -d kb 2>/dev/null; }
-for _ in $(seq 1 90); do
-  ready && break
-  sleep 1
-done
+for _ in $(seq 1 90); do ready && break; sleep 1; done
 ready || { docker logs --tail 5 "${CONT}" >&2 || true; fail "the database does not come up"; }
 
 say "loading $((BYTES / 1048576)) MB, some minutes"

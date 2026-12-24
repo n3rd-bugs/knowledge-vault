@@ -8,6 +8,7 @@ import re
 import stat
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -164,6 +165,20 @@ def test_a_batch_keeps_its_notes_for_a_day():
     assert _picked() == [second]
     handed_out(batch.code, hours_ago=25)
     assert set(_picked()) == {first, second}
+
+
+def test_two_sessions_that_ask_at_the_same_moment_get_different_notes(monkeypatch):
+    notes = {note(f"n{n}")[0] for n in range(4)}
+    write = review_batch_text.write
+
+    def slowly(*args):
+        time.sleep(0.5)
+        return write(*args)
+
+    monkeypatch.setattr(review_batch_text, "write", slowly)
+    with ThreadPoolExecutor(2) as sessions:
+        found = [set(stamps(b.code)) for b in sessions.map(review_batch.open_batch, (2, 2))]
+    assert [len(items) for items in found] == [2, 2] and found[0] | found[1] == notes
 
 
 def test_one_project_alone():

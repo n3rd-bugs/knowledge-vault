@@ -118,18 +118,22 @@ def open_batch(
     projects = [project] if project else projects
     questions = text_of.private_questions()
     known = min(KNOWN_MAX, size // KNOWN_ONE_IN)
-    picked = _pick(size - known, projects, order, questions)
-    if not picked:
-        return None
-    known = min(known, -(-len(picked) // (KNOWN_ONE_IN - 1)))  # a short batch gets fewer
-    rows = {row.qid: row.item_id for row in picked}
-    stamps: dict[int, dict[str, Any]] = {row.qid: {"shown": row.shown} for row in picked}
-    for qid, item_id, stamp in _known(known, projects, {row.project for row in picked}, questions):
-        rows[qid], stamps[qid] = item_id, stamp
-    code, now = secrets.token_hex(3), datetime.now(UTC)
-    text, shown = text_of.write(code, rows, questions)
-    common = {"at": now.isoformat(), "reader": reader, "places": _places(now)}
     with transaction() as conn:
+        # Two sessions that ask at the same moment must not get the same notes: the second one
+        # waits here until the first has stamped its rows.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('kbcore.review_batch', 0))")
+        picked = _pick(size - known, projects, order, questions)
+        if not picked:
+            return None
+        known = min(known, -(-len(picked) // (KNOWN_ONE_IN - 1)))  # a short batch gets fewer
+        rows = {row.qid: row.item_id for row in picked}
+        stamps: dict[int, dict[str, Any]] = {row.qid: {"shown": row.shown} for row in picked}
+        here = {row.project for row in picked}
+        for qid, item_id, stamp in _known(known, projects, here, questions):
+            rows[qid], stamps[qid] = item_id, stamp
+        code, now = secrets.token_hex(3), datetime.now(UTC)
+        text, shown = text_of.write(code, rows, questions)
+        common = {"at": now.isoformat(), "reader": reader, "places": _places(now)}
         stamp_rows(conn, code, {qid: {**stamps[qid], **shown[qid], **common} for qid in rows})
     return Batch(code, text, len(rows), sum(row.shown for row in picked), common["places"])
 

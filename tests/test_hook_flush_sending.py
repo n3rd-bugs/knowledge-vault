@@ -147,14 +147,18 @@ def test_a_finished_sweep_holds_the_next_one_back_for_the_interval(tmp_path: Pat
 
 
 @pytest.mark.parametrize(
-    ("age", "ran"), [(86400, True), (30, False), (-86400, True)], ids=["old", "fresh", "ahead"]
+    ("age", "goes_on", "ran"),
+    [(86400, False, True), (30, False, False), (-86400, False, True)]
+    + [(86400, True, False), (-86400, True, False)],
+    ids=["old", "fresh", "ahead", "old, goes on", "ahead, goes on"],
 )
 def test_a_sweep_that_was_cut_off_blocks_the_next_one_for_a_while_only(
-    tmp_path: Path, monkeypatch, age: int, ran: bool
+    tmp_path: Path, monkeypatch, age: int, goes_on: bool, ran: bool
 ):
     """Without flock (Git Bash, macOS) its lock is a folder, and that stays behind. It counts for
     some minutes, because a child of the dead run may still send. One that was made while the
-    clock was a day ahead counted for a day."""
+    clock was a day ahead counted for a day. A sweep that goes on keeps its lock, whatever time
+    that has."""
     tools = tmp_path / "bin"
     tools.mkdir()
     for folder in reversed(os.environ["PATH"].split(":")):
@@ -169,14 +173,20 @@ def test_a_sweep_that_was_cut_off_blocks_the_next_one_for_a_while_only(
         f"KB_REST_URL=http://127.0.0.1:9\nKB_TOKEN={FAKE_PROJECT_TOKEN}\n"
     )
     _grow(home, tmp_path)
-    gone = subprocess.Popen(["true"])
-    gone.wait()
+    maker = subprocess.Popen(["sleep", "300"])
+    if not goes_on:
+        maker.kill()
+        maker.wait()
     lock = _state(home) / ".sweep.lock.d"
     lock.mkdir()
-    (lock / "pid").write_text(str(gone.pid))
+    (lock / "pid").write_text(str(maker.pid))
     then = time.time() - age
     os.utime(lock, (then, then))
-    done = _run_hook(hook.with_name("kb-flush-backfill.sh"), "", home, args=("--auto",))
+    try:
+        done = _run_hook(hook.with_name("kb-flush-backfill.sh"), "", home, args=("--auto",))
+    finally:
+        maker.kill()
+        maker.wait()
     assert done.returncode == (0 if ran else 3), done.stdout + done.stderr
     assert (_state(home) / ".sweep-last").exists() is ran and lock.exists() is not ran
 

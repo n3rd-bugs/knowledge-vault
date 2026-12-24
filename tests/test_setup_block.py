@@ -177,14 +177,24 @@ def test_scripts_of_another_set_are_replaced_by_the_newest_signed_ones(
     assert _tokens(machine) == ["KB_TOKEN_ACME", "KB_TOKEN_GLOBEX"]
 
 
-def test_what_was_only_tried_comes_in_as_a_release(machine, url, shelf, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("beside", ["scripts that were only tried", "nothing"])
+def test_what_the_installer_finds_beside_it_is_the_installed_set(
+    machine,  # noqa: F811
+    url,  # noqa: F811
+    shelf,  # noqa: F811
+    monkeypatch,
+    beside,
+):
     """`update.sh --dry-run` leaves the scripts that it tried beside the installer. The block put
     them in place, and the machine went on under the version from before."""
     release(shelf, 8, monkeypatch)
     machine.auto()
     young = release(shelf, 1, monkeypatch, kb_mail="# yesterday")  # update.sh is the same
     before = machine.files()
-    assert machine.update("--dry-run").returncode == 0 and machine.files() == before
+    if beside == "nothing":
+        shutil.rmtree(machine.setup)
+    else:
+        assert machine.update("--dry-run").returncode == 0 and machine.files() == before
     assert _run(machine, url).returncode == 0
     assert machine.files() == {name: (shelf / name).read_bytes() for name in before}
     assert (machine.stamp(), machine.stamp("release")) == (young.version, str(young.released))

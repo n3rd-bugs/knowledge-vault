@@ -1,24 +1,32 @@
-"""kbrest.mail_note — what the KB hooks tell a Claude session about its mail when it starts.
+"""kbrest.mail_note — what the KB hooks tell a Claude session when it starts.
 
 A session cannot use what it has never heard of, so ``kb-session-brief.sh`` asks for this text
 at every start, and after a resume or a compaction (``kb-mail.sh note``). The KB writes all of
-it, so the wording can change without an update on any machine.
+it, so the wording can change without an update on any machine. The first paragraph is about the
+session's mail; what else there is to tell follows it (:data:`MORE`).
 
 NO WORDS OF OTHER SESSIONS. The text goes into the context of every session without anybody
-asking for it, so it holds only addresses, numbers, and the purposes the owner gave the
-channels: no subject, and not what a session says it is there for.
+asking for it, so it holds only the KB's own sentences, addresses, numbers, and the purposes the
+owner gave the channels: no subject, and not what a session says it is there for.
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
+
 from fastapi.responses import PlainTextResponse
 
-from kbcore import mail, mail_channels, mail_identity
+from kbcore import answers, mail, mail_channels, mail_identity
 from kbcore.config import settings
 from kbcore.mail_text import MAX_LINES, channel_text, listed, peer_short
 from kbrest.mail import elsewhere
 from kbrest.mail_http import guarded, new_router
 
+logger = logging.getLogger("kbrest.mail_note")
+
+#: One paragraph each, or an empty text if there is nothing to tell in that project.
+MORE: tuple[Callable[[str], str], ...] = (answers.hint,)
 MAX_PEERS = 5
 MAX_ELSEWHERE = 5
 MAX_MEMBERS = 5
@@ -91,11 +99,20 @@ def _how(me: mail_identity.Address, channels: bool) -> list[str]:
     ]
 
 
+def _more(say: Callable[[str], str], project: str) -> str:
+    """One paragraph of :data:`MORE`. If it fails, the session still gets the others."""
+    try:
+        return say(project)
+    except Exception:  # noqa: BLE001 — see above
+        logger.warning("the note goes without %s", say.__qualname__, exc_info=True)
+        return ""
+
+
 @router.get("/note")
 def api_note(project: str = "", label: str = "") -> PlainTextResponse:
-    """The note, or nothing if there is nobody to write to and nothing to read."""
+    """The note, or nothing if there is nobody to write to, nothing to read and nothing else."""
 
-    def run() -> str:
+    def about_mail() -> str:
         if settings.kb_mail_hourly_limit <= 0:  # sending is switched off on this server
             return ""
         me, msgs = mail.inbox(project, label)
@@ -114,5 +131,8 @@ def api_note(project: str = "", label: str = "") -> PlainTextResponse:
                 *_how(me, bool(channels)),
             ]
         )
+
+    def run() -> str:
+        return "\n\n".join(filter(None, [about_mail(), *(_more(say, project) for say in MORE)]))
 
     return guarded(run)

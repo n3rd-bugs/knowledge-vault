@@ -172,6 +172,7 @@ class LLMSettings(BaseSettings):
     # that is served. Measured 2026-12-23 on 79 private questions: 1.0 for verified lifts the
     # MRR from 0.904 to 0.945 and loses none; of the notes that sessions opened after a search,
     # 27 % instead of 20 % stand first. At 2.0 unverified notes start to leave the top five.
+    # What the owner answered in a dialog (kbcore.answers) counts like a confirmed note there.
     kb_rerank_prior_verified: float = 0.0
     kb_rerank_prior_project: float = 0.0
     # The least relevance, 0 to 1, that a note needs to be put into a session unasked

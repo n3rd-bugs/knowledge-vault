@@ -105,6 +105,17 @@ def test_a_short_note_is_one_line_with_all_it_says():
     assert (said.ids, said.left_out) == ([note], 0)
 
 
+def test_an_answer_of_the_owner_says_so_with_the_day_he_gave_it():
+    title, body = "Which relay for the gearbox?", "Answer: The quiet one"
+    mark = {"quote": f"Question: {title}\n{body}", "said_by": "owner"}
+    given = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+    note = ingest("acme", "decision", title, body, trust="unverified", meta=mark, valid_from=given)
+    assert _hit_lines(recall.recall("prompt", PROMPT, "acme").text) == [
+        f"- [decision · unverified · answer of the owner · acme · 2026-12-22 · id {note}] "
+        f"{title} — {body}"
+    ]
+
+
 def test_a_long_note_shows_the_passage_that_matched_and_not_its_title_again():
     weather = "Nothing about the matter here, only words about the weather and the harvest. " * 6
     passage = f"The gearbox relay stalls. {weather}"

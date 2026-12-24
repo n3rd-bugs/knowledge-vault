@@ -8,7 +8,8 @@ The note is an ordinary ``unverified`` item with its literal quote. ``meta.said_
 the owner's own words: no verdict of a model may fold or retire it (:mod:`kbcore.lead_pairs`,
 :mod:`kbcore.review_triage`), and no correction inherits the mark
 (:func:`kbcore.supersede.inherited`). It has no row in the review queue, so it waits for nobody.
-No client can write the meta of an item, so none can forge the mark.
+Whoever reads it is told whose words it holds (:mod:`kbcore.badge`). No client can write the meta
+of an item, so none can forge the mark.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from typing import NamedTuple
 import psycopg
 
 from kbcore import scope
+from kbcore.badge import OWNER
+from kbcore.config import settings
 from kbcore.db import connect, fail_fast, transaction
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest_in
@@ -28,9 +31,12 @@ from kbcore.supersede import supersede
 #: Stands in every record of an answered dialog. In a text that only quotes one the marks are
 #: escaped, so hardly any other line is fetched.
 _ANSWERS = '"answers":'
-OWNER = "owner"  # the value of meta.said_by
 NEWER = "auto: a newer answer to the same question"
 _NOTES = "the notes of answers"  # what only the owner may list and make
+_HINT = (
+    "[KB] Before you ask your user to decide something, look for an earlier answer: kb_search "
+    "with your project and type decision. It tells what was decided then and approves nothing new."
+)
 
 
 class Row(NamedTuple):
@@ -173,6 +179,21 @@ def notes(uris: Collection[str]) -> dict[str, Note]:
             (list(uris),),
         ).fetchall()
     return {uri: Note(*note) for uri, *note in rows}
+
+
+def hint(project: str) -> str:
+    """What a session of ``project`` is told at its start (kbrest.mail_note): that there are
+    such notes. Empty in a project without any, and for a caller who may not read it."""
+    if not settings.answer_machines:
+        return ""
+    seen, params = scope.project_predicate_named("project")
+    with connect() as conn:
+        found = conn.execute(
+            "SELECT 1 FROM items WHERE project = %(project)s AND status = 'active' "
+            f"AND type = 'decision' AND meta->>'said_by' = %(owner)s AND {seen or 'TRUE'} LIMIT 1",
+            {**params, "project": project, "owner": OWNER},
+        ).fetchone()
+    return _HINT if found else ""
 
 
 def ids(project: str | None = None) -> list[int]:

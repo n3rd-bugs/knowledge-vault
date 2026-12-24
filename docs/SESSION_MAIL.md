@@ -90,7 +90,9 @@ There is no note:
 - if the KB does not answer within a few seconds. The hooks then do not ask again for five minutes;
 - in a run without a person (`claude -p`), which would otherwise take the mail of the session that is meant.
 
-`kb-mail.sh note` prints it at any time.
+`kb-mail.sh note` prints it at any time. Behind the note the KB can tell a session something else, in a
+paragraph of its own that starts with `[KB]`: for example to look for an earlier answer of the owner before it
+asks (PLAN.md §7.2). That also comes when there is no note.
 
 ## What a session does
 1. When the note says that there is mail: `kb-mail.sh inbox`. It shows the new messages and then marks them

@@ -8,6 +8,9 @@ it back where it belongs: between notes that answer the question about equally w
 The advantage is added to the log-odds of the relevance. The reranker is sure of itself (a
 fitting note gets 0.999, another one 0.00003, twenty points apart), so an advantage of one
 point changes the order among good answers and never lifts a note that does not fit.
+
+What the owner answered in a dialog (:mod:`kbcore.answers`) counts like a confirmed note here,
+although its trust is ``unverified``: a machine wrote it down, but he said it.
 """
 
 from __future__ import annotations
@@ -28,8 +31,8 @@ def order(conn, ids: list[int], scores: list[float], boost_project: str | None) 
     plus: dict[int, float] = {}
     if verified or own:
         rows = conn.execute(
-            "SELECT i.id, s.trust = 'verified', i.project = %s FROM items i "
-            "LEFT JOIN sources s ON s.id = i.source_id WHERE i.id = ANY(%s)",
+            "SELECT i.id, s.trust = 'verified' OR i.meta->>'said_by' = 'owner', i.project = %s "
+            "FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id = ANY(%s)",
             (boost_project, ids),
         ).fetchall()
         plus = {i: verified * bool(trusted) + own * bool(home) for i, trusted, home in rows}

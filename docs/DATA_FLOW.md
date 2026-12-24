@@ -218,7 +218,8 @@ pipeline can read them again later. The full transcripts are in the queue's rows
 ## 5 · Serve
 
 `kb_search`: vector leg (HNSW, `iterative_scan`) + full-text leg, fused with
-RRF, reranked by the sidecar (fed best-chunk evidence). Trust breaks ties.
+RRF, reranked by the sidecar (fed best-chunk evidence). Trust breaks ties. An answer of the owner
+says that it is one and ranks like a confirmed note.
 A long prompt is searched as text by its 12 rarest words, and `or` or a dash in it
 is no search operator unless it also has a double quote or an upper-case `OR`; the minus of
 a number and a ruler of dashes never are.
@@ -227,7 +228,9 @@ Graph expansion and `as_of` (valid-time) are opt-in. `kb_deep_search` plans
 sub-queries and synthesizes a cited report on the local model.
 
 The same hooks close the loop: a new session starts with notes that fit the repository's
-latest commits, and every prompt brings the notes that fit it (PLAN.md §7.2). A machine keeps
+latest commits, and every prompt brings the notes that fit it (PLAN.md §7.2). In a project where the
+owner's answers became notes it is also told to look for one before it asks its user to decide
+something. A machine keeps
 the hooks up to date by itself, from releases that this server has signed.
 
 ## Models

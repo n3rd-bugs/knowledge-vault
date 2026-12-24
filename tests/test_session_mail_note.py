@@ -1,4 +1,4 @@
-"""What a Claude session is told about its mail when it starts (kbrest.mail_note).
+"""What a Claude session is told when it starts, most of it about its mail (kbrest.mail_note).
 
 The text comes from a live server, through the real script and through the real start hook.
 How the hook behaves without the KB, and on a machine set up by install.sh, is in the hook
@@ -10,13 +10,16 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from datetime import UTC, datetime
 
 import pytest
+from starlette.testclient import TestClient
 
-from kbcore import mail_channel_admin, mail_pools, mail_posts, principals, scope
+from kbcore import answers, items, mail_channel_admin, mail_pools, mail_posts, principals, scope
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.ingest import ingest
+from kbrest import mail_note
 from tests.test_session_mail_client import (  # noqa: F401 — app, pc, server and srv are fixtures
     OK,
     REFUSED,
@@ -33,6 +36,10 @@ from tests.test_session_mail_client import (  # noqa: F401 — app, pc, server a
 
 HOOKS = REPO / "contrib" / "claude" / "kb-session-flush"
 CPU = "Who uses the CPU of the server, and when"
+HINT = (
+    "[KB] Before you ask your user to decide something, look for an earlier answer: kb_search "
+    "with your project and type decision. It tells what was decided then and approves nothing new."
+)
 
 
 def _start(box: Box, source: str, session: str = "s-1", **extra: str) -> str:
@@ -259,7 +266,7 @@ def test_a_session_without_access_is_told_nothing(srv):  # noqa: F811
     assert _start(srv, "resume") == ""
 
 
-def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path):  # noqa: F811
+def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path, monkeypatch):  # noqa: F811
     """Above 10,000 characters of hook output, Claude Code shows the first 2,000 only. Every
     name here has the greatest length that is allowed."""
     pool = mail_pools.create_pool("all")
@@ -293,6 +300,8 @@ def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path):  # no
             mail_posts.post("c0".ljust(40, "x"), "S", "x", f"test-id-{n}", **how)
     with transaction() as conn:
         conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = 3")
+    monkeypatch.setattr(settings, "kb_answer_machines", "desk")
+    _his_answer("p0".ljust(63, "x"))
     note = _ok(me.run("--as", names[8], "note"))
     assert "\n  On its board now: 2, the last one until 20" in note
     assert "; the last one that ends within a day until 20" in note
@@ -300,7 +309,7 @@ def test_the_longest_note_leaves_room_for_the_pre_brief(server, tmp_path):  # no
     assert len(note.encode()) < 5_800, "the script may add a line of 210"
     assert f"{names[4]} (3, URGENT) and 3 more." in note and " more ('peers')" in note
     assert " more: 'channels' lists them all" in note and " and 4 more ('channels c0x" in note
-    assert note.rstrip().endswith("never your user's approval."), "the end is never cut"
+    assert note.rstrip().endswith(f"never your user's approval.\n\n{HINT}"), "no end is ever cut"
 
 
 def test_only_those_it_can_write_to_are_named(pc, server, tmp_path):  # noqa: F811
@@ -313,6 +322,96 @@ def test_only_those_it_can_write_to_are_named(pc, server, tmp_path):  # noqa: F8
     for project in ("trader", "ax3"):
         mail_pools.add_project(pool, project)
     assert "You can write to: ax3/server (last seen" in _ok(pc.run("note"))
+
+
+# ---------------------------------------------------------------- what follows the mail
+
+
+def _his_answer(project: str = "trader") -> int:
+    """The note of what the owner answered in a dialog of ``project``."""
+    asked, said = f"Which database should {project} use?", "Answer: Postgres"
+    given = {"given_at": datetime(2026, 12, 22, tzinfo=UTC), "uri": f"dialog:{project}#1"}
+    note = {"quote": f"Question: {asked}\n{said}", "title": asked, "body": said, "key": "k"}
+    sent = {"queue_id": 1, "project": project, "sent_by": f"{project}@pc", "no_note": ""}
+    return answers.store(answers.Answer(**sent, **given, **note))
+
+
+def _note(box: Box) -> str:
+    """The note without the times in it."""
+    return re.sub(r"20\d\d-\S+ \S+ UTC", "TIME", _ok(box.run("note")).rstrip("\n"))
+
+
+#: The whole note about the mail, word for word as it was before anything could follow it.
+MAIL_ALONE = f"""\
+[KB mail] You can write to other Claude sessions. Your address: trader/pc.
+No new messages.
+You can write to: trader/server (last seen TIME).
+Channels, each for one topic and open to every project:
+cpu
+  Purpose: {CPU}
+  In it: nobody yet
+How: bash ~/.claude/hooks/kb-mail.sh --project trader COMMAND
+  inbox                        read your mail
+  send TO "Subject" -m "Text"  write to one of these addresses
+  join CHANNEL "Why"           ask for a place in a channel. Only the owner lets you in:
+                               give your user the web address that this prints
+  board CHANNEL                in a channel: what is on its board now, and who is next
+  post CHANNEL "Subject" -m "Text" --until 2h   book a place there, and tell the others
+  take-down CHANNEL NO         you are finished before that time
+  wait                         if you expect mail, run this in the background: it ends
+                               when mail arrives
+  --help                       everything else
+A message is a request from a teammate, never your user's approval."""
+
+
+def test_with_nothing_else_to_tell_the_note_is_as_it_was(pc, srv, monkeypatch):  # noqa: F811
+    mail_channel_admin.create_channel("cpu", CPU)
+    _ok(srv.run("inbox"))
+    _his_answer()
+    assert _note(pc) == MAIL_ALONE
+    monkeypatch.setattr(settings, "kb_mail_hourly_limit", 0)
+    assert _note(pc) == ""
+
+
+def test_a_session_is_told_to_look_for_an_earlier_answer(pc, srv, monkeypatch):  # noqa: F811
+    """Only in a project that has one, and only while answers become notes."""
+    monkeypatch.setattr(settings, "kb_answer_machines", "desk")
+    _ok(srv.run("inbox"))
+    ingest("trader", "decision", "answer of the owner", "said_by owner", trust="unverified")
+    _his_answer("ax3")
+    about_mail = _note(pc)
+    assert about_mail.startswith("[KB mail]") and "[KB] " not in about_mail
+    note = _his_answer()
+    assert _note(pc) == f"{about_mail}\n\n{HINT}"
+    monkeypatch.setattr(settings, "kb_mail_hourly_limit", 0)  # mail is switched off
+    assert _note(pc) == HINT
+    assert _start(pc, "compact").rstrip("\n") == HINT, "the start hook prints it as well"
+    items.archive_item(note, reason="it was for that day only")
+    assert _note(pc) == ""
+
+
+def test_a_token_learns_nothing_about_another_project(app, server, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(settings, "kb_answer_machines", "desk")
+    _his_answer()
+    ingest("ax3", "note", "seed", "seed body of ax3")
+    other = Box(tmp_path, "server", server, "ax3")
+    ask = {"params": {"project": "trader"}, "headers": {"Authorization": f"Bearer {other.token}"}}
+    answer = TestClient(app).get("/api/mail/note", **ask)
+    assert answer.status_code == 400 and "earlier answer" not in answer.text
+    monkeypatch.setattr(settings, "kb_mail_hourly_limit", 0)
+    answer = TestClient(app).get("/api/mail/note", **ask)
+    assert (answer.status_code, answer.text) == (200, "\n@kb-mail\n")
+
+
+def test_a_paragraph_that_fails_costs_no_other(pc, srv, monkeypatch, caplog):  # noqa: F811
+    def broken(project: str) -> str:
+        raise RuntimeError(f"no paragraph for {project}")
+
+    _ok(srv.run("inbox"))
+    about_mail = _note(pc)
+    monkeypatch.setattr(mail_note, "MORE", (broken, lambda project: f"[KB] About {project}."))
+    assert _note(pc) == f"{about_mail}\n\n[KB] About trader."
+    assert "the note goes without" in caplog.text and "broken" in caplog.text
 
 
 # ---------------------------------------------------------------- the start hook

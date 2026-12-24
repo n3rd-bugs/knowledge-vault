@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from kbcore import badge
 from kbcore.mail_identity import Address
 from kbcore.models import SearchHit
 from kbcore.render import one_line
@@ -45,13 +46,14 @@ def lines(hits: list[SearchHit], bodies: Mapping[int, str]) -> list[str]:
 
 def line(hit: SearchHit, body: str | None = None) -> str:
     """`- [gotcha · unverified · motor-ctl · 2026-12-22 · id 1234] title — what it says`."""
-    day = hit.created_at.date().isoformat()
-    facts = " · ".join([hit.type, hit.trust, hit.project, day, f"id {hit.item_id}"])
+    facts = f"{hit.type} · {badge.facts(hit)}"
     says = one_line(body) if body else _cut(_passage(hit), EXCERPT_CHARS)
     parts = [f"- [{facts}] {_cut(one_line(hit.title), TITLE_CHARS)} — {says}"]
     if hit.code_ref:
         parts.append(_cut(hit.code_ref.render(), ANCHOR_CHARS))
-    since, until = (t and t.date().isoformat() for t in (hit.valid_from, hit.valid_to))
+    # Of an answer of the owner the first day already stands in front.
+    start = None if hit.said_by else hit.valid_from
+    since, until = (t and t.date().isoformat() for t in (start, hit.valid_to))
     if since or until:
         span = [f"from {since}"] * bool(since) + [f"until {until}"] * bool(until)
         parts.append(f"(valid {' '.join(span)})")

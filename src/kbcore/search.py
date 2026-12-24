@@ -18,6 +18,7 @@ from datetime import datetime
 
 from kbcore import read_mask, scope, search_expand, search_rank, search_text_only, search_trace
 from kbcore import rerank as rerank_mod
+from kbcore.badge import said_by
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.ingest import _as_utc
@@ -336,6 +337,7 @@ def _to_hits(top: list[tuple[int, float, str]], k: int | None = None) -> list[Se
                 valid_from=valid_from,
                 valid_to=valid_to,
                 score=score,
+                said_by=said_by(meta),
             )
         )
     # verified >= unverified at equal score, then recency for stability

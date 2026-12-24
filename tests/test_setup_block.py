@@ -201,6 +201,35 @@ def test_what_the_installer_finds_beside_it_is_the_installed_set(
     assert _tokens(machine) == ["KB_TOKEN_ACME", "KB_TOKEN_GLOBEX"]
 
 
+@pytest.mark.parametrize("beside", ["the installed scripts", "nothing", "a claude program too"])
+def test_a_stopped_machine_starts_again_with_a_new_block(
+    machine,  # noqa: F811
+    url,  # noqa: F811
+    shelf,  # noqa: F811
+    monkeypatch,
+    beside,
+):
+    """Its settings file was moved away, which stops the hooks. The update that the block runs
+    first wrote settings of its own choice, and then the one-time code was refused."""
+    release(shelf, 8, monkeypatch)
+    machine.auto()
+    young = release(shelf, 1, monkeypatch, kb_mail="# yesterday")
+    settings = machine.home / ".claude" / "kb-flush.env"
+    settings.rename(settings.with_name("kb-flush.env.off"))
+    if beside != "the installed scripts":
+        shutil.rmtree(machine.setup)  # so the block runs update.sh first
+    if beside == "a claude program too":
+        machine.program("claude", "#!/bin/sh\nexit 0\n")
+
+    done = _run(machine, url)
+    assert done.returncode == 0, done.stderr
+    assert f"KB_REST_URL={url}" in settings.read_text()
+    assert "KB_CONNECTOR" not in settings.read_text()
+    assert _tokens(machine) == ["KB_TOKEN_ACME", "KB_TOKEN_GLOBEX"]
+    if beside != "the installed scripts":
+        assert machine.stamp() == young.version
+
+
 @pytest.mark.parametrize("moment", ["it tries the scripts", "it installs them"])
 def test_it_waits_while_an_update_runs(machine, url, shelf, monkeypatch, moment):  # noqa: F811
     """A session starts, its update runs, and the person asks for one more project. The scripts

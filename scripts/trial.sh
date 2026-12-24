@@ -180,7 +180,7 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 RUNNING=1
 mkdir -m 700 -- "${RUN}"
 : > "${RUN}/${MARKER}"
-mkdir -p -- "${RUN}"/{db,sock} "${RUN}"/home/kb/{repo,raw,inbox,backups,state,webconf,hook-releases}
+mkdir -p -- "${RUN}"/{db,sock/db} "${RUN}"/home/kb/{repo,raw,inbox,backups,state,webconf,hook-releases}
 # Links, so that a backup that finishes now does not change a file under our hands. To a file on
 # another disk only a symbolic one is possible, which zstd does not read by its name.
 hold() { ln -L -- "$1" "${RUN}/$2" 2>/dev/null || ln -s -- "$1" "${RUN}/$2"; }
@@ -205,10 +205,12 @@ COUNTING=""
 counts_beside "${DUMP}" dump expected || { count_dump 9>&- & COUNTING=$!; }
 
 say "starting an empty database that has no network"
+# It sees the folder of its own socket and not those of the model servers: a dump can hold commands
+# for psql, and one that comes from Drive can be a forged one.
 docker run -d --name "${CONT}" --label "kb.trial=${TRIAL_DIR}" --network none \
   --user "$(id -u):$(id -g)" --cpu-shares 256 --memory 8g --shm-size 3g \
   --mount "type=bind,source=${RUN}/db,target=/var/lib/postgresql/data" \
-  --mount "type=bind,source=${RUN}/sock,target=/var/run/postgresql" \
+  --mount "type=bind,source=${RUN}/sock/db,target=/var/run/postgresql" \
   -e PGDATA=/var/lib/postgresql/data -e POSTGRES_USER=kb -e POSTGRES_DB=kb \
   -e POSTGRES_HOST_AUTH_METHOD=trust \
   "${IMAGE}" postgres -c listen_addresses=127.0.0.1 -c fsync=off -c synchronous_commit=off \
@@ -300,7 +302,7 @@ forward() { # <setting> <port in the box> <default>: the server that a setting n
 
 { # these stand over whatever the settings file says
   cat <<EOF
-KB_DB_URL=postgresql://kb@/kb?host=/run/kb
+KB_DB_URL=postgresql://kb@/kb?host=/run/kb/db
 KB_DB_PASSWORD=
 KB_DB_SCHEMA=public
 KB_TOKEN=trial-$(od -An -N 24 -tx1 /dev/urandom | tr -d ' \n')

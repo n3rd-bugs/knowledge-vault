@@ -175,14 +175,16 @@ def test_with_the_card_the_search_test_and_a_short_night_run_too(full, monkeypat
     # test schema can lie too, that is the lock of the real night.
     night = [] if settings.db_url.rstrip("/").endswith("/kb") else ["--night", "10"]
     try:
-        done = full.run(*night, "--run", "ls /run/kb")
+        done = full.run(*night, "--run", "ls -A /run/kb /run/kb/db")
     finally:
         models.shutdown()
         models.server_close()
     assert _row(done.stdout, "search by meaning") == ["on", "ok"], done.stdout + done.stderr
     assert _row(done.stdout, "search test, hit@5") == ["1.0000", "1.0000", "ok"]
     assert _row(done.stdout, "search test, MRR") == ["1.0000", "1.0000", "ok"]
-    assert "tcp-11434" in done.stdout.partition(COPY_STARTS)[2].split()
+    sockets = done.stdout.partition(COPY_STARTS)[2]
+    assert sockets.endswith("/run/kb:\ndb\ntcp-11434\n\n/run/kb/db:\n.s.PGSQL.5432\n"), sockets
+    assert "/run/sock/db,target=/var/run/postgresql " in full.docker_calls(), "all it sees of them"
     assert "oil for a gearbox" not in done.stdout + done.stderr
     if night:
         assert re.fullmatch(r"\d+ of \d+ steps", _row(done.stdout, "short night")[0]), done.stdout

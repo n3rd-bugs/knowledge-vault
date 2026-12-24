@@ -1,0 +1,224 @@
+"""scripts/trial_checks.py: what it makes of answers that a healthy copy does not give.
+
+The healthy ones, with the real services, are in tests/test_trial.py.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tests.trial_rig import REPO
+
+_SPEC = importlib.util.spec_from_file_location("trial_checks", REPO / "scripts/trial_checks.py")
+checks = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(checks)
+
+PRIVATE = "The gearbox is oiled weekly"
+TRACEBACK = f"""INFO:     Started server process [7]
+Traceback (most recent call last):
+  File "/home/acme/kb/repo/src/kbcore/ingest.py", line 41, in ingest
+    row = conn.execute(sql)
+          ^^^^^^^^^^^^^^^^^
+  File "/venv/lib/python3.12/site-packages/psycopg/connection.py", line 9, in execute
+    raise ex
+psycopg.errors.NotNullViolation: null value in column "title"
+DETAIL:  Failing row contains (7, {PRIVATE}).
+"""
+
+
+@pytest.fixture(autouse=True)
+def nobody_is_asked(monkeypatch):
+    """The ports in the settings are those of the live services."""
+
+    def refuse(*args: object, **kw: object) -> None:
+        raise AssertionError(f"asked {args}")
+
+    monkeypatch.setattr(checks, "ask", refuse)
+    monkeypatch.setattr(checks, "_failed", [])
+
+
+@pytest.fixture
+def printed(capsys):
+    def lines() -> list[str]:
+        shown = capsys.readouterr()
+        assert PRIVATE not in shown.out + shown.err
+        return shown.out.splitlines()
+
+    return lines
+
+
+def _program(monkeypatch, *outputs: tuple[int, str, str]) -> None:
+    """What the programs that a check starts give back, one after the other."""
+    left = list(outputs)
+    monkeypatch.setattr(
+        checks.subprocess,
+        "run",
+        lambda command, **kw: subprocess.CompletedProcess(command, *left.pop(0)),
+    )
+
+
+def test_an_error_is_told_by_its_class_and_place_only():
+    assert checks.why(TRACEBACK) == "NotNullViolation at src/kbcore/ingest.py:41"
+    twice = TRACEBACK + "\nDuring handling of the above exception, another exception occurred:\n\n"
+    twice += 'Traceback (most recent call last):\n  File "/x/eval/run_eval.py", line 3\nKeyError\n'
+    assert checks.why(twice) == "KeyError at eval/run_eval.py:3"
+    assert checks.why("") == checks.why(f"/usr/bin/python: {PRIVATE}") == "an error"
+
+
+@pytest.mark.parametrize(
+    ("out", "expected"),
+    [
+        (
+            "hit@5: 0.9500 -> 0.9000\nMRR: 0.8000 -> 0.7499\n",
+            ["ok|search test, hit@5|0.9500|0.9000", "failed|search test, MRR|0.8000|0.7499"],
+        ),
+        (
+            "hit@5: 0.9100   MRR: 0.8000\n",
+            ["skipped|search test||hit@5: 0.9100, nothing to compare with"],
+        ),
+        ("golden set is empty\n", ["skipped|search test||no questions"]),
+    ],
+)
+def test_the_search_test_fails_only_when_it_fell_far(monkeypatch, printed, out, expected):
+    _program(monkeypatch, (0, out, ""))
+    checks.search_test()
+    assert printed() == expected
+
+
+def test_a_search_test_that_ends_with_an_error(monkeypatch, printed):
+    _program(monkeypatch, (1, f"FAIL: {PRIVATE}", ""), (1, "", TRACEBACK))
+    checks.search_test()
+    checks.search_test()
+    assert printed() == [
+        "failed|search test||a slip in the question file",
+        "failed|search test||NotNullViolation at src/kbcore/ingest.py:41",
+    ]
+
+
+@pytest.fixture
+def night(monkeypatch, tmp_path, printed):
+    """A short night that left these reports, the newest last."""
+
+    def run(*metas: dict, code: int = 0, age: timedelta = timedelta(0)) -> list[str]:
+        monkeypatch.setattr(checks, "LOGS", tmp_path)
+        _program(monkeypatch, (code, "", ""))
+        written = (datetime.now(UTC) + timedelta(seconds=1) - age).isoformat()
+        reports = [{"meta": meta, "created_at": written} for meta in metas]
+        monkeypatch.setattr(checks, "rest", lambda path, **kw: reports)
+        checks.short_night(10)
+        return printed()
+
+    return run
+
+
+def test_a_short_night_is_judged_by_its_own_report(night):
+    steps = {"drain": 1.0, "digest": 0.1, "report": 0.1}
+    good = {"consolidation": True, "step_secs": steps}
+    assert night(good) == ["ok|short night||3 of 3 steps"]
+    assert night(good | {"steps_failed": ["digest"]}) == ["failed|short night||2 of 3 steps"]
+    # A report of another kind, and the live one of last night, say nothing about this pass.
+    assert night({"weekly": True}) == ["failed|short night||an error"]
+    assert night(good, age=timedelta(hours=9)) == ["failed|short night||an error"]
+    assert night(good, code=1) == ["failed|short night||an error"]
+
+
+def test_a_short_night_without_an_end_is_stopped(monkeypatch, tmp_path, printed):
+    def hang(command, timeout, **kw):
+        assert timeout == 30 * 60
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(checks, "LOGS", tmp_path)
+    monkeypatch.setattr(checks.subprocess, "run", hang)
+    checks.short_night(10)
+    assert printed() == ["failed|short night||not done after 30 minutes"]
+
+
+def test_a_second_run_of_the_migrations_must_find_nothing(monkeypatch, printed):
+    _program(monkeypatch, (0, "applied 031_x\n", ""), (0, "applied 031_x\n", ""))
+    assert not checks.migrate()
+    _program(monkeypatch, (0, "applied 031_x\n", ""), (0, "no pending migrations\n", ""))
+    assert checks.migrate()
+    _program(monkeypatch, (1, "", TRACEBACK))
+    assert not checks.migrate()
+    assert printed() == [
+        "failed|migrations||1 applied",
+        "ok|migrations||1 applied",
+        "failed|migrations||NotNullViolation at src/kbcore/ingest.py:41",
+    ]
+
+
+def _answers(monkeypatch, notes: int, *, found: int, near: int, header: dict | None = None):
+    items = [
+        {
+            "item_id": n,
+            "title": PRIVATE,
+            "status": "active",
+            "type": "decision",
+            "created_at": f"2026-12-{n + 1:02}",
+        }
+        for n in range(notes)
+    ]
+
+    def ask(service: str, path: str, **kw: object):
+        assert service == "kbrest"
+        if path.startswith("/api/projects"):
+            body: list = [{"name": "acme"}]
+        elif path.startswith("/api/timeline"):
+            body = [{**item, "type": "summary"} for item in items] + items
+        elif path.startswith("/api/similar/"):
+            body = [{"item_id": 99}] if int(path.rpartition("/")[2]) < near else []
+        else:
+            body = items[:found]
+        return 200, header or {}, json.dumps(body).encode()
+
+    monkeypatch.setattr(checks, "ask", ask)
+
+
+@pytest.mark.parametrize(
+    ("notes", "found", "near", "verdicts"),
+    [
+        (5, 5, 5, ["ok", "ok"]),
+        (5, 3, 3, ["ok", "ok"]),
+        (5, 2, 2, ["failed", "failed"]),
+        (1, 1, 0, ["ok", "skipped"]),  # the only note there is has no neighbour
+        (9, 9, 9, ["ok", "ok"]),
+    ],
+)
+def test_more_than_half_of_the_newest_notes_must_be_found(
+    monkeypatch, printed, notes, found, near, verdicts
+):
+    _answers(monkeypatch, notes, found=found, near=near)
+    assert checks.check_notes() is True
+    rows = [line.split("|") for line in printed() if not line.startswith("first-answer|")]
+    assert [row[0] for row in rows] == [*verdicts, "ok"]
+    if notes > 5:
+        assert rows[0][3] == "5 of 5", "only the newest are asked for"
+
+
+def test_a_search_without_the_model_and_a_vault_without_a_note(monkeypatch, printed):
+    _answers(monkeypatch, 3, found=3, near=3, header={"X-KB-Search-Note": "by words"})
+    assert checks.check_notes() is False
+    assert printed()[-1] == "skipped|search by meaning||off"
+    _answers(monkeypatch, 0, found=0, near=0)
+    assert checks.check_notes() is False
+    assert printed() == ["failed|notes found by title||there is no note"]
+
+
+def test_an_open_door_is_a_failure(monkeypatch, printed):
+    def ask(service: str, path: str, *, token: bool = True, **kw: object):
+        if service == "kbweb":
+            return 302, {"Location": "http://127.0.0.1/login"}, b""
+        return (200 if token or service == "kbmcp" else 401), {}, b"[]"
+
+    monkeypatch.setattr(checks, "ask", ask)
+    checks.check_doors()
+    assert printed() == ["failed|closed without the token||NO", "ok|open with the token||yes"]
+
+
+def test_importing_it_leaves_the_log_alone():
+    assert checks.logging.root.manager.disable == 0

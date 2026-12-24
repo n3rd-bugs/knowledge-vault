@@ -713,6 +713,14 @@ signs the session hooks last (§7.2). Logs are in the journal.
 loopback, `/usr` and `/etc` read-only, a given folder as its home folder, and nothing else of this computer. The walls
 are the kernel's (`bwrap`), so they hold whatever a setting says.
 
+`make trial` makes a running copy of the vault from a backup and throws it away again. The dump is loaded into a
+container of its own that has no network; REST, MCP and the web page run in the box, with the code of any work tree
+(`--tree`), its migrations included. Settings are taken over, apart from names that end in `TOKEN`, `PASSWORD`,
+`SECRET`, `KEY`, `URL` or `DIR`. The trial compares the counts with the backup, asks the copy, holds the search test
+against the newest nightly report inside it, and adds a line to `~/kb/trial/log.txt`: commit, backup, minutes until
+the first search was answered, verdict. While the pass or a backup runs, the copy gets no model server, and a short
+pass in it (`--night`) is refused; so it is when the real one could begin before it ends.
+
 ## 10. Access model
 
 | Who | Credential | Reaches |

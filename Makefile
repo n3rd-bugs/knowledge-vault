@@ -1,7 +1,7 @@
-.PHONY: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test seed reembed sync-assets help
+.PHONY: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test trial seed reembed sync-assets help
 
 help:
-	@echo "targets: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test seed reembed sync-assets"
+	@echo "targets: up down migrate deploy test hooktest hooktest-win lint eval mcp worker consolidate backup restore-test trial seed reembed sync-assets"
 
 up:
 	docker compose --env-file .env up -d
@@ -79,3 +79,8 @@ backup:
 
 restore-test:
 	bash scripts/restore_test.sh
+
+# A running copy of the vault from last night's backup, tried and thrown away. It has no network.
+# Other code on the same data: make trial TRIAL_FLAGS="--tree DIR". All flags: scripts/trial.sh --help
+trial:
+	bash scripts/trial.sh $(TRIAL_FLAGS)

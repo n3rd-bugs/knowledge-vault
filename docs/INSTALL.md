@@ -255,6 +255,18 @@ install systemd units: when the installed ones differ from the new version, it n
 `bash scripts/install_systemd.sh` installs them. That also switches the nightly pass on again; without a graphics
 card, disable it again as in step 5.
 
+To try the new version on a copy of your own data first:
+
+```bash
+sudo apt install bubblewrap socat zstd
+git fetch && git worktree add ~/kb-next origin/master && (cd ~/kb-next && uv sync)
+make trial TRIAL_FLAGS="--tree ~/kb-next"
+```
+
+This loads the newest backup into a throwaway database, starts that version on it, prints a table and deletes the copy
+again. The copy has no network, so it cannot touch the vault or send a notice. It needs ten times the size of the dump
+as free disk space. `scripts/trial.sh --help` lists what else it can do, for example open a shell in the copy.
+
 Last, `make deploy` signs the session hooks if they changed, and each machine installs them by itself a week later
 ([SHARING.md](../SHARING.md#25-enrolment-codes)). `uv run kb hooks list` shows the releases,
 `uv run kb hooks withdraw <number>` takes a bad one back (after that week it only stops the machines that do not have it

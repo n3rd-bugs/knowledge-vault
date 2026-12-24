@@ -90,6 +90,9 @@ def test_what_is_not_lost_is_not_touched(kb):
     dup, q_dup = _note("dup")
     _verdict(q_dup, "reject_duplicate", canon)
     assert consolidation.mark_duplicate(dup, canon)  # the nightly's own fold
+    (_g, qg), (h, _qh) = _pair("fold")
+    assert consolidation.mark_duplicate(h, canon)
+    review.reject(qg)  # its other copy is not active, but what that one was folded into is
     assert lost_copies.find() == []
 
     (c, qc), (d, qd) = _pair("noise")
@@ -282,25 +285,27 @@ def test_a_fact_that_only_a_link_keeps_off_the_list_is_shown_and_stays(kb):
 
 def test_a_link_hides_no_lost_fact_whatever_is_at_its_other_end(kb):
     """The other end lives in another project, was noise or was replaced: that says nothing about
-    this fact. And a copy that the nightly folded keeps the link it had before."""
-    pairs = [_pair(f"end{n}") for n in range(4)]
+    this fact. And a copy that the nightly folded can have a link from before or after that."""
+    pairs = [_pair(f"end{n}") for n in range(5)]
     far, _q = _note("a decision of another project", "other")
     noise, q_noise = _note("noise")
     _verdict(q_noise, "reject_noise")
     was, _q = _note("was")
     living, _q = _note("a decision about something else")
-    for (_a, (b, _qb)), end in zip(pairs, (far, noise, was, living), strict=True):
+    (g, _qg), (h, _qh) = pairs[4]
+    assert consolidation.mark_duplicate(h, g)
+    for (_a, (b, _qb)), end in zip(pairs, (far, noise, was, living, living), strict=True):
         graph.link(b, "derived_from", end)
     supersede(was, new_body="the newer version", reason="corrected")
-    (last, _q), (folded, _qf) = pairs[3]
-    assert consolidation.mark_duplicate(folded, last)
+    (e, _qe), (f, _qf) = pairs[3]
+    assert consolidation.mark_duplicate(f, e)
     for qid in (q_noise, *(qa for (_a, qa), _b in pairs), *(qb for _a, (_b, qb) in pairs[:3])):
         review.reject(qid)
 
     linked = [(a, lost_copies.LINKED) for (a, _qa), _b in pairs]
     assert [(c.item_id, c.skip) for c in lost_copies.find()] == linked
     out = runner.invoke(app, ["repair", "lost-copies", "--apply"]).output
-    assert "4 left out" in out and "nothing to bring back" in out, out
+    assert "5 left out" in out and "nothing to bring back" in out, out
 
 
 def test_two_facts_with_a_link_between_them_keep_their_own_copies_and_reasons(kb):

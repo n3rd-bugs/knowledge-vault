@@ -11,7 +11,7 @@ that a duplicate mark writes. It counts as lost in a project if a person archive
 project's items as a duplicate and no item of the group is active there.
 
 A person can link two notes the same way (:func:`kbcore.graph.link`), and the two edges look
-alike. The newest edge of a note that is a duplicate now is taken for its mark. Any other one may
+alike. Only the single edge of a note that is a duplicate now is surely its mark. Any other one may
 be such a link: it counts as well, but a fact that would come back without it is listed with that
 reason, for a person to look at, whatever the note at the other end is.
 
@@ -87,11 +87,11 @@ def _graph(conn) -> tuple[list[set[int]], list[set[int]], set[int]]:
     ).fetchall()
     # A summary is derived from its sources, a duplicate from its original: only the second
     # is meant, so the source end must be a retired note. The third column: it may be a person's
-    # link (of a duplicate, the newest edge is the mark: kbcore.retired follows that one too).
+    # link. Every mark writes an edge, so the only one of a duplicate is no link.
     folded = conn.execute(
         """
         SELECT r.src_id, r.dst_id,
-               i.status = 'archived' OR r.id < max(r.id) OVER (PARTITION BY r.src_id)
+               i.status = 'archived' OR count(*) OVER (PARTITION BY r.src_id) > 1
         FROM relations r JOIN items i ON i.id = r.src_id
         WHERE i.status IN ('duplicate', 'archived') AND i.type NOT IN ('summary', 'report')
           AND r.rel = 'derived_from' AND r.src_kind = 'item' AND r.dst_kind = 'item'

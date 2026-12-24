@@ -21,8 +21,8 @@
 # WHY IT DOES NOT BREAK A MACHINE. Everything is fetched and checked before anything is touched.
 # Then the new scripts have to work in an empty home folder (kb-selftest.sh). The installed ones
 # are kept until the new ones are in place and are what was released. If they are not, or if
-# this run was cut off in between, the old ones are put back. A release that did not work here is
-# not tried again, except by hand.
+# this run was cut off in between, the old ones are put back. A release whose installation failed
+# here, or that failed in the empty home folder twice in a row, is not tried again, except by hand.
 #
 # CREDENTIALS. KB_REST_URL and a bearer come from ~/.claude/kb-flush.env (the environment
 # overrides it). Any live credential may fetch the scripts, so the shared KB_TOKEN is tried first
@@ -459,7 +459,12 @@ if [ -f "$STAGE/kb-selftest.sh" ]; then # a KB from before it serves none
     "${BASH:-bash}" "$STAGE/kb-selftest.sh" >"$STAGE/.said" 2>&1
   RC=$?
   cat "$STAGE/.said"
-  [ "$RC" = 0 ] || give_up failed "$RELEASED" "$WHAT do not work on this machine, so the installed ones stay. $(tail -n 1 "$STAGE/.said")"
+  if [ "$RC" != 0 ]; then
+    WHY="$WHAT do not work on this machine, so the installed ones stay."
+    BAD=$(known bad) # a full disk, say: tried once more the next day, and the second time counts
+    case "$(known why)" in "$WHY"*) BAD=$RELEASED ;; esac
+    give_up failed "$BAD" "$WHY $(tail -n 1 "$STAGE/.said")"
+  fi
 fi
 
 keep_set() { # what is installed now also lies in ~/.claude/kb-setup

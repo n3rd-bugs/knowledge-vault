@@ -106,17 +106,20 @@ signed_update_story() {
   assert_contains "$(state why)" "turn-start.sh is not the file that was signed" "refused"
   assert_eq "$before" "$(all_hooks)" "no script changed"
 
-  step "scripts that do not run here stay out, and are not tried again"
+  step "scripts that do not run here stay out, and are tried twice at most"
   stub_release '{"age_days": 7.3, "add": {"kb-session-brief.sh": "if then"}}'
   look_now
   bash "$HOOKS/update.sh" --auto
-  assert_eq "failed $RELEASED" "$(state result) $(state bad)" "the release is marked"
-  assert_contains "$(state why)" "do not work on this machine" "with the reason"
+  assert_eq "failed " "$(state result) $(state bad)" "once, that may be a full disk"
+  assert_contains "$(state why)" "do not work on this machine" "the reason is there"
+  look_now
+  bash "$HOOKS/update.sh" --auto
+  assert_eq "failed $RELEASED" "$(state result) $(state bad)" "twice, and the release is marked"
   assert_eq "$before" "$(all_hooks)" "no script changed"
   asked=$(stub_count ".path | startswith(\"/api/setup/release/$RELEASED\")")
   look_now
   bash "$HOOKS/update.sh" --auto
-  assert_eq "$asked" "$(stub_count ".path | startswith(\"/api/setup/release/$RELEASED\")")" "nothing is fetched twice"
+  assert_eq "$asked" "$(stub_count ".path | startswith(\"/api/setup/release/$RELEASED\")")" "nothing is fetched a third time"
 
   step "an installation that was cut off is taken back at the next start"
   mkdir "$KBSETUP/previous"

@@ -334,8 +334,9 @@ that a starting session looks for a release, once a day and beside the session, 
   earlier scripts takes back what came in between;
 - tries the scripts in an empty home folder (`kb-selftest.sh`) before it installs them, and puts the old ones back when
   the installation does not end well or was cut off;
-- leaves the reason behind when something went wrong. The next session tells it once, the morning push names the
-  machine (§9), and that release is not tried there again.
+- leaves the reason behind when something went wrong. The next session tells it once, and the morning push names the
+  machine (§9). A release that failed in the empty home folder is tried there once more the next day, because the disk
+  may just have been full. After that, or after a failed installation, this machine does not try it again.
 
 So whoever controls the tunnel, a container or the network can keep a machine on its old scripts, or bring it to any
 later release that was signed once, a withdrawn one too, and no more. The block that `kb_setup` prints for one more

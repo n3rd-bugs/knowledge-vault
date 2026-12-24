@@ -458,9 +458,11 @@ as stable), and installs it:
    the KB in an update, and nothing older than the installed release (`~/.claude/hooks/.setup-release`)
    or than the newest one that was ever here (`~/.claude/kb-trust/newest`).
 2. The new scripts run in an empty home folder, against an address where nobody answers
-   (`kb-selftest.sh`; by hand: `bash ~/.claude/kb-setup/kb-selftest.sh`).
+   (`kb-selftest.sh`; by hand: `bash ~/.claude/kb-setup/kb-selftest.sh`). If they fail, they are tried
+   once more the next day, because the disk may just have been full. After that the release is left alone.
 3. The installed ones are kept in `~/.claude/kb-setup/previous` until `install.sh` has put the new
-   ones in place and compared them. If that fails or is cut off, they are put back.
+   ones in place and compared them. If that fails or is cut off, they are put back. A release whose
+   installation failed is not installed again.
 
 What happened stands in `~/.claude/hooks/state/.update` (`result=ok|failed|refused|no-signer`) and in
 `~/.claude/kb-setup/update.log`. The next session tells a failure once, and each flush reports the word

@@ -365,20 +365,48 @@ def test_scripts_that_do_not_work_here_stay_out(machine, shelf, monkeypatch):
     bad = release(shelf, 8, monkeypatch)
     before = machine.files()
     state = machine.auto()
-    assert state["result"] == "failed" and state["bad"] == str(bad.released)
+    assert state["result"] == "failed" and state["bad"] == "", "it may be a full disk"
     assert "do not work on this machine" in state["why"]
     assert state["why"].endswith("selftest: FAILED: sending a session")
     assert machine.files() == before
+    assert "do not work on this machine" in _start(machine)
+
+    again = machine.auto()
+    final = state | {"bad": str(bad.released), "checked": again["checked"]}
+    assert again == final, "the second time counts"
+    assert machine.files() == before
+    assert "do not work on this machine" not in _start(machine), "this has been said"
     log = (machine.setup / "update.log").read_text()
 
     (shelf / "kb-selftest.sh").write_text(PASSES)
     (bad.folder / "kb-selftest.sh").write_text("exit 0\n")  # asked again, it would be refused
     again = machine.auto()
-    assert again == state | {"checked": again["checked"]}, "not tried again"
+    assert again == final | {"checked": again["checked"]}, "not tried again"
     assert (machine.setup / "update.log").read_text() == log
 
     good = release(shelf, 7.5, monkeypatch)
     assert machine.auto()["result"] == "ok" and machine.stamp() == good.version
+
+
+def test_a_fault_that_passes_costs_a_day(machine, shelf, monkeypatch):
+    """The disk was full while the scripts were tried, once. Then the machine stayed on its old
+    ones until the next release. Another trouble before that is not the first of two times."""
+    full = """[ ! -e "$HOME/full" ] || { echo "selftest: FAILED: no room"; exit 1; }
+echo "selftest: ok"
+"""
+    (shelf / "kb-selftest.sh").write_text(full)
+    due = release(shelf, 8, monkeypatch)
+    state = machine.hooks / "state" / ".update"
+    state.write_text("checked=1\nresult=failed\nbad=5\nwhy=an update stopped half-way: so\n")
+    (machine.home / "full").touch()
+    after = machine.auto()
+    assert after["result"] == "failed" and after["why"].endswith("selftest: FAILED: no room")
+    assert after["bad"] == "5", "a release that did not work here stays marked"
+    assert machine.auto(again=False) == after, "not before the next day"
+
+    (machine.home / "full").unlink()
+    assert machine.auto() | {"checked": ""} == dict(checked="", result="ok", bad="", why="")
+    assert machine.stamp() == due.version
 
 
 def test_a_failed_release_that_got_in_another_way_counts_as_installed(machine, shelf, monkeypatch):
@@ -441,8 +469,10 @@ case ":$PATH" in ":$HOME/.claude/hooks:"*) echo "selftest: ok" ;; *) exit 1 ;; e
     assert machine.auto()["why"] == ""
 
 
-FAILS_FOR_REAL = 'case "$HOME" in *"a machine") exit 9 ;; esac'
-HALF = 'case "$HOME" in *"a machine") echo half >"$HOOKS/kb-mail.sh" ;; esac'
+FAILS_FOR_REAL = 'case "$HOME" in *"a machine") echo >>"$HOME/installs"; exit 9 ;; esac'
+HALF = (
+    'case "$HOME" in *"a machine") echo >>"$HOME/installs"; echo half >"$HOOKS/kb-mail.sh" ;; esac'
+)
 
 
 @pytest.mark.parametrize("how", ["the installer ends", "a file is not what was signed"])
@@ -461,6 +491,8 @@ def test_an_installation_that_fails_is_taken_back(machine, shelf, monkeypatch, h
     assert machine.files() == before
     assert (machine.stamp(), machine.stamp("release")) == stamps
     assert not (machine.setup / "previous").exists()
+    assert machine.auto()["bad"] == str(bad.released)
+    assert (machine.home / "installs").read_text() == "\n", "it is not installed a second time"
 
 
 def test_an_installation_that_was_cut_off_is_taken_back(machine, shelf):

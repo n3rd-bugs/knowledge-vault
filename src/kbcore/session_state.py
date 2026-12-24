@@ -80,13 +80,15 @@ class _Talk:
 
     def person(self, words: str, blocks: list[dict[str, Any]]) -> bool:
         """False if the record holds neither words nor the result of a tool. Results come under
-        the person's name, and so do the answers of a dialog."""
+        the person's name, and so do the answers of a dialog. A result alone is the work of a
+        tool; but a dialog that the person refused leaves nothing else, marked as an error."""
         results = [b for b in blocks if b.get("type") == "tool_result"]
         if not results:
             words = _typed(words)
             self.first = self.first or words
-        if words:
+        if words or any(result.get("is_error") for result in results):
             self.own = True
+        if words:
             self.dialogs.clear()
         for result in results:
             self.dialogs.pop(str(result.get("tool_use_id")), None)
@@ -195,7 +197,10 @@ def _keep(
     arrived: datetime | None = None,
 ) -> None:
     """A piece that is older than the known state changes nothing: it can be sent again, and two
-    can arrive in the wrong order. A machine whose clock is fast gets no session ahead of now."""
+    can arrive in the wrong order. A machine whose clock is fast gets no session ahead of now.
+
+    What a copy says ends the waiting of its original. A copy names that in its own records, or
+    it does not and the hook, which leaves out what both have, says how its id begins."""
     flush = meta.get("flush") or {}
     sender = str(meta.get("submitted_by") or "")
     row = conn.execute(
@@ -227,11 +232,11 @@ def _keep(
             "asks": piece.asks,
         },
     ).fetchone()
-    if row is not None and piece.copied_from:
+    if row is not None and (original := piece.copied_from or flush.get("branch_of")):
         conn.execute(
             "UPDATE session_states SET went_on_at = greatest(went_on_at, %s) "
-            "WHERE project = %s AND session = %s",
-            (row[0], project, f"session:{piece.copied_from}"),
+            "WHERE project = %s AND starts_with(session, %s) AND session <> %s",
+            (row[0], project, f"session:{original}", meta["source_uri"]),
         )
 
 

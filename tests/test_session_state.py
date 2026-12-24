@@ -63,6 +63,12 @@ def result(n: float | None = 3, id_: str = "toolu_1", **more) -> dict:
     return record("user", [block], n, **more)
 
 
+def refusal(n: float = 3) -> dict:
+    words = "The user doesn't want to proceed with this tool use."
+    block = {"type": "tool_result", "tool_use_id": "toolu_1", "content": words, "is_error": True}
+    return record("user", [block], n, toolUseResult=words)
+
+
 def asks(*questions: str, n: float = 2) -> dict:
     given = [{"question": q, "header": "Port", "options": []} for q in questions]
     return calls("AskUserQuestion", n, questions=given)
@@ -256,13 +262,26 @@ def test_an_open_dialog_waits_until_it_is_answered(kb, name):
     assert state()["asks"] == ""
 
 
+def test_a_dialog_that_was_refused_waits_no_more(kb):
+    """The piece with the dialog was sent while nobody was there; the refusal comes alone."""
+    send(typed("Go."), says("One thing first."), asks(ASK))
+    assert state()["asks"] == ASK
+    send(result(20, "toolu_2"))
+    assert state()["asks"] == ASK, "another tool of the same message has ended"
+    send(refusal(30), typed("[Request interrupted by user for tool use]", 30))
+    assert (state()["asks"], state()["answer"]) == ("", "One thing first.")
+    assert state()["last_at"] == minute(30)
+
+
 @pytest.mark.parametrize(
     ("after", "open_"),
     [
         ([], True),
         ([typed(NOTICE, 9)], True),
         ([calls("Bash", 9, "toolu_2")], True),  # in the same message
-        ([result(3)], False),  # declined
+        ([calls("Bash", 9, "toolu_2"), result(10, "toolu_2")], True),
+        ([refusal()], False),
+        ([result(3)], False),
         ([answers(ASK, "9090")], False),
         ([typed("Take 9090.", 9)], False),
         ([says("I take 9090.", 9)], False),
@@ -378,9 +397,27 @@ def test_a_copy_that_goes_on_ends_the_waiting_of_its_original(kb):
     assert state(SID)["went_on_at"] == minute(21), "the time never goes back"
 
 
+def hook_says_copy(text: str, of: str = SID) -> FlushStamp:
+    size = len(text.encode())
+    return FlushStamp(offset=900, bytes=size, size=900 + size, branch_of=of[:8])
+
+
+def test_a_copy_that_only_the_hook_knows_does_the_same(kb):
+    """Its records have no mark, and the hook sends no more than its own part (kb_branch_seed)."""
+    send(typed("Go."), says("Shall I push it?"))
+    send(says("Shall I sell it?"), sid="1" + SID[1:])
+    text = piece(typed("Yes, push it.", 20), says("Pushed. Shall I go on?", 21))
+    send(text, sid=COPY, flush=hook_says_copy(text))
+    assert state(SID)["went_on_at"] == minute(21)
+    assert state(COPY)["went_on_at"] is None, "though its id begins like that of its original"
+    assert state("1" + SID[1:])["went_on_at"] is None
+
+
 def test_a_copy_in_another_project_changes_nothing_there(kb):
     send(typed("Go."), says("Shall I push it?"))
     send(copied(says("Shall I push it?")), says("Pushed.", 20), sid=COPY, project="globex")
+    text = piece(says("Pushed as well.", 25))
+    send(text, sid=COPY, project="globex", flush=hook_says_copy(text))
     assert state(SID)["went_on_at"] is None
 
 

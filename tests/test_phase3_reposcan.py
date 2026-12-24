@@ -457,10 +457,22 @@ def test_a_secret_in_the_name_of_a_file_is_still_filtered(kb, tmp_path, monkeypa
     repo = tmp_path / "tools"
     _init_fixture_repo(repo)
     token = "ghp_" + "0" * 36
-    (repo / "docs" / f"{token}.md").write_text("# Oops\n\nSomebody named a file like this.")
+    file, text = repo / "docs" / f"{token}.md", "# Oops\n\nSomebody named a file like this."
+    file.write_text(text)
     _commit(repo, "oops")
     monkeypatch.setattr(settings, "kb_git_repos", str(repo))
-    assert [reposcan.scan_all()[0].saved for _day in range(3)] == [3, 0, 0]
+
+    def scan() -> tuple[int, int, int]:
+        (summary,) = reposcan.scan_all()
+        return summary.saved, summary.gone, summary.back
+
+    assert [scan() for _day in range(3)] == [(3, 0, 0), (0, 0, 0), (0, 0, 0)]
     shown = [uri for uri, _title in _shown("tools")]
     assert len(shown) == 3 and "tools:README.md" in shown
+    file.unlink()
+    _commit(repo, "not here")
+    assert scan() == (0, 1, 0)
+    file.write_text(text)
+    _commit(repo, "and back")
+    assert scan() == (0, 0, 1)
     assert not any(token in uri for uri in _git_uris())

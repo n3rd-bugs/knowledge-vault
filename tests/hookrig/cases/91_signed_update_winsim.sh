@@ -5,7 +5,8 @@
 #       its PATH: what a caller has put there first, such as the stand-in curl of the self-test,
 #       comes after the real programs. With programs of Windows that have the name of another
 #       one, without setsid and flock, with a `timeout` that is the wait command of Windows, and
-#       with settings written there, so each value ends in a CR.
+#       with settings written there, so each value ends in a CR. With such settings a session is
+#       sent and a prompt gets its notes as well: curl refused the address, and nothing said so.
 . /rig/lib.sh
 
 new_home "First Last"
@@ -33,5 +34,15 @@ look_now
 bash "$HOOKS/update.sh" --auto
 assert_eq "ok $VERSION" "$(state result) $(installed)" "it is installed, without a wait"
 assert_file_missing "$HOME/windows.calls" "no program of Windows was taken for the one of Git Bash"
+
+step "and the other scripts read such settings too"
+printf 'KB_TOKEN_ACME=%s\r\n' "$RIG_TOKEN" >"$HOME/.claude/kb-tokens.env"
+mkdir -p "$HOME/work/acme"
+mk_transcript "$HOME/t-cr.jsonl" 20 cr
+fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$HOME/t-cr.jsonl" "$HOME/work/acme" sess-cr)"
+wait_log 'flush .* ok bytes=.* sid=sess-cr$' 60 || fail "nothing was sent: $(tail -3 "$LOGF" | tr '\n' '|')"
+assert_eq "$(wc -c <"$HOME/t-cr.jsonl" | tr -d ' ')" "$(cat "$HOOKS/state/sess-cr.offset")" "a session is sent"
+fire "$HOOKS/kb-session-brief.sh" "$(prompt_event "how does the pump controller restart after a power cut" "$HOME/work/acme")"
+assert_contains "$OUT" "Knowledge-base matches for THIS prompt" "a prompt gets its notes"
 
 finish

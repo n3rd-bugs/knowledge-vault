@@ -36,6 +36,13 @@ CFG="$HOME/.claude/kb-flush.env"
 unset KB_MAIL_URL
 # shellcheck disable=SC1090
 . "$CFG"
+# A file that was written on Windows leaves a CR at the end of each value.
+kb_no_cr() { # <name of a setting>...
+  for _knc; do
+    case "${!_knc:-}" in *$'\r') printf -v "$_knc" '%s' "${!_knc%$'\r'}" ;; esac
+  done
+}
+kb_no_cr ${!KB_@} UV CLAUDE_BIN
 
 # >>> KB PORTABLE BLOCK v1 — BYTE-IDENTICAL in install.sh, flush-session-to-kb.sh,
 # kb-session-brief.sh, kb-mcp-call.sh and kb-flush-backfill.sh. tests/hookrig/
@@ -482,6 +489,7 @@ TOKENS="$HOME/.claude/kb-tokens.env"
 if [ -f "$TOKENS" ]; then
   # shellcheck disable=SC1090
   . "$TOKENS"
+  kb_no_cr ${!KB_TOKEN@}
 fi
 PROJ_KEY=$(printf '%s' "$PROJECT" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')
 PROJ_TOKEN=$(eval "printf '%s' \"\${KB_TOKEN_${PROJ_KEY}:-}\"" 2>/dev/null || true)
@@ -616,8 +624,7 @@ else
   # hand, and the check further down says when.
   _upd_auto=0
   _upd_state="$BRK_DIR/.update"
-  _upd_on="${KB_HOOK_AUTO_UPDATE:-1}"
-  if [ "${_upd_on%$'\r'}" != 0 ] && [ -n "${KB_REST_URL:-}" ] &&
+  if [ "${KB_HOOK_AUTO_UPDATE:-1}" != 0 ] && [ -n "${KB_REST_URL:-}" ] &&
     [ -s "$HOME/.claude/kb-trust/allowed_signers" ] && [ -f "$HOOKDIR/update.sh" ]; then
     _upd_auto=1
     $(kb_detach_cmd) "${BASH:-bash}" "$HOOKDIR/update.sh" --auto </dev/null >/dev/null 2>&1 &

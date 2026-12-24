@@ -16,6 +16,9 @@
 set -u
 CFG="$HOME/.claude/notify.env"
 [ -r "$CFG" ] && . "$CFG"
+for _v in ${!NTFY_@}; do # a file that was written on Windows leaves a CR at the end of each value
+  case "${!_v}" in *$'\r') printf -v "$_v" '%s' "${!_v%$'\r'}" ;; esac
+done
 
 # Claude Code feeds the hook a JSON event on stdin; we only need to know it
 # fired, so drain it rather than risk a blocked write upstream.

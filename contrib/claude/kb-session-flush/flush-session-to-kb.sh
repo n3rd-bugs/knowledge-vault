@@ -28,6 +28,13 @@ CFG="$HOME/.claude/kb-flush.env"
 [ -f "$CFG" ] || exit 0
 # shellcheck disable=SC1090
 . "$CFG"
+# A file that was written on Windows leaves a CR at the end of each value.
+kb_no_cr() { # <name of a setting>...
+  for _knc; do
+    case "${!_knc:-}" in *$'\r') printf -v "$_knc" '%s' "${!_knc%$'\r'}" ;; esac
+  done
+}
+kb_no_cr ${!KB_@} UV CLAUDE_BIN
 
 # >>> KB PORTABLE BLOCK v1 — BYTE-IDENTICAL in install.sh, flush-session-to-kb.sh,
 # kb-session-brief.sh, kb-mcp-call.sh and kb-flush-backfill.sh. tests/hookrig/
@@ -1433,7 +1440,6 @@ export KB_FLUSH_CURL_RETRY="${KB_FLUSH_CURL_RETRY:-2}"
 export KB_FLUSH_CURL_RETRY_MAX="${KB_FLUSH_CURL_RETRY_MAX:-30}"
 export KB_SWEEP_INTERVAL="${KB_SWEEP_INTERVAL:-1800}"
 export KB_HOOK_AUTO_UPDATE="${KB_HOOK_AUTO_UPDATE:-1}"
-KB_HOOK_AUTO_UPDATE="${KB_HOOK_AUTO_UPDATE%$'\r'}" # a line that was added on Windows
 # CLAUDE_CONFIG_DIR is the second config root the state sweep probes (C8); export
 # it (possibly empty) so the detached child sees the same value the parent did.
 export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-}"
@@ -1756,6 +1762,7 @@ TOKENS="$HOME/.claude/kb-tokens.env"
 if [ -f "$TOKENS" ]; then
   # shellcheck disable=SC1090
   . "$TOKENS"
+  kb_no_cr ${!KB_TOKEN@}
 fi
 # Fold the project slug into a legal shell variable name the same way
 # kb_project_token does when it prints the line to add.

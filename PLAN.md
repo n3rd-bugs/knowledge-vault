@@ -185,13 +185,13 @@ row ids and never a value. A new kind of credential needs a rule here first. The
 
 ### 5.4 Search (`search.py`)
 
-1. Three candidate lists: vectors (cosine, current embedding model only), full text (`simple`, so that
-   identifiers and Urdu survive), and exact identifiers, found as whole words through a trigram index (`pg_trgm`),
-   or in one pass over the texts in scope for a name with fewer than three letters and digits. Full text asks for all words
-   first; when that finds too little, for any of at most 12. A longer query is searched by its 12 rarest words: Postgres' own statistics
-   (`pg_stats`) pick the candidates, up to 24 words they do not list as common and the 12 rarest they do, and an
-   exact count drops those that occur nowhere (`search_words.py`). A word here is a lexeme: a hyphenated name or a
-   date counts as several. In the first pass `or` and a leading dash are ordinary text ("the tunnel or not",
+1. Three candidate lists: vectors (cosine, current embedding model only), full text (`simple`, so that identifiers and
+   Urdu survive), and exact identifiers, found as whole words through a trigram index (`pg_trgm`), or in one pass over
+   the texts in scope for a name with fewer than three letters and digits. Full text asks for all words first; when
+   that finds too little, for any of at most 12. A longer query is searched by its 12 rarest words: Postgres' own
+   statistics (`pg_stats`) pick the candidates, up to 24 words they do not list as common and the 12 rarest they do,
+   and an exact count drops those that occur nowhere (`search_words.py`). A word here is a lexeme: a hyphenated name
+   or a date counts as several. In the first pass `or` and a leading dash are ordinary text ("the tunnel or not",
    `curl -K`); they mean OR and NOT only in a query with a double quote or an upper-case `OR` in it. The minus of a
    number never means NOT: `-9` finds the texts with `-9`, not those with `9`. Nor does a dash without a word behind
    it, or a whole row of them (a ruler, a table).
@@ -330,10 +330,11 @@ With a KB from before that route the hooks search over `GET /api/search`, which 
 that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.
 
 **How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
-(`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder under `KB_HOOK_RELEASES` with the scripts
-and a list of their digests, signed with a key that only this server has (`KB_HOOK_SIGNING_KEY`); no container can read
-it, and nobody types a passphrase. A machine learns the public half once, from the KB that it is set up with. After
-that a starting session looks for a release, once a day and beside the session, and `update.sh`:
+(`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder
+under `KB_HOOK_RELEASES` with the scripts and a list of their digests, signed with a key that only this server has
+(`KB_HOOK_SIGNING_KEY`); no container can read it, and nobody types a passphrase. A machine learns the public half
+once, from the KB that it is set up with. After that a starting session looks for a release, once a day and beside the
+session, and `update.sh`:
 
 - takes nothing from the KB that this key has not signed, nothing older than the newest release that was ever here, and
   nothing that was released less than a week ago, unless it is marked as stable. In that week a bad release can be

@@ -285,8 +285,9 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    or one replaced source, any other after ten and half as many as it has sources. A change is a new note, or a source
    that was turned down. What step 6 archives is none: the summary is what is left of it (`meta.archived` says why a
    note was archived). A new summary is written from the notes in use, so one replaced source is not enough once
-   step 6 has taken another one.
-   A verified summary is never replaced. Then contradictions, and evidence for both sides. The two sides
+   step 6 has taken another one. With fewer than three notes left there is no new one; the old one is then archived
+   if some of its sources were turned down and step 6 took none.
+   A verified summary stays as it is. Then contradictions, and evidence for both sides. The two sides
    name the items to ask in turn. One session has one vote per side, and its repeats are asked after all others.
    A contradiction is only resolved without the owner when the evidence is clearly one-sided on two nights in a row.
    A pair that would retire a verified item for an unverified one, or an item for a clearly older one, is held for the

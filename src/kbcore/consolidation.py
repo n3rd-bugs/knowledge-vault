@@ -23,6 +23,7 @@ from kbcore.review import queue_review_in
 from kbcore.summary_need import (  # noqa: F401 — which topics: the step reaches it from here
     SUMMARY_EXCLUDING_META,
     UNUSED,
+    retire_summary,
     tags_needing_summary,
 )
 from kbcore.supersede import supersede

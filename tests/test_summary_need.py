@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from starlette.testclient import TestClient
 
-from kbcore import consolidation, db, items, llm, review, search
+from kbcore import consolidation, db, items, llm, review, review_auto, search
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.search_rank import COLLAPSE_PARITY_SUFFIX
@@ -66,6 +66,15 @@ def reject(item_id: int) -> None:
 
 def correct(item_id: int) -> int:
     return supersede(item_id, new_body=f"It has {next(_number)} bar.", reason="wrong")
+
+
+def nights(count: int) -> list[int]:
+    """How many summaries each of these nights writes."""
+    return [tail_ops._summaries(None) for _ in range(count)]
+
+
+def status(item_id: int) -> str:
+    return items.get_item(item_id).status
 
 
 def test_a_first_summary_waits_for_enough_notes():
@@ -197,14 +206,86 @@ def test_a_corrected_note_leads_to_one_new_summary_without_the_wrong_one(monkeyp
     sources = notes(7)
     in_use = old = summary(sources)
     new = correct(sources[0])
-    nights = []
+    written = []
     for _ in range(4):
         shown(in_use, "mcp.kb_search")
-        nights.append(tail_ops._summaries(None))
+        written += nights(1)
         in_use = items.get_item(old).superseded_by or old
-    assert nights == [1, 0, 0, 0]
+    assert written == [1, 0, 0, 0]
     assert given == [{*sources[1:], new}]
-    assert items.get_item(old).status == "superseded"
+    assert status(old) == "superseded"
+
+
+@pytest.mark.parametrize("how", ["rejected", "archived by the owner", "replaced"])
+def test_a_summary_goes_out_of_use_when_its_notes_were_turned_down(monkeypatch, how):
+    """Two are left, too few for a new one, and search went on showing what the others said."""
+    monkeypatch.setattr(llm, "summarize_items", lambda *_: "The pumps stop.")
+    sources = notes(5)
+    old = summary(sources)
+    shown(old, "mcp.kb_get")
+    for item_id in sources[:3]:
+        if how == "rejected":
+            reject(item_id)
+        elif how == "replaced":
+            supersede(item_id, new_item_id=notes(1, "hw:valve")[0], reason="it is the valve")
+        else:
+            items.archive_item(item_id, reason="noise")
+    assert nights(3) == [0, 0, 0]
+    assert status(old) == "archived" and items.get_item(old).meta["archived"]["reason"]
+    assert [status(item_id) for item_id in sources[3:]] == ["active", "active"]
+    notes(1)
+    assert nights(2) == [1, 0], "with a third note the topic has a summary again"
+
+
+@pytest.mark.parametrize("turned_down", [0, 3])
+def test_a_summary_stays_when_the_archive_took_one_of_its_notes(turned_down):
+    """It is what is left of that note. The nightly pass closes the review row of an archived
+    note as well, so a closed row does not say that somebody rejected it."""
+    sources = notes(6)
+    old = summary(sources)
+    shown(old, "mcp.kb_get")
+    older(sources, 200)
+    rows = [review.queue_review(item_id, "unverified_extraction") for item_id in sources]
+    for row in rows[:turned_down]:
+        review.reject(row)
+    assert archive() == 6 - turned_down == review_auto.close_moot_rows()
+    assert nights(3) == [0, 0, 0]
+    assert status(old) == "active"
+
+
+def test_a_verified_summary_stays_when_its_notes_were_turned_down():
+    sources = notes(5)
+    old = summary(sources)
+    shown(old, "mcp.kb_get")
+    review.promote(review.queue_review(old, "unverified_extraction"))
+    for item_id in sources[:3]:
+        reject(item_id)
+    assert nights(2) == [0, 0]
+    assert status(old) == "active"
+
+
+def test_an_old_summary_that_does_not_name_its_notes_stays():
+    sources = notes(3)
+    old = summary(sources)
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET meta = meta - 'source_ids' WHERE id = %s", (old,))
+    for item_id in sources:
+        reject(item_id)
+    assert not consolidation.retire_summary("acme", "hw:pump")
+    assert status(old) == "active"
+
+
+def test_a_summary_stays_when_its_notes_are_only_too_long_for_the_model(monkeypatch):
+    monkeypatch.setattr(
+        tail_ops.summary_budget, "fit_summary_sources", lambda _tag, sources: ([], len(sources))
+    )
+    sources = notes(6)
+    old = summary(sources)
+    shown(old, "mcp.kb_get")
+    for item_id in sources[:3]:
+        reject(item_id)
+    assert nights(2) == [0, 0]
+    assert status(old) == "active"
 
 
 def test_with_zero_three_new_notes_are_enough_for_every_topic(monkeypatch):

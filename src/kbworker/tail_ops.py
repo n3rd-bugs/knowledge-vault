@@ -165,6 +165,8 @@ def _summaries(since: datetime | None, stop: StopCheck | None = None) -> int:
                 prep._token_ceiling(),
             )
         if len(sources) < 3:
+            if total < 3 and consolidation.retire_summary(project, tag):
+                logger.info("summary of %s / %s archived: its notes were turned down", project, tag)
             summary_stamps.record(stamps, project, tag, new_count, "too_few_sources")
             continue
         try:

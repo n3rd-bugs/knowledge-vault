@@ -9,12 +9,15 @@ What counts as a change: a note that came after the summary, and one of its sour
 rejected or replaced since, because the summary still states what that note said. A source that
 turned out to be a duplicate lives on in its copy and is none. Neither is one that the archive
 took for its age: the summary is what is left of it, and a new one could no longer tell it.
+
+A topic with too few notes left gets no new summary; :func:`retire_summary` looks at the old one.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
+from kbcore import items
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.search_rank import COLLAPSE_PARITY_SUFFIX
@@ -107,3 +110,33 @@ def tags_needing_summary(since: datetime | None, min_new: int = 3) -> list[tuple
             },
         ).fetchall()
     return [(project, tag, int(n)) for project, tag, n in rows]
+
+
+def retire_summary(project: str, tag: str) -> bool:
+    """Take the topic's summary out of use when some of its sources were turned down.
+
+    For a topic with too few notes left for a new one. The summary stays when the archive took
+    a source for its age, because it is what is left of that note. Otherwise nothing is lost
+    with it: each source is in use, lives on in its copy or its correction, or was rejected.
+    A verified summary is not touched.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT s.id FROM items s
+              JOIN sources origin ON origin.id = s.source_id AND origin.trust <> 'verified'
+             CROSS JOIN LATERAL jsonb_array_elements_text(
+                   CASE jsonb_typeof(s.meta->'source_ids') WHEN 'array'
+                        THEN s.meta->'source_ids' ELSE '[]'::jsonb END) AS src(id)
+              JOIN items i ON i.id = src.id::bigint AND i.status IN ('superseded', 'archived')
+             WHERE s.project = %(project)s AND s.type = 'summary' AND s.status = 'active'
+               AND s.meta->>'topic' = %(tag)s
+             GROUP BY s.id
+            HAVING count(*) FILTER (WHERE i.status = 'archived'
+                                      AND i.meta->'archived'->>'reason' = %(unused)s) = 0
+            """,
+            {"project": project, "tag": tag, "unused": UNUSED},
+        ).fetchall()
+    for (item_id,) in rows:
+        items.archive_item(item_id, reason="its notes were turned down")
+    return bool(rows)

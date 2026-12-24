@@ -219,6 +219,16 @@ class _Recording:
         return self.conn.execute(sql, params)
 
 
+def _plan(names: list[str], where: str, params: list) -> str:
+    """How Postgres looks for these names when it reads a whole table only where it has to."""
+    with db.connect() as conn:
+        conn.execute("SET LOCAL enable_seqscan = off")
+        recording = _Recording(conn)
+        search_legs._id_match_rows(recording, [rf"\m{n}\M" for n in names], where, params, 1)
+        sql, args = recording.statement
+        return "\n".join(r[0] for r in conn.execute(f"EXPLAIN {sql}", args).fetchall())
+
+
 @pytest.mark.parametrize(
     ("names", "by_index"),
     [
@@ -233,14 +243,17 @@ def test_a_name_is_looked_up_in_the_index_if_the_index_knows_it(names, by_index)
     """Another operator, or an expression around the column, and every text is read again. And for
     a name without three letters the index gives every row, slower than reading the table."""
     _corpus(random.Random(1))
-    with db.connect() as conn:
-        conn.execute("SET LOCAL enable_seqscan = off")
-        recording = _Recording(conn)
-        search_legs._id_match_rows(recording, [rf"\m{name}\M" for name in names], "TRUE", [], 1)
-        sql, params = recording.statement
-        plan = "\n".join(r[0] for r in conn.execute(f"EXPLAIN {sql}", params).fetchall())
+    plan = _plan(names, "TRUE", [])
     assert ("chunks_text_trgm_idx" in plan) is by_index, plan
     assert ("items_title_trgm_idx" in plan) is by_index, plan
+
+
+def test_a_short_name_in_one_project_does_not_cost_a_pass_over_all_texts():
+    """It read every text of the KB and only then asked for the project, so the search of a
+    machine that may read one small project took as long as a search over everything."""
+    _corpus(random.Random(1))
+    plan = _plan(["S3"], *_filters("one", None, None, None, ["active"], None))
+    assert "Seq Scan on chunks" not in plan, plan
 
 
 def test_no_test_schema_holds_the_extension_of_the_live_indexes():

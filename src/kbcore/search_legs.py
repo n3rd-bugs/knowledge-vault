@@ -383,12 +383,16 @@ _NAMES_BY_INDEX = """
             SELECT i.id, pt.ord FROM pt JOIN items i ON i.title ~* pt.pat
         )"""
 # For S3 or a_b the index hands over every row, twice the work of reading the table. So a search
-# with such a name reads it once, for all its names together; ``|| ''`` keeps the index out.
+# with such a name reads it once, for all its names together; ``|| ''`` keeps the index out. The
+# filter is applied here already: the texts of a small project are found through its items.
 _NAMES_IN_ONE_PASS = """
         seen AS MATERIALIZED (
-            SELECT item_id, text FROM chunks WHERE (text || '') ~* %s
+            SELECT c.item_id, c.text FROM chunks c JOIN items i ON i.id = c.item_id
+            LEFT JOIN projects p ON p.name = i.project
+            WHERE {where} AND (c.text || '') ~* %s
             UNION ALL
-            SELECT id, title FROM items WHERE (title || '') ~* %s
+            SELECT i.id, i.title FROM items i LEFT JOIN projects p ON p.name = i.project
+            WHERE {where} AND (i.title || '') ~* %s
         ),
         hit AS (
             SELECT DISTINCT seen.item_id, pt.ord FROM seen JOIN pt ON seen.text ~* pt.pat
@@ -399,10 +403,10 @@ def _id_match_rows(
     conn, patterns: list[str], where: str, params: list[Any], min_matches: int
 ) -> list[tuple[int, str]]:
     """Items whose title or text matches at least ``min_matches`` of the patterns, most first,
-    then the newest. It starts at the texts, not at the items (migration 026)."""
+    then the newest. By the index it starts at the texts, not at the items (migration 026)."""
     hit, once = _NAMES_BY_INDEX, []
     if min(len(re.sub(r"\\[mM]|_", "", pattern)) for pattern in patterns) < 3:
-        hit, once = _NAMES_IN_ONE_PASS, ["|".join(patterns)] * 2
+        hit, once = _NAMES_IN_ONE_PASS.format(where=where), [*params, "|".join(patterns)] * 2
     rows = conn.execute(
         f"""
         WITH pt AS (SELECT pat, ord FROM unnest(%s::text[]) WITH ORDINALITY AS u(pat, ord)),

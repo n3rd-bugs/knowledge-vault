@@ -187,7 +187,7 @@ row ids and never a value. A new kind of credential needs a rule here first. The
 
 1. Three candidate lists: vectors (cosine, current embedding model only), full text (`simple`, so that
    identifiers and Urdu survive), and exact identifiers, found as whole words through a trigram index (`pg_trgm`),
-   or in one pass over all texts for a name with fewer than three letters and digits. Full text asks for all words
+   or in one pass over the texts in scope for a name with fewer than three letters and digits. Full text asks for all words
    first; when that finds too little, for any of at most 12. A longer query is searched by its 12 rarest words: Postgres' own statistics
    (`pg_stats`) pick the candidates, up to 24 words they do not list as common and the 12 rarest they do, and an
    exact count drops those that occur nowhere (`search_words.py`). A word here is a lexeme: a hyphenated name or a

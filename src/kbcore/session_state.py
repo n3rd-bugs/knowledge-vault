@@ -241,7 +241,8 @@ def _keep(
             "asks": piece.asks,
         },
     ).fetchone()
-    if row is not None and (original := piece.copied_from or flush.get("branch_of")):
+    original = str(piece.copied_from or flush.get("branch_of") or "")
+    if row is not None and len(original) >= 8:  # of a shorter beginning nobody knows whose it is
         conn.execute(
             "UPDATE session_states SET went_on_at = greatest(went_on_at, %s) "
             "WHERE project = %s AND starts_with(session, %s) AND session <> %s",

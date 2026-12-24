@@ -421,6 +421,15 @@ def test_a_copy_that_only_the_hook_knows_does_the_same(kb):
     assert state("1" + SID[1:])["went_on_at"] is None
 
 
+def test_the_beginning_of_an_id_must_be_long_enough_to_name_one_session(kb):
+    """The hook sends eight characters. With one, a sender ended the waiting of many sessions."""
+    send(typed("Go."), says("Shall I push it?"))
+    text = piece(typed("Go on.", 20), says("Done.", 21))
+    short = hook_says_copy(text).model_copy(update={"branch_of": SID[:1]})
+    send(text, sid=COPY, flush=short)
+    assert state(SID)["went_on_at"] is None
+
+
 def test_a_copy_in_another_project_changes_nothing_there(kb):
     send(typed("Go."), says("Shall I push it?"))
     send(copied(says("Shall I push it?")), says("Pushed.", 20), sid=COPY, project="globex")
@@ -796,7 +805,9 @@ def test_fill_passes_over_a_piece_that_cannot_be_read_or_kept(kb, monkeypatch, c
     read = session_state.read_piece
     monkeypatch.setattr(session_state, "read_piece", lambda t: failing() if "odd" in t else read(t))
     send(says("An odd one."), sid=COPY[:-1] + "3")
-    send({"forkedFrom": {"sessionId": "x\0y"}}, says("Pushed."), sid=COPY)  # no text for a table
+    send(
+        {"forkedFrom": {"sessionId": "x\0" + SID}}, says("Pushed."), sid=COPY
+    )  # no text for a table
     send(typed("Go."), says("Done."))
     caplog.clear()
     assert session_state.fill(3) == 1

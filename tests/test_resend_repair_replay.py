@@ -223,6 +223,43 @@ def test_tool_output_that_the_night_never_read_keeps_no_double():
     assert resend_repair_replay.plan(_sel()).projects["h-qemu"].archive_ids == [ids["dup1"]]
 
 
+def _record(type_: str, **more) -> str:
+    return json.dumps({"type": type_, **more}) + "\n"
+
+
+_COMMAND = '<task-notification><summary>Command "make" completed</summary></task-notification>'
+_DIALOG = {"questions": [{"question": "Which port?"}], "answers": {"Which port?": "9090"}}
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        {"attachment": {"commandMode": "task-notification", "prompt": _COMMAND}},
+        {"attachment": {"commandMode": "prompt", "prompt": "go on with the next one"}},
+        {"toolUseResult": _DIALOG},
+        {},
+    ],
+    ids=["notice", "queued message", "dialog", "nothing"],
+)
+def test_a_note_from_the_raw_lines_of_a_new_piece_is_kept(beside):
+    """Until 23 December 2026 the night knew only the text blocks of a message. Without one it
+    read the raw lines of a piece, whatever else was said there, and made notes of what a command
+    had printed. Such a piece was sent once, so its note is no double."""
+    _seed()
+    fact = "the breakpoint table holds 32 entries"
+    printed = {"type": "tool_result", "tool_use_id": "t1", "content": f"gdbstub: {fact}"}
+    piece = _record("user", message={"role": "user", "content": [printed]})
+    if note := beside.get("attachment"):
+        piece += _record("attachment", attachment={"type": "queued_command", **note})
+    elif beside:
+        piece += _record("user", message={"role": "user", "content": []}, **beside)
+    when = SINCE + timedelta(minutes=3)  # in a directory of its own, so the night read it alone
+    _q("acme", piece, created=when, processed=DONE, stamp=(2600, 500))
+    _item("acme", "breakpoints", fact, LATE_AT)
+    plan = resend_repair_replay.plan(_sel()).projects["acme"]
+    assert (plan.archive_ids, plan.keep_new_content) == ([], 1)
+
+
 def test_apply_archives_resolves_reviews_marks_r_and_undo_restores_exactly(monkeypatch):
     ids = _seed()
     before = _snapshot()

@@ -48,10 +48,12 @@ from kbcore.resend_repair_replay_gate import (  # noqa: F401 — re-exports
 )
 from kbcore.resend_repair_rows import PARKED_LIKE
 from kbcore.resend_repair_undo import REPLAY_MODE
+from kbcore.session_records import record_text, records
 
 logger = logging.getLogger("kbcore.resend_repair")
 
 MATCHES_SHOWN = 10  # ambiguous --session: uris listed in the refusal
+_TALK = frozenset({"user", "assistant"})
 
 
 class Row(NamedTuple):
@@ -250,8 +252,14 @@ def new_texts(conn, ids: list[int]) -> list[str]:
 def _as_it_was_read(content: str) -> list[str]:
     """With the notices of the program, as until December 2026, and as KB_PROGRAM_TEXT reads it:
     a quote can go across a tag that is left out there, and is not found with the tag between.
-    Where nobody says a word, the night has read nothing since then, and tool output before."""
+    Where nobody says a word, the night has read nothing since then, and tool output before. Until
+    then it knew no words but the text of a message: beside anything else it read the raw lines."""
     from kbworker.sessions import assemble_text
 
     now = assemble_text(content, cut=True, transcript=True)
-    return [assemble_text(content, notices=True), now]
+    said = any(
+        record_text({**record, "toolUseResult": None}, _TALK, notices=True)
+        for record in records(content.encode())
+        if record.get("type") != "attachment"
+    )
+    return [assemble_text(content, notices=True), now, *([] if said else [content])]

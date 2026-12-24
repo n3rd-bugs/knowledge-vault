@@ -16,6 +16,7 @@ from kbcore import consolidation, db, llm
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.items import get_item, log_access
+from kbcore.supersede import supersede
 from kbworker import consolidate
 
 
@@ -125,6 +126,47 @@ def test_second_run_marks_no_new_duplicates(kb):
     second = consolidate.main()
     assert second["duplicates_marked"] == 0, "already-deduped cluster does no new work"
     assert [i for i in (a, b) if _status(i) == "active"] == active_after
+
+
+def _open_contradictions() -> list[tuple[int, int]]:
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT (detail->>'a_id')::int, (detail->>'b_id')::int FROM review_queue "
+            "WHERE reason = 'contradiction' AND NOT resolved ORDER BY id"
+        ).fetchall()
+
+
+@pytest.mark.parametrize(
+    "newer", ["The gateway listens on port 8431.", "The gateway does not listen on port 8421."]
+)
+def test_two_confirmed_notes_with_another_fact_stay_and_go_to_review_once(kb, newer):
+    """The newer one can be a correction that somebody saved as a new note. Folded into the older
+    one, the current value left search, and the older note could not be corrected with it."""
+    old = ingest("p", "note", "gateway port", "The gateway listens on port 8421.", uri="a")
+    new = ingest("p", "note", "gateway port", newer, uri="b")
+    _force_lead(old, _vec(1.0))
+    _force_lead(new, _vec(0.98, 0.199))  # cosine 0.98 >= threshold
+
+    for _night in range(2):
+        assert consolidate.main()["duplicates_marked"] == 0
+        assert _status(old) == _status(new) == "active"
+        assert _open_contradictions() == [(old, new)]
+
+    supersede(old, new_item_id=new, reason="the port has changed")
+    assert _status(old) == "superseded" and _status(new) == "active"
+
+
+def test_a_copy_that_says_the_same_and_an_unconfirmed_one_are_still_folded(kb):
+    old = ingest("p", "note", "context", "The model reads 16,384 tokens.", uri="a")
+    same = ingest("p", "note", "context", "1. The model reads 16384 tokens", uri="b")
+    guess = ingest("p", "note", "context", "It reads 8192 tokens.", uri="c", trust="unverified")
+    for i in (old, same, guess):
+        _force_lead(i, _vec(1.0))
+
+    assert consolidate.main()["duplicates_marked"] == 2
+    assert _status(old) == "active"
+    assert _status(same) == _status(guess) == "duplicate"
+    assert _open_contradictions() == []
 
 
 # --- step 2: summaries -------------------------------------------------------

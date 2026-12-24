@@ -324,7 +324,8 @@ failure never aborts the rest:
 2. **Doc-refresh sweep** — when a repo doc is re-ingested after it changed, the newer revision
    automatically supersedes the stale one (same source path). Git history is the decision; the KB
    just mirrors it. This also happens at scan time, so old-and-new never linger.
-3. **Dedupe** near-identical items to one canonical (keeps history).
+3. **Dedupe** near-identical items to one canonical (keeps history). Two confirmed items that differ in
+   a number or a "not" both stay active, and the pair goes into the review queue.
 4. **Summaries** — (re)write the topic summaries that somebody read, or whose notes changed a lot
    (`KB_SUMMARY_NEW_NOTES`). One that you
    confirmed stays, and one that you corrected becomes a note that feeds the next summary.

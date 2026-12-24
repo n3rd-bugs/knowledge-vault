@@ -6,7 +6,8 @@ that. A full stop, "OK" or "3" stands in every transcript, and the repair of a n
 quote (:mod:`kbcore.quote_repair`) asks for 95 % of the characters, which another port number
 or a lost "not" still gives, while the note keeps the model's version.
 
-Pure functions over strings; :func:`kbworker.session_mint.gate_quotes` applies them.
+Pure functions over strings; :func:`kbworker.session_mint.gate_quotes` applies them, and
+:mod:`kbworker.dedupe` asks :func:`changed_fact` about two confirmed notes.
 """
 
 from __future__ import annotations

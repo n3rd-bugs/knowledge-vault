@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from kbcore import consolidation
 from kbcore.config import settings
+from kbcore.quote_rules import changed_fact
 from kbworker.tail_ops import _note_stop
 
 logger = logging.getLogger("kbworker.consolidate")
@@ -33,16 +34,26 @@ def _canonical_clusters(pairs: list[tuple[int, int, float]]) -> list[set[int]]:
 
 
 def _dedupe(project: str) -> int:
-    """Step 1: collapse near-dupes to one canonical (oldest verified, else oldest)."""
+    """Step 1: collapse near-dupes to one canonical (oldest verified, else oldest).
+
+    A confirmed note that has another number than the canonical one, or a "not" more or less,
+    may correct it. Both stay, and the pair goes to the review queue, once."""
     pairs = consolidation.duplicate_pairs(project, settings.kb_dup_threshold)
     marked = 0
     for cluster in _canonical_clusters(pairs):
         ranks = consolidation.item_ranks(list(cluster))
         canonical = min(cluster, key=lambda i: ranks[i])
-        for dup in cluster:
-            if dup != canonical and consolidation.mark_duplicate(dup, canonical):
+        for dup in cluster - {canonical}:
+            if ranks[dup][0] == 0 and _another_fact(dup, canonical):
+                consolidation.record_contradiction(min(dup, canonical), max(dup, canonical))
+            elif consolidation.mark_duplicate(dup, canonical):
                 marked += 1
     return marked
+
+
+def _another_fact(a_id: int, b_id: int) -> bool:
+    a, b = consolidation.item_pair_texts(a_id, b_id)
+    return changed_fact("\n".join(a), "\n".join(b)) is not None
 
 
 def dedupe_all(projects: list[str], stop: Callable[[], str | None] | None = None) -> int:

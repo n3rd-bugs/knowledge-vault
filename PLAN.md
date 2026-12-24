@@ -299,7 +299,8 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    limit. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads
    only the others, also when the session grew. After a failed window the session's later windows wait too. After
    three such nights with no window read in between the session is given up, and the push names it.
-2. Newer revisions of repository documents replace the older ones; near-duplicates are marked.
+2. Newer revisions of repository documents replace the older ones; near-duplicates are marked. Of two confirmed
+   notes that differ in a number or a negation neither is: the pair goes to the review queue once, as a contradiction.
    Every note is compared with every other one of its project: numpy multiplies all their vectors and proposes
    the near pairs, and Postgres decides about each (`lead_pairs.py`; 15 seconds for 34,000 notes, where the same
    comparison inside Postgres took half an hour). The contradiction scan in step 5 finds its pairs the same way.

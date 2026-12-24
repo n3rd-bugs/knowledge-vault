@@ -29,6 +29,10 @@ STAMP_KIND = "auto_applied_reject"
 # Rail 2 window. An item recalled this recently is knowledge an agent actually
 # used, so the machine stands down and leaves the row for the human.
 ACCESS_WINDOW_DAYS = 30
+# Whether the note of row rq was read within %(win)s days. The log is read once for all rows:
+# it has no index on item_id, and asking it per row took 40 s for a thousand rows.
+SQL_READ_LATELY = """rq.item_id IN (SELECT DISTINCT item_id FROM access_log
+                                   WHERE ts > now() - make_interval(days => %(win)s))"""
 # The item status each action leaves behind — the undo guard, so a reversal can
 # never resurrect an item some LATER human action retired for its own reasons.
 APPLIED_STATUS = {"reject_noise": "archived", "reject_duplicate": "duplicate"}
@@ -135,9 +139,7 @@ def candidates() -> list[Row]:
                    {sql_triage_field("action")},
                    {sql_triage_field("dup_of")},
                    {sql_triage_field("at")},
-                   EXISTS (SELECT 1 FROM access_log al
-                           WHERE al.item_id = rq.item_id
-                             AND al.ts > now() - make_interval(days => %(win)s)),
+                   {SQL_READ_LATELY},
                    {sql_triage_prior_field("dup_of")}
             FROM review_queue rq
             JOIN items i ON i.id = rq.item_id

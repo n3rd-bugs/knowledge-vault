@@ -18,6 +18,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import psycopg
 import pytest
 from typer.testing import CliRunner
 
@@ -164,6 +165,34 @@ def test_recently_accessed_items_are_left_for_the_human(kb):
     assert counts["applied_noise"] == 1  # a recall 90 days ago does not protect it
     assert _status(used) == "active" and _row(q_used)[0] is False
     assert _status(old_use) == "archived"
+
+
+@pytest.mark.parametrize(
+    "rejects", [review_apply_rails.candidates, review_rejects.list_suggested_rejects]
+)
+def test_the_access_log_is_read_once_for_all_rows(kb, monkeypatch, rejects):
+    """It has no index on item_id: when each row asked it, a thousand rows took 40 s."""
+    used, q_used = _unverified("used")
+    _unused, q_unused = _unverified("unused")
+    for qid in (q_used, q_unused):
+        _triage(qid, "reject_noise")
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO access_log (item_id, tool) SELECT %s, 't' FROM generate_series(1, 9000)",
+            (used,),
+        )
+        conn.execute("ANALYZE access_log")
+    execute, plans = psycopg.Connection.execute, []
+
+    def spy(conn, query, params=None, **kwargs):
+        if "access_log" in str(query):
+            plans.append(str(execute(conn, f"EXPLAIN (VERBOSE) {query}", params).fetchall()))
+        return execute(conn, query, params, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", spy)
+    rows = [row if isinstance(row, dict) else row._asdict() for row in rejects()]
+    assert [row["accessed"] for row in rows] == [True, False]
+    assert len(plans) == 1 and "hashed SubPlan" in plans[0]
 
 
 # --- rail 3: open contradictions ---------------------------------------------

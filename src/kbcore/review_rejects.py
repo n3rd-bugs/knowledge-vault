@@ -183,9 +183,7 @@ def list_suggested_rejects(
             f"""
             SELECT rq.id, rq.item_id, i.project, {sql_triage_field("action")}, i.title,
                    {sql_triage_field("dup_of")},
-                   EXISTS (SELECT 1 FROM access_log al
-                           WHERE al.item_id = rq.item_id
-                             AND al.ts > now() - make_interval(days => %(win)s))
+                   {review_apply_rails.SQL_READ_LATELY}
             FROM review_queue rq
             JOIN items i ON i.id = rq.item_id
             LEFT JOIN sources s ON s.id = i.source_id

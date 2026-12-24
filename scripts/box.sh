@@ -39,8 +39,10 @@ done
 command -v bwrap >/dev/null 2>&1 || refuse "bwrap is missing: sudo apt install bubblewrap"
 [[ "${HOME:-}" == /?* ]] || refuse "HOME is not set"
 # The live folders lie in the caller's home folder, so neither that nor a folder above it goes in.
-[[ -z "${home_dir}" || "$(readlink -f -- "${HOME}")/" != "${home_dir%/}/"* ]] ||
-  refuse "--home must not be, or hold, your own home folder"
+own="$(readlink -f -- "${HOME}")/"
+for dir in "${home_dir}" "${sock_dir}" "${venv}"; do
+  [[ -z "${dir}" || "${own}" != "${dir%/}/"* ]] || refuse "${dir} is, or holds, your own home folder"
+done
 
 args=(--unshare-all --die-with-parent --new-session --clearenv --hostname kb-box
   --ro-bind /usr /usr --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run)
@@ -59,11 +61,15 @@ if [[ -n "${venv}" ]]; then
   [[ -x "${venv}/bin/python" && -f "${venv}/pyvenv.cfg" ]] || refuse "${venv} is not a Python environment"
   args+=(--ro-bind "${venv}" "${venv}")
   # The interpreter it was made from can lie anywhere: uv keeps its own in the home folder, and
-  # names it once by its version and once by a link to that.
+  # names it once by its version and once by a link to that. Only the program and its library go in:
+  # what lies around them can be the home folder itself (~/bin) or everything (/bin).
   base="$(sed -n 's/^home *= *//p' "${venv}/pyvenv.cfg")"
   real="$(readlink -f -- "${venv}/bin/python")"
   for dir in "$(dirname -- "${base:-/usr/bin}")" "$(dirname -- "$(dirname -- "${real}")")"; do
-    [[ "${dir}" == /usr || "${dir}" == /usr/* || ! -d "${dir}" ]] || args+=(--ro-bind "${dir}" "${dir}")
+    [[ "${dir}" != / && "${dir}" != /usr && "${dir}" != /usr/* ]] || continue # in the box already
+    for part in "${dir}/bin" "${dir}/lib"; do
+      [[ ! -d "${part}" ]] || args+=(--ro-bind "${part}" "${part}")
+    done
   done
   path="${venv}/bin:${path}"
   args+=(--setenv VIRTUAL_ENV "${venv}")

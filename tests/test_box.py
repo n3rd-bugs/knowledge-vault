@@ -39,6 +39,11 @@ def home(tmp_path: Path) -> Path:
     return path
 
 
+# Every folder there is, the system's apart.
+_SYSTEM = " -o ".join(f"-path {d} -prune" for d in ("/usr", "/etc", "/proc", "/dev"))
+FOLDERS = f"find / {_SYSTEM} -o -type d -print"
+
+
 def _box(home: Path, *args: str, env: dict[str, str] | None = None, **kw):
     base = {"PATH": os.environ["PATH"], "HOME": str(home)} | (env or {})
     return subprocess.run(
@@ -48,20 +53,13 @@ def _box(home: Path, *args: str, env: dict[str, str] | None = None, **kw):
 
 @sealed
 def test_the_caller_s_folders_and_variables_are_not_there(home):
-    system = " -o ".join(f"-path {d} -prune" for d in ("/usr", "/etc", "/proc", "/dev"))
-    seen = _box(
-        home,
-        "--",
-        "bash",
-        "-c",
-        f"env; find / {system} -o -type d -print",
-        env={"KB_TOKEN": "kbt_" + "0" * 32, "DOCKER_HOST": "unix:///run/docker.sock"},
-    )
+    live = {"KB_TOKEN": "kbt_" + "0" * 32, "DOCKER_HOST": "unix:///run/docker.sock"}
+    seen = _box(home, "--", "bash", "-c", f"env; {FOLDERS}", env=live)
     assert seen.returncode == 0, seen.stderr
     lines = seen.stdout.splitlines()
     names = {line.split("=")[0] for line in lines if not line.startswith("/")}
     assert names == {"HOME", "PATH", "LANG", "TERM", "PWD", "SHLVL", "_"}
-    # Every folder there is, the system's apart: an empty home folder at its usual path.
+    # An empty home folder at its usual path, and nothing else.
     folders = {line for line in lines if line.startswith("/")}
     assert folders == {"/", "/run", "/tmp", str(home), *map(str, home.parents)}
 
@@ -183,6 +181,26 @@ def test_the_python_environment_runs_inside_and_cannot_be_changed(home):
 
 
 @sealed
+@pytest.mark.parametrize("where", ["/bin", "~/bin"])
+def test_what_lies_around_the_interpreter_does_not_come_along(home, tmp_path, where):
+    """An environment made with the Python in /bin or ~/bin names that folder, and the one around
+    it is then the whole computer or the home folder itself."""
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    folders = {"/run", "/tmp", *map(str, [home, *home.parents, venv, venv / "bin"])}
+    program = Path(where.replace("~", str(home))) / "python3"
+    if where == "~/bin":
+        program.parent.mkdir()
+        shutil.copy("/usr/bin/true", program)
+        folders.add(str(program.parent))
+    (venv / "bin" / "python").symlink_to(program)
+    (venv / "pyvenv.cfg").write_text(f"home = {program.parent}\n")
+    seen = _box(home, "--python", str(venv), "--", "bash", "-c", f"python -c '' && {FOLDERS}")
+    assert seen.returncode == 0, seen.stderr
+    assert set(seen.stdout.splitlines()) == folders
+
+
+@sealed
 def test_the_command_s_own_exit_code_comes_back(home):
     assert _box(home, "--", "bash", "-c", "exit 7").returncode == 7
 
@@ -231,7 +249,9 @@ def test_it_refuses_before_it_runs_anything(home, tmp_path):
         (("--home", str(home), "--", "ls"), "your own home folder"),
         (("--home", str(home.parent), "--", "ls"), "your own home folder"),
         (("--home", "/", "--", "ls"), "your own home folder"),
-        (("--python", str(tmp_path), "--", "ls"), "not a Python environment"),
+        (("--sock", "/", "--", "ls"), "your own home folder"),
+        (("--python", str(home), "--", "ls"), "your own home folder"),
+        (("--python", str(bindir), "--", "ls"), "not a Python environment"),
     ):
         refused = _box(home, *args, env=env)
         assert refused.returncode == 2 and said in refused.stderr, (args, refused.stderr)

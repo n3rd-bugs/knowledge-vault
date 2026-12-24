@@ -110,6 +110,21 @@ def test_by_hand_the_folder_name_of_a_listed_repository_is_refused(kb, tmp_path,
     assert set(_shown("acme")) == {"README.md", "docs/x.md"}
 
 
+def test_a_document_that_became_a_link_is_gone(kb, tmp_path, monkeypatch):
+    """git has only the link, and the scan does not read those. The old text stayed for ever,
+    beside the newer one of the document that the link leads to."""
+    repo = _repo(tmp_path / "web", {"README.md": "A shop.", "CLAUDE.md": "Use tabs."})
+    _listed(monkeypatch, repo)
+    reposcan.scan_all()
+    _write(repo, {"CLAUDE.md": None, "AGENTS.md": "Use tabs. And run the tests."})
+    (repo / "CLAUDE.md").symlink_to("AGENTS.md")
+    _commit(repo, "one file for all agents")
+    (repo / "README.md").unlink()  # not committed, so git still has this one
+    (summary,) = reposcan.scan_all()
+    assert (summary.saved, summary.gone) == (1, 1)
+    assert _shown("web") == {"README.md": "A shop.", "AGENTS.md": "Use tabs. And run the tests."}
+
+
 @pytest.fixture()
 def embedder(monkeypatch):
     """The stand-in for the model server: ``embedder["fails"]`` is what it answers with."""

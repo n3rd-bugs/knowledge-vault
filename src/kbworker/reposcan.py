@@ -295,7 +295,10 @@ def _store_docs(repo: Path) -> _Scan:
         errors=errors,
         superseded=superseded,
     )
-    return _Scan(repo, summary, set(docs.values()), no_embedder)
+    # A link is no document, so one that became a link is gone. One that only the working tree
+    # misses is not: git still has it.
+    here = {uri for rel, uri in docs.items() if not (repo / rel).is_symlink()}
+    return _Scan(repo, summary, here, no_embedder)
 
 
 def scan_all() -> list[RepoScanSummary]:

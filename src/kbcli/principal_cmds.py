@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import typer
 
-from kbcore import principal_activity, principals
+from kbcore import group_leftovers, principal_activity, principals
 from kbcore.errors import KBError
 from kbcore.items import parse_instant
 
@@ -123,19 +123,56 @@ def revoke_cmd(name: str = typer.Argument(...)) -> None:
 
 
 @principal_app.command("restore")
-def restore_cmd(name: str = typer.Argument(...)) -> None:
+def restore_cmd(
+    name: str = typer.Argument(...),
+    expires: str | None = typer.Option(
+        None, "--expires", help="ISO date/timestamp after which the access ends"
+    ),
+) -> None:
     """Let a revoked grantee in again, with the grants it had. A token grantee gets a new
     token; the old one stays dead."""
+    before = [p for p in principals.list_principals() if p.name == name]
     try:
-        secret = principals.restore(name)
+        ends = parse_instant(expires, "--expires") if expires else None
+        secret = principals.restore(name, expires_at=ends)
     except (KBError, ValueError) as e:
         _fail(e)
     (info,) = [p for p in principals.list_principals() if p.name == name]
     grants = ", ".join(f"{proj}{'(rw)' if rw else ''}" for proj, rw in info.grants)
     typer.echo(f"restored {name}  role={info.role}  grants: {grants or '(no grants)'}")
+    if info.expires_at:
+        typer.echo(f"this access ends on {info.expires_at.date().isoformat()}")
+    elif before[0].expires_at:
+        typer.echo(
+            f"its end date ({before[0].expires_at.date().isoformat()}) has passed and is gone: "
+            "this access has no end now. To set one, revoke it and restore it with --expires DATE"
+        )
+    if info.kind == "google":
+        typer.echo(
+            "browsers that were signed in before the revocation work again, each until 12 hours "
+            "after its sign-in. If one was stolen, revoke again and wait that long"
+        )
+    _name_leftovers(name)
     if secret:
         typer.echo("new token (shown ONCE):")
         typer.echo(secret)
+
+
+def _name_leftovers(name: str) -> None:
+    """Nothing here may raise: the new token is shown after it, and only once."""
+    try:
+        rows = group_leftovers.prune(frozenset({name})).rows
+    except KBError as e:
+        typer.secho(
+            f"these reads were not compared with the project groups: {e}", fg="red", err=True
+        )
+        return
+    if rows:
+        typer.echo(
+            "no group gives it these reads any more (or you gave them by hand): "
+            + ", ".join(row.project for row in rows)
+        )
+        typer.echo(f"take them away with: kb project group prune {name} --apply")
 
 
 @principal_app.command("rotate")

@@ -362,8 +362,13 @@ kb principal ungrant alice acme-infra   # remove one project, keep the rest
   cached). Revocation also flushes the cache in the process that ran it.
 - **`restore`** lets a revoked grantee in again, with the grants it had, and shows
   them. A `token` grantee gets a new secret, printed once: the old one may be why
-  it was revoked. An end date that has passed is dropped. Nothing else uses a
-  revoked name again: set-up on that machine is refused and says so.
+  it was revoked. A `google` grantee signs in as before, and browsers that were
+  signed in before the revocation work again, each until 12 hours after its
+  sign-in: if one was stolen, wait that long. An end date that has passed is
+  dropped, and the command says so; `--expires` sets a new one. Reads of a machine
+  that no project group explains any more are named, with the command that takes
+  them away. Nothing else uses a revoked name again: set-up on that machine is
+  refused and says so.
 - **`rotate`** mints a new secret for a `token` grantee and prints it once; the
   old hash is overwritten so the old token dies immediately. Grants, name, and
   audit history are preserved (same row). Rejected for `google` grantees
@@ -372,7 +377,7 @@ kb principal ungrant alice acme-infra   # remove one project, keep the rest
   being readable on the next request (grant changes flush the token cache
   too). Re-running `grant` is an idempotent upsert — it updates the `--rw`
   flag rather than duplicating.
-- **`--expires`** on `create` sets a `TIMESTAMPTZ` after which the credential
+- **`--expires`** on `create` and `restore` sets a `TIMESTAMPTZ` after which the credential
   simply stops authenticating — good for time-boxed access with no follow-up.
 
 ## 6. Security notes
@@ -419,6 +424,7 @@ kb principal create <name> [--email <addr> | --token] [--expires <iso>] [--note 
 kb principal grant   <name> <project> [--rw]
 kb principal ungrant <name> <project>
 kb principal revoke  <name>
+kb principal restore <name> [--expires <iso>]
 kb principal rotate  <name>
 kb principal list
 ```

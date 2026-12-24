@@ -577,8 +577,9 @@ unless `--include-dormant` is given; `kb principal dormant` lists them for owner
 is a hint: manifest fetches and searches returning no results may leave no trace.
 A change of the list takes nothing away by itself: when a project leaves a group, its reads stay, in both
 directions. `show` lists them as left over, `kb project group prune` lists those of every group, also of one
-that is gone, and removes the ones that you name. `show` also names a write grant that leads out of the group;
-only the owner gives those. The containers read the list when they are created, so after a change recreate them
+that is gone, and removes the ones that you name. Neither lists a revoked token's; `kb principal restore` names them
+when it lets the token in again. `show` also names a write grant that leads out of the group; only the owner gives
+those. The containers read the list when they are created, so after a change recreate them
 (`docker compose up -d --no-deps kb-mcp kb-rest kb-web`, and `kb-mcp-public` where it runs), or a new machine
 gets the reads of the old list.
 
@@ -592,7 +593,9 @@ it on any request that came through the tunnel, the public MCP server takes Goog
 it in a guide, and the web `/setup` page does not show it. If it does come through the tunnel, somebody may have a
 copy: the owner's phone says so at once, at most once an hour. The web page never signs its cookies with it alone:
 they carry `KB_WEB_SIGNING_SECRET`, or a random key that ends with the next restart. A session on the web page ends
-with the token that it began with: a new master token ends all of them, a new token of a grantee ends theirs.
+with the token that it began with: a new master token ends all of them, a new token of a grantee ends theirs. A person
+with a Google account has no token: `kb principal restore` also brings back their sessions that began in the last 12
+hours, and says so.
 
 The public MCP server sends the code of a sign-in only to the addresses in `KB_OAUTH_REDIRECTS` (claude.ai, claude.com
 and the user's own computer), so a prepared link cannot send it anywhere else. One case remains: a link that a

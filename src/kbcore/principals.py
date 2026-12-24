@@ -19,7 +19,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
@@ -230,13 +230,15 @@ def rotate(name: str) -> str:
     return token
 
 
-def restore(name: str) -> str | None:
+def restore(name: str, *, expires_at: datetime | None = None) -> str | None:
     """Let a revoked principal in again, with the grants it had. The owner's decision, so only
-    the command line offers it. An end date that has passed is dropped.
+    the command line offers it. An end date that has passed is dropped; ``expires_at`` sets one.
 
     Returns the plaintext secret exactly once: the new one of a token principal. The old one
     stays dead: it may be why the principal was revoked. A google principal has none and signs
     in as before (None)."""
+    if expires_at is not None and expires_at <= datetime.now(UTC):
+        raise InvalidOperation("the end date must be in the future")
     with transaction() as conn:
         row = conn.execute(
             "SELECT id, kind, revoked_at FROM principals WHERE name = %s FOR UPDATE", (name,)
@@ -252,8 +254,9 @@ def restore(name: str) -> str | None:
         conn.execute(
             "UPDATE principals SET revoked_at = NULL, "
             "secret_hash = COALESCE(%s, secret_hash), "
-            "expires_at = CASE WHEN expires_at > now() THEN expires_at END WHERE id = %s",
-            (_hash(token) if token else None, pid),
+            "expires_at = COALESCE(%s, CASE WHEN expires_at > now() THEN expires_at END) "
+            "WHERE id = %s",
+            (_hash(token) if token else None, expires_at, pid),
         )
     _clear_cache()
     return token

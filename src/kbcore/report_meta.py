@@ -3,7 +3,8 @@ reports, and which items those are (search leaves them out, kbcore.item_filters)
 
 A note that a model took from a session keeps the line of the session that it rests on. That
 line is somebody's own words: it is for whoever judges the note (CAP_REVIEW_READ), and a read
-share does not show it.
+share does not show it. An answer of the owner keeps its line: the title and the body say the
+same, and without it nobody is told whose words they are (:mod:`kbcore.badge`).
 
 THE GAP (E2 fix-round review H1): the nightly consolidation report (project
 kb-system, type 'report', ``meta.consolidation``; ``kbworker.run_report``)
@@ -44,7 +45,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from kbcore import scope
+from kbcore import badge, scope
 
 REPORT_PROJECT = "kb-system"  # where kbworker files both reports
 # Which items they are: by the mark in their meta AND the type. Deep search and people save
@@ -92,7 +93,7 @@ def body_scalars(meta: Mapping[str, Any]) -> dict[str, Any]:
 def visible_meta(meta: Any, project: str, item_type: str) -> dict[str, Any]:
     """``meta`` (a dict, else ``{}``) as the CURRENT principal may read it."""
     meta = meta if isinstance(meta, dict) else {}
-    if not scope.current().has_cap(scope.CAP_REVIEW_READ):
+    if not scope.current().has_cap(scope.CAP_REVIEW_READ) and badge.said_by(meta) is None:
         meta = {key: value for key, value in meta.items() if key not in VERBATIM}
     if (
         scope.current().is_owner

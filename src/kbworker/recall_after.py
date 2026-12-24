@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import Any
 
 from kbcore.read_mask import MARGIN
-from kbcore.session_records import CLAUDE, PROGRAM, record_text, speaker
+from kbcore.session_records import CLAUDE, PROGRAM, answered, record_text, speaker
 from kbworker.recall_join import (
     PROVEN,
     REPORT,
@@ -170,12 +170,14 @@ class Session:
             self._reviews.add(call["id"])
 
     def _told(self, line: str, record: dict[str, Any]) -> None:
-        """What came to the session from outside: results, files, words of others."""
+        """What came to the session from outside: results, files, words of others. The result of a
+        question dialog repeats the answers, also a login that :func:`answered` hides."""
+        dialog = "\n".join(a.text for a in answered(record.get("toolUseResult")))
         for result in blocks(record):
             if result.get("type") != "tool_result":
                 continue
             said = {"type": "user", "content": result.get("content")}
-            self._step("gets", text := record_text(said, _USER, notices=True))
+            self._step("gets", text := dialog or record_text(said, _USER, notices=True))
             if isinstance(call := result.get("tool_use_id"), str) and call in self._reviews:
                 for number in _REJECTED.findall(text):
                     self._signal("rejected", number)

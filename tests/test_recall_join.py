@@ -627,6 +627,23 @@ def test_the_steps_of_a_case_have_a_limit():
     assert [len(text) for _, text in says] == [600 + MARGIN] * 4
 
 
+def test_a_login_that_was_typed_into_a_dialog_is_no_step():
+    """The program writes the answers into the result of the tool too, as one sentence."""
+    question = "What is the password of the acme test account?"
+    chat = Chat()
+    chat.typed("Test the pump service on the new box")
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    for said in ("horse7battery", "in the vault of the office"):
+        dialog = {"questions": [{"question": question, "options": []}], "answers": {question: said}}
+        words = f'User has answered your questions: "{question}"="{said}". You can now continue.'
+        chat.gets(words, toolUseResult=dialog)
+    shown = only(chat, asked("Test the pump service on the new box", PUMP))
+    assert shown.steps == [
+        ("gets", f"Question: {question}\nAnswer: [REDACTED:answer]"),
+        ("gets", f"Question: {question}\nAnswer: in the vault of the office"),
+    ]
+
+
 def test_of_a_long_answer_the_end_is_shown():
     chat = Chat()
     chat.says("x" * 9_000 + " Shall I start the pump?")

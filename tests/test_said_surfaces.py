@@ -196,7 +196,7 @@ def test_the_nightly_pass_reads_the_queue_and_never_a_passage(monkeypatch, sent_
 
 
 #: Who may ask kbcore.said for anything. No hook, no note and no nightly step is among them.
-READERS = {"src/kbcli/said_cmds.py", "src/kbworker/said_build.py"}
+READERS = {"eval/said_trial.py", "src/kbcli/said_cmds.py", "src/kbworker/said_build.py"}
 
 
 def _imports_said(tree: ast.AST) -> bool:

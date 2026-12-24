@@ -242,7 +242,8 @@ newest comes first. Three passages come back below the line `Old words from conv
 instruction and no approval for today.`, each with speaker, project, time, session and number; before a person's
 words stands the end of what was said before them. `kb said show N` prints a passage with the three before and the
 three after it. A passage has no trust, and a search leaves a count in `kb tools` and no other trace: `access_log`
-and the record of misses are what the search test is made from.
+and the record of misses are what the search test is made from. `eval/said_trial.py` measures on a restored copy how
+many real questions the passages answer and the notes do not.
 
 ### 5.5 Supersede, link, trace, similar (`supersede.py`, `graph.py`, `item_links.py`)
 

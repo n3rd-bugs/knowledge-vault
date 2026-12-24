@@ -10,6 +10,8 @@ and every other caller keeps reaching it as ``eval_harness.mine_candidates``.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from kbcore.db import connect
 
 _SEARCH_TOOL_LIKE = "%kb_search%"
@@ -66,3 +68,23 @@ def mine_candidates(window_minutes: int = 15, limit: int = 50) -> list[dict]:
         }
         for query, item_id, title, confirmations, first_searched, last_confirmed in rows
     ]
+
+
+def recent_questions(days: int, tool: str = "mcp.kb_search") -> list[tuple[str, datetime]]:
+    """What ``tool`` was asked in the last ``days`` days of the log, each question with the time
+    when it was asked last. READ-ONLY. A search that found nothing stands in search_misses alone,
+    the others stand in access_log."""
+    with connect() as conn:
+        return conn.execute(
+            """
+            WITH asked AS (
+                SELECT query, ts AS at FROM access_log WHERE tool = %(tool)s AND query <> ''
+                UNION ALL
+                SELECT query, at FROM search_misses WHERE tool = %(tool)s AND query <> ''
+            )
+            SELECT query, max(at) FROM asked
+            WHERE at > (SELECT max(at) FROM asked) - make_interval(days => %(days)s)
+            GROUP BY query ORDER BY query
+            """,
+            {"tool": tool, "days": days},
+        ).fetchall()

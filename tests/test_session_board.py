@@ -158,6 +158,9 @@ def test_an_original_waits_no_more_when_a_copy_of_it_goes_on():
     assert made.waiting == [] and names(made.projects[0].rows) == [COPY, SID]
     send(typed("And the tests?", 30), says("Shall I run them?", 31))
     assert names(session_board.board().waiting) == [SID]
+    at = datetime.now(UTC) - timedelta(minutes=1)
+    kept("same", 0, asks="Which port?", last_at=at, went_on_at=at)
+    assert names(session_board.board().waiting) == ["same", SID], "it must go on after the question"
 
 
 def test_a_secret_that_only_a_later_rule_knows_is_hidden():

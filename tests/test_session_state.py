@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import signal
+import threading
 import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -162,6 +163,13 @@ def test_an_older_piece_and_one_that_is_sent_twice_change_nothing(kb):
     assert send(new).id is None
     assert states() == kept
     assert queued() == 2
+
+
+def test_a_piece_that_ends_at_the_same_moment_counts(kb):
+    """A piece can end between an answer and the dialog that comes with it."""
+    send(typed("Go."), says("One thing first.", 5))
+    send(asks(ASK, n=5))
+    assert (state()["asks"], state()["answer"]) == (ASK, "One thing first.")
 
 
 def test_a_name_from_the_transcript_stays_until_there_is_a_newer_one(kb):
@@ -452,7 +460,10 @@ def test_a_text_is_cut_at_a_word():
     found = read_piece(piece(typed("Please move it. " * 9), says("One two three. " * 40)))
     assert found.answer.endswith((" One…", " two…", " three.…")) and len(found.answer) <= 300
     assert found.first_words.endswith(("Please…", "move…", "it.…")) and len(found.first_words) <= 80
-    assert read_piece(piece(says("x" * 400))).answer == "x" * 299 + "…"
+    for length, shown in ((300, "x" * 300), (301, "x" * 299 + "…"), (400, "x" * 299 + "…")):
+        assert read_piece(piece(says("x" * length))).answer == shown
+    for length, shown in ((199, "x" * 199 + "?"), (200, "…" + "x" * 198 + "?")):
+        assert read_piece(piece(says("x" * length + "?"))).asks == shown
 
 
 def test_signs_that_steer_a_terminal_are_not_kept():
@@ -513,6 +524,10 @@ def test_a_time_that_is_missing_or_wrong(kb):
     assert state()["last_at"] <= datetime.now(UTC) and state()["answer"] == "Ahead."
     send(says("Still ahead.", 60 * 24 + 1), sid=SID)
     assert state()["answer"] == "Still ahead."
+    # Python knows no time before the year 1: one such row would break the whole list.
+    first = {"timestamp": "0001-01-01T00:00:00+23:59"}
+    assert send(says("Long ago.") | first, sid=COPY[:-1] + "3").id is not None
+    assert states().keys() == {(ACME, SID), (ACME, COPY)}
 
 
 def test_a_failure_costs_the_state_and_not_the_piece(kb, monkeypatch, caplog):
@@ -701,11 +716,27 @@ def test_the_queue_is_the_same_with_the_feature_and_without(kb, monkeypatch):
     assert len(rows) == 5 and len(ledger) == 2 and FAKE not in str(rows)
 
 
+def test_an_older_piece_that_arrives_beside_a_newer_one_changes_nothing(kb):
+    """It waits until the newer one is stored, and is measured against that."""
+    done = []
+    with db.transaction() as conn:
+        new = read_piece(piece(says("The newer words.", 10)))
+        assert session_state.note(conn, ACME, {"source_uri": f"session:{SID}"}, new)
+        older = threading.Thread(target=lambda: done.append(send(says("The older words.", 5))))
+        older.start()
+        older.join(0.5)
+        assert not done, "it waits for the row"
+    older.join(10)
+    assert done[0].id is not None
+    assert (state()["answer"], state()["last_at"]) == ("The newer words.", minute(10))
+
+
 def test_a_refused_piece_changes_no_state(kb):
     text = piece(typed("Go."), says("Done."))
     send(text)
     kept = states()
     assert send(text).id is None
+    assert send(text, sender=f"{ACME}@laptop-2").id is None
     assert send(text, project="globex").resend_of == 1
     assert send(text, sid=COPY).id is None
     assert states() == kept

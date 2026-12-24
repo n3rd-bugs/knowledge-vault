@@ -23,7 +23,7 @@ from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.models import SaidPassage
 
-#: Whose words stand in an old row of plain text, where no record says it.
+#: Whose words stand in a row of plain text, where no record says it.
 UNKNOWN = "unknown"
 # A word that stands in more than this share of the passages tells none from another ("the").
 # Of the other words that the statistics know, so many are looked up.
@@ -102,10 +102,11 @@ def search(
     For the trial (eval/said_trial.py): ``before`` keeps to what the KB had received by then, and
     ``count=False`` keeps the call out of ``kb tools``."""
     wall, values = _reader_wall()
-    values |= {"project": project, "before": before, "rows": 4 * k}
-    with connect() as conn:
+    values |= {"project": project, "before": before}
+    once: dict[tuple[str, str], SaidPassage] = {}  # the same prompt can open a hundred sessions
+    with connect() as conn, conn.cursor(name="said") as rows:
         words, read_as = _words(conn, query)
-        rows = conn.execute(
+        rows.execute(
             f"""
             WITH w AS MATERIALIZED (
                 SELECT ord, {read_as} AS q
@@ -140,17 +141,17 @@ def search(
             SELECT {_PASSAGE}
             FROM best JOIN said_passages s ON s.id = best.id
             ORDER BY best.weight DESC, best.retold, best.said_at DESC, best.id DESC
-            LIMIT %(rows)s
             """,
             values | {"words": words},
-        ).fetchall()
-    once: dict[tuple[str, str], SaidPassage] = {}  # a session that was resumed is there twice
-    for row in rows:
-        passage = _passage(row)
-        once.setdefault((passage.lead_in, passage.text), passage)
+        )
+        for row in rows:  # on the server lie as many as there are sessions, so it hands out some
+            passage = _passage(row)
+            once.setdefault((passage.lead_in, passage.text), passage)
+            if len(once) == k:
+                break
     if count:
         tool_calls.note("said.search", failed=not once)
-    return list(once.values())[:k]
+    return list(once.values())
 
 
 def _words(conn: psycopg.Connection, query: str) -> tuple[list[str], str]:

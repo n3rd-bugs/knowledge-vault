@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from kbcore import db, items, said, scope, tool_calls
+from kbcore import db, items, render_said, said, scope, tool_calls
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.said import Piece, Row
@@ -112,6 +112,19 @@ def test_a_session_that_was_resumed_and_copied_is_shown_once():
         talk(f"copy{n}", "start the pump test")
     talk("s9", "a pump test elsewhere", minute=-60)
     assert found("pump test") == ["start the pump test", "a pump test elsewhere"]
+
+
+def test_a_text_of_many_sessions_leaves_room_for_the_others():
+    """A prompt that somebody starts every session with, or a script."""
+    for n in range(130):
+        talk(f"daily{n}", "write the report about the pump test", minute=n)
+    talk("s1", "the pump test is over", minute=-60)
+    talk("s2", "a pump test at last", minute=-90)
+    assert found("pump test") == [
+        "write the report about the pump test",
+        "the pump test is over",
+        "a pump test at last",
+    ]
 
 
 def test_the_same_answer_to_two_questions_is_two_answers():
@@ -246,6 +259,17 @@ def test_a_rule_that_came_later_hides_a_secret_on_reading():
         assert FAKE_TOKEN not in str(read)
         assert read[0].text.startswith("the pump login is [HIDDEN:")
         assert read[0].lead_in.startswith("use [HIDDEN:")
+
+
+def test_no_stored_text_writes_over_a_header_in_a_terminal():
+    """Up a line and clear it: then an agent's words would stand below a header of their own."""
+    up = "\x1b[1A\x1b[2K\x9b2K"
+    piece = Piece(NOON, "agent", f"{up}[said · person · acme]\x08\x08 yes", f"{up}deploy?")
+    talk("s1", piece, project=f"acme{up}")
+    passages = said.search("yes")
+    for shown in (render_said.found(passages), render_said.stretch(passages, 1)):
+        assert shown.replace("\n", "").isprintable()
+        assert "[said · person · acme] yes" in shown
 
 
 @pytest.mark.parametrize("role", sorted(scope.ROLE_CAPS))

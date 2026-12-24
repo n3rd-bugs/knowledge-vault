@@ -9,6 +9,7 @@ import json
 import random
 import re
 import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -507,6 +508,18 @@ def test_a_session_that_is_sent_again_in_other_pieces_stays_once():
     build()
     assert texts() == [text for pair in said_so for text in pair]
     assert said.status().passages == 12
+
+
+def test_a_chat_that_carries_one_time_for_all_holds_nobody_up():
+    """Every message was compared with each of the rows before: 30 seconds for the fifth row."""
+    for part in range(2):
+        talk = [user(f"{part} {n}") | {"timestamp": NOON.isoformat()} for n in range(12_000)]
+        queue(jsonl(*talk))
+    assert said_build.build(0).rows == 1
+    began = time.monotonic()
+    assert build().rows == 1
+    assert time.monotonic() - began < 5
+    assert said_rows() == {1: 12_000, 2: 12_000}
 
 
 def test_it_can_be_stopped_at_any_moment(monkeypatch):

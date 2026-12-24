@@ -242,19 +242,21 @@ def store_passages(
         ).rowcount
         if not mine or pieces is None:
             return bool(mine)
-        columns = [list(column) for column in zip(*pieces, strict=True)] or [[], [], [], []]
-        stored = conn.execute(
+        # Compared here: where thousands were said in the same moment, the INSERT took minutes.
+        there = conn.execute(
+            "SELECT said_at, speaker, text FROM said_passages "
+            "WHERE session_id = %s AND project = %s AND said_at = ANY(%s)",
+            (session_id, row.project, list({piece.said_at for piece in pieces})),
+        )
+        known = set(there.fetchall())
+        new = [piece for piece in pieces if piece[:3] not in known]
+        conn.cursor().executemany(
             "INSERT INTO said_passages "
             "(queue_id, project, session_id, said_at, speaker, text, lead_in) "
-            "SELECT %s, %s, %s, p.said_at, p.speaker, p.text, p.lead_in "
-            "FROM unnest(%s::timestamptz[], %s::text[], %s::text[], %s::text[]) "
-            "WITH ORDINALITY AS p(said_at, speaker, text, lead_in, n) "
-            "WHERE NOT EXISTS (SELECT 1 FROM said_passages s WHERE s.session_id = %s "
-            "AND s.project = %s AND s.said_at = p.said_at AND s.speaker = p.speaker "
-            "AND s.text = p.text) ORDER BY p.n",
-            (row.id, row.project, session_id, *columns, session_id, row.project),
-        ).rowcount
-        conn.execute("UPDATE said_rows SET passages = %s WHERE queue_id = %s", (stored, row.id))
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            [(row.id, row.project, session_id, *piece) for piece in new],
+        )
+        conn.execute("UPDATE said_rows SET passages = %s WHERE queue_id = %s", (len(new), row.id))
     return True
 
 

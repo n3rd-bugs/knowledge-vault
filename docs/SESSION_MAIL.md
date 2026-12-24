@@ -197,7 +197,8 @@ What to know:
 - The other way round, the session may close an answer before you look. The chat still lists it for two
   days, marked as closed.
 - What a chat posts in a channel also reaches the session at that address, with the same mark. The chat is
-  not that session: if it books the CPU, the session has to wait like everyone else. The chat lists such a
+  not that session: if it books the CPU, the session has to wait like everyone else. When it is the turn of
+  such a booking, nobody gets a notice; the chat sees it on the board. The chat lists such a
   post until the session closes it, and says whether the session has read it. If no session uses that mailbox
   any more, close it in the chat (`kb_mail_done`). Until then, every start on that machine reports it as
   unread mail.

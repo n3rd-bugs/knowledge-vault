@@ -111,8 +111,8 @@ def not_counting(before: list[Post]) -> str:
 def tell_next(conn: psycopg.Connection, me: Address) -> None:
     """Put an urgent notice into this mailbox if a post of its own is now the first on a board,
     because the last one that it had to wait for has left it. Once for each post, and only while
-    it is in the channel. Not if that one was its own too; what a claude.ai chat posted from this
-    address is somebody else's.
+    it is in the channel. Not if that one was its own too. What a claude.ai chat posted from this
+    address is somebody else's: the session waits for it, and is not told when it is its turn.
 
     Call it before anything else in the transaction: it may take the lock of everything that
     sends."""
@@ -129,8 +129,8 @@ def tell_next(conn: psycopg.Connection, me: Address) -> None:
                   AND p.until_at <= mine.created_at + %(long)s
                   AND LEAST(p.until_at, p.taken_down_at) > mine.created_at
                 ORDER BY left_at DESC, p.seq DESC LIMIT 1) last
-         WHERE mine.from_address = %(me)s AND mine.until_at > now()
-           AND mine.taken_down_at IS NULL AND c.closed_at IS NULL
+         WHERE mine.from_address = %(me)s AND NOT {over_app("mine.sent_by")}
+           AND mine.until_at > now() AND mine.taken_down_at IS NULL AND c.closed_at IS NULL
            AND mine.created_at > now() - make_interval(days => %(days)s)
            AND last.left_at <= now()
            AND (last.from_address <> %(me)s OR {over_app("last.sent_by")})

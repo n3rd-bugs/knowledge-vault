@@ -253,6 +253,33 @@ def test_the_session_waits_for_what_a_chat_booked_from_its_address(boxes, public
     assert "from trader/pc (written in a claude.ai chat) is over" in told
 
 
+def test_a_session_is_not_told_when_it_is_the_turn_of_a_chat(boxes, public, pushes):
+    """It would start its own job in the time that the owner keeps free."""
+
+    def told() -> list[str]:
+        with as_("trader@pc"):
+            return [m.subject for m in mail.inbox()[1] if m.from_address == "kb"]
+
+    def time_is_over(number: int) -> None:
+        with connect() as conn:
+            conn.execute("UPDATE mail_posts SET until_at = now() WHERE seq = %s", (number,))
+
+    with as_("trader@server"):
+        mail_channels.ask("cpu", "me too")
+    mail_channel_admin.decide(mail_channel_admin.overview()[0].id, SERVER, admit=True)
+    with as_("trader@server"):
+        mail_posts.post("cpu", "The gate", "x", "test-id-1", until="1h")
+    call("kb_mail_send", id=PC, channel="cpu", subject="Keep it free", text="x", until="3h")
+    with as_("trader@pc"):
+        mail_posts.post("cpu", "Build", "x", "test-id-2", until="5h")
+
+    time_is_over(1)
+    assert told() == [], "post 2 is the booking of the chat"
+    time_is_over(2)
+    (subject,) = told()
+    assert subject.startswith("Your post 3 is now the first on the board of cpu: ")
+
+
 def _list(text: str, head: str) -> list[str]:
     """The lines below that heading in the answer of kb_mail_read."""
     return next((p.splitlines()[1:] for p in text.split("\n\n") if p.startswith(head)), [])

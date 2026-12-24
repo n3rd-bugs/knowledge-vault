@@ -275,6 +275,33 @@ def test_an_older_release_does_not_come_back(machine, shelf, monkeypatch):
     assert "newer. Nothing changed" in machine.update().stdout and machine.stamp() == new.version
 
 
+def test_scripts_that_were_taken_back_reach_no_machine(machine, url, shelf, tmp_path, monkeypatch):
+    """The owner went back to the scripts from before and signed them again. What he had taken
+    back was still due first, and every machine installed it for the days in between."""
+    good = release(shelf, 9, monkeypatch, kb_mail="# good")
+    machine.auto()
+    kept = (shelf / "kb-mail.sh").read_bytes()
+    bad = release(shelf, 7.1, monkeypatch, kb_mail="# bad")
+    early = Machine(tmp_path / "early", url)
+    early.update()
+    (early.hooks / ".setup-release").write_text(f"{bad.released}\n")
+
+    (shelf / "kb-mail.sh").write_bytes(kept)
+    now = time.time()
+    with monkeypatch.context() as clock:
+        clock.setattr(hook_release.time, "time", lambda: now - 5 * DAY)
+        back = hook_release.publish()
+    assert back.version == good.version
+
+    assert machine.auto()["result"] == "ok" and machine.stamp() == good.version
+    assert (machine.hooks / "kb-mail.sh").read_bytes() == kept
+    assert early.auto()["result"] == "ok"
+    assert early.stamp() == bad.version, "nobody is led to an older release than the one he has"
+    early.settings("KB_HOOK_UPDATE_DAYS=4")
+    assert early.auto()["result"] == "ok"
+    assert (early.stamp(), early.stamp("release")) == (good.version, str(back.released))
+
+
 def test_a_clock_that_is_wrong_lets_no_older_release_in(machine, shelf, monkeypatch):
     """The time of an installation counts for nothing once the clock says that it is still to
     come. The number of a signed release does."""

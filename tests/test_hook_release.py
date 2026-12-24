@@ -7,6 +7,7 @@ release is in tests/test_hook_update.py.
 from __future__ import annotations
 
 import hashlib
+import random
 import shutil
 import stat
 import subprocess
@@ -120,6 +121,125 @@ def test_what_a_machine_is_offered(shelf):
     assert again.version == new.version and hook_release.offered(now=again.released) == again
     with pytest.raises(InvalidOperation, match="no hook release 1234567890"):
         hook_release.withdraw(1_234_567_890)
+
+
+@pytest.fixture()
+def deploy(kb, shelf, monkeypatch):
+    """What `make deploy` prints when it signs ``script`` as the update.sh of that day."""
+
+    def signs(day: float, script: str, *flags: str) -> str:
+        monkeypatch.setattr(hook_release.time, "time", lambda: _at(day))
+        (setup_manifest.SETUP_ASSETS / "update.sh").write_text(f"# {script}\n")
+        only = ("--only", setup_manifest.version())
+        done = CliRunner().invoke(app, ["hooks", "release", *only, *flags])
+        assert done.exit_code == 0, done.output
+        return done.output
+
+    return signs
+
+
+def _at(day: float) -> int:
+    return int(1_800_000_000 + day * DAY)
+
+
+def test_a_release_names_the_older_ones_that_still_go_out(deploy):
+    """A repair is installed a week after it was signed, and what it repairs before that."""
+
+    def named(said: str) -> list[int]:
+        rows = [line for line in said.splitlines() if " still goes out on " in line]
+        for row in rows:
+            command, number = row.rsplit(" ", 1)
+            assert command.endswith(": uv run kb hooks withdraw") and f"release {number} (" in row
+        return [int(row.rsplit(" ", 1)[1]) for row in rows]
+
+    assert named(deploy(0, "good")) == []
+    assert named(deploy(10, "bad")) == [], "the good one is with the machines already"
+    said = deploy(12, "repaired")
+    good, bad = _at(0), _at(10)
+    assert named(said) == [bad]
+    assert f"(version {hook_release.releases()[1].version}) still goes out on 2027-02-01 " in said
+    assert named(deploy(13, "more")) == [_at(12), bad]
+    hook_release.withdraw(bad)
+    assert named(deploy(14, "and more")) == [_at(13), _at(12)]
+    assert named(deploy(15, "urgent", "--stable")) == [], "it overtakes them all"
+    assert hook_release.offered(now=_at(18)).released == _at(15) > good
+
+
+def test_the_way_back_to_the_scripts_from_before_takes_back_what_came_between(deploy):
+    deploy(0, "good")
+    deploy(5, "bad")
+    deploy(6, "worse")
+    said = deploy(7, "good")
+    assert "still goes out" not in said
+    back, worse, bad, good = hook_release.releases()
+    assert back.version == good.version
+    for day in (7, 12, 13, 13.9):
+        assert hook_release.offered(now=_at(day)) == good, f"day {day}"
+    assert hook_release.offered(now=_at(14)) == back
+    assert hook_release.offered(days=0, now=_at(7)) == back
+    states = [row.split("  ")[3] for row in _hooks("list").splitlines()]
+    assert states[1:] == ["taken back", "taken back", "machines get this one"]
+
+    hook_release.withdraw(back.released)
+    assert hook_release.offered(now=_at(30)) == good, "that does not make them good again"
+    deploy(31, "bad")
+    assert hook_release.offered(now=_at(38)).released == _at(31), "to sign them again does"
+
+
+def test_nobody_is_behind_a_release_that_was_taken_back(deploy):
+    """The morning message measures machines by what they could install."""
+    deploy(0, "first")
+    first = setup_manifest.version()
+    deploy(10, "good")
+    deploy(12, "urgent", "--stable")
+    urgent = setup_manifest.version()
+    assert first not in hook_release.current_versions(now=_at(14.5)), "two days to install it"
+    deploy(13, "good")
+    current = hook_release.current_versions(now=_at(14.5))
+    assert first in current, "nobody gets the urgent one any more, and the good one is not due"
+    assert urgent in current, "and who has it waits for the way back"
+    assert hook_release.current_versions(now=_at(22.5)) == {setup_manifest.version()}
+
+
+def _hooks(*args: str) -> str:
+    done = CliRunner().invoke(app, ["hooks", *args])
+    assert done.exit_code == 0, done.output
+    return done.output
+
+
+@pytest.mark.parametrize("ways_back", [0, 0.3])
+def test_every_change_that_lasts_a_week_arrives_and_no_other(shelf, ways_back):
+    """A deploy every two or three days, and in the second run now and then one that goes back to
+    earlier scripts. The machine does what update.sh does."""
+    dice = random.Random(3)
+    signed: list[hook_release.Release] = []
+    has = None
+
+    def undone(one: hook_release.Release) -> bool:
+        before = {r.version for r in signed if r.released < one.released}
+        after = {r.version for r in signed if r.released > one.released}
+        return bool(before & after - {one.version})
+
+    for day in range(100):
+        if day % 5 in (0, 2) and day < 90:
+            version = f"{day:012x}"
+            if signed and dice.random() < ways_back:
+                version = dice.choice(signed[-4:]).version
+            if not signed or version != signed[-1].version:
+                files = {"update.sh": "0" * 64}
+                signed.append(hook_release.Release(_at(day), version, False, files))
+                signed[-1].folder.mkdir(parents=True)
+                (signed[-1].folder / "release").write_text(
+                    hook_release._list(signed[-1]) + "-----BEGIN SSH SIGNATURE-----\n"
+                )
+        offer = hook_release.offered(now=_at(day))
+        if offer and (has is None or offer.released > has.released):
+            has = offer
+            assert not undone(has), "it had been taken back"
+        due = [one for one in signed if one.released <= _at(day - 7) and not undone(one)]
+        assert not due or has.released >= due[-1].released, "it arrives on its day"
+    assert has.version == signed[-1].version
+    assert (len({one.version for one in signed}) < len(signed)) == bool(ways_back), "the premise"
 
 
 def test_another_key_is_never_taken_in_passing(shelf):

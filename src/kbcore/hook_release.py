@@ -10,6 +10,9 @@ A release is never changed. Its name is the second in which it was made, which i
 and its age: a machine installs none that is older than the one it has, and by itself only one
 that is :data:`WAIT_DAYS` old. So a bad one can still be withdrawn before it reaches anybody, and
 ``stable`` lets a good one go out at once.
+
+A newer release holds no older one back: with a deploy every few days no machine would ever get
+one. Only a release that goes back to earlier files does (``taken_back``).
 """
 
 from __future__ import annotations
@@ -20,7 +23,8 @@ import shutil
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import takewhile
 from pathlib import Path
 
 from kbcore import scope, setup_manifest
@@ -54,6 +58,7 @@ class Release:
     stable: bool
     files: dict[str, str]  # name -> SHA-256
     withdrawn: bool = False
+    taken_back: bool = False  # a later release went back to the files from before this one
 
     @property
     def folder(self) -> Path:
@@ -82,14 +87,30 @@ def releases() -> list[Release]:
                     withdrawn=(folder / WITHDRAWN).exists(),
                 )
             )
-    return sorted(found, key=lambda release: release.released, reverse=True)
+    found.sort(key=lambda release: release.released, reverse=True)
+    versions = [release.version for release in found]
+    for oldest, version in enumerate(versions):
+        # What lies between two releases of the same version was undone by the newer one.
+        for n in range(versions.index(version) + 1, oldest):
+            if versions[n] != version:
+                found[n] = replace(found[n], taken_back=True)
+    return found
 
 
 def offered(days: int = WAIT_DAYS, now: float | None = None) -> Release | None:
     """The newest release that is at least ``days`` old or stable, for a machine to install."""
     now = time.time() if now is None else now
-    ready = (r for r in releases() if not r.withdrawn and r.is_due(days, now))
-    return next(ready, None)
+    return next((r for r in _going_out() if r.is_due(days, now)), None)
+
+
+def waiting(now: float | None = None) -> list[Release]:
+    """What machines do not get yet but will, the newest first."""
+    now = time.time() if now is None else now
+    return list(takewhile(lambda r: not r.is_due(WAIT_DAYS, now), _going_out()))
+
+
+def _going_out() -> list[Release]:
+    return [r for r in releases() if not (r.withdrawn or r.taken_back)]
 
 
 def current_versions(now: float | None = None) -> set[str]:
@@ -101,7 +122,7 @@ def current_versions(now: float | None = None) -> set[str]:
         if not release.withdrawn:
             found.add(release.version)
             wait = 0 if release.stable else WAIT_DAYS
-            if release.released + (wait + 2) * DAY <= now:
+            if not release.taken_back and release.released + (wait + 2) * DAY <= now:
                 break
     return found
 

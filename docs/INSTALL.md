@@ -191,10 +191,13 @@ card, disable it again as in step 5.
 Last, `make deploy` signs the session hooks if they changed, and each machine installs them by itself a week later
 ([SHARING.md](../SHARING.md#25-enrolment-codes)). `uv run kb hooks list` shows the releases,
 `uv run kb hooks withdraw <number>` takes a bad one back before that week is over, and
-`uv run kb hooks release --stable` sends the current scripts out at once. The key for this, `hook-release.key`, is made
-on the first release. Every machine knows its public half, so keep it: it is part of the encrypted settings copy
-(step 5). If it is lost, delete everything in `~/kb/hook-releases`, run `uv run kb hooks release --stable`, and on each
-machine delete `~/.claude/kb-trust` and run `~/.claude/hooks/update.sh`.
+`uv run kb hooks release --stable` sends the current scripts out at once. A repair does not stop the release that it
+repairs: `make deploy` names every older one that still goes out, with the command that takes it back. Only when the
+scripts go back to an earlier state is what came in between taken back by itself.
+
+The key for this, `hook-release.key`, is made on the first release. Every machine knows its public half, so keep it:
+it is part of the encrypted settings copy (step 5). If it is lost, delete everything in `~/kb/hook-releases`, run
+`uv run kb hooks release --stable`, and on each machine delete `~/.claude/kb-trust` and run `~/.claude/hooks/update.sh`.
 
 The owner can connect an allowlisted Google Drive account on `/backups`. The web container stores
 the Drive token and account email under `~/kb/webconf/rclone`; the host reads the OAuth client ID

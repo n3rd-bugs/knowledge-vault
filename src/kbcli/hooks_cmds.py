@@ -20,6 +20,10 @@ def _day(seconds: float) -> str:
     return f"{datetime.fromtimestamp(seconds, UTC):%Y-%m-%d %H:%M} UTC"
 
 
+def _due(release: hook_release.Release) -> str:
+    return _day(release.released + hook_release.WAIT_DAYS * hook_release.DAY)
+
+
 @hooks_app.command("release")
 def release_cmd(
     stable: bool = typer.Option(False, "--stable", help="machines install it at once"),
@@ -34,24 +38,31 @@ def release_cmd(
     if done is None:
         typer.echo("hooks: unchanged since the last release")
         return
-    due = done.released + hook_release.WAIT_DAYS * 86_400
-    when = "at once" if stable else f"from {_day(due)}"
+    when = "at once" if stable else f"from {_due(done)}"
     typer.echo(f"hooks: released {done.released} (version {done.version}); machines install {when}")
+    for old in hook_release.waiting():
+        if old.version != done.version:
+            typer.echo(
+                f"hooks: the older release {old.released} (version {old.version}) still goes out "
+                f"on {_due(old)}. If it is bad: uv run kb hooks withdraw {old.released}"
+            )
 
 
 @hooks_app.command("list")
 def list_cmd() -> None:
     """The releases, the newest first, and which one machines get now."""
     now = time.time()
-    offered = hook_release.offered(now=now)
+    offered, waiting = hook_release.offered(now=now), hook_release.waiting(now)
     for release in hook_release.releases():
         state = "stable" if release.stable else ""
         if release.withdrawn:
             state = "withdrawn"
+        elif release.taken_back:
+            state = "taken back"
         elif offered and release.released == offered.released:
             state = f"{state}, machines get this one".strip(", ")
-        elif not release.is_due(hook_release.WAIT_DAYS, now):
-            state = f"waits until {_day(release.released + hook_release.WAIT_DAYS * 86_400)}"
+        elif release in waiting:
+            state = f"waits until {_due(release)}"
         typer.echo(f"{release.released}  {_day(release.released)}  {release.version}  {state}")
 
 

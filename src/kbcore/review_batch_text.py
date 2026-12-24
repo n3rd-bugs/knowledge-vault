@@ -101,11 +101,12 @@ def quotes_the_test(note: Note, questions: Questions) -> bool:
 def _near(ids: list[int]) -> dict[int, list[int]]:
     """For each note those of its project that say nearly the same and that would stay, if one
     of the two had to go (``item_ranks``: confirmed, else older). So a pair is asked about once,
-    and "dup" always has an effect."""
+    and "dup" always has an effect. An answer of the owner is none of them, as at night: whoever
+    takes the answers back (kbcore.answers) would lose the folded note with them."""
     close = {
         i: [
             hit.item_id
-            for hit in graph.similar(i, k=NEAR_LOOK, same_project=True)
+            for hit in graph.similar(i, k=NEAR_LOOK, same_project=True, without_answers=True)
             if hit.score >= NEAR_MIN and hit.type not in DUP_TARGET_EXCLUDED_TYPES
         ]
         for i in ids

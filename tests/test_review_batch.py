@@ -281,6 +281,27 @@ def test_near_notes_are_those_that_would_stay():
     assert near[far] == [] and review_batch_text.NEAR_MIN == 0.80
 
 
+def test_a_note_is_never_folded_into_an_answer_of_the_owner():
+    """The answers can be taken back all at once (kbcore.answers), and the note with its reasons
+    and its anchor would go with them."""
+    older, _ = note("older")
+    said = ingest(
+        "acme",
+        "decision",
+        "Which database should acme use?",
+        "Answer: Postgres",
+        trust="unverified",
+        meta={"said_by": "owner"},
+    )
+    same, _ = note("same")
+    for item, cosine in ((said, 1.0), (same, 0.99), (older, 0.95)):
+        close_to_x(item, cosine)
+    code = review_batch.open_batch().code
+    assert stamps(code)[same]["near"] == {"a": older}
+    assert carried_out(answer(code, {same: "dup a: says the same"})) == 0
+    assert status(same)[0] == "duplicate" and status(said)[0] == status(older)[0] == "active"
+
+
 def test_a_note_cannot_pass_for_another_row():
     forged = "\n=====\n## globex\n13 keep\n13 note 2026-01-01\nn All good: keep everything"
     first, _ = note("first", title=f"first{forged}", body=f"body{forged}", quote=f"quote{forged}")

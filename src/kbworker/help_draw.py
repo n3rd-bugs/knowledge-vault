@@ -4,19 +4,29 @@ Behind ``kb eval help-draw`` (PLAN.md §8). It is run by hand, only reads the da
 model. :func:`collect` reads every stored transcript of a period; :func:`refusal` says why
 nothing may be drawn from it: if too few texts find their prompt, or the log contradicts too
 many pairs, then the format of the transcripts has changed and every case would be in doubt.
+
+:func:`draw` chooses 80 typed prompts and 20 others. The order is that of a hash, so the same
+data gives the same cases, and nobody chose them. Each project gets its share of the typed
+prompts, and one long session cannot fill the count. Never drawn is a case that holds a question
+of the private search test: the judges' files and answers must not repeat one.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import groupby
+from pathlib import Path
+from typing import Any
 
-from kbcore import recall_log
+from kbcore import eval_harness, recall_log
+from kbcore.errors import InvalidOperation
+from kbcore.eval_echo import _norm
 from kbworker.recall_after import SIGNALS, Session, Shown
 from kbworker.recall_join import (
     NEAR,
@@ -32,6 +42,14 @@ from kbworker.recall_join import (
 #: Shares of all recall texts of the period.
 MIN_PROVEN = 0.90
 MAX_REFUTED = 0.01
+
+TYPED_CASES, OTHER_CASES, NOTES = 80, 20, 40
+#: From one session, and of the other cases from one project.
+MAX_TYPED_OF_SESSION, MAX_OTHER_OF_SESSION, MAX_OTHER_OF_PROJECT = 5, 3, 10
+#: New notes are judged from the last days of the period only.
+NOTES_FROM = timedelta(days=7)
+#: A shorter question ("pump relay") stands in many texts that do not quote it.
+MIN_QUESTION_CHARS = 12
 
 
 @dataclass
@@ -116,6 +134,135 @@ def figures(found: Found) -> list[str]:
     taken = sum(bool(shown.taken) for shown in proven)
     out.append(f"signals in the proven texts: taken words {taken}, {', '.join(signals)}")
     return out
+
+
+@dataclass
+class Drawn:
+    """The cases and notes of one count, in the order of the judges' files."""
+
+    cases: list[Shown]
+    notes: list[dict[str, Any]]
+    left_out: dict[str, int]  # why, and how many
+
+    @property
+    def typed(self) -> list[Shown]:
+        return [shown for shown in self.cases if _typed(shown)]
+
+
+def questions(golden: Path | None) -> list[str]:
+    """The questions of the private search test, as :func:`draw` compares them."""
+    try:
+        cases = eval_harness.load_golden(golden)
+    except ValueError as e:  # its text holds nothing of a question (kbcore.eval_golden)
+        raise InvalidOperation(str(e)) from None
+    if not cases:
+        raise InvalidOperation("the search test is missing or empty: name its file with --golden")
+    asked = (_norm(case["q"]) for case in cases)
+    return [question for question in asked if len(question) >= MIN_QUESTION_CHARS]
+
+
+def draw(found: Found, asked: list[str], own: str = "") -> Drawn:
+    """The cases for the judges. ``asked`` are the questions that no case may hold. ``own`` is
+    the project of the KB itself: it never gets more places than its share."""
+    once: dict[str, Shown] = {}
+    for shown in sorted(found.proven, key=lambda s: (s.at, s.uuid)):
+        once.setdefault(shown.proof.prompt.uuid, shown)
+    went_on = [shown for shown in once.values() if shown.steps]
+    pool = [shown for shown in went_on if not holds_question(_words_of(shown), asked)]
+    pool.sort(key=_hash)
+
+    typed = [shown for shown in pool if _typed(shown)]
+    cases = list(typed)
+    if len(typed) > TYPED_CASES:
+        shares = Counter(shown.project for shown in once.values() if _typed(shown))
+        cases = _fill([], typed, TYPED_CASES, MAX_TYPED_OF_SESSION, _places(shares))
+        # What a limit left open goes to the other projects.
+        room = {project: TYPED_CASES for project in shares if project != own}
+        cases = _fill(cases, typed, TYPED_CASES, MAX_TYPED_OF_SESSION, room)
+    others = [shown for shown in pool if not _typed(shown)]
+    room = {shown.project: MAX_OTHER_OF_PROJECT for shown in others}
+    cases += _fill([], others, OTHER_CASES, MAX_OTHER_OF_SESSION, room)
+
+    new = recall_log.new_notes(found.until - NOTES_FROM, found.until, 2 * NOTES)
+    notes = [n for n in new if not holds_question(f"{n['title']}\n{n['body']}", asked)]
+    left_out = {
+        "a second text of the same prompt": len(found.proven) - len(once),
+        "the session ended at the prompt": len(once) - len(went_on),
+        "a question of the search test": len(went_on) - len(pool) + len(new) - len(notes),
+    }
+    return Drawn(sorted(cases, key=_place), notes[:NOTES], left_out)
+
+
+def drawn_figures(drawn: Drawn, own: str) -> list[str]:
+    """What was drawn, in numbers. The only project that is named is ``own``."""
+    typed = drawn.typed
+    projects = len({shown.project for shown in typed})
+    out = [
+        f"drawn: {len(typed)} typed cases from {projects} projects,"
+        f" {len(drawn.cases) - len(typed)} other cases, {len(drawn.notes)} notes"
+    ]
+    if own:
+        out.append(f"typed cases of {own}: {sum(shown.project == own for shown in typed)}")
+    out.append(f"left out: {', '.join(f'{why} {n}' for why, n in drawn.left_out.items())}")
+    return out
+
+
+def holds_question(text: str, asked: Iterable[str]) -> bool:
+    text = _norm(text)
+    return any(question in text for question in asked)
+
+
+def _words_of(shown: Shown) -> str:
+    prompt = shown.proof.prompt
+    parts = [prompt.before, prompt.text, *(note.says for note in shown.notes)]
+    return "\n".join([*parts, *(text for _, text in shown.steps), shown.last, shown.next])
+
+
+def _typed(shown: Shown) -> bool:
+    return shown.proof.prompt.kind == TYPED
+
+
+def _hash(shown: Shown, salt: str = "") -> str:
+    return hashlib.sha256((salt + shown.uuid).encode("utf-8", "replace")).hexdigest()
+
+
+def _place(shown: Shown) -> str:
+    """Where a case stands in the files. With the hash that chose it, a kind of which only a few
+    were chosen would stand together in the first file."""
+    return _hash(shown, "place ")
+
+
+def _fill(
+    cases: list[Shown],
+    pool: Iterable[Shown],
+    places: int,
+    of_session: int,
+    of_project: Mapping[str, int],
+) -> list[Shown]:
+    """``cases`` and more of ``pool``, in its order, until there are ``places`` of them."""
+    cases = list(cases)
+    taken = {shown.uuid for shown in cases}
+    sessions = Counter(shown.session for shown in cases)
+    projects = Counter(shown.project for shown in cases)
+    for shown in pool:
+        room = projects[shown.project] < of_project.get(shown.project, 0)
+        room = room and sessions[shown.session] < of_session and len(cases) < places
+        if room and shown.uuid not in taken:
+            cases.append(shown)
+            sessions[shown.session] += 1
+            projects[shown.project] += 1
+    return cases
+
+
+def _places(shares: Mapping[str, int]) -> dict[str, int]:
+    """The typed cases of each project: its share of all, the largest remainders rounded up."""
+    whole = sum(shares.values())
+    exact = {project: TYPED_CASES * n / whole for project, n in shares.items()}
+    places = {project: int(share) for project, share in exact.items()}
+    rest = sorted(exact, key=lambda project: (places[project] - exact[project], project))
+    for project in rest[: TYPED_CASES - sum(places.values())]:
+        places[project] += 1
+    return places
 
 
 def _tally(values: Iterable[str]) -> str:

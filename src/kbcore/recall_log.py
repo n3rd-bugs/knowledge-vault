@@ -10,9 +10,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Any
 
-from kbcore import scope
+from kbcore import read_mask, scope
 from kbcore.bench_pairs import _read_only
+from kbcore.models import CodeRef
 from kbcore.render import one_line
 from kbcore.scrub import scrub
 from kbcore.summary_need import HOOK_TOOLS
@@ -23,6 +25,8 @@ from kbcore.summary_need import HOOK_TOOLS
 TOOLS = (*HOOK_TOOLS, "cli.search", "mcp.kb_search")
 #: A transcript is sent at a compaction or at the end of its session, often a day later.
 SENT_LATER_DAYS = 2
+#: So much of a new note is read. Its credentials are hidden before it is cut to this length.
+BODY_CHARS = 3_000
 
 
 @dataclass(frozen=True)
@@ -96,4 +100,35 @@ def asked(since: datetime, until: datetime) -> list[Asked]:
     return [
         Asked(at, query, tuple(ids), tuple(titles[i] for i in ids), tuple(days[i] for i in ids))
         for at, query, ids in rows
+    ]
+
+
+@read_mask.masked
+def new_notes(since: datetime, until: datetime, limit: int) -> list[dict[str, Any]]:
+    """Notes of this time that nobody has confirmed yet, in the order of the hash of their
+    number: it says nothing about them, and it is the same at every call."""
+    scope.require_owner("reading the notes of every project")
+    room = BODY_CHARS + read_mask.MARGIN
+    with _read_only() as conn:
+        rows = conn.execute(
+            "SELECT i.id, i.type, i.project, i.created_at, i.title, left(i.body, %s), i.tags,"
+            " i.meta->'code_ref' FROM items i JOIN sources s ON s.id = i.source_id"
+            " WHERE i.status = 'active' AND s.trust = 'unverified'"
+            " AND i.type NOT IN ('summary', 'report') AND i.created_at >= %s AND i.created_at < %s"
+            " ORDER BY md5(i.id::text) LIMIT %s",
+            (room, since, until, limit),
+        ).fetchall()
+    return [
+        {
+            "id": i,
+            "type": kind,
+            "project": project,
+            "day": f"{at.astimezone(UTC):%Y-%m-%d}",
+            "title": title,
+            # Where it was cut, half a credential could stand: that word goes.
+            "body": body if len(body) < room else (body.rsplit(None, 1) or [""])[0],
+            "tags": list(tags),
+            "anchor": CodeRef(**ref).render() if ref else "",
+        }
+        for i, kind, project, at, title, body, tags, ref in rows
     ]

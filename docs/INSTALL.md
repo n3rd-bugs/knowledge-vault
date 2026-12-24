@@ -365,7 +365,8 @@ What a new machine gets from these files, and what not:
 
 1. Do step 1 above, and step 3 without its two `ollama pull` lines. Leave out steps 2, 4 and 5: the settings come from
    the copy, and the rest comes below, in another order. Install `age` too: `sudo apt install age`. The home folder must
-   have the same path as before, because the database holds full paths to the originals.
+   have the same path as before, because the database holds full paths to the originals. The disk needs fifteen times
+   the size of the dump as free space.
 
    **You see** version 2.24 or newer with `docker compose version`, and the old path with `echo ~`.
 

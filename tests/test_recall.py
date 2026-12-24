@@ -34,6 +34,7 @@ from kbcore.config import settings
 from kbcore.errors import EmbedderUnavailable, InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.supersede import supersede
+from tests.test_program_text import AS_DATA, CONTINUED, MARKER, NOTICE, ROW, _message, _reminder
 from tests.test_session_mail import _send, _token, as_
 
 pytestmark = pytest.mark.usefixtures("kb")
@@ -321,6 +322,74 @@ def test_only_the_first_part_of_a_long_prompt_is_searched_for(monkeypatch):
     assert asked == [("two words and " + "x" * 5_000)[: recall.QUERY_CHARS]]
 
 
+# ------------------------------------------------------------------- what somebody wrote
+
+
+@pytest.fixture()
+def cut(monkeypatch):
+    monkeypatch.setattr(settings, "kb_program_text", True)
+
+
+@pytest.fixture()
+def asked(monkeypatch) -> list[str]:
+    """What is searched for."""
+    queries: list[str] = []
+    monkeypatch.setattr(recall, "search", lambda query, **kw: queries.append(query) or [])
+    return queries
+
+
+SILENT = {
+    "only a reminder": _reminder(),
+    "a notice": NOTICE,
+    "a notice behind a marker": f"{MARKER}\n{AS_DATA}\n{NOTICE}",
+    "after a compaction": f"{CONTINUED}\n\nSummary: {PROMPT}",
+    "no topic": "Whats current status",
+    "a message without a topic": _message("yes, push it now"),
+}
+
+
+@pytest.mark.parametrize("prompt", SILENT.values(), ids=SILENT)
+def test_a_prompt_that_asks_nothing_brings_nothing_and_is_no_miss(client, cut, prompt):
+    ingest("acme", "note", "Pump table", f"{ROW} {PROMPT} status")
+    r = _post(client, event="prompt", text_b64=_b64(prompt), project="acme", session="s1")
+    assert (r.status_code, r.text) == (200, "\n@kb-recall\n"), "an error sends the hook elsewhere"
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM search_misses").fetchone() == (0,)
+    assert _logged() == []
+
+
+def test_a_prompt_that_was_empty_from_the_start_is_still_refused(client, cut):
+    for text in ("", " \n"):
+        assert _post(client, event="prompt", text_b64=_b64(text)).status_code in (400, 422)
+
+
+def test_exactly_what_somebody_wrote_is_searched_for(cut, asked):
+    recall.recall("prompt", f"{_reminder()}\n{_message()}\n{MARKER}\n{AS_DATA}", "acme")
+    long = "The pump table " + "x" * 5_000
+    recall.recall("prompt", _message(long), "acme")
+    recall.recall("prompt", _message(long)[:4_000], "acme")
+    assert asked == [ROW, long[: recall.QUERY_CHARS], long[: recall.QUERY_CHARS]]
+
+
+def test_a_message_of_another_session_finds_what_it_is_about(cut):
+    table = ingest("acme", "gotcha", "Pump table", "Row 7 of the pump table is made by hand.")
+    ingest("acme", "gotcha", "Messages", "Cross-session message from another session: relayed.")
+    said = recall.recall("prompt", _message(), "acme")
+    assert said.ids[0] == table
+
+
+def test_the_text_of_a_start_is_searched_for_as_it_is(cut, asked):
+    recall.recall("start", "continue with step 2", "acme")
+    recall.recall("start", _reminder(), "acme")
+    assert asked == ["continue with step 2", " ".join(_reminder().split())]
+
+
+def test_without_the_setting_every_text_is_searched_for_as_it_came(asked):
+    for prompt in SILENT.values():
+        recall.recall("prompt", prompt, "acme")
+    assert asked == [" ".join(prompt.split())[: recall.QUERY_CHARS] for prompt in SILENT.values()]
+
+
 # ------------------------------------------------------------------- without the embedder
 
 
@@ -376,6 +445,14 @@ def test_unread_mail_is_announced_in_numbers_also_when_nothing_was_found(pc):
     with as_(pc):
         recall.recall("reset", session="s1")
         assert recall.recall("prompt", "tulips and daffodils", "trader", "s1", "-").ids == [note]
+
+
+def test_a_prompt_that_asks_nothing_still_hears_of_its_mail(pc, cut, asked):
+    _mail()
+    with as_(pc):
+        said = recall.recall("prompt", "yes, push it now", pc.split("@")[0], "s1", "-")
+    assert said.text.startswith("[KB mail] 1 new message: ") and "\n" not in said.text
+    assert (said.ids, said.left_out, asked) == ([], 0, [])
 
 
 def test_a_session_with_a_name_hears_of_its_own_mail(pc):

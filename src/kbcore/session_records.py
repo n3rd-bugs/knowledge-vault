@@ -11,7 +11,8 @@ transcripts (2026-12-23). Three kinds of record hold words that a person or an a
   text between two turns is an ordinary ``user`` record.
 
 Everything else is machinery: tool calls and their results, file snapshots, settings. So are
-the notices about background commands: only the report of an agent is read (:func:`_report`).
+the notices about background commands: only the report of an agent is read
+(:func:`kbcore.program_text.report`).
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ import json
 import re
 from collections.abc import Iterator
 from typing import Any
+
+from kbcore import program_text
 
 #: A piece of a transcript in which nobody said anything is a few KB of bookkeeping (19 in three
 #: weeks, the largest 6 KB). In a larger one the words are there and this module missed them.
@@ -30,9 +33,7 @@ FEW_WORDS = 0.001
 #: What arrives while a session works: a message (typed, or from another session) or the report
 #: of a background task. Other modes are commands for the program itself.
 _SPOKEN_MODES = ("prompt", "task-notification")
-_NOTICE = "<task-notification>"
-_RESULT = re.compile(r"<result>(.*)</result>", re.DOTALL)
-_SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
+_NOTICE = program_text.NOTICE
 _ANSWER = "Answer: "
 #: A question that asks for a credential. The scrubber knows one by its form or by the word
 #: before it, and here that word stands in another line.
@@ -148,19 +149,7 @@ def _blocks(content: Any, notices: bool) -> str:
     if not isinstance(content, str):
         return ""
     text = content.strip()
-    return _report(text) if text.startswith(_NOTICE) and not notices else text
-
-
-def _report(notice: str) -> str:
-    """An agent's report without its envelope. Empty for the other notices of the program: a
-    command that ended, or an ``<event>``, which is a line that a watched command printed and
-    therefore tool output, whatever it says."""
-    found = _RESULT.search(notice)
-    if found is None or "<event>" in notice[: found.start()]:
-        return ""
-    title = _SUMMARY.search(notice, 0, found.start())
-    parts = (title[1].strip() if title else "", found[1].strip())
-    return "\n".join(part for part in parts if part)
+    return program_text.report(text) if text.startswith(_NOTICE) and not notices else text
 
 
 def _dialog(result: Any) -> str:

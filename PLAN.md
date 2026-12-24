@@ -317,6 +317,9 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
 
 - Up to five notes at a start and three for a prompt, found by the first 240 characters of the text. Notes of the
   session's own project are preferred (`boost_project`), and no other is hidden. Topic summaries stay out.
+- With `KB_PROGRAM_TEXT` (off by default) a prompt is searched for by what somebody wrote, without the sentences that
+  Claude Code itself puts around it (`program_text.py`). One that names no topic, such as "continue", brings no notes
+  (`recall_topic.py`), and neither does the notice of a background task or the text after a compaction.
 - One line a note, with its trust, project, date and number, so that the session can open or replace it. A text of at
   most 400 characters is shown whole, of a longer one the passage that matched.
 - A session is shown a note once. After a compaction the hook says so, and it may come again. The server keeps this in

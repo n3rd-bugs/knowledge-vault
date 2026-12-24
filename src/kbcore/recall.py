@@ -12,6 +12,9 @@ machine.
   shown: after a restart of the server a note may come a second time.
 * An embedder that is away, a search that finds nothing and a caller without a mailbox are
   ordinary answers, never an error.
+* WHAT SOMEBODY WROTE IS SEARCHED FOR (``KB_PROGRAM_TEXT``, off by default): the sentences that
+  Claude Code puts around a prompt are not (:mod:`kbcore.program_text`), and a prompt that names
+  no topic (:mod:`kbcore.recall_topic`) brings no notes, only the word about unread mail.
 """
 
 from __future__ import annotations
@@ -21,8 +24,17 @@ import time
 from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
-from kbcore import mail, recall_text, rerank, scope, search_text_only
+from kbcore import (
+    mail,
+    program_text,
+    recall_text,
+    recall_topic,
+    rerank,
+    scope,
+    search_text_only,
+)
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation
@@ -98,10 +110,10 @@ def recall(
         _shown.forget(who)
     if event == "reset":
         return Recalled()
-    query = " ".join(text.split())[:QUERY_CHARS]
-    if event not in PLACES or not query:
+    if event not in PLACES or not text.strip():
         raise InvalidOperation("recall needs an event (prompt, start or reset) and a text")
 
+    query = _query(event, text)
     places, floor = PLACES[event], settings.kb_recall_min_relevance
     seen = _shown.to(who) if session else frozenset()
     found: list[str] = []
@@ -118,7 +130,7 @@ def recall(
         found.extend(recall_text.lines(best, _short_bodies(best)))
         return best[: len(found)]
 
-    hits = search(
+    hits = _search(
         query,
         boost_project=project or None,
         k=LOOK_AT if floor > 0 else places,
@@ -135,6 +147,18 @@ def recall(
     if found:
         parts.append(recall_text.block(event, project, found, search_text_only.note(hits)))
     return Recalled("\n\n".join(parts), [h.item_id for h in hits], left_out)
+
+
+def _query(event: str, text: str) -> str:
+    """The first part of the text. Empty for a prompt in which nobody asks about anything."""
+    typed = event == "prompt" and settings.kb_program_text
+    query = " ".join((program_text.asked(text) if typed else text).split())[:QUERY_CHARS]
+    return "" if typed and not recall_topic.has_topic(query) else query
+
+
+def _search(query: str, **options: Any) -> list[SearchHit]:
+    """What was not asked is not a search that found nothing: no row says so."""
+    return search(query, **options) if query else []
 
 
 @masked

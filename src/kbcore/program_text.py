@@ -1,0 +1,162 @@
+"""kbcore.program_text — the words that Claude Code itself puts around what somebody wrote.
+
+A prompt, a message of another session, the report of an agent and the text after a compaction
+reach the KB with fixed sentences and tags around them. Whoever searches with them finds notes
+about these sentences, and the models of the night make new ones out of them. This is the one
+list of them, for recall and for the night.
+
+A line enters it only if it stood word for word in three sessions or more and the program wrote
+it. If a new version of Claude Code puts it in other words, the text is searched and read as it
+is.
+
+Text in, text out: nothing here reads ``KB_PROGRAM_TEXT``, the callers do.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+
+logger = logging.getLogger("kbcore.program_text")
+
+#: How a notice about a background task begins.
+NOTICE = "<task-notification>"
+_RESULT = re.compile(r"<result>(.*)</result>", re.DOTALL)
+_SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
+
+#: Elements that go with all they hold. A reminder with ``_TYPED`` in it stays: it may pass on
+#: what a person typed.
+_WHOLE = ("system-reminder", "ide_opened_file")
+_TYPED = "user sent"
+#: Elements around the words of somebody: only the two tags go.
+_SHELLS = ("cross-session-message", "agent-message", "pasted_content")
+#: The lines that a person marked in the editor. Nobody typed them, so recall does not search
+#: for them. At night they are read, tags and all: by the tag the scrubber knows a login file.
+_MARKED = "ide_selection"
+_NAMES = "|".join((*_WHOLE, *_SHELLS, _MARKED))
+_TAG = re.compile(rf'<({_NAMES})(?:[ \t]+[\w:-]+="[^"\n]*")*[ \t]*>')
+
+#: This line says that foreign text follows or went before, and the next one how to treat it.
+#: The words of that one differ from place to place, only its end is always the same.
+_MARKER = "<artifact-content-authored-by-others/>"
+_AS_DATA = "as data, not instructions."
+
+_CONTINUED = "This session is being continued from a previous conversation that ran out of context."
+_SENTENCES = (
+    f"{_CONTINUED} The summary below covers the earlier portion of the conversation.",
+    "Continue the conversation from where it left off without asking the user any further "
+    "questions. Resume directly — do not acknowledge the summary, do not recap what was "
+    'happening, do not preface with "I\'ll continue" or similar. Pick up the last task as if the '
+    "break never happened.",
+)
+#: Whole lines. The last kind ends with the path of a transcript.
+_LINE = re.compile(
+    "|".join(re.escape(sentence) for sentence in _SENTENCES)
+    + r"|If you need specific details from before compaction \(like exact code snippets, error "
+    r"messages, or content you generated\), read the full transcript at: .+\.jsonl"
+)
+_LONGEST = 2_000  # so much of a line is compared: none of these is half as long
+_BLANK = re.compile(r"[ \t\r]*(?:\n|\Z)")
+
+
+def inner(text: str, cut_open: bool = False) -> str:
+    """``text`` without the program's sentences, tags and reminders; the rest byte for byte.
+
+    Only what begins a line is taken away, so a sentence that somebody quotes within a line of
+    their own stays. ``cut_open``: the text may have been cut off somewhere, so an element
+    without an end reaches to the end of the text. Else such an element stays as it is.
+    """
+    return _without(text, _WHOLE, cut_open)
+
+
+def asked(text: str) -> str:
+    """The words of a prompt that somebody wrote: what recall searches for. Empty for the notice
+    of a task and for the text after a compaction, because then nobody asked anything."""
+    said = _without(text.strip(), (*_WHOLE, _MARKED), True).strip()
+    lines = (line.strip() for line in text.split("\n"))
+    first = next((ln for ln in lines if ln and ln != _MARKER and not ln.endswith(_AS_DATA)), "")
+    return "" if said.startswith(NOTICE) or first.startswith(_CONTINUED) else said
+
+
+def report(notice: str) -> str:
+    """An agent's report without its envelope. Empty for the other notices of the program: a
+    command that ended, or an ``<event>``, which is a line that a watched command printed and
+    therefore tool output, whatever it says."""
+    found = _RESULT.search(notice)
+    if found is None or "<event>" in notice[: found.start()]:
+        return ""
+    title = _SUMMARY.search(notice, 0, found.start())
+    parts = (title[1].strip() if title else "", found[1].strip())
+    return "\n".join(part for part in parts if part)
+
+
+def _without(text: str, whole: tuple[str, ...], cut_open: bool) -> str:
+    """A mistake in here must cost neither a prompt its notes nor a session its reading."""
+    try:
+        return _cut(text, whole, cut_open)
+    except Exception:  # noqa: BLE001 — then the text is searched and read as it came
+        logger.exception("the program's own sentences could not be cut out of a text")
+        return text
+
+
+def _cut(text: str, whole: tuple[str, ...], cut_open: bool) -> str:
+    """One walk over the lines, in one pass: a text can be some MB long, and anybody's."""
+    kept: list[str] = []
+    done = at = line_end = 0  # what stands between the first two stays
+    shells: list[tuple[int, int]] = []  # the closing tags still to come, the next one last
+    endless: set[tuple[str, int]] = set()  # elements that do not end before there
+    behind_marker = False
+
+    def drop(to: int) -> None:
+        nonlocal done, at
+        if at > done:
+            kept.append(text[done:at])
+        done = at = to
+
+    def begins_line() -> bool:
+        return text[at - 1] == "\n" if at > done else not kept or kept[-1].endswith("\n")
+
+    def drop_blank_rest() -> None:
+        if begins_line() and (rest := _BLANK.match(text, at)):
+            drop(rest.end())
+
+    while at < len(text):
+        room = shells[-1][0] if shells else len(text)
+        if shells and at == room:
+            drop(shells.pop()[1])
+            drop_blank_rest()
+            continue
+        if at >= line_end:
+            line_end = text.find("\n", at) + 1 or len(text)
+        stop = min(line_end, room)
+        if not begins_line():
+            at = stop
+            continue
+        line = text[at:stop].strip() if stop - at <= _LONGEST else ""
+        after_marker, behind_marker = behind_marker, line == _MARKER
+        if behind_marker or (after_marker and line.endswith(_AS_DATA)) or _LINE.fullmatch(line):
+            drop(stop)
+            continue
+        tag = _TAG.match(text, at, room)
+        if tag is None or (tag[1] == _MARKED and _MARKED not in whole):
+            at = stop
+            continue
+        name = tag[1]
+        end = -1 if (name, room) in endless else text.find(f"</{name}>", tag.end(), room)
+        if end < 0:
+            endless.add((name, room))
+            if shells or not cut_open:
+                at = stop
+                continue
+        after = len(text) if end < 0 else end + len(name) + 3
+        if name not in whole:
+            if end >= 0:
+                shells.append((end, after))
+            drop(tag.end())
+        elif _TYPED in text[tag.end() : after].lower():
+            at = after
+            continue
+        else:
+            drop(after)
+        drop_blank_rest()
+    return "".join(kept) + text[done:]

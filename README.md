@@ -167,6 +167,8 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   web proposal corrects was replaced, `kb review promote <id> --replaces <item>` applies the proposal to
   another one. Each promotion records when and by which sign-in it was made, and the morning push counts
   the new ones.
+- `kb review batch` writes the next machine notes, the most shown first, into a private text for Claude Code or
+  Codex to judge, when you have tokens left. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS`.
 
 ### Claude Code session hooks (both directions)
 
@@ -272,7 +274,7 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 `add`, `adr`, `search`, `deep-search`, `get`, `supersede`, `link`, `projects`,
 `project {set,guide}`, `trace`, `similar`, `stats`, `status` (where every Claude session stands, and
 which one waits for you; off until `KB_STATUS_DAYS` is set), `scrub-audit`,
-`review {list,promote,reject,supersede,apply}`, `seed`, `ingest-repo`, `ingest-session`,
+`review {list,promote,reject,supersede,apply,batch}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`.
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no
 `kb timeline` CLI command.)

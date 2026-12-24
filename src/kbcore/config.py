@@ -340,6 +340,13 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # triage verdict instead of re-counting it skipped_target_gone forever. 0 = off.
     kb_triage_invalidate_cap: int = 200
     kb_auto_apply_enabled: bool = True
+    # BATCHES FOR A STRONG MODEL (owner's wish 2026-12-24, kbcore.review_batch): when the owner has
+    # tokens left, Claude Code or Codex reads a text of machine notes and answers with verdicts.
+    # The KB calls no such model itself. This is the most notes one text may hold; 0 switches
+    # `kb review batch`, `kb review verdicts` and their two MCP tools off.
+    kb_review_batch_max: int = 200
+    # The projects whose notes may go to Codex (OpenAI) this way, comma separated. Empty = none.
+    kb_review_codex_projects: str = ""
     # Search-quality regression sentinel (§8): the nightly consolidation replays
     # the golden retrieval eval and flags a hit@5/MRR drop vs the prior run. Set
     # False to skip the eval entirely (kill switch).

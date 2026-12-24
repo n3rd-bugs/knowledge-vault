@@ -11,7 +11,7 @@ from datetime import datetime
 
 import typer
 
-from kbcli import bulk_cmds, expire_cmds, promote_cmds
+from kbcli import batch_cmds, bulk_cmds, expire_cmds, promote_cmds
 from kbcli.repair_shared import _locked_apply
 from kbcore import (
     render,
@@ -46,6 +46,8 @@ review_app.command("promote-runs")(promote_cmds.review_promote_runs)
 # --suggested-rejects dry-run/confirm mode; same ratchet seam as the two above.
 review_app.command("bulk")(bulk_cmds.review_bulk)
 review_app.command("apply-triage")(bulk_cmds.review_apply_triage)
+# Notes for a strong model to judge, a batch at a time.
+review_app.command("batch")(batch_cmds.review_batch_cmd)
 
 
 def _fail(err: Exception) -> None:

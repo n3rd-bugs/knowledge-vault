@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from kbcore import db, review_triage
+from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.review import queue_review
 
@@ -62,3 +64,60 @@ def status(item_id: int) -> tuple[str, str]:
             "WHERE i.id = %s",
             (item_id,),
         ).fetchone()
+
+
+def shown(item_id: int, tool: str = "rest.recall", times: int = 1, days_ago: float = 1) -> None:
+    """``times`` lines in access_log that ``tool`` wrote about the note."""
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO access_log (item_id, tool, ts) "
+            "SELECT %s, %s, now() - make_interval(secs => %s) FROM generate_series(1, %s)",
+            (item_id, tool, days_ago * 86400, times),
+        )
+
+
+def close_to_x(item_id: int, cosine: float, axis: int = 1) -> None:
+    """Place the note at this cosine from the first axis, and away from others on ``axis``."""
+    vector = [0.0] * settings.kb_embed_dim
+    vector[0], vector[axis] = cosine, math.sqrt(1 - cosine**2)
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE chunks SET embedding = %s::vector WHERE item_id = %s",
+            ("[" + ",".join(map(str, vector)) + "]", item_id),
+        )
+
+
+def stamps(code: str) -> dict[int, dict[str, Any]]:
+    """What the batch wrote about each of its notes: item id -> stamp, with its queue id."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT item_id, id, detail->'batches'->%s FROM review_queue "
+            "WHERE detail->'batches' ? %s",
+            (code, code),
+        ).fetchall()
+    return {item_id: {"qid": qid, **stamp} for item_id, qid, stamp in rows}
+
+
+def handed_out(code: str, hours_ago: float) -> None:
+    """Let the batch be that old."""
+    at = (datetime.now(UTC) - timedelta(hours=hours_ago)).isoformat()
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE review_queue SET detail = "
+            "jsonb_set(detail, ARRAY['batches', %s, 'at'], to_jsonb(%s::text)) "
+            "WHERE detail->'batches' ? %s",
+            (code, at, code),
+        )
+
+
+def everything() -> list[tuple]:
+    """Every note and every row, to see that something changed nothing."""
+    with db.connect() as conn:
+        return [
+            *conn.execute(
+                "SELECT i.id, i.status, i.body, i.updated_at, i.superseded_by, s.trust "
+                "FROM items i LEFT JOIN sources s ON s.id = i.source_id ORDER BY i.id"
+            ).fetchall(),
+            *conn.execute("SELECT id, resolved, detail FROM review_queue ORDER BY id").fetchall(),
+            *conn.execute("SELECT * FROM relations ORDER BY id").fetchall(),
+        ]

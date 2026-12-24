@@ -84,6 +84,11 @@ class SettingsViews:
         return [u.strip() for u in self.kb_oauth_redirects.split(",") if u.strip()]
 
     @property
+    def review_codex_projects(self) -> list[str]:
+        """`KB_REVIEW_CODEX_PROJECTS` parsed: whose notes Codex may read in a review batch."""
+        return [p.strip() for p in self.kb_review_codex_projects.split(",") if p.strip()]
+
+    @property
     def embed_url(self) -> str:
         """The embedder endpoint — its own host when set, else the main one."""
         return (self.kb_embed_url or self.ollama_url).rstrip("/")

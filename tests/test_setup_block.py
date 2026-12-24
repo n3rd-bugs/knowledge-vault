@@ -255,13 +255,24 @@ def test_without_a_signed_set_it_ends_with_an_error(machine, url, shelf, monkeyp
     assert machine.files() == before and _tokens(machine) == ["KB_TOKEN_ACME"]
 
 
+def _guide() -> str:
+    code = enrolment.IssuedCode("kbe_" + "0" * 32, datetime.now(UTC), True, "owner", "acme")
+    return tools_setup.build_setup_guide(enrol=code)
+
+
 @pytest.mark.parametrize("name", ["README.md", "SHARING.md"])
 def test_the_guides_show_the_same_block(name):
-    code = enrolment.IssuedCode("kbe_" + "0" * 32, datetime.now(UTC), True, "owner", "acme")
-
     def commands(text: str) -> list[str]:
         block = re.search(r"mkdir -p ~/\.claude/kb-setup.*?\nfi\b", text, re.S)
         return block.group(0).replace("\\\n", " ").split()
 
-    guide = tools_setup.build_setup_guide(enrol=code)
-    assert commands((REPO / name).read_text()) == commands(guide)
+    assert commands((REPO / name).read_text()) == commands(_guide())
+
+
+@pytest.mark.parametrize("name", ["the tool", "README.md", "SHARING.md"])
+def test_it_has_no_comment_because_of_the_shell_of_a_mac(name):
+    """zsh takes a pasted `#` for a command and `~15` for a folder. Of a block with "# ... expires
+    in ~15 min" it ran nothing at all, so nobody could set up a Mac by hand."""
+    text = _guide() if name == "the tool" else (REPO / name).read_text()
+    block = re.search(r"```bash\n(export KB_(?:REST_URL|ENROL_CODE)=.*?)```", text, re.S).group(1)
+    assert "kb-trust" in block and "#" not in block

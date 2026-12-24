@@ -245,15 +245,14 @@ machine that still uses it is refused (it came through the tunnel).
 ## 2.5 Enrolment codes
 
 A machine sets itself up, and later gets the token of each further project, by
-redeeming a **one-time code** (`kbe_…`) rather than by having a bearer pasted into it:
+redeeming a **one-time code** (`kbe_…`) rather than by having a bearer pasted into it. `kb_setup`
+prints this block with a code that works for about 15 minutes:
 
 ```bash
-export KB_ENROL_CODE=kbe_…            # from kb_setup; single use, ~15 min
+export KB_ENROL_CODE=kbe_…
 export KB_REST_URL=https://api.<host>
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 if [ -s ~/.claude/kb-trust/allowed_signers ]; then
-  # This machine takes signed scripts only. An update that is running ends first, and if the
-  # scripts here are not the installed ones, the newest signed release comes first.
   for i in 1 2 3 4 5 6; do [ ! -e .update.lock ] || sleep 10; done
   if [ ! -s install.sh ] || LC_ALL=C diff -q . ~/.claude/hooks | grep -q '^Files'; then
     bash ~/.claude/hooks/update.sh
@@ -303,12 +302,12 @@ the new one. If you know of no such change, ask the owner of the KB before you d
 **On a machine that is set up already** the same block is for one more project: it adds or
 replaces that project's `KB_TOKEN_<PROJECT>` line in `~/.claude/kb-tokens.env` and nothing
 else; `kb-flush.env` stays. It fetches no scripts there, because what a new machine fetches is not
-signed. It runs the installer that the last update left in `~/.claude/kb-setup`; only when the
-scripts there are not the installed ones, `update.sh` brings the newest signed release first. A
-machine with older hooks does not know the KB's key yet: it gets the current scripts, and the key
-with them. The code works where `kb-flush.env` names the same KB over REST. In LOCAL, MCP or
-CONNECTOR mode it is not used. Whenever no token is added, the last lines of the output say why,
-and the exit code is 3.
+signed. It waits for an update that is running, and runs the installer that the last update left in
+`~/.claude/kb-setup`; only when the scripts there are not the installed ones, `update.sh` brings the
+newest signed release first. A machine with older hooks does not know the KB's key yet: it gets the
+current scripts, and the key with them. The code works where `kb-flush.env` names the same KB over
+REST. In LOCAL, MCP or CONNECTOR mode it is not used. Whenever no token is added, the last lines of
+the output say why, and the exit code is 3.
 
 **A grantee's code** gives a token with that person's own access to all their projects, called
 `<person>-<machine>`. A new machine uses it for every project; on one that is set up it goes into

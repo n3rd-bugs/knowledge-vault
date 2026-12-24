@@ -141,16 +141,18 @@ def build_setup_guide(
             else "a credential for THIS MACHINE carrying exactly your own grants, "
             "revocable on its own"
         )
+        # Without a comment: the shell of a Mac (zsh) takes a pasted `#` for a command and `~15` for
+        # a folder, and of a block with "# ... expires in ~15 min" it ran nothing at all.
         enrol_block = f"""
 ## Set this machine up (one block, nothing to copy by hand)
 
+The code in it works once, for about {mins} minutes.
+
 ```bash
 export KB_REST_URL={url}
-export KB_ENROL_CODE={enrol.code}   # single use, expires in ~{mins} min
+export KB_ENROL_CODE={enrol.code}
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 if [ -s ~/.claude/kb-trust/allowed_signers ]; then
-  # This machine takes signed scripts only. An update that is running ends first, and if the
-  # scripts here are not the installed ones, the newest signed release comes first.
   for i in 1 2 3 4 5 6; do [ ! -e .update.lock ] || sleep 10; done
   if [ ! -s install.sh ] || LC_ALL=C diff -q . ~/.claude/hooks | grep -q '^Files'; then
     bash ~/.claude/hooks/update.sh
@@ -165,22 +167,25 @@ else
   done
   bash install.sh
 fi && {{
-  ~/.claude/hooks/kb-flush-backfill.sh          # what this box never captured
-  ~/.claude/hooks/kb-flush-backfill.sh --push   # send it
+  ~/.claude/hooks/kb-flush-backfill.sh
+  ~/.claude/hooks/kb-flush-backfill.sh --push
 }}
 ```
 
-That fetches the hooks, redeems the code for {auth}, and registers the hooks. The project is
+That fetches the hooks, redeems the code for {auth}, and registers the hooks. The last two
+commands show what this machine never captured, and send it. The project is
 **`{enrol.project}`**: the hooks file a folder under its name in lower case, with `-` for whatever
 is no letter or digit. The installer's `config:` line says how this machine sends.
 
 **For each further project** run the block of a new `kb_setup(project=...)`: on a machine that knows
-this KB's key (`~/.claude/kb-trust`) it adds that project's token and leaves the rest alone. A
-machine with older hooks gets the current scripts and the key as well. `export KB_MACHINE=<name>`
-first if another machine has the same host name (Git Bash and WSL on one PC, cloned VMs).
+this KB's key (`~/.claude/kb-trust`) it adds that project's token and leaves the rest alone. Such a
+machine takes signed scripts only: the block waits for an update that is running, and gets the
+newest signed release if the scripts in `~/.claude/kb-setup` are not the installed ones. A machine
+with older hooks gets the current scripts and the key as well. `export KB_MACHINE=<name>` first if
+another machine has the same host name (Git Bash and WSL on one PC, cloned VMs).
 
-If no token was added, the installer's last lines say why (exit code 3). A code works once and
-not for long: ask for a new one rather than reusing this message.
+If no token was added, the installer's last lines say why (exit code 3). Ask for a new code rather
+than reusing this message.
 """
     else:
         why = no_code or (

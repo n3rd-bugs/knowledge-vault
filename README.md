@@ -172,8 +172,6 @@ enrolment code**; the machine then fetches the scripts and credentials itself (s
 export KB_ENROL_CODE=kbe_…   KB_REST_URL=https://api.<host>
 mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
 if [ -s ~/.claude/kb-trust/allowed_signers ]; then
-  # This machine takes signed scripts only. An update that is running ends first, and if the
-  # scripts here are not the installed ones, the newest signed release comes first.
   for i in 1 2 3 4 5 6; do [ ! -e .update.lock ] || sleep 10; done
   if [ ! -s install.sh ] || LC_ALL=C diff -q . ~/.claude/hooks | grep -q '^Files'; then
     bash ~/.claude/hooks/update.sh
@@ -189,6 +187,10 @@ else
   bash install.sh
 fi
 ```
+
+The first branch is for one more project on a machine that takes signed scripts only
+([SHARING.md §2.5](SHARING.md#25-enrolment-codes)). A new machine, or one with older hooks, takes the
+second.
 
 `install.sh` registers **five** events (one dispatcher hook each) and auto-detects the transport,
 first match winning:

@@ -70,8 +70,8 @@ A machine that was not set up sends nothing, and neither does one that has no to
 then the next session is told how to get one. The transcripts of sub-agents are not sent.
 
 To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`.
-From then on nothing goes to the KB and nothing comes from it, neither in open sessions nor through
-the timer. Once the file is back, the text from in between is sent too.
+From then on they send nothing and ask for nothing, in open sessions and by the timer too. Once the
+file is back, the text from in between is sent. The KB's tools stay on: switch them off in `/mcp`.
 
 The text goes over **REST**, or over **MCP** where a bearer is taken, in pieces of 700 KB that end at
 a line; a checkpoint per session says how far the KB has it. Two other ways send only before a

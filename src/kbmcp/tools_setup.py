@@ -160,8 +160,8 @@ problem shows up**; the next session is told about it:
 A piece that failed is sent again with the next firing, from exactly where it stopped.
 
 To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`.
-From then on nothing goes to the KB and nothing comes from it, neither in open sessions nor through
-the timer. Once the file is back, the text from in between is sent too.
+From then on they send nothing and ask for nothing, in open sessions and by the timer too. Once the
+file is back, the text from in between is sent. The KB's tools stay on: switch them off in `/mcp`.
 """
 
 

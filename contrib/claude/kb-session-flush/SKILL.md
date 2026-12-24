@@ -75,8 +75,8 @@ are for the owner to say that the KB has all of a session, or has it up to a byt
 Never delete or edit a file in `~/.claude/hooks/state/`: it holds how far each session was sent.
 
 To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`. From then on
-nothing goes to the KB and nothing comes from it, neither in open sessions nor through the timer. Once the file is
-back, the text from in between is sent too.
+they send nothing and ask for nothing, in open sessions and by the timer too. Once the file is back, the text from
+in between is sent. The KB's tools stay on: switch them off in `/mcp`.
 
 ## Which project a session files under
 

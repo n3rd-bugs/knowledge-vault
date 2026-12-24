@@ -237,8 +237,8 @@ In LOCAL mode, on the KB's own server, whole transcripts go into the queue, and 
 details are in [REFERENCE.md](contrib/claude/kb-session-flush/REFERENCE.md) of the hooks.
 
 To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`. From then on
-nothing goes to the KB and nothing comes from it, neither in open sessions nor through the timer. Once the file is
-back, the text from in between is sent too.
+they send nothing and ask for nothing, in open sessions and by the timer too. Once the file is back, the text from
+in between is sent. The KB's tools stay on: switch them off in `/mcp`.
 
 **Windows (Git Bash)** has no such timer: what a killed session left behind waits until a hook runs again. If you
 want one, add a task that runs the sweep every 30 minutes while you are logged on. Run this from Git Bash,

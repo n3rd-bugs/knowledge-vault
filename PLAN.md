@@ -731,12 +731,12 @@ pass in it (`--night`) is refused; so it is when the real one could begin before
 `scripts/offsite_proof.sh` does this with the copies on Drive, which only the owner's recovery key opens. The key comes
 over ssh or is asked for in the terminal. The script fetches the three copies of the newest night that has them all,
 opens them, makes a trial from nothing else, and writes the result into `restore-drill.json`, where the morning push
-finds it. The trial asks the model servers of this server, whatever the settings copy names. A copy that does not
-open or lacks a file, and a vault that does not answer, are a failed drill; another key changes nothing. The key goes
-through pipes only: it is in no file, argument, output or swap (without a systemd scope that keeps off the swap, the
-script stops before it reads the key). What it opened, the settings among it, lies in `~/kb/trial/proof` only while it
-runs. A local drill keeps the date of the last proof. With `KB_OFFSITE_PROOF_DAYS` above 0, the push of the weekly day
-asks for the key when that date is older, or when there is none.
+finds it. The trial asks the model servers of this server, whatever the settings copy names. A copy that does not open
+or lacks a file, and a vault that does not answer, are a failed drill; another key changes nothing. The key goes through
+pipes only: it is in no file, argument, output or swap (without a systemd scope that keeps off the swap, the script
+stops before it reads the key). What it opened, the settings among it, lies in `~/kb/trial/proof` only while it runs;
+after a power cut `--clean` takes it away. A local drill keeps the date of the last proof. With `KB_OFFSITE_PROOF_DAYS`
+above 0, the push of the weekly day asks for the key when that date is older, or when there is none.
 
 `make rescue DIR=…` brings the vault back on an empty machine, from the three copies of one night. It refuses, before it
 changes anything, where there is a container `kb-db`, its volume, an `.env` or a file in `~/kb/raw`, and where the

@@ -8,6 +8,7 @@
 #
 #   --fetch   only fetch the copies, which needs no key and takes some minutes. A proof within a
 #             day then begins with the key.
+#   --clean   only take away what was fetched, and what a proof left open that was killed.
 #
 # It fetches the dump, the originals and the settings of the newest night that has all three, opens
 # them with the key (open_copies.sh), makes a throwaway vault from nothing else (trial.sh; it asks
@@ -34,9 +35,8 @@ say() { echo "proof: $*"; }
 refuse() { echo "proof: REFUSED — $*" >&2; exit 2; }
 
 case "${1:-}" in
-  "") ;;
-  --fetch) ;;
-  *) refuse "unknown argument '$1' (only --fetch)" ;;
+  "" | --fetch | --clean) ;;
+  *) refuse "unknown argument '$1' (--fetch or --clean)" ;;
 esac
 [[ -f "${ENV_FILE}" ]] || refuse "there is no ${ENV_FILE}"
 # shellcheck disable=SC1090
@@ -79,6 +79,11 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p -- "${PROOF}"
 : > "${PROOF}/${MARKER}"
 rm -rf -- "${OPEN}" # of a proof that was killed
+if [[ "${1:-}" == --clean ]]; then
+  DONE=1 # so the fetched copies go too
+  say "nothing of an earlier proof is left"
+  exit 0
+fi
 
 # --- the copies as they lie on Drive ---------------------------------------------------------------
 if [[ -z "$(find "${SEALED}/fetched" -mmin -1440 2>/dev/null)" ]]; then

@@ -407,6 +407,23 @@ def test_a_proof_that_is_cut_off_leaves_nothing_open(small, when, name):
     assert whole == (when != "it fetches"), "only whole copies are used again"
 
 
+def test_what_a_power_cut_left_open_goes_with_one_command(small):
+    proc = subprocess.Popen(
+        small.proof_command(), env=small.env | {"STUB_HANG": "1"}, stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True,
+    )  # fmt: skip
+    proc.stdin.write(small.key.encode())
+    proc.stdin.close()
+    _until(small.stub / "hangs", proc)
+    os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+    assert (small.proof / "drive" / "settings" / ".env").exists(), "nobody was there to clean up"
+    done = small.prove("--clean", key="")
+    assert (done.returncode, done.stderr) == (0, "") and small.nothing_open()
+    assert not small.proof.exists() and small.written_down() is None
+    assert small.fetched() == FILES, "nothing is fetched for it"
+
+
 @sealed
 def test_a_connection_that_breaks_is_no_failed_proof(small):
     proc = subprocess.Popen(

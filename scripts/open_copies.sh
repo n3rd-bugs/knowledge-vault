@@ -50,7 +50,8 @@ if ! away_from_swap; then
   [[ -z "${KB_OPEN_IN_SCOPE:-}" ]] || refuse "the scope may still use the swap (no memory controller?)"
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   scope=(systemd-run --user --scope --quiet -p MemorySwapMax=0 --)
-  "${scope[@]}" true </dev/null >&2 || refuse "systemd gives no scope without swap"
+  "${scope[@]}" true </dev/null >&2 ||
+    refuse "systemd gives no scope without swap. Log in as this user over ssh, or: sudo swapoff -a"
   made=()
   for recipient in ${made_for[@]+"${made_for[@]}"}; do made+=(--made-for "${recipient}"); done
   KB_OPEN_IN_SCOPE=1 exec "${scope[@]}" bash "${BASH_SOURCE[0]}" ${made[@]+"${made[@]}"} "$@"

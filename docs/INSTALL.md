@@ -203,8 +203,9 @@ Get-Content kb-backup-recovery-key.txt | ssh SERVER kb/repo/scripts/offsite_proo
 
 It makes a vault from the three files on Drive alone, asks it, and deletes everything. That needs twelve times the size
 of the dump as free disk space. `scripts/offsite_proof.sh --fetch`, up to a day before, does the download without the
-key. The key is in memory only while the files are opened. Never paste it into a chat: chats go into the vault. If the
-settings copy has a key of its own, send both. `KB_OFFSITE_PROOF_DAYS` in `.env` reminds you.
+key; `--clean` takes it away again. The key is in memory only while the files are opened. Never paste it into a chat:
+chats go into the vault. If the settings copy has a key of its own, send both. `KB_OFFSITE_PROOF_DAYS` in `.env` reminds
+you.
 
 When all of this works, run `make deploy` once. It also signs the scripts of the session hooks, so that every machine
 can update itself (step 8). Until then the morning push says `HOOKS NOT SIGNED`. A machine that was set up before that

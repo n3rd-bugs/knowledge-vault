@@ -140,6 +140,14 @@ def test_what_is_never_drawn(no_notes):
     }
 
 
+def test_a_question_is_found_in_whatever_way_it_is_written():
+    question = 'what does "half duplex" mean on the bus?'
+    call = json.dumps([{"old": "", "new": f"- q: '{question}'"}])  # each quote with a backslash
+    for text in (call, "What does **half duplex**\nmean, on the bus", question.upper()):
+        assert help_draw.holds_question(f"Edit edits: {text}", [question]), text
+    assert not help_draw.holds_question("what does half duplex mean", [question, "????????????"])
+
+
 def test_only_a_question_that_is_long_enough_is_compared(golden, tmp_path):
     assert help_draw.questions(golden) == [QUESTION]
     for path in (None, tmp_path / "none.yaml"):  # a worktree has no search test
@@ -244,6 +252,14 @@ def test_a_credential_is_hidden_before_a_text_is_cut():
     assert help_pack._start(long, 300) == (long[:299] + " …")
     assert help_pack._end(long, 300) == ("… " + long.strip()[-300:].strip())
     assert help_pack._start(" " * 9000, 300) == help_pack._end("", 300) == "(nothing)"
+
+
+def test_a_word_of_a_credential_is_not_written_down_as_a_taken_word():
+    """Alone and in small letters, the first two have no shape that a rule knows."""
+    for secret in ("AKIA" + "0" * 16, "password=0000zero0000", "ghp_" + "0A" * 18):
+        shown = case(1, taken=["gpio_17", secret.split("=")[-1].lower()])
+        shown.notes = (Note("gotcha · acme", f"Use GPIO_17 with {secret} there", None),)
+        assert help_pack._key("c001", shown)["taken"] == ["gpio_17"]
 
 
 def test_a_note_as_a_judge_reads_it():

@@ -26,7 +26,7 @@ from typing import Any
 
 from kbcore import eval_harness, recall_log
 from kbcore.errors import InvalidOperation
-from kbcore.eval_echo import _norm
+from kbcore.render import one_line
 from kbworker.recall_after import SIGNALS, Session, Shown
 from kbworker.recall_join import (
     NEAR,
@@ -36,6 +36,7 @@ from kbworker.recall_join import (
     REFUTED,
     TYPED,
     Log,
+    letters,
     lines,
 )
 
@@ -163,7 +164,7 @@ def questions(golden: Path | None) -> list[str]:
         raise InvalidOperation(str(e)) from None
     if not cases:
         raise InvalidOperation("the search test is missing or empty: name its file with --golden")
-    asked = (_norm(case["q"]) for case in cases)
+    asked = (one_line(case["q"]) for case in cases)
     return [question for question in asked if len(question) >= MIN_QUESTION_CHARS]
 
 
@@ -215,8 +216,9 @@ def drawn_figures(drawn: Drawn, own: str) -> list[str]:
 
 
 def holds_question(text: str, asked: Iterable[str]) -> bool:
-    text = _norm(text)
-    return any(question in text for question in asked)
+    """Only letters and digits are compared: in a tool call a quote has a backslash before it."""
+    text = letters(text)
+    return any(words in text for words in map(letters, asked) if words)
 
 
 def _words_of(shown: Shown) -> str:

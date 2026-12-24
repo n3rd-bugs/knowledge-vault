@@ -139,7 +139,10 @@ def _page(parts: list[str], what: str) -> str:
 
 
 def _key(name: str, shown: Shown) -> dict[str, Any]:
+    """A taken word stands alone and in small letters, where many rules do not know a credential
+    any more. So it is looked up in the notes after their credentials were hidden."""
     prompt = shown.proof.prompt
+    says = hidden("\n".join(note.says for note in shown.notes)).lower()
     return {
         "case": name,
         "uuid": shown.uuid,
@@ -149,7 +152,7 @@ def _key(name: str, shown: Shown) -> dict[str, Any]:
         "day": f"{shown.at.astimezone(UTC):%Y-%m-%d}",
         "notes": list(shown.proof.ids),
         "signals": {signal: sorted(items) for signal, items in sorted(shown.signals.items())},
-        "taken": shown.taken,
+        "taken": [word for word in shown.taken if word in says],
     }
 
 

@@ -273,8 +273,8 @@ def prove(
     if not at or not same:
         return Proof(NOT_LOGGED, prompts[-1])
     for prompt in prompts:
-        words = _letters(prompt.text)
-        asked = [a for a in same if (q := _letters(a.query)[:QUERY_LETTERS]) and q in words]
+        words = letters(prompt.text)
+        asked = [a for a in same if (q := letters(a.query)[:QUERY_LETTERS]) and q in words]
         soon = prompt.queued or (prompt.at is not None and abs(at - prompt.at) <= SOON)
         if asked and soon:
             best = min(asked, key=lambda a: abs(a.at - at))
@@ -290,6 +290,6 @@ def _same(notes: tuple[Note, ...], asked: Asked) -> bool:
     )
 
 
-def _letters(text: str) -> str:
+def letters(text: str) -> str:
     """Letters and digits only: a line break or a bracket more or less is no difference."""
     return re.sub(r"[\W_]+", "", text.lower())

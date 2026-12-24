@@ -6,7 +6,8 @@
 # per-session offset advances per accepted chunk and is NEVER deleted (a drained
 # SessionEnd leaves offset==size; resumes continue from there); a transcript with
 # no offset is sent from 0 only when it post-dates the box's checkpoint stamp
-# (else refused as "unseeded"); the project is pinned ONCE per session from the
+# (else refused as "unseeded"), and a fork only from where its own text begins
+# (kb_branch_seed, kb_fork_start); the project is pinned ONCE per session from the
 # transcript's first git cwd record. Stop fires every turn, so it passes a GATE
 # first (size 4 MB / 5 min, age 30 min / 64 KB, or a due retry marker) and a
 # closed gate costs nothing: no pin, no git, no token, no network, no log line.
@@ -460,19 +461,27 @@ export -f kb_lock_take kb_lock_touch kb_lock_owned kb_lock_release
 
 # >>> KB FIRST RECORD v1
 # The first record's <field> (cwd or timestamp) scanned from the head of a
-# transcript. Copied BYTE-IDENTICAL into kb-flush-backfill.sh (C7) so the hook
-# and the sweep derive a session's project and its first-seen time from the SAME
-# bytes. jq when there is a jq; python3 otherwise (same chain as the hooks).
-kb_first_record_field() { # <transcript> <cwd|timestamp> -> first record's value
+# transcript, or from the byte <from> on, where a line begins. Copied BYTE-IDENTICAL
+# into kb-flush-backfill.sh (C7) so the hook and the sweep derive a session's
+# project and its first-seen time from the SAME bytes. jq when there is a jq;
+# python3 otherwise (same chain as the hooks).
+kb_records_from() { # <transcript> <from> -> the records there, as many as a scan reads
+  if [ "${2:-0}" -gt 0 ]; then
+    tail -c +"$(($2 + 1))" "$1" 2>/dev/null | head -n "${KB_FLUSH_PIN_SCAN:-200}" 2>/dev/null
+  else
+    head -n "${KB_FLUSH_PIN_SCAN:-200}" "$1" 2>/dev/null
+  fi
+}
+kb_first_record_field() { # <transcript> <cwd|timestamp> [from] -> first record's value
   _kfrf=""
   _kfrk="${2:-cwd}"
   if [ -n "$KB_JQ_BIN" ]; then
-    _kfrf=$(head -n "${KB_FLUSH_PIN_SCAN:-200}" "$1" 2>/dev/null |
+    _kfrf=$(kb_records_from "$1" "${3:-0}" |
       "$KB_JQ_BIN" -r --arg k "$_kfrk" 'select(type == "object") | .[$k] // empty' 2>/dev/null | head -n1)
   fi
   if [ -z "$_kfrf" ]; then
     _kfry="${KB_PY_BIN:-$(command -v python3 2>/dev/null || true)}"
-    [ -n "$_kfry" ] && _kfrf=$(head -n "${KB_FLUSH_PIN_SCAN:-200}" "$1" 2>/dev/null | "$_kfry" -c 'import json,sys
+    [ -n "$_kfry" ] && _kfrf=$(kb_records_from "$1" "${3:-0}" | "$_kfry" -c 'import json,sys
 k=sys.argv[1]
 for line in sys.stdin:
     try: rec = json.loads(line)
@@ -487,7 +496,79 @@ for line in sys.stdin:
 # detached child calls kb_first_record_field (which calls kb_winpath), so BOTH
 # must reach it — an unexported function is "command not found" there, which
 # once made the timestamp probe return empty and the unseeded refusal never fire.
-export -f kb_first_record_field kb_winpath
+export -f kb_records_from kb_first_record_field kb_winpath
+
+# >>> KB FORK v1
+# Where a fork's own text begins. "/branch" and "Fork session" start a transcript with a copy of
+# all that was said before. Since December 2026 Claude Code writes each copied record anew, with
+# another id and with `forkedFrom` = the session and the message that it copied. The bytes that it
+# shares with its original end after a line or two of bookkeeping then, or before the first one, so
+# comparing them (kb_branch_seed, bf_branch_of) is of no use: the whole history went out again, or
+# a fork of a conversation that is older than the trust stamp was refused for good, with all that
+# was said in it since. What was copied is the original's to send; nothing of a fork's own text has
+# the mark. The KB sorts out the copies that do reach it (kbcore/session_copies.py). Copied
+# BYTE-IDENTICAL into kb-flush-backfill.sh, so the hook and the sweep never disagree about it.
+kb_fork_mark() { # one record on stdin -> "<session> <message>" that it was copied from
+  if [ -n "$KB_JQ_BIN" ]; then
+    "$KB_JQ_BIN" -r 'select(type == "object") | .forkedFrom | select(type == "object")
+      | select((.sessionId | type) == "string" and (.messageUuid | type) == "string")
+      | .sessionId + " " + .messageUuid' 2>/dev/null | tr -d '\r'
+  else
+    "${KB_PY_BIN:-python3}" -c 'import json,sys
+try: rec = json.loads(sys.stdin.readline())
+except Exception: rec = None
+src = rec.get("forkedFrom") if isinstance(rec, dict) else None
+if isinstance(src, dict) and isinstance(src.get("sessionId"), str) and isinstance(src.get("messageUuid"), str):
+    sys.stdout.write(src["sessionId"] + " " + src["messageUuid"])' 2>/dev/null
+  fi
+}
+kb_fork_sent() { # <original> <message> <fork> <state dir> [extra root] -> 0: the original sent that message
+  _kfo=$(cat "$4/$1.offset" 2>/dev/null)
+  case "$_kfo" in '' | *[!0-9]*) return 1 ;; esac
+  while IFS= read -r _kfp; do
+    [ -f "$_kfp" ] || continue
+    _kfn=$(LC_ALL=C awk -v m="\"uuid\":\"$2\"" 'index($0, m) { print NR; exit }' "$_kfp" 2>/dev/null)
+    case "$_kfn" in '' | *[!0-9]*) continue ;; esac
+    [ "$(head -n "$_kfn" "$_kfp" | wc -c | tr -d ' ')" -le "$_kfo" ] && return 0
+  done <<KBFORK
+$(dirname "$3")/$1.jsonl
+$(kb_session_copies "$1" "$3" "${5:-}" | cut -d' ' -f2-)
+KBFORK
+  return 1
+}
+kb_fork_start() { # <transcript> <state dir> [extra root] -> "<original> <byte> <cut|whole>"; nothing: no fork
+  [ "${KB_FLUSH_BRANCH_SCAN:-1}" = 1 ] || return 0
+  # grep -c reads to the end: -q would stop early, and `pipefail` in the sweep takes that for "no fork".
+  case "$(kb_records_from "$1" 0 | grep -c '"forkedFrom":{"')" in '' | 0) return 0 ;; esac
+  # The last record with the mark. A tool's result can hold a record of another transcript, so the
+  # mark must be the record's own; if it is not, the one before is looked at. Lines are counted, not
+  # bytes: not every awk counts bytes.
+  _kfl=""
+  for _kfi in $(LC_ALL=C awk 'index($0, "\"forkedFrom\":{\"") { print NR }' "$1" 2>/dev/null | tail -n 50); do
+    _kfl="$_kfi $_kfl"
+  done
+  _kfm=""
+  for _kfi in $_kfl; do
+    _kfm=$(LC_ALL=C sed -n "$_kfi{p;q;}" "$1" 2>/dev/null | kb_fork_mark)
+    [ -n "$_kfm" ] && break
+  done
+  case "$_kfm" in '' | *[!A-Za-z0-9._\ -]* | "$(basename "$1" .jsonl) "*) return 0 ;; esac
+  _kfe=$(head -n "$_kfi" "$1" | wc -c | tr -d ' ')
+  _kfr=cut
+  # The same rule as for a whole transcript: what is older than the stamp may have been sent before.
+  _kfs=$(head -n1 "$2/.checkpoints-trusted-since" 2>/dev/null | tr -d ' \r')
+  _kft=$(kb_first_record_field "$1" timestamp "$_kfe")
+  [ -z "$_kft" ] || { [ -n "$_kfs" ] && [ "$_kft" \> "$_kfs" ]; } || _kfr=whole
+  # A transcript that may be sent from the start is only cut if its original sent all of the copy;
+  # otherwise the KB decides about each record.
+  _kft=$(kb_first_record_field "$1" timestamp)
+  if [ "$_kfr" = cut ] && { [ -z "$_kft" ] || [ "$_kft" \> "$_kfs" ]; }; then
+    kb_fork_sent "${_kfm% *}" "${_kfm#* }" "$1" "$2" "${3:-}" || _kfr=whole
+  fi
+  printf '%s %s %s' "${_kfm% *}" "$_kfe" "$_kfr"
+}
+# <<< KB FORK v1
+export -f kb_fork_mark kb_fork_sent kb_fork_start
 
 # BRANCH / FORK SEED (C1, Appendix C). A copied/resumed transcript shares a byte
 # prefix with the parent that already flushed it. Detect the sibling with the
@@ -600,7 +681,20 @@ kb_branch_seed() {
   BRANCH_OF=$(printf '%s' "$_parent" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-8)
   return 0
 }
-export -f kb_branch_seed
+# The later one of both rules: a fork that shares bytes with its original beyond the last mark is
+# one that an older Claude Code made of a newer one's.
+kb_own_start() { # sets BSEED and BRANCH_OF as kb_branch_seed does
+  kb_branch_seed
+  _kof=$(kb_fork_start "$T" "$STATE")
+  [ -n "$_kof" ] || return 0
+  _kob=${_kof% *}
+  _kob=${_kob#* }
+  [ "${BSEED:-0}" -lt "$_kob" ] || return 0
+  BSEED=""
+  BRANCH_OF=""
+  case "$_kof" in *" cut") BSEED=$_kob BRANCH_OF=$(printf '%s' "$_kof" | cut -c1-8) ;; esac
+}
+export -f kb_branch_seed kb_own_start
 
 # THE offset writer (Appendix B invariant). Every offset write in the bearer
 # child goes through here: it re-checks lock ownership FIRST (a lock lost
@@ -979,12 +1073,12 @@ export -f kb_unseeded_refuse
 kb_decide_offset() {
   BRANCH_OF=""
   if [ ! -f "$OFFF" ]; then
-    kb_branch_seed
+    kb_own_start
     if [ -n "$BSEED" ] && [ "$BSEED" -gt 0 ]; then
       kb_offset_write "$BSEED" noclobber
       OFFSET=$BSEED
       rm -f "$OFF_UNSEEDED"
-      echo "$(date +%FT%T%z) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (copied history already flushed as the parent) ev=$EV sid=$SIDS"
+      echo "$(date +%FT%T%z) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (what it copied is the parent's to send) ev=$EV sid=$SIDS"
       return 0
     fi
     # Trusted-vs-unseeded: a no-offset transcript is sent from 0 only when we can
@@ -1050,11 +1144,11 @@ kb_decide_offset() {
     # (stale, diverged) or a frozen one no copy covers any more (behind): refuse
     # BEFORE anything may seed or restart (KB 49064).
     kb_stale_copy_skip && return 2
-    kb_branch_seed
+    kb_own_start
     if [ -n "$BSEED" ] && [ "$BSEED" -gt 0 ]; then
       kb_offset_write "$BSEED"
       OFFSET=$BSEED
-      echo "$(date +%FT%T%z) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (copied history already flushed as the parent) ev=$EV sid=$SIDS"
+      echo "$(date +%FT%T%z) flush $PROJECT branch of $BRANCH_OF: seeded offset=$BSEED (what it copied is the parent's to send) ev=$EV sid=$SIDS"
     else
       echo "$(date +%FT%T%z) flush $PROJECT transcript shrank ($SIZE < offset $OFFSET) reason=shrank — restarting from 0 ev=$EV sid=$SIDS"
       OFFSET=0

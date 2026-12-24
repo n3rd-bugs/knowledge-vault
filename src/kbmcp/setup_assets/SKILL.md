@@ -303,9 +303,15 @@ that file is **never deleted by an event**: a drained `SessionEnd` leaves it at
 continues from it, and the server refuses a re-send of bytes it already holds for
 that session. The only writers are: `+accepted bytes` after each 2xx chunk, `0`
 when the transcript shrank (logged `reason=shrank`), a branch seed when a new
-transcript turns out to be a copy of a sibling (logged `branch of <parent8>`), and
+transcript begins with a copy of another session (logged `branch of <parent8>`), and
 the owner's `--seed`. A checkpoint is retired only by the hook's daily state
 sweep, and only when its transcript is gone from every Claude Code projects dir.
+
+**Forks.** A fork of a session begins with a copy of all that was said before. Claude
+Code names the original in every copied record (`forkedFrom`), so the hook sends the
+fork from behind the last of them, once the original has sent the rest. That holds for a
+conversation from before the trust stamp too: what is said in its fork today is sent,
+and the old part stays the owner's to decide.
 
 **The trust stamp.** `install.sh` writes `state/.checkpoints-trusted-since`
 (ISO-8601 UTC) exactly once and never moves it. A transcript with no checkpoint

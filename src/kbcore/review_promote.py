@@ -11,7 +11,8 @@ candidates, for the digest's 'promote-worthy' line).
 
 Consolidation output (``summary`` / ``report`` items) is excluded from the
 candidate surface: it is derived from source knowledge, not source knowledge,
-so "verifying" it says nothing a human meant to say.
+so "verifying" it says nothing a human meant to say. So is what the owner said
+himself (``meta.said_by``, kbcore.answers): there is nothing to confirm.
 
 STEERING RESISTANCE (review #4 P1 — access_log is written by ANY grantee's
 searches, and this surface feeds the OWNER's promote decisions):
@@ -72,6 +73,7 @@ _CANDIDATE_FROM = """
     WHERE i.status = 'active'
       AND s.trust = 'unverified'
       AND i.type <> ALL(%(excluded)s)
+      AND i.meta->>'said_by' IS NULL
       AND COALESCE(al.recalls, 0) >= %(min_recalls)s
       AND (%(project)s::text IS NULL OR i.project = %(project)s)
       AND (%(item_type)s::text IS NULL OR i.type = %(item_type)s)

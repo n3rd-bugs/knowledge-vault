@@ -24,8 +24,17 @@ from kbcore.scrub import scrub
 logger = logging.getLogger("kbcore.supersede")
 
 #: What an item's meta says about its OLD text: the quote behind it and how that was repaired,
-#: the names in it that exist nowhere, the secrets taken out of it, and why it was archived.
-_ABOUT_THE_TEXT = ("redactions", "quote", "quote_repair", "unresolved_refs", "archived")
+#: the names in it that exist nowhere, the secrets taken out of it, why it was archived, and
+#: that it holds the owner's own words (kbcore.answers): a correction must not pass for them.
+_ABOUT_THE_TEXT = (
+    "redactions",
+    "quote",
+    "quote_repair",
+    "unresolved_refs",
+    "archived",
+    "said_by",
+    "dialog",
+)
 #: What the nightly notes on a topic summary (consolidation.create_summary).
 _ABOUT_A_SUMMARY = ("topic", "consolidation", "extractor", "source_ids", "source_trust")
 

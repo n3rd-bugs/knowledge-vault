@@ -325,13 +325,15 @@ def trace(node_kind: str, node_id: int, direction: str = "both", depth: int = 2)
 
 
 @read_mask.masked
-def similar(item_id: int, k: int = 5, *, same_project: bool = False) -> list[SimilarHit]:
+def similar(
+    item_id: int, k: int = 5, *, same_project: bool = False, without_answers: bool = False
+) -> list[SimilarHit]:
     """Nearest ACTIVE items to ``item_id`` by lead-chunk cosine (current model).
 
     Excludes the item itself and any duplicate/superseded/archived item (only
     ``status='active'``). The "have I hit this bug before?" primitive — for a
     bug, its fix should surface near the top. ``same_project`` keeps to the project of
-    the item.
+    the item, ``without_answers`` leaves out what the owner said himself (kbcore.answers).
     """
     with connect() as conn:
         # Validate existence first so a stale/guessed id raises a clean NotFound
@@ -357,6 +359,8 @@ def similar(item_id: int, k: int = 5, *, same_project: bool = False) -> list[Sim
         if same_project:
             vis_where += " AND i.project = %(own)s"
             vis_named = {**vis_named, "own": anchor[0]}
+        if without_answers:
+            vis_where += " AND i.meta->>'said_by' IS NULL"
         _tune_vector_scan(conn)  # the rows left out must not use up the first window
         rows = conn.execute(
             f"""

@@ -292,7 +292,8 @@ files and never in git. If either copy fails, the local backup is still there an
 
 Files in `~/kb/inbox/<project>/` become items: text, Markdown, PDF, DOCX, and single source files of the
 types in `watcher_parsers.py`. Trust is `verified`, because a person put them there. The original moves to
-`~/kb/raw`, behind the same filter as its text (§5.1).
+`~/kb/raw`, behind the same filter as its text (§5.1). The same process, kb-worker, looks through the queue every
+ten minutes for what the owner answered in question dialogs (§7.2).
 
 ### 7.2 Sessions (`sessions.py`, `recall.py`, `contrib/claude/kb-session-flush`)
 
@@ -349,12 +350,24 @@ the list holds the sessions of all projects. While the setting is 0, and on a se
 such page and no such tool. `kb status --fill DAYS` reads the pieces that are in the queue already, once after switching
 it on. Every look is counted (`kb tools`: `web.status`, `cli.status`, `kb_status`).
 
-**Answers in question dialogs.** `kb answers` lists what was answered in the question dialogs of Claude Code, word for
-word, with day, project and machine, from the sessions that arrived in the last 14 days (`--days`, `--project`). It
-also says which answers are not worth a note: one that holds a secret or was typed to a question for one, a bare "yes"
-or "go on" whose option has no description, one of fewer than three letters, and one that a program gave. A resumed or
-forked session sends its dialogs again; they count once, because the call keeps its id. The command reads the queue,
-asks no model and changes nothing (`kbworker/answers.py`).
+**Answers in question dialogs.** What the owner answers in a question dialog of Claude Code becomes a note, without a
+model (`answers.py` in `kbcore` and `kbworker`). Every ten minutes kb-worker reads what is new in the queue. An answer
+from a machine in `KB_ANSWER_MACHINES` is stored as a `decision` of its project: the question is the title, the answer
+and the meaning of the chosen option are the text, the day is that of the answer, and the passage stands word for word
+in `meta.quote`. The KB knows the machine by its token, but not who sits at it: the setting is the owner's word that
+only he answers there. It is empty by default, and then nothing is read.
+
+- Such a note is `unverified` like every automatic one, and `meta.said_by` marks it as the owner's own words. No
+  verdict of a model folds or retires it, it waits in no review list, and a correction does not inherit the mark.
+- The same question with the same options, asked again in the same project, has one answer in use, the latest. A
+  confirmed answer is not replaced. Other words or options are another question: both answers stand, with their days.
+- A resumed or forked session sends its dialogs again. They count once, because the call keeps its id.
+- There is no note of an answer that holds a secret or was typed to a question for one, of a bare "yes" or "go on"
+  whose option has no description, of fewer than three letters, and of one that a program gave.
+
+`kb answers` lists the answers of the last 14 days (`--days`, `--project`) with day, project, machine and the number of
+the note, or why there is none; it changes nothing and works with the empty setting too. `kb archive $(kb answers
+--ids) --reason "..."` takes all these notes out of use.
 
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the
@@ -425,12 +438,13 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    the near pairs, and Postgres decides about each (`lead_pairs.py`; 15 seconds for 34,000 notes, where the same
    comparison inside Postgres took half an hour). The contradiction scan in step 5 finds its pairs the same way.
    Before each project both scans ask whether the run must stop; what they do not reach comes on the next night.
+   What the owner answered in a dialog (§7.2) is in neither scan.
 3. Review queue: close what no longer applies, suggest keep or reject, apply rejections after a waiting time,
    let old rows expire. All of it can be undone. Neither side of an open contradiction is retired this way, nor
    the copy that one of them was folded into. The suggestions go first to items that the second judge found
    unsupported (at most half of a batch), then to items that a session was shown, the latest first, then to the
    oldest. The model is told about the judge's doubt; nothing is hidden or rejected because of it.
-   As possible duplicates it is shown items of the same project only.
+   As possible duplicates it is shown items of the same project only, and no answer of the owner (§7.2).
 4. Remove spent enrolment codes and abandoned upload parts.
 5. Topic summaries that matter (`summary_need.py`): one that somebody read since it was written, after three changes
    or one replaced source, any other after ten and half as many as it has sources. A change is a new note, or a source

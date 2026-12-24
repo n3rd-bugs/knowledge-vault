@@ -5,8 +5,9 @@ dropped file through :func:`kbcore.ingest.ingest`. The original bytes are
 archived zstd-compressed under ``KB_RAW`` (that copy is canonical), so the
 inbox file is removed after a successful ingest — or after a duplicate no-op,
 since the archive already holds it. The same loop runs the daily repo docs
-scan over ``KB_GIT_REPOS`` (§7.5) and notices when the nightly pass sends no report
-(:mod:`kbworker.silence_watch`). Run: ``python -m kbworker.watcher``.
+scan over ``KB_GIT_REPOS`` (§7.5), notices when the nightly pass sends no report
+(:mod:`kbworker.silence_watch`) and makes notes of what the owner answered in question dialogs
+(:mod:`kbworker.answers`). Run: ``python -m kbworker.watcher``.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from kbcore.config import settings
 from kbcore.deepsearch import deep_search
 from kbcore.errors import client_text
 from kbcore.ingest import archive_original, ingest
-from kbworker import consolidate, container_watch, eval_cases, reposcan, silence_watch
+from kbworker import answers, consolidate, container_watch, eval_cases, reposcan, silence_watch
 from kbworker.watcher_parsers import is_supported, parse
 
 logger = logging.getLogger("kbworker.watcher")
@@ -174,6 +175,7 @@ def main() -> None:
     last_reposcan: float | None = None  # None ⇒ due immediately at startup
     last_silence: float | None = None
     last_containers: float | None = None
+    last_answers: float | None = None
     try:
         while True:
             scan_inbox()
@@ -189,6 +191,9 @@ def main() -> None:
             if last_containers is None or now - last_containers >= container_watch.CHECK_INTERVAL:
                 container_watch.check(now)
                 last_containers = now
+            if last_answers is None or now - last_answers >= answers.CHECK_INTERVAL:
+                answers.collect()
+                last_answers = now
             time.sleep(POLL_INTERVAL)
     except KeyboardInterrupt:
         pass

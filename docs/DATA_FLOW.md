@@ -38,6 +38,7 @@ flowchart TB
   W -->|"pending until owner promotes"| I
   R -->|"verified, at once"| I
   Q --> D
+  Q -->|"answers of the owner in dialogs,<br/>every 10 min, no model"| I
   D --> I
   T --> I
   D --> T
@@ -114,6 +115,16 @@ skips each window whose exact text is there and reads the rest, so a quiet sessi
 grew costs only its new text. A session that is still being written is first cut back to
 `upto_id`; its later rows are the next piece. A window that changed, or was cut elsewhere
 after a change of `num_ctx`, is read again.
+
+**Answers in question dialogs do not wait for the night.** Every ten minutes kb-worker reads the
+rows behind its marker (`$KB_STATE_DIR/answers.json`), 500 numbers at a time, and makes a note of
+each answer from a machine in `KB_ANSWER_MACHINES`: one search for its address
+(`dialog:<id of the call>#<place>`), one embedding call, one transaction, no language model. Each
+run starts 50 numbers further back, because a row can appear after one with a higher number.
+Without a marker it reads the last 14 days again, and the addresses keep copies out. When the
+embedder is away, the marker stays where it is. The night still reads the same dialogs, but it
+leaves these notes alone: neither the search for duplicates nor the one for contradictions sees
+them, and triage is not shown them.
 
 ## 3 · Nightly
 

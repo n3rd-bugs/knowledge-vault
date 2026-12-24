@@ -83,6 +83,10 @@ class FleetSettings(BaseSettings):
     # The owner's list of all sessions (kbcore.session_state): for how many days a session stands
     # on it with its last words; older ones are folded. 0 or empty = off: nothing is noted.
     kb_status_days: int = 0
+    # Machines at which only the owner answers the question dialogs of Claude Code, as they stand
+    # behind the @ of a token's name; "owner" is the master token. What is answered there becomes
+    # a note with the mark of the owner's own words (kbworker.answers). Empty = no such notes.
+    kb_answer_machines: str = ""
 
     # Projects of one client that read each other: "acme=acme-api,acme-web;globex=...".
     # Tells kbcore which read grants to write (kb project group sync, and new tokens);

@@ -32,6 +32,7 @@ _LEADS = """
 SELECT i.id, vector_send(c.embedding)
 FROM items i JOIN chunks c ON c.item_id = i.id AND c.ord = 0
 WHERE i.project = %(project)s AND i.status = 'active' AND i.type NOT IN ('summary', 'report')
+  AND i.meta->>'said_by' IS NULL
   AND c.embedding IS NOT NULL AND c.embed_model = %(model)s
 ORDER BY i.id
 """
@@ -70,7 +71,8 @@ def lead_pairs(
 
     Consolidation OUTPUT (``summary``/``report``) is excluded: it is not source knowledge to be
     re-consolidated, and nightly reports, near-identical boilerplate at ~0.98 cosine, would
-    collapse into each other and take the audit trail with them.
+    collapse into each other and take the audit trail with them. So is what the owner said
+    himself (``meta.said_by``, :mod:`kbcore.answers`): no model folds or retires his words.
 
     ``skip_judged`` drops pairs already recorded in ``contradiction_judgements`` at the current
     embed model: the contradiction step pays one model call per pair. ``limit`` bounds the

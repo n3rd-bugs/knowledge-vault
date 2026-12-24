@@ -102,7 +102,9 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
     come from :func:`kbcore.graph.similar` (the ``kb_similar`` primitive; active neighbors
     only, which is what a dup target must be), and only from the item's own project: a third
     of all duplicate verdicts named an item of another project, which nothing may apply, and
-    a title written there must not talk the judge into dropping a note here. Per-row taxonomy
+    a title written there must not talk the judge into dropping a note here. Nor is an answer of
+    the owner among them (kbcore.answers): of a cluster of duplicates the oldest is kept, and a
+    model's verdict would fold his words into an older note. Per-row taxonomy
     mirrors the ingest-queue drain: ExtractorUnavailable / EmbedderUnavailable stop the batch
     early (rows stay pending for the next night, no penalty); a row that stores nothing — the
     judge's two draws unparseable (ExtractionFailed) or a validation-rejected verdict — RESTS
@@ -140,7 +142,9 @@ def run_triage(batch: int, should_stop: Callable[[], str | None] | None = None) 
         try:
             similar = [
                 {"id": h.item_id, "title": h.title, "similarity": h.score, "status": "active"}
-                for h in graph.similar(item["id"], k=TRIAGE_SIMILAR_K, same_project=True)
+                for h in graph.similar(
+                    item["id"], k=TRIAGE_SIMILAR_K, same_project=True, without_answers=True
+                )
                 if h.type not in DUP_TARGET_EXCLUDED_TYPES
             ]
             verdict = llm.triage_extraction(item, similar, row["usage_count"], row["attempt"])

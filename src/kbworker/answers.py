@@ -1,26 +1,43 @@
-"""kbworker.answers — the answers in question dialogs, read from the queue without a model.
+"""kbworker.answers — the answers in question dialogs become notes, without a model.
 
 A dialog of Claude Code holds the question, the options with their meaning and the answer word
 for word. This module says what each answer is, who gave it and whether it is worth a note.
+Every ten minutes kb-worker makes notes of what came in from the machines in
+``KB_ANSWER_MACHINES``, where only the owner answers.
+
+``$KB_STATE_DIR/answers.json`` holds the last queue number that was read. Without it the last
+14 days are read again: every answer has an address of its own, so no note is made twice.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from kbcore import answers
 from kbcore.answers import Answer, Row
+from kbcore.config import settings
+from kbcore.errors import DatabaseUnavailable, EmbedderUnavailable
 from kbcore.scrub import scrub
 from kbcore.session_records import PERSON, Answered, answered, asks_secret, records, speaker
 from kbcore.unicode_safe import clean
 
 logger = logging.getLogger("kbworker.watcher")
 
+CHECK_INTERVAL = 600.0  # seconds between two readings of the queue
+MARKER = "answers.json"
+FIRST_DAYS = 14  # how far back an answer can become a note
 STEP = 500  # queue numbers read at once
+#: Every run starts this many numbers before the last one: a row can appear after a row with a
+#: higher number, when the transaction that brought it took longer.
+OVERLAP = 50
+TITLE_CHARS = 160
 
 #: Why an answer gives no note.
 SECRET = "it holds a secret"
@@ -35,6 +52,74 @@ _GO_AHEAD = frozenset(
     "continue proceed go ahead on do it that now".split()
 )
 _MASTER = "owner"  # the name of the master token; it belongs to no machine
+
+
+def collect() -> int:
+    """Make notes of the answers that came in since the last run; returns how many. Never raises:
+    when the embedder or the database is away, the next run goes on at the same place."""
+    if not settings.answer_machines:
+        return 0
+    made = 0
+    try:
+        last = _last_read()
+        for upto, some in in_steps(_behind(last)):
+            for answer in some:
+                made += _stored(answer)
+            if upto != last:
+                _remember(upto)
+    except Exception:  # noqa: BLE001 — the loop of the worker goes on whatever happens here
+        logger.warning("answers in dialogs: stopped, the next run goes on here", exc_info=True)
+    if made:
+        logger.info("%s answers in dialogs became notes", made)
+    return made
+
+
+def _stored(answer: Answer) -> bool:
+    """Whether a note was made. An answer that cannot be stored costs one warning."""
+    if answer.no_note or machine(answer.sent_by) not in settings.answer_machines:
+        return False
+    try:
+        return answers.store(answer) is not None
+    except (EmbedderUnavailable, DatabaseUnavailable):
+        raise
+    except Exception:  # noqa: BLE001 — a text that the embedder refuses must not stop the others
+        logger.warning("no note of the answer %s", answer.uri, exc_info=True)
+        return False
+
+
+def _path() -> Path:
+    return Path(settings.kb_state_dir).expanduser() / MARKER
+
+
+def _last_read() -> int:
+    """The last queue number that was read; 0 if it is not known."""
+    try:
+        return int(json.loads(_path().read_text(encoding="utf-8"))["queue_id"])
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError, KeyError, TypeError):
+        logger.warning("%s is unreadable; %s days of answers are read again", _path(), FIRST_DAYS)
+        return 0
+
+
+def _behind(last: int) -> int:
+    """The queue number behind which this run reads."""
+    oldest = answers.first_id(FIRST_DAYS) - 1
+    if last > answers.newest_id():  # the database came back from an older copy
+        return oldest
+    return max(oldest, last - OVERLAP)
+
+
+def _remember(queue_id: int) -> None:
+    path = _path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        at = datetime.now(UTC).isoformat()
+        tmp.write_text(json.dumps({"queue_id": queue_id, "at": at}), encoding="utf-8")
+        tmp.replace(path)  # atomic on POSIX, like the other markers
+    except OSError:
+        logger.warning("%s is not writable; the next run reads the same rows again", path)
 
 
 def machine(sent_by: str) -> str:
@@ -61,7 +146,7 @@ def arrived(days: int) -> Iterator[Answer]:
     """What was answered in the sessions that arrived in the last ``days`` days, each answer once:
     a resumed or forked session sends its dialogs again."""
     seen: set[str] = set()
-    for _upto, some in in_steps(answers.last_id_before(days)):
+    for _upto, some in in_steps(answers.first_id(days) - 1):
         for answer in some:
             if answer.uri not in seen:
                 yield answer
@@ -86,6 +171,8 @@ def _answers(row: Row, record: dict[str, Any]) -> Iterator[Answer]:
         if not by_a_person:
             no_note = NOBODY
         uri = f"dialog:{call}#{a.place}" if call else ""
+        no_note = no_note or ("" if uri else NO_ID)
+        note = {} if no_note else _note(a)
         yield Answer(
             queue_id=row.queue_id,
             project=row.project,
@@ -93,7 +180,8 @@ def _answers(row: Row, record: dict[str, Any]) -> Iterator[Answer]:
             given_at=given_at,
             uri=uri,
             quote=quote,
-            no_note=no_note or ("" if uri else NO_ID),
+            no_note=no_note,
+            **note,
         )
 
 
@@ -102,11 +190,12 @@ def _call(record: dict[str, Any]) -> str:
     sessions keep it; the ``uuid`` of the record, the second choice, is new in each."""
     message = record.get("message")
     blocks = message.get("content") if isinstance(message, dict) else None
-    for block in blocks if isinstance(blocks, list) else []:
-        if isinstance(block, dict) and isinstance(call := block.get("tool_use_id"), str) and call:
-            return call
-    uuid = record.get("uuid")
-    return uuid if isinstance(uuid, str) else ""
+    calls = [b.get("tool_use_id") for b in blocks if isinstance(b, dict)] if blocks else []
+    for value in (*calls, record.get("uuid")):
+        # An index of the database takes no text of any length, and an id has 36 characters.
+        if isinstance(value, str) and 0 < len(value) <= 200:
+            return value
+    return ""
 
 
 def _given_at(record: dict[str, Any], arrived_at: datetime) -> datetime:
@@ -141,3 +230,29 @@ def _judged(a: Answered) -> tuple[str, str]:
     if _GO_AHEAD.issuperset(re.findall(r"\w+", a.answer.lower())):
         return quote, GO_AHEAD
     return quote, TOO_SHORT if sum(map(str.isalnum, a.answer)) < 3 else ""
+
+
+def _note(a: Answered) -> dict[str, str]:
+    """The title is the question; one that is too long for it stands whole in the body too."""
+    question, said = clean(a.question), clean(a.text[len(f"Question: {a.question}\n") :])
+    line = _one_line(question)
+    asked = [line.lower(), *sorted(_one_line(label).lower() for label in a.labels)]
+    return {
+        "title": _cut(line),
+        "body": said if len(line) <= TITLE_CHARS else f"{question}\n\n{said}",
+        "key": hashlib.sha256(clean("\n".join(asked)).encode()).hexdigest(),
+    }
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _cut(line: str) -> str:
+    """``line`` within TITLE_CHARS, cut at a word."""
+    if len(line) <= TITLE_CHARS:
+        return line
+    head = line[:TITLE_CHARS].rpartition(" ")[0]
+    if len(head) < TITLE_CHARS // 2:  # one very long word, or a script without spaces
+        head = line[: TITLE_CHARS - 1]
+    return head + "\N{HORIZONTAL ELLIPSIS}"

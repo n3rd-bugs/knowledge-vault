@@ -1,21 +1,36 @@
-"""kbcore.answers — what was answered in Claude Code's question dialogs.
+"""kbcore.answers — what was answered in Claude Code's question dialogs, and the notes of it.
 
 A dialog comes back as one record of a transcript (:mod:`kbcore.session_records`), so its
 answers lie in the queue as soon as a session is sent. All SQL about them is here;
 :mod:`kbworker.answers` decides what an answer says and whether it is worth a note.
+
+The note is an ordinary ``unverified`` item with its literal quote. ``meta.said_by`` marks it as
+the owner's own words: no verdict of a model may fold or retire it (:mod:`kbcore.lead_pairs`,
+:mod:`kbcore.review_triage`), and no correction inherits the mark
+(:func:`kbcore.supersede.inherited`). It has no row in the review queue, so it waits for nobody.
+No client can write the meta of an item, so none can forge the mark.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import NamedTuple
 
+import psycopg
+
 from kbcore import scope
-from kbcore.db import connect
+from kbcore.db import connect, fail_fast, transaction
+from kbcore.errors import InvalidOperation
+from kbcore.ingest import ingest_in
+from kbcore.supersede import supersede
 
 #: Stands in every record of an answered dialog. In a text that only quotes one the marks are
 #: escaped, so hardly any other line is fetched.
 _ANSWERS = '"answers":'
+OWNER = "owner"  # the value of meta.said_by
+NEWER = "auto: a newer answer to the same question"
+_NOTES = "the notes of answers"  # what only the owner may list and make
 
 
 class Row(NamedTuple):
@@ -38,6 +53,17 @@ class Answer(NamedTuple):
     uri: str  # the same in every copy of the dialog
     quote: str  # the passage as the night reads it
     no_note: str  # why it is not worth a note; empty if it is
+    title: str = ""  # these three only when it is
+    body: str = ""
+    key: str = ""  # the same for the same question with the same options
+
+
+class Note(NamedTuple):
+    """What became of the note of an answer."""
+
+    item_id: int
+    status: str
+    replaced_by: int | None
 
 
 def newest_id() -> int:
@@ -46,15 +72,20 @@ def newest_id() -> int:
         return conn.execute("SELECT coalesce(max(id), 0) FROM ingest_queue").fetchone()[0]
 
 
-def last_id_before(days: int) -> int:
-    """The highest number of a queue row older than ``days`` days; 0 without one."""
+def first_id(days: int) -> int:
+    """The lowest number of a queue row that came in within the last ``days`` days; without one,
+    a number behind all that are there."""
     with connect() as conn:
-        row = conn.execute(
-            "SELECT id FROM ingest_queue WHERE created_at < now() - make_interval(days => %s) "
-            "ORDER BY id DESC LIMIT 1",
+        return conn.execute(
+            """
+            SELECT coalesce(
+                       min(id) FILTER (WHERE created_at >= now() - make_interval(days => %s)),
+                       max(id) + 1,
+                       1)
+              FROM ingest_queue
+            """,
             (days,),
-        ).fetchone()
-    return row[0] if row else 0
+        ).fetchone()[0]
 
 
 def queued(after: int, upto: int) -> list[Row]:
@@ -74,3 +105,83 @@ def queued(after: int, upto: int) -> list[Row]:
             {"after": after, "upto": upto, "mark": _ANSWERS},
         ).fetchall()
     return [Row(*row) for row in rows]
+
+
+def store(answer: Answer) -> int | None:
+    """Make a note of ``answer``; None if there is one of it already, in whatever project. The
+    same question with the same options, asked again in the same project, has one answer in use:
+    the latest, in whatever order they arrive."""
+    scope.require_owner(_NOTES)
+    if answer.no_note or not answer.uri:
+        raise InvalidOperation(f"an answer that is not worth a note: {answer.no_note}")
+    meta = {
+        "quote": answer.quote,
+        "said_by": OWNER,
+        "dialog": {"key": answer.key, "queue_id": answer.queue_id},
+    }
+    with fail_fast(), transaction() as conn:
+        if conn.execute(
+            "SELECT 1 FROM sources WHERE kind = 'session' AND uri = %s LIMIT 1", (answer.uri,)
+        ).fetchone():
+            return None
+        note = ingest_in(
+            conn,
+            answer.project,
+            "decision",
+            answer.title,
+            answer.body,
+            kind="session",
+            uri=answer.uri,
+            trust="unverified",
+            meta=meta,
+            valid_from=answer.given_at,
+        )
+        if note is not None:
+            _leave_the_latest(conn, note, answer)
+    return note
+
+
+def _leave_the_latest(conn: psycopg.Connection, note: int, answer: Answer) -> None:
+    """Close the earlier answers to the question of ``answer``, or its own new note if a later
+    one is there. A confirmed answer is never closed."""
+    others = conn.execute(
+        """
+        SELECT i.id, i.valid_from, s.trust = 'verified'
+          FROM items i JOIN sources s ON s.id = i.source_id
+         WHERE i.project = %s AND i.status = 'active' AND i.type = 'decision' AND i.id <> %s
+           AND i.meta->>'said_by' = %s AND i.meta->'dialog'->>'key' = %s
+         ORDER BY i.valid_from DESC, i.id DESC
+        """,
+        (answer.project, note, OWNER, answer.key),
+    ).fetchall()
+    if others and others[0][1] > answer.given_at:
+        supersede(note, new_item_id=others[0][0], reason=NEWER, conn=conn)
+        return
+    for other, _given_at, confirmed in others:
+        if not confirmed:
+            supersede(other, new_item_id=note, reason=NEWER, conn=conn)
+
+
+def notes(uris: Collection[str]) -> dict[str, Note]:
+    """The notes that were made of the answers with these addresses."""
+    scope.require_owner(_NOTES)
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT s.uri, i.id, i.status, i.superseded_by "
+            "FROM sources s JOIN items i ON i.source_id = s.id "
+            "WHERE s.kind = 'session' AND s.uri = ANY(%s) ORDER BY i.id",
+            (list(uris),),
+        ).fetchall()
+    return {uri: Note(*note) for uri, *note in rows}
+
+
+def ids(project: str | None = None) -> list[int]:
+    """The numbers of all such notes that are in use."""
+    scope.require_owner(_NOTES)
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id FROM items WHERE status = 'active' AND meta->>'said_by' = %(owner)s "
+            "AND (%(project)s::text IS NULL OR project = %(project)s) ORDER BY id",
+            {"owner": OWNER, "project": project},
+        ).fetchall()
+    return [row[0] for row in rows]

@@ -24,9 +24,9 @@ from kbcore.review_promote import CANDIDATE_EXCLUDED_TYPES
 
 # One grouped scan of the last ``days`` days of session sources. "candidates" is
 # exactly promote_run's predicate (active + unverified + not consolidation output);
-# a run with none is not listed. ``ingested_at`` is when the run's items were
-# minted (kbworker.sessions._ingest_and_queue), so it IS the run's night. Constant
-# SQL text, every value bound (Invariant 2).
+# a run with none is not listed, and an answer of the owner is no run (kbcore.answers).
+# ``ingested_at`` is when the run's items were minted (kbworker.sessions._ingest_and_queue),
+# so it IS the run's night. Constant SQL text, every value bound (Invariant 2).
 _RUNS_SQL = """
     SELECT s.uri,
            count(*) FILTER (WHERE i.status = 'active' AND s.trust = 'unverified'
@@ -36,7 +36,7 @@ _RUNS_SQL = """
            array_agg(DISTINCT i.project ORDER BY i.project) AS projects
       FROM sources s
       JOIN items i ON i.source_id = s.id
-     WHERE s.kind = 'session'
+     WHERE s.kind = 'session' AND i.meta->>'said_by' IS NULL
        AND s.ingested_at >= now() - make_interval(days => %(days)s)
      GROUP BY s.uri
     HAVING count(*) FILTER (WHERE i.status = 'active' AND s.trust = 'unverified'

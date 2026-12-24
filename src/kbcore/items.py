@@ -9,6 +9,7 @@ from kbcore import item_filters, item_links, read_mask, report_meta, scope
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.models import CodeRef, ItemDetail, ProjectInfo
+from kbcore.scrub import scrub
 
 
 @read_mask.masked
@@ -232,7 +233,7 @@ def archive_item(item_id: int, *, reason: str | None = None) -> bool:
     A status flip, never a delete — the row, body, and any supersession trail
     are preserved and the flip is reversible. Idempotent: an already-non-active
     item returns False without churn. ``reason`` is recorded in ``meta`` for
-    audit. NotFound if the id does not exist. Owner-only surfaces call this for
+    audit, without secrets. NotFound if the id does not exist. Owner-only surfaces call this for
     one-off cleanup (retiring test fixtures, vendor-scan noise) that the
     date-based nightly ``archive_stale`` never reaches.
     """
@@ -251,7 +252,7 @@ def archive_item(item_id: int, *, reason: str | None = None) -> bool:
                         'at', %s::text, 'reason', %s::text))
             WHERE id = %s AND status = 'active'
             """,
-            (datetime.now(UTC).isoformat(), reason, item_id),
+            (datetime.now(UTC).isoformat(), scrub(reason)[0] if reason else reason, item_id),
         )
     return True
 

@@ -41,6 +41,22 @@ def test_archive_is_idempotent_on_non_active():
     assert detail.meta["archived"]["reason"] == "first", "the first audit stamp is not overwritten"
 
 
+def test_a_secret_in_the_reason_is_not_stored():
+    """A note is archived for exactly that: "it held the token …"."""
+    token = "gh" + "p_" + "0" * 36
+    held, plain = (
+        ingest("proj-x", "note", f"t{i}", "b", kind="chat", uri=f"arc:s{i}") for i in range(2)
+    )
+    assert items.archive_item(held, reason=f"it held the token {token}") is True
+    assert items.archive_item(plain) is True
+    with db.connect() as conn:  # the stored text: kb_get hides a secret anyway
+        stored = conn.execute(
+            "SELECT meta #>> '{archived,reason}' FROM items WHERE id = ANY(%s) ORDER BY id",
+            ([held, plain],),
+        ).fetchall()
+    assert stored == [("it held the token [REDACTED:github_token]",), (None,)]
+
+
 def test_archive_missing_id_raises_notfound():
     with pytest.raises(NotFound):
         items.archive_item(999999, reason="nope")

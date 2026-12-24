@@ -128,7 +128,7 @@ definitions; Tree-sitter stays out until the search tests show a need (V8).
 ### 5.3 Scrubber (`scrub.py`, rules in `scrub_rules.py`)
 
 Removes credentials in a known form before they are stored: from items (title, body, tags, source, anchor, and the
-reason of a correction), queued transcripts, originals that are text, and logged searches. The forms:
+reason of a correction or of `kb archive`), queued transcripts, originals that are text, and logged searches. The forms:
 
 - private keys; tokens of AWS, GitHub, GitLab, Slack, Stripe, Google and ntfy, and `sk-…`; our own `kbg_` and `kbe_`;
   age keys; JWTs; authorization headers; passwords in URLs and after `curl -u`; and the secret values of this server's

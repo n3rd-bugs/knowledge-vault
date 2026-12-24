@@ -18,6 +18,7 @@ from kbcore import drainsched, ingest_queue, queue_flow, read_mask, scope, tool_
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation
+from kbcore.render import one_line
 
 logger = logging.getLogger("kbcore.session_board")
 
@@ -271,7 +272,7 @@ def as_text(made: Board) -> str:
 
 def _line(row: Row, says: str, *place: str) -> str:
     who = [f"{row.age} ago", *place, *filter(None, [row.machine]), f'"{_cut(row.name, _NAME_MAX)}"']
-    return f"- {', '.join(who)}: {says}"
+    return one_line(f"- {', '.join(who)}: {says}")
 
 
 def _cut(text: str, limit: int) -> str:

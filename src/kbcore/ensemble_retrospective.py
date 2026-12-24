@@ -29,9 +29,11 @@ _ACTION = sql_triage_field("action")
 _KIND = "rq.detail->'auto_resolution'->>'kind'"
 _UNDONE = "rq.detail->'auto_resolution'->>'undone_at' IS NOT NULL"
 
-# `kb repair resend-dups` archives re-sent copies and closes their rows without a stamp: that
-# is no opinion about the note, so it is told apart by its mark in the item's meta.
-_OWNER = f"""CASE
+# What a person decided about a row; needs the columns i.trust, i.status, i.repaired and the
+# value %(applied)s. `kb repair resend-dups` archives re-sent copies and closes their rows
+# without a stamp: that is no opinion about the note, so it is told apart by its mark in the
+# item's meta.
+OWNER_VERDICT = f"""CASE
   WHEN NOT rq.resolved THEN NULL
   WHEN i.trust = 'verified' THEN 'keep'
   WHEN i.status = 'archived' AND rq.detail->>'resolution' IS DISTINCT FROM %(applied)s
@@ -57,7 +59,7 @@ WITH selected AS (
       WHEN jsonb_typeof(i.meta->'extraction_pipeline'->'found_by') = 'array'
       THEN i.meta->'extraction_pipeline'->'found_by' ELSE '[]'::jsonb END) = 1
 ), verdicts AS (
-  SELECT i.id, rq.id AS qid, {_OWNER} AS owner, {_MACHINE} AS machine
+  SELECT i.id, rq.id AS qid, {OWNER_VERDICT} AS owner, {_MACHINE} AS machine
   FROM selected i JOIN review_queue rq ON rq.item_id = i.id
   WHERE rq.reason = 'unverified_extraction'
 ), newest AS (

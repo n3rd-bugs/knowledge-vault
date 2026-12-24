@@ -51,14 +51,21 @@ def plan(project: str | None = None, limit: int | None = None) -> BulkPlan:
     whole = project is None and limit is None
     everything = listed if whole else review_rejects.list_suggested_rejects()
     noise = {r["item_id"] for r in everything if r["action"] != "reject_duplicate"}
-    split = review_apply_dups.split_dups(
+    titles = {r["queue_id"]: (r["project"], r["title"]) for r in listed}
+    return split(rows, noise, titles)
+
+
+def split(rows: list[Row], noise: set[int], titles: dict[int, tuple[str, str]]) -> BulkPlan:
+    """What a run does with each of ``rows``. ``noise`` holds the items that are on their way
+    out: no copy is folded into one of them. ``titles`` is only handed through."""
+    dups = review_apply_dups.split_dups(
         [(r.qid, r.item_id, r.dup_of) for r in rows if r.action == "reject_duplicate"]
     )
     reasons = (
-        ("the other copy is already gone", split.dead),
-        ("no usable other copy", split.unresolvable),
-        ("the other copy is in another project", split.cross_project),
-        ("linked as an alternative", split.linked_alternative),
+        ("the other copy is already gone", dups.dead),
+        ("no usable other copy", dups.unresolvable),
+        ("the other copy is in another project", dups.cross_project),
+        ("linked as an alternative", dups.linked_alternative),
     )
     retire: list[Row] = []
     winners: list[Row] = []
@@ -66,16 +73,15 @@ def plan(project: str | None = None, limit: int | None = None) -> BulkPlan:
     for r in rows:
         if r.action != "reject_duplicate":
             retire.append(r)
-        elif split.retarget.get(r.qid) in noise:  # folded into it, both would be gone
+        elif dups.retarget.get(r.qid) in noise:  # folded into it, both would be gone
             left["the other copy is itself rejected as noise"] += 1
-        elif r.qid in split.retarget:
-            retire.append(r._replace(dup_of=split.retarget[r.qid]))
-        elif r.qid in split.winners:
+        elif r.qid in dups.retarget:
+            retire.append(r._replace(dup_of=dups.retarget[r.qid]))
+        elif r.qid in dups.winners:
             winners.append(r)
         else:
             left[next(why for why, qids in reasons if r.qid in qids)] += 1
     retire.sort(key=lambda r: not r.accessed)  # stable: else oldest first
-    titles = {r["queue_id"]: (r["project"], r["title"]) for r in listed}
     return BulkPlan(retire, winners, dict(left), titles)
 
 
@@ -90,15 +96,15 @@ def new_batch() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def apply(todo: BulkPlan, batch: str) -> BulkResult:
-    """Carry out ``todo``, row by row, each change stamped with ``batch``.
+def apply(todo: BulkPlan, batch: str, by: str = "owner bulk") -> BulkResult:
+    """Carry out ``todo``, row by row, each change stamped with ``batch`` and ``by``.
 
     A verdict may have gone stale since the plan was made; ``_apply_one`` asks again for the
     row, its item and the copy that stays, and leaves the row open if one of them changed.
     """
     done: Counter[str] = Counter()
     for row in todo.retire:
-        ok = review_apply._apply_one(row, 0, batch, by="owner bulk")
+        ok = review_apply._apply_one(row, 0, batch, by=by)
         done[row.action if ok else "failed"] += 1
     for row in todo.winners:
         done["kept" if close_cluster_winner(row.qid, batch=batch) else "failed"] += 1

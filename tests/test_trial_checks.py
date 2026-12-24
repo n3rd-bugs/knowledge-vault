@@ -185,6 +185,7 @@ def _answers(monkeypatch, notes: int, *, found: int, near: int, header: dict | N
         (5, 5, 5, ["ok", "ok"]),
         (5, 3, 3, ["ok", "ok"]),
         (5, 2, 2, ["failed", "failed"]),
+        (4, 2, 2, ["failed", "failed"]),  # a half is not more than half
         (1, 1, 0, ["ok", "skipped"]),  # the only note there is has no neighbour
         (9, 9, 9, ["ok", "ok"]),
     ],

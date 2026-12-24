@@ -213,12 +213,18 @@ def test_the_counts_of_the_backup_are_used_when_they_belong_to_the_file(rig):
     beside = Path(f"{rig.dump}.counts")
     counted = "items=9\nchunks=2\nrelations=0\nchunks_null_embedding=1\n"
     beside.write_text(counted)
+    originals = rig.backups / "kb-raw-2026-12-24.tar.zst.counts"
+    originals.write_text("raw_files=9\n")
     tree = rig.small_tree()
     out = rig.run("--no-card", "--tree", tree).stdout
     assert _row(out, "notes") == ["9", "3", "failed"], "the numbers beside the dump count"
-    os.utime(beside, (1, 1))
+    assert _row(out, "originals") == ["9", "2", "failed"], "seven were lost on the way"
+    assert "NOT ok: notes, originals, migrations." in out
+    for path in (beside, originals):
+        os.utime(path, (1, 1))
     out = rig.run("--no-card", "--tree", tree).stdout
     assert _row(out, "notes") == ["3", "3", "ok"], "older than the dump: the file itself is counted"
+    assert _row(out, "originals") == ["2", "2", "ok"]
     assert beside.read_text() == counted
 
 
@@ -422,6 +428,14 @@ def test_a_container_of_somebody_else_is_never_removed(rig):
         _refused(rig, "a container kb-trial exists", "--clean")
         assert (rig.stub / "container").exists()
     assert "rm " not in rig.docker_calls()
+
+
+def test_a_container_that_came_in_between_is_not_removed_either(rig):
+    """Somebody else has taken the name after the trial had looked."""
+    done = rig.run("--no-card", STUB_NAME_TAKEN="1")
+    assert done.returncode == 1 and "the database container does not start" in done.stderr
+    assert (rig.stub / "container").exists() and "rm " not in rig.docker_calls()
+    assert not (rig.trial / "run").exists()
 
 
 def test_two_trials_at_the_same_time_are_refused(rig):

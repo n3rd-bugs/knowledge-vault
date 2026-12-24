@@ -41,6 +41,7 @@ case "$*" in
   "container inspect kb-trial") [ -f "$made" ] ;;
   "container inspect -f {{index .Config.Labels \"kb.trial\"}} kb-trial") cat "$made" 2>/dev/null ;;
   "run -d --name kb-trial "*)
+    [ -z "${STUB_NAME_TAKEN-}" ] || { echo /home/other/kb/trial > "$made"; exit 125; }
     for word in "$@"; do
       case "$word" in
         kb.trial=*) echo "${word#kb.trial=}" > "$made" ;;

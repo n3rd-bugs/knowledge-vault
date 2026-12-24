@@ -388,7 +388,8 @@ it on. Every look is counted (`kb tools`: `web.status`, `cli.status`, `kb_status
 model (`answers.py` in `kbcore` and `kbworker`). Every ten minutes kb-worker reads what is new in the queue. An answer
 from a machine in `KB_ANSWER_MACHINES` is stored as a `decision` of its project: the question is the title, the answer
 and the meaning of the chosen option are the text, the day is that of the answer, and the passage stands word for word
-in `meta.quote`. The setting is empty by default, and then nothing is read.
+in `meta.quote`. A dialog inside a document that was sent in to be read (`doc://`) is nobody's answer. The setting is
+empty by default, and then nothing is read.
 
 - Such a note is `unverified` like every automatic one, and `meta.said_by` marks it as the owner's own words. No
   verdict of a model folds, links or retires it, it waits in no review list, and a correction does not inherit the mark.

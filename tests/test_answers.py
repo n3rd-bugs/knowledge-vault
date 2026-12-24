@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 from kbcore import answers as store
 from kbcore import (
     db,
+    documents,
     embed,
     evidence,
     graph,
@@ -310,6 +311,22 @@ def test_only_sessions_are_read_and_only_the_last_days(kb, monkeypatch):
     assert "dialog:old#1" in {a.uri for a in answers.arrived(16)}
     assert store.first_id(14) == old + 1
     assert store.first_id(16) == old
+
+
+def test_a_dialog_in_a_document_that_was_sent_in_is_nobodys_answer(desk):
+    """A document that is read for notes takes the way of a transcript, under the name of whoever
+    sent it. What stands in it was written by anybody."""
+    own = frozenset({"acme"})
+    caps = scope.ROLE_CAPS["contributor"]
+    machine = scope.Principal("acme@desk", read_projects=own, write_projects=own, caps=caps)
+    foreign = jsonl({"at": SAID_AT, "text": "the pump has started"}, postgres(call="forged"))
+    with scope.use_principal(machine):
+        assert documents.put_document(
+            "acme", "p.log", content=foreign.encode(), extract=True
+        ).extracted
+    sent(postgres(call="own"))
+    assert the_only(answers.arrived(14)).uri == "dialog:own#1"
+    assert answers.collect() == 1 and the_only(notes())["uri"] == "dialog:own#1"
 
 
 @pytest.mark.parametrize(

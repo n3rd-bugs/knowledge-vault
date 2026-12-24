@@ -101,7 +101,8 @@ def first_id(days: int) -> int:
 
 def queued(after: int, upto: int) -> list[Row]:
     """The lines with a dialog in the queue rows behind ``after``, up to ``upto``. A row can hold
-    a megabyte, so Postgres picks the lines."""
+    a megabyte, so Postgres picks the lines. A document that was sent in to be read (doc://...) is
+    left out: its words are anybody's, whoever sent it."""
     scope.require_owner("the answers in the queue")
     with connect() as conn:
         rows = conn.execute(
@@ -110,6 +111,7 @@ def queued(after: int, upto: int) -> list[Row]:
               FROM ingest_queue q
              CROSS JOIN LATERAL string_to_table(q.content, E'\\n') WITH ORDINALITY AS l(line, n)
              WHERE q.id > %(after)s AND q.id <= %(upto)s AND q.kind = 'session'
+               AND coalesce(q.meta->>'source_uri', '') NOT LIKE 'doc:%%'
                AND strpos(q.content, %(mark)s) > 0 AND strpos(l.line, %(mark)s) > 0
              ORDER BY q.id, l.n
             """,

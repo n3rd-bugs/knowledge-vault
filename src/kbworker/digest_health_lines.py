@@ -105,7 +105,7 @@ def _transcripts_line(counts: Mapping[str, Any]) -> str | None:
         return None
     return (
         f"ALERT: almost no words in {silent / 1e6:.1f} MB of sessions: has the format of "
-        "Claude Code's transcripts changed? (kbworker.session_records)"
+        "Claude Code's transcripts changed? (kbcore.session_records)"
     )
 
 

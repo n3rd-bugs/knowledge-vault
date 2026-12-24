@@ -15,8 +15,8 @@ from typing import Any
 
 from kbcore import ingest_queue, llm, llm_items
 from kbcore.config import settings
+from kbcore.session_records import FEW_WORDS, SILENT_MAX_CHARS
 from kbworker import ensemble
-from kbworker.session_records import FEW_WORDS, SILENT_MAX_CHARS
 
 logger = logging.getLogger("kbworker.consolidate")
 

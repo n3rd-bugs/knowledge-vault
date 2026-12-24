@@ -113,7 +113,7 @@ after a change of `num_ctx`, is read again.
 
 ## 3 · Nightly
 
-**Reading a transcript** (`kbworker.session_records`): about one percent of it is words. They are
+**Reading a transcript** (`kbcore.session_records`): about one percent of it is words. They are
 the text of `user` and `assistant` records, a `queued_command` attachment (whatever arrived while
 the session was working: a typed message, an agent's report, a message from another session) and
 the questions and answers of a dialog. Measured over two weeks: 60 % of the words are summaries

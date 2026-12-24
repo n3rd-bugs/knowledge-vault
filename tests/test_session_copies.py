@@ -12,8 +12,8 @@ import pytest
 
 from kbcore import db, fleet_flush, ingest_queue, queue_guard, session_copies
 from kbcore.config import settings
+from kbcore.session_records import SILENT_MAX_CHARS
 from kbworker import digest_fleet_lines, digest_health_lines, drainstats, prep
-from kbworker.session_records import SILENT_MAX_CHARS
 
 START = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
 ROOT, FORK, SECOND = "root-1", "fork-1", "fork-2"

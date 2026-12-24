@@ -1,4 +1,4 @@
-"""kbworker.session_records — what ONE record of a Claude Code transcript says.
+"""kbcore.session_records — what ONE record of a Claude Code transcript says, and who says it.
 
 The format is Claude Code's own and is not documented; the shapes below were read from real
 transcripts (2026-12-23). Three kinds of record hold words that a person or an agent wrote:
@@ -16,7 +16,9 @@ the notices about background commands: only the report of an agent is read (:fun
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Iterator
 from typing import Any
 
 #: A piece of a transcript in which nobody said anything is a few KB of bookkeeping (19 in three
@@ -35,6 +37,82 @@ _ANSWER = "Answer: "
 #: A question that asks for a credential. The scrubber knows one by its form or by the word
 #: before it, and here that word stands in another line.
 _ASKS_SECRET = re.compile(r"pass(?:word|phrase|code)|secret|api.?key|access.?token", re.IGNORECASE)
+
+#: Whose words a record holds (:func:`speaker`).
+PERSON, CLAUDE, AGENT, SESSION, SUMMARY, PROGRAM = (
+    "person",
+    "claude",
+    "agent",
+    "session",
+    "summary",
+    "program",
+)
+#: How a text of the program itself begins, where no mark of the record says so. What the editor
+#: puts in front of a typed message (``<ide_opened_file>``, ``<ide_selection>``) is not here.
+_OF_THE_PROGRAM = re.compile(
+    r"\s*(?:<(?:command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat)"
+    r"|bash-(?:input|stdout|stderr)|system-reminder|user-prompt-submit-hook)>"
+    r"|\[Request interrupted)"
+)
+
+
+def records(data: bytes) -> Iterator[dict[str, Any]]:
+    """The records of a piece of a transcript, in their order. A line that does not parse costs
+    only itself: one that was cut at the end of the piece or is only half written, one with a
+    number of 5,000 digits (ValueError), one that is nested 50,000 deep (RecursionError)."""
+    for line in data.split(b"\n"):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            # Decoded before json.loads: from bytes it guesses the encoding by the first four,
+            # takes a line with leading NULs for UTF-16 or 32, and raises a UnicodeDecodeError.
+            obj = json.loads(line.decode("utf-8", "replace"))
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(obj, dict):
+            yield obj
+
+
+def speaker(obj: dict[str, Any]) -> str:
+    """Who said the words that :func:`record_text` gives for this record.
+
+    - ``person``: typed at the machine, also while the session worked; the answers in a dialog.
+    - ``claude``: the session's own answer.
+    - ``agent``: the report of an agent, and all that one of its records holds.
+    - ``session``: a message from another session.
+    - ``summary``: written at a compaction; it repeats older words under a new date.
+    - ``program``: Claude Code itself: a command, its output, an error, the text of a skill.
+
+    Not every record names its sender (``origin``); which ones do depends on the version of
+    the client. Without it only the beginning of a text tells the program's own from a
+    person's, and what carries no mark at all counts as a person's."""
+    kind = obj.get("type") or obj.get("role")
+    if obj.get("isCompactSummary"):
+        return SUMMARY
+    message = obj.get("message")
+    message = message if isinstance(message, dict) else obj
+    if kind == "assistant":
+        if obj.get("isApiErrorMessage") or message.get("model") == "<synthetic>":
+            return PROGRAM
+        return AGENT if obj.get("isSidechain") else CLAUDE
+    sent, content = obj, message.get("content")
+    if kind == "attachment" and isinstance(note := obj.get("attachment"), dict):
+        sent, content = note, note.get("prompt")
+        if note.get("commandMode") == "task-notification":
+            return AGENT
+    origin = sent.get("origin")
+    origin = origin.get("kind") if isinstance(origin, dict) else None
+    if origin == "peer":
+        return SESSION
+    text = _blocks(content, True)
+    if origin == "task-notification" or text.startswith(_NOTICE) or obj.get("isSidechain"):
+        return AGENT
+    if _OF_THE_PROGRAM.match(text):
+        return PROGRAM
+    if origin == "human":
+        return PERSON
+    return PROGRAM if origin or obj.get("isMeta") else PERSON
 
 
 def record_text(obj: dict[str, Any], roles: frozenset[str], *, notices: bool = False) -> str:

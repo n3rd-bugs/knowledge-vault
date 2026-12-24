@@ -38,8 +38,8 @@ from kbcore.quote_modality import is_aspirational
 from kbcore.quote_repair import find_span
 from kbcore.review import queue_review_in
 from kbcore.scrub import scrub
+from kbcore.session_records import SILENT_MAX_CHARS
 from kbcore.unicode_safe import clean
-from kbworker.session_records import SILENT_MAX_CHARS
 
 if TYPE_CHECKING:  # kbworker.judging imports kbcore only — no runtime cycle either way
     from kbworker.judging import EnsemblePlan

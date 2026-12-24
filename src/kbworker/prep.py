@@ -16,10 +16,10 @@ from typing import Any
 from kbcore import ingest_queue, session_copies
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
+from kbcore.session_records import SILENT_MAX_CHARS
 from kbworker import capacity_stats, sessions
 from kbworker.cohort import _COHORT_STATS, _fail_group
 from kbworker.drainstats import note_transcript
-from kbworker.session_records import SILENT_MAX_CHARS
 
 # The budget and the cut live in kbworker.windows; call sites and tests look them up here.
 from kbworker.windows import (  # noqa: F401

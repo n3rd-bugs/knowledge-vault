@@ -19,7 +19,7 @@ from kbcore.models import ITEM_TYPES
 from kbcore.quote_modality import is_aspirational
 from kbcore.quote_repair import find_span
 from kbcore.scrub import scrub
-from kbworker.session_records import without_question
+from kbcore.session_records import without_question
 
 MAX_GATE_REASONS = 20  # rejection/skip reasons kept in review_queue.detail
 

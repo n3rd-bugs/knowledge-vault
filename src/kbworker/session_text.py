@@ -14,8 +14,8 @@ import os
 from typing import Any
 
 from kbcore.errors import InvalidOperation
+from kbcore.session_records import record_text, records
 from kbcore.unicode_safe import clean
-from kbworker.session_records import record_text
 
 
 def _text_windows(text: str, max_bytes: int) -> list[str]:
@@ -80,33 +80,16 @@ def _message_text(obj: dict[str, Any], *, notices: bool = False) -> str:
 
 def assemble_transcript(data: bytes, *, notices: bool = False) -> str:
     """Assemble what was said from a slice of a ``.jsonl`` transcript
-    (:mod:`kbworker.session_records`).
+    (:mod:`kbcore.session_records`).
 
     Unparseable lines (e.g. a partially written trailing line) are skipped, so
     a mid-write read simply yields less text rather than crashing. ``notices``: see
-    :func:`~kbworker.session_records.record_text`.
+    :func:`~kbcore.session_records.record_text`.
     """
     from kbworker import sessions
 
     out: list[str] = []
-    for line in data.split(b"\n"):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            # Decode to str before json.loads: handing raw bytes to json runs
-            # json.detect_encoding() on the first 4 bytes, which mis-guesses
-            # UTF-16/32 for a line with leading NULs (e.g. a corrupt/partial
-            # write) and raises UnicodeDecodeError — NOT a JSONDecodeError, so it
-            # would crash the whole ingest. Decoding as UTF-8 (the transcript's
-            # real encoding) first sidesteps the sniffer; a garbage line then
-            # fails as a normal JSONDecodeError and is skipped. So is one that no reader
-            # takes: a number of 5,000 digits (ValueError), or nested 50,000 deep.
-            obj = json.loads(line.decode("utf-8", "replace"))
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(obj, dict):
-            continue
+    for obj in records(data):
         text = sessions._message_text(obj, notices=notices)
         if text:
             out.append(text)

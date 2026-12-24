@@ -14,8 +14,8 @@ from kbcore.checkpoints import get_checkpoint
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
+from kbcore.session_records import SILENT_MAX_CHARS, records, speaker
 from kbworker import consolidate, digest, digest_health_lines, drainstats, sessions
-from kbworker.session_records import SILENT_MAX_CHARS
 
 URI = "session:1b2c"
 
@@ -118,6 +118,73 @@ def test_every_kind_of_record_that_holds_words_is_read_and_no_other():
         "(One server, backed up every night)\n\n"
         "Question: Who may deploy?\nAnswer: only the owner, never a script"
     )
+
+
+ANSWERED = tool_result("Your questions have been answered.", toolUseResult=DIALOG)
+OPENED = "<ide_opened_file>The user opened the file /srv/acme/a.py.</ide_opened_file>\nwhy?"
+
+
+def by(kind: str) -> dict:
+    return {"origin": {"kind": kind}}
+
+
+@pytest.mark.parametrize(
+    ("who", "record"),
+    [
+        ("person", user("Please move the pump service.")),
+        ("person", user("Please move the pump service.", **by("human"))),
+        ("person", user(OPENED)),
+        ("person", user("<div> is not closed on the start page")),
+        ("person", while_working([{"type": "text", "text": "No, use port 9191."}])),
+        ("person", while_working("No, use port 9191.", origin=None)),
+        ("person", ANSWERED),
+        ("claude", assistant("I move it now.")),
+        ("claude", {"role": "assistant", "content": "I move it now."}),
+        ("agent", assistant("I found it.") | {"isSidechain": True}),
+        ("agent", user("Search the repository for it.", isSidechain=True)),
+        ("agent", user(REPORT)),
+        ("agent", user(REPORT, **by("task-notification"))),
+        ("agent", while_working(REPORT, "task-notification", None)),
+        ("session", user("The bench is free.", isMeta=True, **by("peer"))),
+        ("session", while_working("The bench is free.", "prompt", "peer")),
+        ("summary", summary("This session is being continued.")),
+        ("program", user("Base directory for this skill: /x", isMeta=True)),
+        ("program", user("<command-name>/compact</command-name>")),
+        ("program", user("<local-command-stdout>done</local-command-stdout>", **by("human"))),
+        ("program", user("[Request interrupted by user]")),
+        ("program", user("Go on with the task.", **by("coordinator"))),
+        ("program", assistant("API Error: overloaded") | {"isApiErrorMessage": True}),
+        (
+            "program",
+            {"type": "assistant", "message": {"model": "<synthetic>", "content": "No response."}},
+        ),
+    ],
+)
+def test_the_words_of_a_record_have_one_speaker(who, record):
+    """Words of the program or of another session must never pass for the person's."""
+    assert speaker(record) == who
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {},
+        {"type": "attachment", "attachment": None},
+        {"type": "attachment", "attachment": {"type": "queued_command", "prompt": None}},
+        {"type": "user", "message": None, "origin": "human"},
+        {"type": "assistant", "message": "text"},
+        {"type": "user", "message": {"content": [None, 7, {"type": "text", "text": None}]}},
+    ],
+)
+def test_a_record_of_an_odd_shape_has_a_speaker_too(record):
+    assert speaker(record) in {"person", "claude", "program"}
+
+
+def test_a_line_that_does_not_parse_costs_only_itself():
+    first, last = user("one"), user("two")
+    lines = [json.dumps(first), '{"type":"user","mess', "\x00\x00{}", "[1, 2]", "", '"text"']
+    data = "\n".join([*lines, json.dumps(last)]).encode() + b"\n\xff\xfe{"
+    assert list(records(data)) == [first, last]
 
 
 @pytest.mark.parametrize("while_busy", [True, False])
@@ -359,7 +426,7 @@ def test_one_machine_with_a_new_format_is_an_alert_whatever_else_the_night_read(
     lines = digest_health_lines.health_alert_lines(stats)
     assert lines == [
         "ALERT: almost no words in 0.2 MB of sessions: has the format of Claude Code's "
-        "transcripts changed? (kbworker.session_records)"
+        "transcripts changed? (kbcore.session_records)"
     ]
 
 

@@ -156,9 +156,11 @@ if [[ -z "${DUMP}" ]]; then
   for DUMP in "${BACKUPS/#\~/${HOME}}"/kb-????-??-??.sql.zst; do :; done # the last is the newest
 fi
 [[ -f "${DUMP}" ]] || refuse "there is no dump ${DUMP}"
-DUMP="$(cd "$(dirname "${DUMP}")" && pwd -P)/${DUMP##*/}"
+full_path() { printf '%s/%s' "$(cd "$(dirname -- "$1")" && pwd -P)" "${1##*/}"; }
+DUMP="$(full_path "${DUMP}")"
 if [[ -n "${RAW}" ]]; then
   [[ -f "${RAW}" ]] || refuse "there is no file ${RAW}"
+  RAW="$(full_path "${RAW}")"
 elif [[ "${DUMP##*/}" =~ ^kb-([0-9]{4}-[0-9]{2}-[0-9]{2})\.sql\.zst$ ]]; then
   RAW="${DUMP%/*}/kb-raw-${BASH_REMATCH[1]}.tar.zst"
   [[ -f "${RAW}" ]] || RAW=""
@@ -179,8 +181,9 @@ RUNNING=1
 mkdir -m 700 -- "${RUN}"
 : > "${RUN}/${MARKER}"
 mkdir -p -- "${RUN}"/{db,sock} "${RUN}"/home/kb/{repo,raw,inbox,backups,state,webconf,hook-releases}
-# Links, so that a backup that finishes now does not change a file under our hands.
-hold() { ln -- "$1" "${RUN}/$2" 2>/dev/null || ln -s -- "$1" "${RUN}/$2"; }
+# Links, so that a backup that finishes now does not change a file under our hands. To a file on
+# another disk only a symbolic one is possible, which zstd does not read by its name.
+hold() { ln -L -- "$1" "${RUN}/$2" 2>/dev/null || ln -s -- "$1" "${RUN}/$2"; }
 hold "${DUMP}" dump
 [[ -z "${RAW}" ]] || hold "${RAW}" raw
 
@@ -194,8 +197,8 @@ step() { # a signal ends a step at once this way, and what is left of it does no
 }
 
 count_dump() { # what the file holds, and that it is whole: psql takes a cut file for a short one
-  zstd -dcq -- "${RUN}/dump" | awk -f "${REPO_DIR}/scripts/dump_counts.awk" > "${RUN}/counted" &&
-    zstd -dcq -- "${RUN}/dump" | tail -n 9 | grep '^-- PostgreSQL database dump complete' >/dev/null &&
+  zstd -dcq < "${RUN}/dump" | awk -f "${REPO_DIR}/scripts/dump_counts.awk" > "${RUN}/counted" &&
+    zstd -dcq < "${RUN}/dump" | tail -n 9 | grep '^-- PostgreSQL database dump complete' >/dev/null &&
     mv -- "${RUN}/counted" "${RUN}/expected"
 }
 COUNTING=""
@@ -220,14 +223,15 @@ ready || { docker logs --tail 5 "${CONT}" >&2 || true; fail "the database does n
 
 say "loading $((BYTES / 1048576)) MB, some minutes"
 load_dump() {
-  zstd -dcq -- "${RUN}/dump" |
+  zstd -dcq < "${RUN}/dump" |
     docker exec -i "${CONT}" psql -U kb -d kb -q -v ON_ERROR_STOP=1 -f - >/dev/null 2>"${RUN}/errors"
 }
 step load_dump || { # the lines beside an error can quote a note
   grep -m 3 -E 'ERROR|FATAL' "${RUN}/errors" >&2 || true
   fail "the dump does not load"
 }
-step docker exec "${CONT}" psql -U kb -d kb -q -c ANALYZE # a dump holds no statistics
+# A dump holds no statistics.
+step docker exec "${CONT}" psql -U kb -d kb -q -c ANALYZE || fail "ANALYZE does not run"
 [[ -z "${COUNTING}" ]] || wait "${COUNTING}" || fail "the dump is not whole"
 
 BAD=""
@@ -241,15 +245,16 @@ held() { sed -n "s/^$1=//p" "${RUN}/$2"; }
 docker exec "${CONT}" psql -U kb -d kb -At -c "SELECT 'items=' || count(*) FROM items
   UNION ALL SELECT 'chunks=' || count(*) FROM chunks
   UNION ALL SELECT 'relations=' || count(*) FROM relations
-  UNION ALL SELECT 'chunks_null_embedding=' || count(*) FROM chunks WHERE embedding IS NULL" > "${RUN}/loaded"
+  UNION ALL SELECT 'chunks_null_embedding=' || count(*) FROM chunks WHERE embedding IS NULL" > "${RUN}/loaded" ||
+  fail "the database does not hold the tables of a vault"
 same notes "$(held items expected)" "$(held items loaded)"
 same "pieces of text" "$(held chunks expected)" "$(held chunks loaded)"
 same "links" "$(held relations expected)" "$(held relations loaded)"
 same "pieces without a vector" "$(held chunks_null_embedding expected)" "$(held chunks_null_embedding loaded)"
 
 # Upload parts and lock files are scratch: backup.sh does not count them either.
-unpack_originals() { zstd -dcq -- "${RUN}/raw" | tar -xf - -C "${RUN}/home/kb/raw"; }
-list_originals() { zstd -dcq -- "${RUN}/raw" | tar -tvf - | grep '^-' | grep -cvE ' \./\.(uploads|session-locks)/' || true; }
+unpack_originals() { zstd -dcq < "${RUN}/raw" | tar -xf - -C "${RUN}/home/kb/raw"; }
+list_originals() { zstd -dcq < "${RUN}/raw" | tar -tvf - | grep '^-' | grep -cvE ' \./\.(uploads|session-locks)/' || true; }
 if [[ -n "${RAW}" ]]; then
   say "unpacking the originals"
   step unpack_originals || fail "the originals do not unpack"

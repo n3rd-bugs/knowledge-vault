@@ -234,6 +234,26 @@ def test_a_backup_named_by_hand_and_none_of_the_originals(rig):
     assert " source=drive/kb-2026-12-20 " in rig.log()[0] and named.exists()
 
 
+@sealed
+@pytest.mark.parametrize("where", ["another disk", "a link"])
+def test_a_backup_that_lies_somewhere_else(rig, where):
+    """Named from where the caller stands. A file on another disk can only be pointed at."""
+    names = [rig.dump.name, f"kb-raw-{rig.dump.name[3:13]}.tar.zst"]
+    away = rig.root / "away"
+    if where == "another disk":
+        rig.stand_in("ln", '#!/bin/sh\n[ "$1" = -s ] || exit 1\nexec /usr/bin/ln "$@"\n')
+        rig.backups.rename(away)
+    else:
+        away.mkdir()
+        for name in names:
+            (away / name).symlink_to(Path("..", "home", "kb", "backups", name))
+    named = ("--dump", names[0], "--raw", names[1])
+    done = rig.run("--no-card", "--tree", rig.small_tree(), *named, cwd=away)
+    assert "NOT ok: migrations." in done.stdout, done.stdout + done.stderr
+    assert _row(done.stdout, "notes") == ["3", "3", "ok"]
+    assert _row(done.stdout, "originals") == ["2", "2", "ok"]
+
+
 NOT_WHOLE = DUMP[: DUMP.index("2\tb")]
 
 
@@ -255,6 +275,15 @@ def test_a_dump_that_breaks_off_ends_the_trial(rig, fault):
     assert ("extra data" in done.stderr) == bool(env) and TITLES[0] not in done.stderr
     assert rig.log()[0].endswith(f" minutes=- verdict=failed: {said}")
     assert rig.nothing_left()
+
+
+def test_a_dump_of_another_database_ends_the_trial(rig):
+    """It loads and is whole, but the tables of a vault are not in it."""
+    (rig.stub / "counts").unlink()
+    done = rig.run("--no-card")
+    said = "the database does not hold the tables of a vault"
+    assert done.returncode == 1 and f"FAILED — {said}" in done.stderr
+    assert rig.log()[0].endswith(f" verdict=failed: {said}") and rig.nothing_left()
 
 
 def test_a_database_that_does_not_come_up_ends_the_trial(rig):

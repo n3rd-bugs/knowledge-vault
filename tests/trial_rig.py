@@ -198,10 +198,11 @@ class Rig:
     def command(self, *args: str) -> list[str]:
         return ["bash", str(TRIAL), "--settings", str(self.settings), *args]
 
-    def run(self, *args: str, **env: str) -> subprocess.CompletedProcess:
+    def run(self, *args: str, cwd: Path = REPO, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            self.command(*args), env=self.env | env, capture_output=True, text=True, timeout=300
-        )
+            self.command(*args), env=self.env | env, cwd=cwd, capture_output=True, text=True,
+            timeout=300,
+        )  # fmt: skip
 
     def small_tree(self) -> str:
         """Code whose migration fails at once and that has no services: a trial of it is over in a

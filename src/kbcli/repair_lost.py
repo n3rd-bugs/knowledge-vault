@@ -11,6 +11,7 @@ import typer
 
 from kbcli.repair_shared import _clip, _fail, _flow, repair_app
 from kbcore import lost_copies
+from kbcore.errors import NotFound
 
 _HEADER = (
     f"{'item':>8}  {'project':20}  {'type':9}  {'copies':>6}  {'left search':21}  "
@@ -61,7 +62,9 @@ def _tally(rows: list[lost_copies.LostCopy]) -> str:
 def repair_lost_copies(
     project: str | None = typer.Option(None, "--project", help="only this project"),
     left_on: str = typer.Option("", "--left-on", help="only items archived that day (YYYY-MM-DD)"),
-    exclude: str = typer.Option("", "--exclude", help='leave these items out, e.g. "12,34"'),
+    exclude: list[str] = typer.Option(
+        [], "--exclude", help='leave these facts out, by the id of any copy, e.g. "12,34"'
+    ),
     apply: bool = typer.Option(
         False, "--apply", help="bring them back (default: dry run, writes nothing)"
     ),
@@ -70,16 +73,19 @@ def repair_lost_copies(
     other. `kb review bulk --suggested-rejects --apply` did that until 2026-12-23. A copy that
     was archived for any other reason never comes back. Two copies that you rejected one by one
     look the same as that damage: --left-on narrows the list to its day, --exclude leaves
-    single items out."""
+    single facts out. An id that no fact in the list has stops the command."""
     try:
         day = date.fromisoformat(left_on) if left_on else None
-        without = {int(x) for x in exclude.split(",") if x.strip()}
+        without = {int(x) for given in exclude for x in given.split(",") if x.strip()}
     except ValueError as e:
         _fail(e)
 
     def _find() -> list[lost_copies.LostCopy]:
-        found = lost_copies.find(project)
-        return [c for c in found if c.item_id not in without and day in (None, c.left_on)]
+        found = [c for c in lost_copies.find(project) if day in (None, c.left_on)]
+        if unknown := without - {i for c in found for i in c.members}:
+            ids = ", ".join(f"#{i}" for i in sorted(unknown))
+            raise NotFound(f"--exclude: no fact in the list has a copy {ids}; nothing was written")
+        return [c for c in found if without.isdisjoint(c.members)]
 
     _flow(
         apply=apply,

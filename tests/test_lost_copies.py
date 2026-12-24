@@ -226,6 +226,34 @@ def test_the_list_can_be_narrowed_to_one_day_and_single_items_left_out(kb):
     assert runner.invoke(app, ["repair", "lost-copies", "--left-on", "August"]).exit_code == 1
 
 
+def _lost_pairs(count: int) -> list[tuple[int, int]]:
+    """Facts of which both copies are gone, the older one first."""
+    pairs = [_pair(f"gone{n}") for n in range(count)]
+    for (_a, qa), (_b, qb) in pairs:
+        review.reject(qa)
+        review.reject(qb)
+    return [(a, b) for (a, _), (b, _) in pairs]
+
+
+def test_a_number_to_leave_out_that_fits_nothing_stops_the_repair(kb):
+    """A typing error in the list brought back just the note that was meant to stay away."""
+    (a, _b), (c, _d) = _lost_pairs(2)
+    for more in ([], ["--apply"], ["--apply", "--left-on", "2026-01-01"]):
+        argv = ["repair", "lost-copies", "--exclude", f"{c},990,991", *more]
+        out = runner.invoke(app, argv, input="y\n")
+        assert out.exit_code == 1 and "#990, #991" in out.output, out.output
+        assert (f"#{c}" in out.output) == ("--left-on" in more), "nothing was archived that day"
+    assert _state(a, c) == ["archived", "archived"]
+
+
+def test_a_fact_is_left_out_by_any_of_its_copies_and_by_every_exclude(kb):
+    (a, _b), (c, d), (e, f), (g, h) = _lost_pairs(4)
+    argv = ["repair", "lost-copies", "--exclude", f"{d}", "--exclude", f"{e}, {h}", "--apply"]
+    out = runner.invoke(app, argv, input="y\n")
+    assert out.exit_code == 0 and "1 fact(s)" in out.output, out.output
+    assert _state(a, c, d, e, f, g, h) == ["active", *["archived"] * 6]
+
+
 def test_a_stamp_from_before_the_damage_does_not_hide_it(kb):
     """Both rows carry the mark of an earlier undo, which `review.reject` leaves in place."""
     (a, qa), (b, qb) = _pair("stamped")

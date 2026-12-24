@@ -46,6 +46,7 @@ class LostCopy(NamedTuple):
     left_on: date  # and when
     skip: str | None = None  # why it stays as it is; None = it can come back
     restored: bool = False
+    members: tuple[int, ...] = ()  # the ids of those copies, the chosen one among them
 
 
 class _Item(NamedTuple):
@@ -137,7 +138,17 @@ def find(project: str | None = None) -> list[LostCopy]:
             item = info[best]
             left = item.changed.date()
             out.append(
-                LostCopy(best, home, item.type, item.title, len(copies), item.status, left, skip)
+                LostCopy(
+                    best,
+                    home,
+                    item.type,
+                    item.title,
+                    len(copies),
+                    item.status,
+                    left,
+                    skip,
+                    members=tuple(sorted(copies)),
+                )
             )
     return sorted(out, key=lambda c: (c.skip or "", c.project, c.item_id))
 

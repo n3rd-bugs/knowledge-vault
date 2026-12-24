@@ -91,6 +91,22 @@ def test_who_is_not_asked(tokens, clock):
     assert _counted() == {}
 
 
+def test_the_start_text_of_another_project_is_not_the_one_of_this_session(tokens):
+    """The master token, and a person's own, can report and ask for any project."""
+    recall.recall("reset", project="acme", session="s-1")
+    assert save_request.lines("globex") == ""
+    assert save_request.lines("acme") == ASKED
+
+
+def test_the_start_text_has_to_be_asked_for_within_fifteen_seconds(tokens, clock):
+    _compacted()
+    clock.now += 15
+    assert _lines() == ASKED
+    _compacted(session="s-2")
+    clock.now += 15.1
+    assert _lines() == ""
+
+
 def test_a_token_is_asked_only_where_it_may_write(tokens):
     """Else the text would tell it that the setting names that project, and ask in vain."""
     principals.grant("acme@pc", "globex", rw=False)
@@ -105,7 +121,7 @@ def test_a_token_is_asked_only_where_it_may_write(tokens):
 def test_a_session_is_asked_once_in_six_hours_and_each_one_on_its_own(tokens, clock):
     _compacted()
     assert _lines() == ASKED
-    clock.now += save_request.AGAIN_SECONDS - 60
+    clock.now += 6 * 3600 - 60
     _compacted()
     assert _lines() == ""
     _compacted(session="s-2")

@@ -387,11 +387,13 @@ def test_with_nothing_else_to_tell_the_note_is_as_it_was(pc, srv, monkeypatch): 
 
 
 def test_a_session_is_told_to_look_for_an_earlier_answer(pc, srv, monkeypatch):  # noqa: F811
-    """Only in a project that has one, and only while answers become notes."""
+    """Only in a project that has one, and only while answers become notes. Those of another
+    project do not count, though this machine may read it."""
     monkeypatch.setattr(settings, "kb_answer_machines", "desk")
     _ok(srv.run("inbox"))
     ingest("trader", "decision", "answer of the owner", "said_by owner", trust="unverified")
     _his_answer("ax3")
+    principals.grant("trader@pc", "ax3", rw=False)
     about_mail = _note(pc)
     assert about_mail.startswith("[KB mail]") and "[KB] " not in about_mail
     note = _his_answer()

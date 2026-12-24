@@ -146,6 +146,7 @@ def test_an_answer_is_read_from_the_queue_with_its_day_project_and_machine(kb):
         (("What is the password for?", "Backup", ("Backup", "It opens the backup")), ""),
         (("Which key is the primary one?", "id", ("id", "A number of its own")), ""),
         (("How are the pages spinning?", "slowly, on purpose"), ""),
+        (("Which shell?", "zsh"), ""),
     ],
 )
 def test_what_is_worth_a_note_and_what_is_not(kb, asked, why):
@@ -293,11 +294,14 @@ def test_only_sessions_are_read_and_only_the_last_days(kb, monkeypatch):
     assert store.first_id(16) == old
 
 
-@pytest.mark.parametrize("read", [lambda: store.queued(0, 1), store.ids, lambda: store.notes([])])
-def test_a_token_can_list_neither_the_queue_nor_the_notes(kb, read):
+@pytest.mark.parametrize(
+    "call",
+    [lambda: store.queued(0, 1), lambda: store.notes([]), store.ids, lambda: store.store(None)],
+)
+def test_a_token_can_neither_list_nor_store_answers(kb, call):
     guest = scope.Principal("acme@desk", read_projects=frozenset({"acme"}))
     with scope.use_principal(guest), pytest.raises(InvalidOperation, match="owner"):
-        read()
+        call()
 
 
 # --------------------------------------------------------------- the notes
@@ -415,6 +419,17 @@ def test_the_copies_of_a_dialog_make_no_second_note(desk):
     assert len(stored) == 1
 
 
+def test_a_copy_that_reads_otherwise_makes_no_second_note(desk):
+    """The address decides, not the text. Where the clock of a machine is ahead, an answer has the
+    day on which it arrived, and that is another one for each copy."""
+    ahead = postgres(at="2126-12-22T09:30:00Z")
+    arrived_days_ago(sent(ahead), 2)
+    assert answers.collect() == 1
+    sent(ahead, project="globex", by="globex@laptop", session="other")
+    assert answers.collect() == 0
+    assert len(notes()) == 1
+
+
 def test_without_the_setting_nothing_is_read_stored_or_written(kb, monkeypatch):
     sent(postgres())
     read = []
@@ -484,6 +499,30 @@ def test_an_older_answer_that_arrives_late_is_stored_as_replaced(desk):
         new["id"],
         day(9),
     )
+
+
+def test_of_three_answers_only_the_last_is_in_use(desk):
+    """Also when it says the same as the first."""
+    for n, choice in enumerate(("Postgres", "SQLite", "Postgres"), start=1):
+        sent(dialog((DATABASE, choice, SERVER, FILE), call=f"c{n}", at=at(n)))
+        assert answers.collect() == 1
+    first, second, third = notes()
+    assert (first["status"], first["superseded_by"]) == ("superseded", second["id"])
+    assert (second["status"], second["superseded_by"]) == ("superseded", third["id"])
+    assert third["status"] == "active"
+
+
+def test_of_two_answers_of_the_same_moment_the_one_that_is_read_later_is_in_use(desk):
+    """Where the clock of a machine is ahead, all have the time at which they arrived."""
+    ahead = "2126-12-22T09:30:00Z"
+    sent(
+        dialog((DATABASE, "Postgres", SERVER, FILE), call="a", at=ahead),
+        dialog((DATABASE, "SQLite", SERVER, FILE), call="b", at=ahead),
+    )
+    assert answers.collect() == 2
+    first, second = notes()
+    assert (first["status"], first["superseded_by"]) == ("superseded", second["id"])
+    assert second["status"] == "active" and first["valid_from"] == second["valid_from"]
 
 
 def test_a_confirmed_answer_is_not_replaced_by_itself(desk):
@@ -766,12 +805,13 @@ def test_the_command_can_look_at_one_project_and_further_back(kb):
 
 
 def test_an_answer_that_was_stored_before_a_rule_existed_is_masked(kb):
-    """The queue holds a text as the rules of its day left it."""
-    qid = sent(dialog(("Which one?", "take PLACEHOLDER of the bot", ("x", "y"))))
+    """The queue holds a text as the rules of its day left it, and a name is never looked at."""
+    qid, secret = sent(dialog(("Which one?", "take PLACEHOLDER of the bot"))), "ghp_" + "0" * 36
     with db.transaction() as conn:
         conn.execute(
-            "UPDATE ingest_queue SET content = replace(content, 'PLACEHOLDER', %s) WHERE id = %s",
-            ("ghp_" + "0" * 36, qid),
+            "UPDATE ingest_queue SET content = replace(content, 'PLACEHOLDER', %s), "
+            "meta = meta || jsonb_build_object('submitted_by', %s::text) WHERE id = %s",
+            (secret, secret, qid),
         )
     text = kb_answers()
     assert "0" * 36 not in text

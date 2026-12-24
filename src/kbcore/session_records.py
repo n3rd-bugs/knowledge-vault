@@ -51,10 +51,14 @@ _LOGIN = re.compile(rf"\b(?:{_WORDS}|tokens?|pins?)\b", re.IGNORECASE)
 #: Words beside which a password stands now and then: "Which user shall I test with?"
 _BESIDE = re.compile(
     rf"\b(?:{_WORDS}|token|users?|usernames?|accounts?|auth(?:enticat\w+)?|unlock|access"
-    r"|licen[cs]e|bearer|pass(?=:? (?:is )?\S*\d))\b",
+    r"|bearer|pass(?=:? (?:is )?\S*\d))\b",
     re.IGNORECASE,
 )
-_PIN = re.compile(r"\b(?:pins?|puk|otp|2fa|unlock|(?:pin)?codes?)\b", re.IGNORECASE)
+#: What a program returns is no PIN: "Which error code?" / "4001 for a missing field".
+_PIN = re.compile(
+    r"\b(?:pins?|puk|otp|2fa|unlock|(?<!error )(?<!exit )(?<!status )(?<!return )(?:pin)?codes?)\b",
+    re.IGNORECASE,
+)
 #: What a password looks like and a word does not: six signs with a letter and a digit among them,
 #: but not sha256 or OAuth2. And a PIN: a number of its own with four digits or more. Every part
 #: has an end, because somebody may paste a whole log.

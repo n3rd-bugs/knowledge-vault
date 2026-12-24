@@ -333,6 +333,7 @@ def test_a_password_typed_as_an_answer_is_not_read():
         ("Which box is it?", "the old one, user acme pass horse7battery"),
         ("Which box is it?", "the old one, the PIN of the phone is 4711"),
         ("What is the code from your app?", "482 913"),
+        ("What is the license key of the IDE?", "7KQ2-M4XT-99AB"),
     ],
 )
 def test_a_login_typed_into_a_dialog_is_not_read(question, typed):
@@ -354,6 +355,8 @@ def test_a_login_typed_into_a_dialog_is_not_read(question, typed):
         ("Which release do we ship?", "v2.1.0-rc1, the code of last week waits"),
         ("Which relay shall switch the pump?", "the one on pin 12 of the esp32s3"),
         ("What do we do with the user acme?", "leave it until 2026-12-31"),
+        ("Which license shall the repo have?", "Apache-2.0"),
+        ("Which error code do we return?", "4001 for a missing field, 4002 for a wrong one"),
     ],
 )
 def test_a_decision_about_logins_is_read(question, typed):

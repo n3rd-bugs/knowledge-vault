@@ -102,7 +102,8 @@ filled line by line up to that limit, because each one costs a full round of mod
 line above the limit is cut inside. A window also holds at most 43 KB
 (`MAX_BYTES_PER_TOKEN`), which only padding and ruled lines reach: other tokenizers count
 those far higher than `cl100k`. When a window fails, the session's other windows are left
-out of the cohorts that follow. Three extractors run
+out of the cohorts that follow. After three such nights with no window read in between the
+session is given up and named in the push. Three extractors run
 **model-major** (each model loads once per cohort — 0.017 loads/call measured).
 Extracted items must quote the transcript verbatim (fuzzy repair ≥ 0.95) or are
 rejected, also when a repaired quote changes a number or a negation, or when the quote is

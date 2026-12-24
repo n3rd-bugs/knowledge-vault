@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
@@ -79,6 +80,7 @@ def save_window_checkpoint(
     saved: int,
     rejected: int,
     upto_id: int | None = None,
+    ids: Sequence[int] = (),
 ) -> None:
     """Record which windows of a multi-window group are already extracted.
 
@@ -97,7 +99,16 @@ def save_window_checkpoint(
 
     Merged with ``||``: the drain does not own this row's meta, and a checkpoint
     that clobbered ``source_uri`` would break the grouping key it depends on.
+
+    ``ids`` are all rows of the group. A window that landed starts their ``attempts`` and
+    ``deferrals`` again, so both caps count nights in a row WITHOUT a step forward. Otherwise
+    three bad replies on three nights, each to another text, give up a session with most of it
+    unread. A text that nobody can read still ends it: what stands before it is banked in this
+    same transaction, so every later night begins with it and lands nothing. A row that was
+    given up stays so.
     """
+    from kbcore.ingest_queue import MAX_ATTEMPTS  # lazy: that module imports this one
+
     payload: dict[str, Any] = {
         "v": CHECKPOINT_VERSION,
         "done": list(done),
@@ -113,6 +124,11 @@ def save_window_checkpoint(
             "UPDATE ingest_queue SET meta = coalesce(meta, '{}'::jsonb) || %(patch)s "
             "WHERE id = %(id)s",
             {"patch": Jsonb({CHECKPOINT_KEY: payload}), "id": queue_id},
+        )
+        conn.execute(
+            "UPDATE ingest_queue SET attempts = 0, deferrals = 0 "
+            "WHERE id = ANY(%s) AND attempts < %s AND (attempts > 0 OR deferrals > 0)",
+            (list(ids), MAX_ATTEMPTS),
         )
 
 

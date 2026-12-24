@@ -33,7 +33,7 @@ from typing import Any
 # test resolves through (tail_steps re-imports from digest in turn). The retired
 # expiry helper (DIGEST_EXPIRY_HORIZON_DAYS / _expiring_soon) still resolves here.
 from kbworker import digest_fleet_lines
-from kbworker.digest_backup_lines import backup_alert_lines, backup_fact_lines
+from kbworker.digest_backup_lines import _safe, backup_alert_lines, backup_fact_lines
 from kbworker.digest_capacity import capacity_lines
 from kbworker.digest_health_lines import disk_lines, drop_failed_counts, health_alert_lines
 from kbworker.digest_lines import (  # noqa: F401
@@ -114,6 +114,13 @@ def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def _capped_names(counts: Mapping[str, Any], count: str) -> str:
+    """``: name, name`` of the groups behind a count of the attempts cap, the first three."""
+    names = (counts.get("attempts_cap_names") or {}).get(count) or []
+    more = ", ..." if len(names) > 3 else ""
+    return ": " + ", ".join(_safe(name) for name in names[:3]) + more if names else ""
+
+
 def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
     """The positive-only fact lines. Pure ASCII: they go out over ntfy to a phone."""
     counts = drop_failed_counts(counts)
@@ -149,9 +156,13 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
     # Attempts-cap retirement (review #4 P0 rider): a content-failing group's
     # LAST act — the owner hears it here or from nobody.
     if retired := counts.get("attempts_cap_retirements"):
-        lines.append(f"drain: {retired} group(s) retired at attempts cap")
+        names = _capped_names(counts, "attempts_cap_retirements")
+        lines.append(f"drain: {retired} group(s) retired at attempts cap{names}")
     if rows := counts.get("attempts_cap_rows_retired"):  # KB 57972: a live group, partly
-        lines.append(f"drain: {rows} row(s) of a still-retrying group retired at attempts cap")
+        names = _capped_names(counts, "attempts_cap_rows_retired")
+        lines.append(
+            f"drain: {rows} row(s) of a still-retrying group retired at attempts cap{names}"
+        )
     # Review #5 val-3/strat-8: wall-blocked reject suggestions given their
     # terminal (reversible) disposition tonight.
     if closed := counts.get("wall_blocked_closed"):

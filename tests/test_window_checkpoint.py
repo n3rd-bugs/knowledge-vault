@@ -524,6 +524,116 @@ def test_a_group_stopped_by_the_DEADLINE_resumes_at_its_next_window(kb, monkeypa
     assert _row(qid)[0] == "extracted"
 
 
+# ------------------------------- only nights without a step forward count
+
+
+def _count(qid: int, **columns: int) -> None:
+    with transaction() as conn:
+        for name in columns:
+            assert name in ("attempts", "deferrals")
+            conn.execute(
+                f"UPDATE ingest_queue SET {name} = %s WHERE id = %s",  # noqa: S608
+                (columns[name], qid),
+            )
+
+
+def _bad_at(window: int) -> _Extractor:
+    return _Extractor({}, fail_at=window, exc=ExtractionFailed("unparseable model output"))
+
+
+def test_one_bad_reply_a_night_never_gives_up_a_session(kb, monkeypatch):
+    """Every night another text gets a bad reply, and every text is read at the next try. The
+    three nights were counted together, and the third one ended the session."""
+    qid, wins = _big("cp-flaky")
+    for bad in (1, 2, 3):
+        ext = _bad_at(bad)
+        _drive(monkeypatch, ext)
+        assert ext.seen[-2:] == wins[bad - 1 : bad + 1], "one text further than last night"
+        assert _row(qid)[:2] == ("failed", 1), "a night that got further is counted alone"
+    last = _Extractor({})
+    _drive(monkeypatch, last)
+    assert last.seen == wins[3:]
+    assert _row(qid)[0] == "extracted"
+
+
+def test_a_text_that_nobody_can_read_still_ends_the_session_and_is_named(kb, monkeypatch):
+    """Everything before it is banked, so from the second night on it is the first text."""
+    from kbworker import tail_steps
+
+    qid, wins = _big("cp-poison", uri="session:long")
+    _drive(monkeypatch, _bad_at(0))  # one bad reply before anything was read
+    for night in (1, 2, 3):
+        ext = _bad_at(2)
+        _drive(monkeypatch, ext)
+        assert ext.seen == (wins[:3] if night == 1 else wins[2:3])
+        assert _row(qid)[:2] == ("failed", night)
+    lines = tail_steps.digest_lines(dict(consolidate._COHORT_STATS))
+    assert "drain: 1 group(s) retired at attempts cap: cp-poison::session:long" in lines
+
+    after = _Extractor({})
+    _drive(monkeypatch, after)
+    assert after.seen == [], "a session that was given up is not offered again"
+
+
+def test_a_step_forward_counts_for_every_row_and_reopens_none(kb, monkeypatch):
+    """The rows of a session join on different nights. One that was given up is not read with
+    the others, so it stays given up."""
+    gone = _enqueue("cp-rows", "User: an older piece\nAssistant: y", source_uri="session:rows")
+    ingest_queue.escalate_rows([gone], "unparseable")
+    first, _wins = _big("cp-rows", uri="session:rows")
+    second = _enqueue("cp-rows", "User: joined later\nAssistant: x", source_uri="session:rows")
+    _count(first, attempts=2)
+    _count(second, attempts=1)
+    _age([gone, first, second])
+
+    _drive(monkeypatch, _bad_at(1))
+
+    assert _row(first)[:2] == _row(second)[:2] == ("failed", 1)
+    assert _row(gone)[:2] == ("failed", ingest_queue.MAX_ATTEMPTS)
+    everything = [gone, first, second]  # as if it had been given up while the pass was reading
+    ingest_queue.save_window_checkpoint(first, done=[], saved=0, rejected=0, ids=everything)
+    assert _row(first)[1] == 0 and _row(gone)[1] == ingest_queue.MAX_ATTEMPTS
+
+
+def test_a_pass_that_ends_after_a_step_forward_leaves_the_session_on_offer(kb, monkeypatch):
+    """The rows are still 'failed' from the night before, with no attempt counted."""
+    monkeypatch.setattr(settings, "kb_extract_ensemble", "qwen3:14b")
+    monkeypatch.setattr(settings, "kb_ensemble_shadow", False)
+    monkeypatch.setattr(settings, "kb_drain_cohort", 2)  # two windows per cohort
+    monkeypatch.setattr(consolidate, "_cohort_prepare", lambda batch: ({}, {}))
+    qid, wins = _big("cp-cut")
+    _drive(monkeypatch, _bad_at(1))
+
+    cut = _Extractor({})
+    monkeypatch.setattr(consolidate, "should_stop", lambda: "deadline" if cut.seen else None)
+    _drive(monkeypatch, cut)
+    assert cut.seen == wins[1:3]
+    assert _row(qid)[:2] == ("failed", 0)
+
+    monkeypatch.setattr(consolidate, "should_stop", lambda: None)
+    rest = _Extractor({})
+    _drive(monkeypatch, rest)
+    assert rest.seen == wins[3:]
+    assert _row(qid)[0] == "extracted"
+
+
+def test_an_outage_after_a_step_forward_does_not_use_up_the_deferrals(kb, monkeypatch):
+    """The same for a model that goes away every night after some texts."""
+    qid, _wins = _big("cp-outages")
+    _count(qid, deferrals=ingest_queue.DEFERRAL_CAP - 1)
+    _drive(monkeypatch, _Extractor({}, fail_at=1, exc=ExtractorUnavailable("down")))
+    assert _row(qid)[:3] == ("pending", 0, 1)
+
+
+def test_without_checkpoints_three_failed_nights_end_the_session_as_before(kb, monkeypatch):
+    """Then nothing is banked and every night begins at the first text: none is a step forward."""
+    monkeypatch.setattr(settings, "kb_drain_window_checkpoint", False)
+    qid, _wins = _big("cp-no-memory")
+    for night, bad in enumerate((1, 2, 3), start=1):
+        _drive(monkeypatch, _bad_at(bad))
+        assert _row(qid)[:2] == ("failed", night)
+
+
 # ----------------------------------------------------------- no residue
 
 

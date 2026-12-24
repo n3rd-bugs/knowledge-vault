@@ -206,4 +206,5 @@ def test_a_partial_attempts_cap_retirement_reaches_the_digest(kb, monkeypatch):
     assert consolidate._COHORT_STATS["attempts_cap_retirements"] == 0
     assert consolidate._COHORT_STATS["attempts_cap_rows_retired"] == len(old)
     lines = tail_steps.digest_lines(dict(consolidate._COHORT_STATS))
-    assert f"drain: {len(old)} row(s) of a still-retrying group retired at attempts cap" in lines
+    what = f"{len(old)} row(s) of a still-retrying group"
+    assert f"drain: {what} retired at attempts cap: always-on::{URI}" in lines

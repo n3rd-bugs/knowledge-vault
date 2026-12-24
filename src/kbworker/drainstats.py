@@ -83,6 +83,8 @@ def reset_cohort_stats(cohort_size: int) -> None:
             # ADDED 2026-11-02 (KB 57972): rows of a group that is still retrying (an
             # always-on session's rows carry different attempt counts) retired at the cap.
             "attempts_cap_rows_retired": 0,
+            # Which groups those two counts mean (ADDED 2026-12-24). Nested, like extract_shape.
+            "attempts_cap_names": {},
             # Malformed-JSON recovery (ADDED 2026-09-12): extractor replies that
             # parsed only after the seed+1 re-ask, that were salvaged item by
             # item, and that stayed unparseable (kbcore.llm_json.recover_items).

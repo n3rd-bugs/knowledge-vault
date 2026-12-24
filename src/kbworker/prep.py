@@ -214,7 +214,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
         except Exception as e:  # noqa: BLE001 — one bad submission must not abort the drain
             logger.exception("assembling ingest_queue group %s failed", ids)
             _COHORT_STATS["content_failures"] = _COHORT_STATS.get("content_failures", 0) + 1
-            _fail_group(ids, f"{type(e).__name__}: {e}")
+            _fail_group(ids, f"{type(e).__name__}: {e}", group["uri"])
     return jobs
 
 

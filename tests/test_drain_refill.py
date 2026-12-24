@@ -521,7 +521,7 @@ def test_an_attempts_cap_retirement_is_counted_and_reaches_the_digest(kb, monkey
     assert consolidate._COHORT_STATS["attempts_cap_retirements"] == 1
 
     lines = tail_steps.digest_lines(dict(consolidate._COHORT_STATS))
-    assert "drain: 1 group(s) retired at attempts cap" in lines
+    assert f"drain: 1 group(s) retired at attempts cap: cap-retire::queue:session:{bad}" in lines
     assert not any("content" in line for line in lines), (
         "sub-cap content failures stay report-only (noise budget, review #4)"
     )
@@ -537,6 +537,19 @@ def test_the_retirement_digest_line_is_positive_only(kb):
     )
     assert not any("retired at attempts cap" in line for line in lines)
     assert not any("content" in line for line in lines)
+
+
+def test_the_retirement_digest_line_names_three_groups_at_most(kb):
+    """Which sessions were given up is what the owner needs; the report has all the names."""
+    from kbworker import tail_steps
+
+    names = [f"acme::session:{c}" for c in ("a", "ü", "c", "d")]
+    counts = {
+        "attempts_cap_retirements": 4,
+        "attempts_cap_names": {"attempts_cap_retirements": names},
+    }
+    line = "drain: 4 group(s) retired at attempts cap: acme::session:a, acme::session:?, "
+    assert f"{line}acme::session:c, ..." in tail_steps.digest_lines(counts)
 
 
 # --------------------------------------- the per-DAY attempt bound (review #4)

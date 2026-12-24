@@ -59,6 +59,8 @@ MAX_PENDING = 5_000  # aggregate cap: refuse new submissions when the backlog is
 # A failed row is re-drained until it has been tried this many times, then left
 # permanently 'failed'. Self-heals a transient DB/OOM failure without any
 # operator requeue tool; a genuinely-bad row stops after a bounded few attempts.
+# A window of its session that lands starts this count and the next one again
+# (save_window_checkpoint).
 MAX_ATTEMPTS = 3
 # A row DEFERRED for a "transient" extractor/embedder outage keeps attempts
 # untouched (an outage must not burn the content-failure budget). But a

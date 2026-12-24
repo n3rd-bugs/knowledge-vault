@@ -145,6 +145,7 @@ def _record_window(state: dict[str, Any], job: dict[str, Any]) -> None:
             saved=state["saved"],
             rejected=state["rejected"],
             upto_id=max(state["ids"]),  # KB 57972: what a live group is pinned back to
+            ids=state["ids"],  # a step forward: their failed nights are counted from here
         )
     except Exception:  # noqa: BLE001 — never let bookkeeping fail the group
         _COHORT_STATS["cohort_checkpoint_failures"] = (
@@ -153,7 +154,7 @@ def _record_window(state: dict[str, Any], job: dict[str, Any]) -> None:
         logger.warning("window checkpoint for group %s failed", state["ids"], exc_info=True)
 
 
-def _fail_group(ids: list[int], error: str) -> None:
+def _fail_group(ids: list[int], error: str, key: str) -> None:
     """``mark_failed`` every row of a group, counting a TERMINAL retirement.
 
     Review #4 P0 rider (the digest line KB 19666's watchlist promised):
@@ -161,16 +162,16 @@ def _fail_group(ids: list[int], error: str) -> None:
     group whose EVERY row is now terminal will never be offered again, and its
     retirement used to exist only in journald (<36h retention) — the owner's
     first evidence was a queue that had quietly stopped retrying. Counted per
-    GROUP, which is how the digest line reads.
+    GROUP, which is how the digest line reads, and named by its ``key``
+    (``project::uri``), or nobody could tell which session was not read to its end.
     """
     terminal = [ingest_queue.mark_failed(rid, error) for rid in ids]
-    if terminal and all(terminal):
-        _COHORT_STATS["attempts_cap_retirements"] = (
-            _COHORT_STATS.get("attempts_cap_retirements", 0) + 1
-        )
-    elif any(terminal):  # KB 57972: an always-on group's rows join on different nights
-        retired = _COHORT_STATS.get("attempts_cap_rows_retired", 0)
-        _COHORT_STATS["attempts_cap_rows_retired"] = retired + sum(terminal)
+    if not any(terminal):
+        return
+    whole = all(terminal)  # KB 57972: an always-on group's rows join on different nights
+    count = "attempts_cap_retirements" if whole else "attempts_cap_rows_retired"
+    _COHORT_STATS[count] = _COHORT_STATS.get(count, 0) + (1 if whole else sum(terminal))
+    _COHORT_STATS.setdefault("attempts_cap_names", {}).setdefault(count, []).append(key)
 
 
 def _drain_job(
@@ -203,6 +204,7 @@ def _drain_job(
     """
     state = job["group"]
     ids = state["ids"]
+    name = ingest_queue.group_key(job["project"], job["uri"])
     if state["done"]:
         # A sibling window already resolved this group (failed or deferred).
         # Extracting the rest would spend the 14B on rows nobody will flip.
@@ -291,8 +293,8 @@ def _drain_job(
         # per group in _fail_group — was journald-only.
         logger.warning("group %s extraction failed (content): %s", ids, e)
         _COHORT_STATS["content_failures"] = _COHORT_STATS.get("content_failures", 0) + 1
-        _fail_group(ids, f"{type(e).__name__}: {e}")
+        _fail_group(ids, f"{type(e).__name__}: {e}", name)
     except Exception as e:  # noqa: BLE001 — one bad submission must not abort the drain
         logger.exception("draining ingest_queue group %s failed", ids)
-        _fail_group(ids, f"{type(e).__name__}: {e}")
+        _fail_group(ids, f"{type(e).__name__}: {e}", name)
     return 0, 0

@@ -709,6 +709,10 @@ that has sent nothing since its machine first sent with current hooks, because a
 the nightly pass runs. It updates the app services that `COMPOSE_PROFILES` switches on, and any other that runs, and
 signs the session hooks last (§7.2). Logs are in the journal.
 
+`scripts/box.sh` runs one command where the live vault is out of reach: with a network of its own that has nothing but
+loopback, `/usr` and `/etc` read-only, a given folder as its home folder, and nothing else of this computer. The walls
+are the kernel's (`bwrap`), so they hold whatever a setting says.
+
 ## 10. Access model
 
 | Who | Credential | Reaches |

@@ -158,9 +158,11 @@ def _blocks(content: Any, notices: bool, cut: bool = False) -> str:
     if not isinstance(content, str):
         return ""
     text = content.strip()
-    if text.startswith(_NOTICE) and not notices:
-        text = program_text.report(text)
-    return program_text.inner(text).strip() if cut else text
+    words = program_text.inner(text).strip() if cut else text
+    if words.startswith(_NOTICE) and not notices:  # with the cut also behind a warning
+        report = program_text.report(text)
+        words = program_text.inner(report).strip() if cut else report
+    return words
 
 
 def _dialog(result: Any) -> str:

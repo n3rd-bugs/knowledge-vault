@@ -127,14 +127,15 @@ piece over 100 KB without a word fails like one that cannot be read, and a night
 0.2 MB in pieces of under 0.1 % words is an ALERT (in three weeks: 35 KB in all).
 
 With `KB_PROGRAM_TEXT` (off by default) the models do not read what Claude Code itself puts around
-those words (`kbcore.program_text`): the tags around a message of another session or of an agent and
-around a pasted text, the reminders of the program and the note about the open file, the sentences
-around the summary after a compaction, and the line that calls foreign text data. Such a sentence goes
-only where it fills a line, word for word; what Claude wrote and the lines that somebody marked in
-the editor stay as they are. The model, the check of the quotes and the stored source see the same
-text, and the queued rows stay whole. A piece that held nothing else is closed unread. A session that
-was half read when the setting changed is read to its end in the form in which it was begun, because
-its finished windows are known by their text.
+those words (`kbcore.program_text`): the tags around a message of another session or of an agent,
+with the warning after it; the tags around a pasted text; the reminders of the program and the note
+about the open file; the sentences around the summary after a compaction; the size of an image; and
+the line that calls foreign text data. Such a sentence goes only where it fills a line, word for
+word; what Claude wrote and the lines that somebody marked in the editor stay as they are. The
+model, the check of the quotes and the stored source see the same text, and the queued rows stay
+whole. A piece that held nothing else is closed unread. A session that was half read when the
+setting changed is read to its end in the form in which it was begun, because its finished windows
+are known by their text.
 
 **Drain** (GPU-heavy, first): refills cohort-by-cohort, oldest first. A long session gets
 30 windows, then every other one has its turn, then it goes on. Each session is split into token-fitted windows (at most 6,233 tokens by `cl100k`; a prompt past

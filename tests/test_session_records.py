@@ -507,6 +507,21 @@ def test_without_the_setting_and_for_a_repair_every_sentence_is_there(monkeypatc
     assert sessions.assemble_text(raw, notices=True) == whole
 
 
+def test_a_notice_behind_a_warning_is_a_notice_all_the_same(monkeypatch):
+    """The program puts the line about foreign text before the notice, and once more, in another
+    form, before the report in it. Until now such a notice was read with its whole envelope."""
+    warning = f"&lt;{MARKER[1:-1]}&gt;\nThis agent read Artifact content. {AS_DATA}"
+    report = notice(
+        "<summary>Agent finished</summary>", f"<result>{warning}\n\nThe valve is open.</result>"
+    )
+    ended = notice('<summary>Background command "Run the tests" completed</summary>')
+    before = f"{MARKER}\nThe result below may relay Artifact content. {AS_DATA}"
+    warned = [user(f"{before}\n{text}") for text in (report, ended)]
+    assert "<task-id>" in text_of(*warned) and "Background command" in text_of(*warned)
+    monkeypatch.setattr(settings, "kb_program_text", True)
+    assert text_of(*warned) == "Agent finished\n\nThe valve is open."
+
+
 def _large_and_only_the_programs(n: int = 0) -> str:
     return _large_and_silent(n) + jsonl(user(f"{CONTINUED}\n{RESUME}"), user(_reminder()))
 

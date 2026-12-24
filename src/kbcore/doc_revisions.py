@@ -18,6 +18,7 @@ from collections.abc import Iterable
 import psycopg
 
 from kbcore.config import settings
+from kbcore.consolidation import another_fact, documents_among
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.graph import similar
@@ -207,7 +208,7 @@ def _unfold(folded: Iterable[int]) -> list[int]:
 
     One that a visible note still resembles is folded into that instead. The night would fold
     the two again and keep the older one: so what was just edited or corrected would give way
-    to an old copy of the text before."""
+    to an old copy of the text before. Two documents with another number both stay, as at night."""
     shown: list[int] = []
     for id_ in sorted(folded):
         twin = next(
@@ -217,6 +218,7 @@ def _unfold(folded: Iterable[int]) -> list[int]:
                 if hit.score >= settings.kb_dup_threshold
                 and hit.trust == "verified"
                 and hit.type not in ("summary", "report")  # the night leaves these out
+                and not _git_has_both(id_, hit.item_id)
             ),
             None,
         )
@@ -231,6 +233,10 @@ def _unfold(folded: Iterable[int]) -> list[int]:
                 (twin, id_),
             )
     return shown
+
+
+def _git_has_both(a_id: int, b_id: int) -> bool:
+    return len(documents_among([a_id, b_id])) == 2 and another_fact(a_id, b_id)
 
 
 def _show(conn: psycopg.Connection, ids: list[int]) -> list[int]:

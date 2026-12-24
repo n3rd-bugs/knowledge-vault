@@ -9,6 +9,7 @@ and never deletes rows (Invariant 5). Which items are near each other is found i
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,6 +20,7 @@ from kbcore.db import connect, transaction
 from kbcore.errors import NotFound
 from kbcore.ingest import ingest_in
 from kbcore.lead_pairs import lead_pairs
+from kbcore.quote_rules import changed_fact
 from kbcore.review import queue_review_in
 from kbcore.summary_need import (  # noqa: F401 — which topics: the step reaches it from here
     SUMMARY_EXCLUDING_META,
@@ -221,6 +223,26 @@ def item_pair_texts(a_id: int, b_id: int) -> tuple[tuple[str, str], tuple[str, s
     if a_id not in by_id or b_id not in by_id:
         raise NotFound(f"item pair {a_id}/{b_id} not found")
     return by_id[a_id], by_id[b_id]
+
+
+def documents_among(item_ids: Iterable[int]) -> set[int]:
+    """Those of these notes that are documents of a repository."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT i.id FROM items i JOIN sources s ON s.id = i.source_id "
+            "WHERE i.id = ANY(%s) AND s.kind = 'git'",
+            (list(item_ids),),
+        ).fetchall()
+    return {id_ for (id_,) in rows}
+
+
+def another_fact(a_id: int, b_id: int) -> bool:
+    """Whether two notes that look alike differ in a number or a negation. The title of a
+    document is its path, and a number in that says nothing (adr/0007.md): there the texts count."""
+    (a_title, a), (b_title, b) = item_pair_texts(a_id, b_id)
+    if not documents_among([a_id, b_id]):
+        a, b = f"{a_title}\n{a}", f"{b_title}\n{b}"
+    return changed_fact(a, b) is not None
 
 
 # Below: write service functions (each in its own transaction).

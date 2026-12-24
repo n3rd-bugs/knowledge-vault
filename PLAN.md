@@ -369,6 +369,7 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    waited for, ten minutes in all; then reading ends too (`llm_silence.py`).
 2. Newer revisions of repository documents replace the older ones; near-duplicates are marked. Of two confirmed
    notes that differ in a number or a negation neither is: the pair goes to the review queue once, as a contradiction.
+   Two documents of repositories that differ so just stay, because git has both. The path of one is no part of this.
    Every note is compared with every other one of its project: numpy multiplies all their vectors and proposes
    the near pairs, and Postgres decides about each (`lead_pairs.py`; 15 seconds for 34,000 notes, where the same
    comparison inside Postgres took half an hour). The contradiction scan in step 5 finds its pairs the same way.

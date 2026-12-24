@@ -333,11 +333,22 @@ def test_a_folded_document_is_shown_when_the_other_one_is_gone_or_says_something
 def test_an_edit_does_not_give_way_to_an_older_copy(folded, where):
     """The night keeps the older one of two that say the same. If the copy were shown whenever
     the text it was folded into is replaced, the night would hide what was just written."""
-    text = "A twin: the bus has two lines. We measured 10 MHz on it."
+    text = "A twin: the bus has two lines. We measured the signal on it."
     _write(folded, {"docs/bus.md": None, "docs/bus-uk.md": COPY, where: text})
     reposcan.scan_all()
     assert _shown("web") == {where: text}
     _quiet_days({where: text})
+
+
+def test_a_copy_is_shown_again_when_the_other_document_has_another_number(folded):
+    """What the one says now does not stand for the other, and git has both. So there is nothing
+    to decide either: no row in the review queue."""
+    text = "A twin: the bus has two lines. We measured 10 MHz on it."
+    _write(folded, {"docs/bus.md": text})
+    reposcan.scan_all()
+    _quiet_days({"docs/bus.md": text, "docs/bus-uk.md": COPY})
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM review_queue").fetchone() == (0,)
 
 
 @pytest.mark.parametrize(
@@ -361,16 +372,18 @@ def test_a_row_of_near_equal_documents_stays_folded(kb, tmp_path, monkeypatch):
     """The third is near the second and the second near the first, so the night folds both into
     the first. That one is visible, and no scan shows the third again to have it folded again."""
 
+    steps = ["one", "two", "three"]
+
     def vector(text: str) -> list[float]:
-        angle = math.radians(12 * int(text.split("step ")[1][0]))
+        angle = math.radians(12 * next(n for n, step in enumerate(steps) if f"{step}." in text))
         return [math.cos(angle), math.sin(angle), *[0.0] * (len(fake_vector("")) - 2)]
 
     monkeypatch.setattr(embed, "embed_texts", lambda texts, **kw: [vector(t) for t in texts])
-    repo = _repo(tmp_path / "web", {f"docs/{n}.md": f"Up to step {n}." for n in range(3)})
+    repo = _repo(tmp_path / "web", {f"docs/{n}.md": f"Up to step {n}." for n in steps})
     _listed(monkeypatch, repo)
     reposcan.scan_all()
     dedupe._dedupe("web")
-    _quiet_days({"docs/0.md": "Up to step 0."})
+    _quiet_days({"docs/one.md": "Up to step one."})
 
 
 def test_a_correction_does_not_give_way_to_the_document_it_corrects(

@@ -161,6 +161,28 @@ def test_two_confirmed_notes_with_another_fact_stay_and_go_to_review_once(kb, ti
     assert _status(old) == "superseded" and _status(new) == "active"
 
 
+@pytest.mark.parametrize(("kinds", "rows"), [(("git", "git"), 0), (("git", "chat"), 1)])
+def test_a_document_with_another_number_stays_and_two_of_them_need_no_decision(kb, kinds, rows):
+    texts = ("The board has 2 lines.", "The board has 3 lines.")
+    ids = [ingest("p", "note", "the bus", t, kind=k) for k, t in zip(kinds, texts, strict=True)]
+    for i in ids:
+        _force_lead(i, _vec(1.0))
+
+    assert consolidate.main()["duplicates_marked"] == 0
+    assert [_status(i) for i in ids] == ["active"] * 2
+    assert _open_contradictions() == [tuple(ids)] * rows
+
+
+def test_the_number_in_the_path_of_a_document_is_no_fact(kb):
+    text = "The board has 2 lines."
+    ids = [ingest("p", "note", t, text, kind=k) for t, k in [("adr/7.md", "git"), ("bus", "chat")]]
+    for i in ids:
+        _force_lead(i, _vec(1.0))
+
+    assert consolidate.main()["duplicates_marked"] == 1
+    assert [_status(i) for i in ids] == ["active", "duplicate"] and _open_contradictions() == []
+
+
 def test_a_copy_that_says_the_same_and_an_unconfirmed_one_are_still_folded(kb):
     old = ingest("p", "note", "context", "The model reads 16,384 tokens.", uri="a")
     same = ingest("p", "note", "context", "1. The model reads 16384 tokens", uri="b")

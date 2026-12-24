@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from kbcli.main import app
 from kbcore import bench_pairs, db, ingest_queue, recall, recall_log, recall_text, scope, search
+from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.models import CodeRef, SearchHit
@@ -305,6 +306,25 @@ def test_the_searched_words_are_compared_without_line_breaks_and_only_at_their_b
     assert only(chat, asked(cut, PUMP)).proof.verdict == PROVEN
     assert only(chat, asked("The pump: it starts", PUMP)).proof.verdict == REFUTED
     assert only(chat, asked("...", PUMP)).proof.verdict == REFUTED
+
+
+PASTED = "Fix this:\n<pasted_content>\nThe pump relay stalls at bar 512\n</pasted_content>\n"
+REMINDED = "The pump:\n<system-reminder>\nIt is Tuesday.\n</system-reminder>\nwhy does it stall?"
+
+
+@pytest.mark.parametrize("on", [False, True])
+@pytest.mark.parametrize("text", [PASTED, REMINDED])
+def test_a_search_with_and_without_the_programs_words_proves_its_text(monkeypatch, on, text):
+    """KB_PROGRAM_TEXT decides which words recall searches for and logs (kbcore.recall._query)."""
+    monkeypatch.setattr(settings, "kb_program_text", on)
+    chat = Chat()
+    chat.typed(text)
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    searched = recall._query("prompt", text)
+
+    assert ("<" in searched) is not on
+    assert only(chat, asked(searched, PUMP)).proof.verdict == PROVEN
+    assert only(chat, asked("Draw the wiring", PUMP)).proof.verdict == REFUTED
 
 
 def test_the_same_prompt_that_was_typed_twice_is_told_apart():

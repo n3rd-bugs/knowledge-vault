@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
+from kbcore import program_text
 from kbcore.recall_log import Asked
 from kbcore.render import one_line
 from kbcore.session_records import (
@@ -266,14 +267,17 @@ def prove(
     at: datetime | None, notes: tuple[Note, ...], prompts: Sequence[Prompt], log: Log
 ) -> Proof:
     """Whether the KB's log confirms that ``notes``, shown at ``at``, answered one of
-    ``prompts``. Without a proof the last of them is named: the one that somebody sent."""
+    ``prompts``. Without a proof the last of them is named: the one that somebody sent.
+
+    With ``KB_PROGRAM_TEXT`` the KB searched without the program's sentences, before it was
+    switched on with them, and a period can hold both. So the words may stand in either text."""
     if not prompts:
         return Proof(NO_PROMPT)
     same = [a for a in log.near(at) if _same(notes, a)] if at and notes else []
     if not at or not same:
         return Proof(NOT_LOGGED, prompts[-1])
     for prompt in prompts:
-        words = letters(prompt.text)
+        words = f"{letters(prompt.text)} {letters(program_text.asked(prompt.text))}"
         asked = [a for a in same if (q := letters(a.query)[:QUERY_LETTERS]) and q in words]
         soon = prompt.queued or (prompt.at is not None and abs(at - prompt.at) <= SOON)
         if asked and soon:

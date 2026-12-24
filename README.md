@@ -287,7 +287,8 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 `project {set,guide}`, `trace`, `similar`, `stats`, `status` (where every Claude session stands, and
 which one waits for you; off until `KB_STATUS_DAYS` is set), `scrub-audit`, `answers`,
 `review {list,promote,reject,supersede,apply,batch,verdicts,batches}`, `seed`, `ingest-repo`, `ingest-session`,
-`backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`.
+`backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`,
+`said {build,status,clear}` (passages of past conversations, `KB_SAID`).
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no
 `kb timeline` CLI command.)
 

@@ -67,6 +67,7 @@ STORES: tuple[Store, ...] = (
         source="(SELECT row_number() OVER (ORDER BY name) AS id, * FROM projects) AS p",
         shown_id="name",
     ),
+    Store("said_passages", "lead_in, text", "said_at"),
 )
 STORE_NAMES = tuple(store.name for store in STORES)
 

@@ -233,6 +233,14 @@ owner's answers became notes it is also told to look for one before it asks its 
 something. In the projects that the owner names, a session is asked after a compaction to save what
 will last. A machine keeps the hooks up to date by itself, from releases that this server has signed.
 
+## 6 · What was said (`KB_SAID`, off by default)
+
+`ingest_queue` keeps every transcript, but no search finds a sentence in it. `kb-worker` therefore cuts
+the words out of each row of a session into `said_passages`: who said it, when, in which session and
+project (PLAN.md §7.1). `said_rows` notes which rows are cut. Both tables are copies without trust or
+item number. The nightly pass, recall, `kb_search` and deep search never read them, no note is made
+from them, and `kb said clear` empties them.
+
 ## Models
 
 | Role | Model | Size / VRAM | Where | Notes |

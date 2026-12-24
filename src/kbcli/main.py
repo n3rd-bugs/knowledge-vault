@@ -26,6 +26,7 @@ from kbcli import (
     render,
     repair_cmds,
     review_cmds,
+    said_cmds,
     scrub_audit_cmd,
     status_cmd,
     write_cmds,
@@ -48,6 +49,7 @@ app.add_typer(repair_cmds.repair_app, name="repair")
 app.add_typer(bench_cmds.bench_app, name="bench")
 app.add_typer(queue_cmds.queue_app, name="queue")
 app.add_typer(hooks_cmds.hooks_app, name="hooks")
+app.add_typer(said_cmds.said_app, name="said")
 # The commands without a group. Those of this file follow below.
 app.command("add")(write_cmds.add)
 app.command("adr")(write_cmds.adr)

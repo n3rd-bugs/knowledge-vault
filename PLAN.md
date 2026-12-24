@@ -106,6 +106,7 @@ names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run w
 | `consolidation_requests`, `deep_search_jobs` | Work asked for from outside |
 | `access_log`, `search_misses` | What was read, and searches that found nothing |
 | `tool_calls` | How often each MCP tool was called and failed, how often sessions were asked to save, and the owner's looks at the list of the sessions (§7.2), per day; numbers only (`kb tools`) |
+| `said_passages`, `said_rows` | What was said in conversations, in pieces for a word search, and the rows of the queue that are cut: copies, no knowledge (§7.1) |
 | `mail_*` | Session mail: boxes, messages, pools, channels |
 | `session_states` | The last words of each session, for its owner; a state, no knowledge (§7.2) |
 
@@ -297,6 +298,17 @@ Files in `~/kb/inbox/<project>/` become items: text, Markdown, PDF, DOCX, and si
 types in `watcher_parsers.py`. Trust is `verified`, because a person put them there. The original moves to
 `~/kb/raw`, behind the same filter as its text (§5.1). The same process, kb-worker, looks through the queue every
 ten minutes for what the owner answered in question dialogs (§7.2).
+
+**Passages of conversations** (`said_build.py`, only with `KB_SAID`). In every round of its loop `kb-worker` also
+cuts what was said in the queued transcripts into passages of about 1,000 characters (`kbcore.said`): at most 20
+seconds of work, the oldest row first, one short transaction for each, and nothing while the nightly pass runs. A
+passage has a time, a project, a session and one speaker: `person`, `claude`, `agent` (a report), `session` (a
+message from another session), `summary` (written at a compaction) or `unknown` (plain text, which is what a
+session on this server sends). A person's message stands alone, with the end of what was said before it, so that
+a bare "yes" is found by its question. The output of tools, notices and the program's own text stay out, and
+session mail with them. Today's scrub rules run before the text is cut. A row that cannot be cut is marked, and
+the log names its number. `kb said build` does all of it at once, `kb said status` counts, and `kb said clear`
+removes the passages: they are copies, and the queue keeps every word.
 
 ### 7.2 Sessions (`sessions.py`, `recall.py`, `contrib/claude/kb-session-flush`)
 
@@ -603,7 +615,7 @@ named, replaced, linked or rejected a note or took a word from it.
 
 | Unit | When | What |
 |---|---|---|
-| `kb-worker` | always | Inbox, daily document scan, requested jobs, the alarms for a missing nightly report and for a container that keeps crashing |
+| `kb-worker` | always | Inbox, daily document scan, requested jobs, passages of conversations (`KB_SAID`), the alarms for a missing nightly report and for a container that keeps crashing |
 | `kb-ollama-bridge` | always | Lets the containers reach the local Ollama, which stays on loopback |
 | `kb-backup.timer` | 00:30 | Database and originals; keeps 14 days and 8 weeks |
 | `kb-consolidate.timer` | 01:30 | The nightly pass, then a fresh backup on this disk only |

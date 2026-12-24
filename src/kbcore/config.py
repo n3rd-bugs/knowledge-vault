@@ -261,6 +261,10 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # row (excluded from all miss counts) so a week of real data sizes the floor. Calibrate
     # against the 52q golden set — no golden query should register thin — before enabling.
     kb_miss_relevance_floor: float = 0.0
+    # Search in what was said in past conversations (PLAN.md §5.4), for the owner alone. kb-worker
+    # cuts the transcripts of the queue into passages (kbworker.said_build); false = nothing is
+    # cut and nothing can be asked.
+    kb_said: bool = False
     # Auto-resolution (owner decision, 2026-07): a re-ingested newer revision of the SAME source
     # doc supersedes its predecessor (git history IS the human decision), and lopsided-evidence
     # contradictions auto-resolve after a 2-night stable margin (owner refinement of verdict V4).

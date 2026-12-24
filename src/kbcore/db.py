@@ -200,6 +200,31 @@ def _warn_on_foreign_advisory_keys(conn, scoped: int, acquired: bool) -> None:
         logger.info("advisory key %s (acquired=%s)", scoped, acquired)
 
 
+def _scoped(key: int) -> int:
+    """The number that Postgres gets for ``key``."""
+    # SCHEMA-SCOPED. A pg advisory lock is per-DATABASE, not per-schema, so
+    # kb_test and public shared key 42: running the suite while a real nightly
+    # consolidation was in flight made 28 tests fail with a bare
+    # `assert skipped is False` — the tests were being correctly refused a lock
+    # production held. Same class as tests writing into the production raw
+    # store: shared state between test and prod, discovered only by coincidence.
+    # Folding the schema into the key keeps the mutual exclusion exact within a
+    # schema while making cross-schema contention impossible.
+    return (key << 16) ^ (zlib.crc32(settings.kb_db_schema.encode()) & 0xFFFF)
+
+
+def lock_is_held(conn: psycopg.Connection, key: int) -> bool:
+    """Whether some process holds :func:`advisory_lock` ``key`` now. It looks and takes nothing:
+    a probe that held the lock for a moment would make a nightly pass that starts right then
+    skip its night."""
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted "
+        "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) "
+        "AND (classid::bigint << 32) | objid::bigint = %s)",
+        (_scoped(key),),
+    ).fetchone()[0]
+
+
 _HOLDS: list[LockHold] = []  # the locks held in this process now (check_lock reads them)
 
 
@@ -213,17 +238,7 @@ def advisory_lock(key: int) -> Iterator[LockHold]:
     connection closes. Non-blocking: a second holder gets a falsy hold so the caller can
     skip rather than queue. While held, the hold re-takes the lock after a Postgres restart.
     """
-    # SCHEMA-SCOPED. A pg advisory lock is per-DATABASE, not per-schema, so
-    # kb_test and public shared key 42: running the suite while a real nightly
-    # consolidation was in flight made 28 tests fail with a bare
-    # `assert skipped is False` — the tests were being correctly refused a lock
-    # production held. Same class as tests writing into the production raw
-    # store: shared state between test and prod, discovered only by coincidence.
-    # Folding the schema into the key keeps the mutual exclusion exact within a
-    # schema while making cross-schema contention impossible.
-    from kbcore.config import settings
-
-    scoped = (key << 16) ^ (zlib.crc32(settings.kb_db_schema.encode()) & 0xFFFF)
+    scoped = _scoped(key)
     hold = LockHold(scoped, connect(), reconnect=connect)
     hold.conn.autocommit = True
     try:

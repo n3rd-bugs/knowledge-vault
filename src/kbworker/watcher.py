@@ -5,7 +5,8 @@ dropped file through :func:`kbcore.ingest.ingest`. The original bytes are
 archived zstd-compressed under ``KB_RAW`` (that copy is canonical), so the
 inbox file is removed after a successful ingest — or after a duplicate no-op,
 since the archive already holds it. The same loop runs the daily repo docs
-scan over ``KB_GIT_REPOS`` (§7.5), notices when the nightly pass sends no report
+scan over ``KB_GIT_REPOS`` (§7.5), cuts conversations into passages
+(:mod:`kbworker.said_build`), notices when the nightly pass sends no report
 (:mod:`kbworker.silence_watch`) and makes notes of what the owner answered in question dialogs
 (:mod:`kbworker.answers`). Run: ``python -m kbworker.watcher``.
 """
@@ -25,7 +26,15 @@ from kbcore.config import settings
 from kbcore.deepsearch import deep_search
 from kbcore.errors import client_text
 from kbcore.ingest import archive_original, ingest
-from kbworker import answers, consolidate, container_watch, eval_cases, reposcan, silence_watch
+from kbworker import (
+    answers,
+    consolidate,
+    container_watch,
+    eval_cases,
+    reposcan,
+    said_build,
+    silence_watch,
+)
 from kbworker.watcher_parsers import is_supported, parse
 
 logger = logging.getLogger("kbworker.watcher")
@@ -181,6 +190,7 @@ def main() -> None:
             scan_inbox()
             _drain_consolidation_requests()
             _drain_deep_search_jobs()
+            said_build.keep_up()
             now = time.monotonic()
             if _reposcan_due(last_reposcan, now):
                 _run_reposcan()

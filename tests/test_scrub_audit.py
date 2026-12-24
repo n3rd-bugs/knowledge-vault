@@ -98,6 +98,11 @@ def test_it_names_store_rule_and_rows_and_reads_every_store():
     miss = _add("INSERT INTO search_misses (query, tool) VALUES (%s, 'cli')", LOGIN)
     _project("acme", guide=LOGIN, guide_at="now")
     _project("globex", description=f"was {GHO}")
+    passage = _add(
+        "INSERT INTO said_passages (queue_id, project, session_id, said_at, speaker, text) "
+        "VALUES (1, 'acme', 's', now(), 'person', %s)",
+        LOGIN,
+    )
 
     found = {name: (r.rows, r.hits, r.ids) for name, r in _reports().items()}
     assert found == {
@@ -125,6 +130,7 @@ def test_it_names_store_rule_and_rows_and_reads_every_store():
             {"credential": 1, "github_token": 1},
             {"credential": ["acme"], "github_token": ["globex"]},
         ),
+        "said_passages": (1, {"credential": 1}, {"credential": [passage]}),
     }
     assert tuple(found) == scrub_audit.STORE_NAMES
 

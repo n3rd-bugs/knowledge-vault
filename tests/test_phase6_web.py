@@ -57,6 +57,9 @@ WRITE_NAMES = {
     "rest_failed_triage",
     # What the models are told about a project decides which notes it gets: the page only shows it.
     "set_guide",
+    # The passages of conversations: kb-worker makes them, the owner's command removes them.
+    "store_passages",
+    "clear_passages",
 }
 
 # A11-3: the ONLY kbweb module permitted to mutate knowledge, and the EXACT set of

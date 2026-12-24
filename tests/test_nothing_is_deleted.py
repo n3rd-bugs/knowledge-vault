@@ -30,6 +30,7 @@ ROWS = {
     ("kbcore/principals.py", "principal_grants"),  # the owner takes a right away
     ("kbcore/project_groups.py", "principal_grants"),
     ("kbcore/group_leftovers.py", "principal_grants"),
+    ("kbcore/said.py", "said_passages"),  # copies of the queue, only by the owner's command
 }
 # Every function that deletes a file. None of them may reach the archive of originals.
 FILES = {

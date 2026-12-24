@@ -166,7 +166,9 @@ _PIECE = re.compile(r"^(/.*?)(:\d+-\d+)?(#p\d+)?$")
 
 def candidate_texts(item_ids: Sequence[int]) -> dict[int, tuple[str, str, str, str]]:
     """``id -> (title, body, trust, source)`` for the judge, in one query. ``source`` is the
-    same for all items of one session and differs for everything else."""
+    same for all items of one session and differs for everything else. The note of an answer in
+    a dialog (:mod:`kbcore.answers`) has an address of its own, so its queue row names the session.
+    """
     ids = sorted({int(i) for i in item_ids})
     if not ids:
         return {}
@@ -174,8 +176,10 @@ def candidate_texts(item_ids: Sequence[int]) -> dict[int, tuple[str, str, str, s
         rows = conn.execute(
             """
             SELECT i.id, i.title, i.body, COALESCE(s.trust, 'verified'),
-                   CASE WHEN s.kind = 'session' THEN s.uri END
+                   CASE WHEN s.kind = 'session'
+                        THEN coalesce(btrim(q.meta->>'source_uri'), s.uri) END
             FROM items i LEFT JOIN sources s ON s.id = i.source_id
+            LEFT JOIN ingest_queue q ON q.id = (i.meta->'dialog'->>'queue_id')::bigint
             WHERE i.id = ANY(%s)
             """,
             (ids,),

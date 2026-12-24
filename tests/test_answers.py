@@ -18,6 +18,7 @@ from kbcore import answers as store
 from kbcore import (
     db,
     embed,
+    evidence,
     graph,
     ingest_queue,
     llm,
@@ -775,6 +776,30 @@ def test_an_answer_makes_no_work_and_no_model_judges_it(desk, monkeypatch):
     assert [h.item_id for h in graph.similar(machine_note)] == [note["id"]], "the nearest of all"
     assert work() == before
     assert before[-1] == [(machine_note, [])]
+
+
+def test_the_answer_and_the_notes_of_its_session_are_one_witness(desk, monkeypatch):
+    """The note of an answer has an address of its own. Two sessions, each with a dialog, were
+    four witnesses, and four are enough to retire a note without asking anybody."""
+    side = [1.0] + [0.0] * (settings.kb_embed_dim - 1)
+    pair = [
+        ingest("acme", "note", f"mode {n}", f"use mode {n}", uri=f"session:p{n}", kind="session",
+               trust="unverified")
+        for n in range(2)
+    ]  # fmt: skip
+    for n in (1, 2):
+        sent(asked(f"one of {n}"), session=f"s{n}")
+        ingest("acme", "decision", f"mode 0 in {n}", f"session {n} chose mode 0", kind="session",
+               uri=f"session:s{n}", trust="unverified")  # fmt: skip
+    assert answers.collect() == 2
+    with db.transaction() as conn:  # all lie near the first note, and none near the second
+        conn.execute("UPDATE chunks SET embedding = %s::vector WHERE item_id <> %s",
+                     (str(side), pair[1]))  # fmt: skip
+    monkeypatch.setattr(llm, "evidence_side", lambda *_texts: "a")
+    found = evidence.gather_evidence(*pair)
+    assert len(found["evidence"]) == 4, "all are asked"
+    assert (found["in_favor_a"], found["weighted_a"]) == (2, 2)
+    assert found["suggested_resolution"] is None
 
 
 def test_a_correction_does_not_pass_for_the_words_of_the_owner(desk):

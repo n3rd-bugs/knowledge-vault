@@ -633,14 +633,18 @@ def test_the_date_outlives_the_drills_that_follow(tmp_path):
     rig = _rig(tmp_path)
     state = tmp_path / "home" / "kb" / "state"
     state.mkdir(parents=True, exist_ok=True)
-    proven = _drill(state, "offsite", "pass")["time"]
-    for mode, result in (("local", "pass"), ("offsite", "failed"), ("local", "failed")):
+    proven, failed = _drill(state, "offsite", "pass")["time"], None
+    for mode, result in (
+        ("local", "pass"), ("offsite", "failed"), ("local", "pass"), ("local", "failed"),
+    ):  # fmt: skip
         record = _drill(state, mode, result)
         assert record["offsite_proven_at"] == proven and record["time"] > proven
+        assert record.get("offsite_failed_at") == failed
+        failed = record["time"] if mode == "offsite" else failed
     _run(BACKUP, rig["env"])
     assert _status(rig)[1]["offsite_proven_at"] == proven
     again = _drill(state, "offsite", "pass")
-    assert "offsite_proven_at" not in again and again["time"] > proven
+    assert not {"offsite_proven_at", "offsite_failed_at"} & set(again) and again["time"] > proven
     _run(BACKUP, rig["env"])
     assert _status(rig)[1]["offsite_proven_at"] == again["time"]
 
@@ -669,6 +673,21 @@ def _counts(**backup: object) -> dict:
 
 def _ago(days: int) -> str:
     return (SUNDAY - timedelta(days=days)).isoformat()
+
+
+def test_a_local_drill_does_not_silence_a_proof_that_failed(monkeypatch):
+    """The one runs by itself every month, the other needs the owner."""
+    monkeypatch.setattr(settings, "kb_weekly_day", "sun")
+    counts = _counts()
+    counts["restore_drill"]["offsite_failed_at"] = "2026-12-24T12:00:00+00:00"
+    line = ["ALERT: the last proof of the offsite copy failed on 2026-12-24"]
+    for unpaged in (False, True):  # no failed unit has sent a page for it
+        assert backup_alert_lines(counts, SUNDAY, unpaged=unpaged) == line
+    assert backup_alert_lines(counts, SUNDAY + timedelta(days=1)) == [], "once a week"
+    off = counts | {"backup": _counts(offsite_enabled=False)["backup"]}
+    assert backup_alert_lines(off, SUNDAY) == []
+    counts["restore_drill"] |= {"mode": "offsite", "result": "failed"}
+    assert backup_alert_lines(counts, SUNDAY) == ["ALERT: restore drill failed"], "not twice"
 
 
 def test_once_a_week_the_morning_message_asks_for_the_key(monkeypatch):

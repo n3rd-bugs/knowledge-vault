@@ -16,7 +16,7 @@
 # message finds it, and deletes what it fetched and opened.
 #
 # Exit code: 0 = proven. 1 = not: a copy does not open or is not complete, or the vault does not
-# answer; the next morning message has an ALERT. 2 = refused or cut off, 3 = this is not the key:
+# answer; the morning message has an ALERT. 2 = refused or cut off, 3 = this is not the key:
 # nothing is written down, and the fetched copies stay for another try.
 #
 # While it runs, ~/kb/trial/proof holds the vault and the settings in clear text. KB_TRIAL_DIR is

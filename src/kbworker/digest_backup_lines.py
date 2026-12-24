@@ -125,6 +125,11 @@ def backup_alert_lines(
                 lines.append("ALERT: no restore drill on record")
             elif at and now - at > timedelta(days=DRILL_MAX_DAYS):
                 lines.append("ALERT: restore drill older than 35d")
+            # A drill of the copies on this disk came after it, and says nothing about the others.
+            failed = drill.get("mode") != "offsite" and _instant(drill.get("offsite_failed_at"))
+            if failed and _valid(backup) and backup.get("offsite_enabled") is True:
+                day = failed.astimezone().date()
+                lines.append(f"ALERT: the last proof of the offsite copy failed on {day}")
     return lines
 
 

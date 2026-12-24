@@ -735,8 +735,9 @@ finds it. The trial asks the model servers of this server, whatever the settings
 or lacks a file, and a vault that does not answer, are a failed drill; another key changes nothing. The key goes through
 pipes only: it is in no file, argument, output or swap (without a systemd scope that keeps off the swap, the script
 stops before it reads the key). What it opened, the settings among it, lies in `~/kb/trial/proof` only while it runs;
-after a power cut `--clean` takes it away. A local drill keeps the date of the last proof. With `KB_OFFSITE_PROOF_DAYS`
-above 0, the push of the weekly day asks for the key when that date is older, or when there is none.
+after a power cut `--clean` takes it away. A local drill that follows keeps the date of the last proof, and that of a
+proof which has failed since: that one is an alert once a week, until a proof succeeds. With `KB_OFFSITE_PROOF_DAYS`
+above 0, the push of the weekly day asks for the key when the last proof is older, or when there is none.
 
 `make rescue DIR=…` brings the vault back on an empty machine, from the three copies of one night. It refuses, before it
 changes anything, where there is a container `kb-db`, its volume, an `.env` or a file in `~/kb/raw`, and where the

@@ -65,6 +65,11 @@ class Release:
     def folder(self) -> Path:
         return _root() / str(self.released)
 
+    @property
+    def due(self) -> int:
+        """When machines that wait the usual time get it."""
+        return self.released + (0 if self.stable else WAIT_DAYS) * DAY
+
     def is_due(self, days: int, now: float) -> bool:
         return self.stable or self.released + days * DAY <= now
 
@@ -115,7 +120,7 @@ def arriving(now: float | None = None, days: int = 2) -> list[Release]:
     that they get now, until it has been due for ``days``, the time to install it."""
     now = time.time() if now is None else now
     found, offer = waiting(now), offered(now=now)
-    if offer and offer.released + ((0 if offer.stable else WAIT_DAYS) + days) * DAY > now:
+    if offer and offer.due + days * DAY > now:
         found.append(offer)
     return found
 
@@ -132,8 +137,7 @@ def current_versions(now: float | None = None, days: int = 2) -> set[str]:
     for release in releases():
         if not release.withdrawn:
             found.add(release.version)
-            wait = 0 if release.stable else WAIT_DAYS
-            if not release.taken_back and release.released + (wait + days) * DAY <= now:
+            if not release.taken_back and release.due + days * DAY <= now:
                 break
     return found
 

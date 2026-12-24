@@ -88,7 +88,14 @@ def withdraw_cmd(
     for other in hook_release.waiting(now):
         if other.released < done.released or other.version == done.version:
             _still_goes_out(other, done, now)
-    # The same scripts may be there twice: `--stable` releases them once more.
+    # The same scripts may be there twice: `--stable` releases them once more. And an older release
+    # goes out in place of this one: say so unless machines had it before this one took over.
     offered = hook_release.offered(now=now)
-    if offered and offered.version == done.version:
+    if offered and (
+        offered.version == done.version
+        or (
+            offered.released < done.released
+            and offered in hook_release.arriving(min(now, done.due))
+        )
+    ):
         _still_goes_out(offered, done, now)

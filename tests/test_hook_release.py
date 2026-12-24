@@ -275,6 +275,39 @@ def test_a_withdrawal_names_what_it_does_not_stop(deploy, monkeypatch):
     assert withdrawn(56, _at(50)) == [goes_out("newer", 55, "on 2027-03-18 08:00 UTC")]
 
 
+def test_a_withdrawal_names_what_goes_out_in_its_place(deploy, monkeypatch):
+    """A repair that was marked as stable overtakes the bad release, and nobody hears of that one
+    again. Without the repair it goes out at once if its own day has passed."""
+
+    def withdrawn(day: float, number: int) -> str:
+        monkeypatch.setattr(hook_release.time, "time", lambda: _at(day))
+        return _hooks("withdraw", str(number)).partition("\n")[2]
+
+    def goes_out_now(said: str, day: float) -> bool:
+        return said.startswith(f"hooks: the older release {_at(day)} (") and said.endswith(
+            f" still goes out now. If it is bad: uv run kb hooks withdraw {_at(day)}\n"
+        )
+
+    deploy(0, "good")
+    deploy(10, "bad")
+    deploy(12, "no better", "--stable")
+    assert goes_out_now(withdrawn(20, _at(12)), 10)
+    assert hook_release.offered(now=_at(20)).released == _at(10), "it is right"
+    deploy(21, "repaired", "--stable")
+    assert withdrawn(22, _at(10)) == "", "the repair is meant to go out"
+
+    deploy(30, "bad again")
+    deploy(31.5, "no better either")
+    assert goes_out_now(withdrawn(45, _at(31.5)), 30), "machines had a day and a half to install it"
+    deploy(50, "bad once more")
+    deploy(52, "no better still")
+    assert withdrawn(65, _at(52)) == "", "they had two days"
+
+    deploy(70, "bad for the last time")
+    deploy(75, "no better at all")
+    assert goes_out_now(withdrawn(78, _at(75)), 70), "they are just installing it"
+
+
 def test_the_list_says_what_machines_get_and_when(deploy):
     """A release that a stable one has overtaken waits for nothing: no machine will get it."""
     deploy(0, "first")

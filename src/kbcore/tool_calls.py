@@ -2,6 +2,8 @@
 
 One row per day and tool (migration 025), numbers only: no caller, no argument, no text. It
 answers which tools nobody uses and which one is broken. Not knowledge (CLAUDE.md rule 5).
+The owner's list of the sessions is counted here as well, by the place where it was looked at:
+``web.status``, ``cli.status`` (kbcore.session_board).
 """
 
 from __future__ import annotations

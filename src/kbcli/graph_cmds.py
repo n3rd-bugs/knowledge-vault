@@ -26,7 +26,10 @@ def stats_cmd() -> None:
 def tools_cmd(
     days: int = typer.Option(30, "--days", min=1, help="how far back, today included"),
 ) -> None:
-    """How often each MCP tool was called, how often it failed, and which ones nobody used."""
+    """How often each MCP tool was called, how often it failed, and which ones nobody used.
+
+    web.status and cli.status are looks at the page /status and at `kb status`.
+    """
     from kbmcp.server import mcp  # the only place that knows all of them; slow to load
 
     used = tool_calls.usage(days)

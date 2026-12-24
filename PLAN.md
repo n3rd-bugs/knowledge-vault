@@ -105,7 +105,7 @@ names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run w
 | `principals`, `principal_grants`, `enrolment_codes` | People and machines, their projects, one-time codes |
 | `consolidation_requests`, `deep_search_jobs` | Work asked for from outside |
 | `access_log`, `search_misses` | What was read, and searches that found nothing |
-| `tool_calls` | How often each MCP tool was called and failed, per day; numbers only (`kb tools`) |
+| `tool_calls` | How often each MCP tool was called and failed, per day, and the owner's looks at the list of the sessions (§7.2); numbers only (`kb tools`) |
 | `mail_*` | Session mail: boxes, messages, pools, channels |
 | `session_states` | The last words of each session, for its owner; a state, no knowledge (§7.2) |
 
@@ -336,7 +336,9 @@ count, not those of agents, of other sessions, of the program or of a summary, n
 session waits for its owner while a question dialog is open, or when its last answer asks something at its end and
 nothing came after it; `session_question.py` knows that by the form, without a model. A copy that goes on ends the
 waiting of its original. This is a state and no knowledge: never indexed, embedded, recalled or extracted, and only the
-owner reads it. If it fails, the piece is queued all the same.
+owner reads it. If it fails, the piece is queued all the same. A session that the KB's own server queues from its disk
+(the way `LOCAL`, [docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1) has no state, because its text does not come with the
+number of the session.
 
 The owner sees the list on the page `/status`, with `kb status`, and with the MCP tool `kb_status` (`session_board.py`).
 First comes how the KB itself is: what waits in the queue, and what the newest nightly report says. Then come the

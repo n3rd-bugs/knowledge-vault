@@ -60,13 +60,16 @@ def _signing_secret() -> str:
     """The one secret behind EVERY web signer (session, CSRF, OAuth state).
 
     ``KB_WEB_SIGNING_SECRET``, or a random key of this process when it is not set, together with
-    ``KB_TOKEN``: a new master token ends every session that began under the old one. Never
-    ``KB_TOKEN`` alone: the session cookie is the word "owner" under this signature, so whoever
-    held a copy of the master token could make one and open the page through the tunnel, where
-    the token itself is refused (PLAN.md §10). The random key costs a new sign-in per restart.
+    ``KB_TOKEN`` and the owner's addresses: a new master token ends every session that began
+    under the old one, and so does a change of ``KB_WEB_ALLOWED_EMAILS``, because the cookie of
+    an address that left the list does not say whose it is. Never ``KB_TOKEN`` alone: the session
+    cookie is the word "owner" under this signature, so whoever held a copy of the master token
+    could make one and open the page through the tunnel, where the token itself is refused
+    (PLAN.md §10). The random key costs a new sign-in per restart.
     """
     own = settings.kb_web_signing_secret if has_own_secret() else _PROCESS_SECRET
-    return hmac.new(own.encode(), settings.kb_token.encode(), "sha256").hexdigest()
+    message = "\n".join([settings.kb_token, *sorted(settings.web_allowed_emails)])
+    return hmac.new(own.encode(), message.encode(), "sha256").hexdigest()
 
 
 def _serializer() -> URLSafeTimedSerializer:

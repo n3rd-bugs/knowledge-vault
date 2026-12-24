@@ -100,7 +100,7 @@ def test_allowlist_is_case_insensitive(client, monkeypatch):
 # (b) a non-allowlisted email is rejected -------------------------------------
 
 
-def test_non_allowlisted_email_rejected(client, monkeypatch):
+def test_non_allowlisted_email_rejected(kb_schema, client, monkeypatch):
     monkeypatch.setattr(auth, "exchange_google_code", lambda code: "mallory@evil.com")
     state = _start_login(client)
     r = client.get(
@@ -114,7 +114,29 @@ def test_non_allowlisted_email_rejected(client, monkeypatch):
     assert "mallory@evil.com" not in r.text, "email must not leak to the client"
 
 
-def test_empty_allowlist_denies_everyone(client, monkeypatch):
+def test_an_address_that_leaves_the_list_is_signed_out(kb, app, monkeypatch):
+    """Its cookie only says "owner", and it stayed the owner's for up to 12 hours."""
+    monkeypatch.setattr(settings, "kb_web_signing_secret", "web-" + "s" * 32)
+    monkeypatch.setattr(settings, "kb_web_allowed_emails", "alice@example.com,mallory@example.com")
+
+    def signed_in(email: str) -> TestClient:
+        browser = TestClient(app, base_url="https://testserver", follow_redirects=False)
+        monkeypatch.setattr(auth, "exchange_google_code", lambda code: email)
+        came_back = {"state": _start_login(browser), "code": "good-code"}
+        assert browser.get("/auth/google/callback", params=came_back).status_code == 303
+        assert browser.get("/admin").status_code == 200
+        return browser
+
+    mallory = signed_in("mallory@example.com")
+    monkeypatch.setattr(settings, "kb_web_allowed_emails", "Mallory@example.com, alice@example.com")
+    assert mallory.get("/admin").status_code == 200, "the same addresses, written another way"
+    monkeypatch.setattr(settings, "kb_web_allowed_emails", "alice@example.com")
+    out = mallory.get("/admin")
+    assert out.status_code == 302 and out.headers["location"] == "/login"
+    signed_in("alice@example.com")
+
+
+def test_empty_allowlist_denies_everyone(kb_schema, client, monkeypatch):
     monkeypatch.setattr(settings, "kb_web_allowed_emails", "")  # safe default: deny all
     monkeypatch.setattr(auth, "exchange_google_code", lambda code: ALLOWED)
     state = _start_login(client)

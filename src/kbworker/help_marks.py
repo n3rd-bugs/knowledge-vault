@@ -118,7 +118,7 @@ def read_first(folder: Path, pack: Pack, judge: str) -> Marks:
 
 
 def read_third(folder: Path, pack: Pack, cases: list[str], notes: list[str]) -> Marks:
-    """The answers of judge c to what is open. His proofs must stand in the case too."""
+    """The answers of judge c to what is open. Its proofs must stand in the case too."""
     marks = Marks()
     if cases:
         _read(folder, "c.json", "case", {name: pack.cases[name] for name in cases}, marks)

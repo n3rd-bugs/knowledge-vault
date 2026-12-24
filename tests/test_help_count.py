@@ -689,7 +689,7 @@ def test_judge_c_decides_what_is_open(count):
     assert "proof (this does not stand in the case): words that are not in the case" in page
     assert "JUDGED: clear false, holds until" in page
 
-    # Judge c has to prove his answers too, and has to give one for every open case.
+    # Judge c has to prove its answers too, and has to give one for every open case.
     third = [{"case": "c001", "answer": 4, "note": 1, "proof": STATED}]
     third.append({"case": "c002", "answer": 2, "note": 1, "proof": "not in the case"})
     write(count, "c", third)

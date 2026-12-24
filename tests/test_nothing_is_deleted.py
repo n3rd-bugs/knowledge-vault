@@ -43,6 +43,7 @@ FILES = {
     ("kbcore/offsite_config.py", "_atomic_write"),  # a temporary file
     ("kbcore/offsite_config.py", "clear_rclone_cred"),  # the owner disconnects Drive
     ("kbcore/offsite_config.py", "store_drive_token"),
+    ("kbworker/help_pack.py", "write_private"),  # a file of the same count, written again
     ("kbworker/powerguard.py", "record_battery_pause"),  # the mark of a pause
     ("kbworker/watcher.py", "process_file"),  # a dropped file, once it is stored
 }

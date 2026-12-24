@@ -211,7 +211,7 @@ class Session:
 
 
 def call_text(name: object, given: object) -> str:
-    """A tool call as words. The arguments are not written as JSON, because a judge copies his
+    """A tool call as words. The arguments are not written as JSON, because a judge copies the
     proof from here letter by letter."""
     parts = [
         f"{key}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"

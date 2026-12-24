@@ -500,6 +500,27 @@ def test_the_undo_takes_back_one_batch_and_nothing_else():
     assert review_apply.undo_auto_applied(batch=code) == []
 
 
+@pytest.mark.parametrize("judged_before", [False, True])
+def test_the_undo_takes_the_verdict_of_a_note_worth_a_yes_too(judged_before):
+    """It stood there as "keep", so the local model was not asked any more, and an old row went
+    away as kept: the judgement that was taken back went on working."""
+    item, qid = note("n")
+    if judged_before:
+        verdict(qid, "reject_noise", days_old=20)
+        shown(item)  # so the night leaves it to the owner, and a batch may have it
+    with db.transaction() as conn:
+        conn.execute("UPDATE review_queue SET created_at = now() - interval '90 days'")
+    code = _batch()
+    carried_out(answer(code, {item: "confirm: useful"}))
+    review_apply.undo_auto_applied(batch="ffffff")
+    assert row(qid)[1]["triage"]["batch"] == row(qid)[1]["confirm"]["batch"] == code
+    review_apply.undo_auto_applied(batch=code)
+    resolved, detail = row(qid)
+    assert not resolved and not {"confirm", "triage"} & set(detail)
+    assert [r["queue_id"] for r in triage_rest.pending_triage(10)] == [qid]
+    assert review_expire.expire_quiet_rows(30, dry_run=True)["expired"] == 0
+
+
 def test_the_undo_since_a_time_takes_the_marks_of_its_batches_too():
     before, q_before = note("before")
     carried_out(answer(_batch(), {before: "confirm: x"}))

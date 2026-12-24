@@ -14,7 +14,7 @@ from kbcore.errors import InvalidOperation
 from kbcore.review_apply_rails import APPLIED_STATUS, STAMP_KIND
 from kbcore.review_apply_rows import KEPT_STAMP_KIND, WINNER_STAMP_KIND
 from kbcore.review_moot import reopen_unmooted_in
-from kbcore.triage_sql import sql_verdict_applied
+from kbcore.triage_sql import TRIAGE_KEY_SQL, sql_triage_field, sql_verdict_applied
 
 #: Stamp kinds :func:`undo_auto_applied` can reverse: the effects of the auto-apply, of the
 #: owner's bulk run and of a batch of ``kb review verdicts``. A row carrying any other kind (a
@@ -45,7 +45,8 @@ def undo_auto_applied(
     and no item is touched — correctly, since closing a winner never touched one.
     Its ``undone_at`` is the same permanent veto against re-closing it. A row that a batch
     closed as kept (:data:`kbcore.review_apply_rows.KEPT_STAMP_KIND`) is the same case. The
-    notes that such a batch left open as worth the owner's yes lose that mark.
+    notes that such a batch left open as worth the owner's yes lose that mark, and the verdict
+    of its judge with it, so the local model is asked about them again.
 
     An OPEN row counts only if its item is already in the state its stamp names: a run
     that was cut off between the two. A stamped row whose item is active changed nothing.
@@ -98,7 +99,9 @@ def undo_auto_applied(
         undone.append(int(qid))
     with transaction() as conn:  # what the judge of a batch found worth a yes
         conn.execute(
-            "UPDATE review_queue SET detail = detail - 'confirm' "
+            "UPDATE review_queue SET detail = detail - 'confirm' - CASE "
+            f"WHEN {sql_triage_field('batch', 'detail')} = detail->'confirm'->>'batch' "
+            f"THEN {TRIAGE_KEY_SQL} ELSE '' END "
             "WHERE detail->'confirm'->>'batch' = %(batch)s "
             "OR (detail->'confirm'->>'at')::timestamptz >= %(since)s",
             {"batch": batch, "since": since},

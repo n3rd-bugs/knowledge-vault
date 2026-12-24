@@ -191,6 +191,32 @@ def test_a_message_without_a_time_gets_the_time_of_its_arrival(stamp):
     assert rows("SELECT said_at FROM said_passages") == [(NOON + timedelta(days=1),)]
 
 
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        "0001-01-01T00:00:00+14:00",  # Postgres makes the year 1 before Christ of it
+        "9999-12-31T23:59:59-12:00",  # and the year 10000: Python reads neither
+        "2999-01-01T00:00:00Z",
+        (NOON + timedelta(days=2, seconds=1)).isoformat(),
+    ],
+)
+def test_a_time_that_cannot_be_is_the_time_of_its_arrival(stamp):
+    """One such passage made every search that found it fail, and one from the future would
+    stand before all others for ever."""
+    queue(jsonl(user("hello") | {"timestamp": stamp}))
+    build()
+    [found] = said.search("hello")
+    assert found.said_at == NOON + timedelta(days=1)
+
+
+def test_a_clock_that_is_a_little_fast_is_believed():
+    """Else a part that is sent a second time would get another time, and be there twice."""
+    at = NOON + timedelta(days=1, hours=2)
+    queue(jsonl(user("hello") | {"timestamp": at.isoformat()}))
+    build()
+    assert rows("SELECT said_at FROM said_passages") == [(at,)]
+
+
 def test_a_time_without_a_zone_is_utc():
     queue(jsonl(user("hello") | {"timestamp": "2026-12-12T12:00:00"}))
     build()
@@ -379,6 +405,26 @@ def test_an_old_row_of_plain_text_has_no_speaker_and_shows_no_path():
     assert said_rows() == {row: 1}
 
 
+def test_what_the_program_puts_into_plain_text_goes_also_without_a_line_of_its_own():
+    """The error output of a command follows its output at once, and an older client indents
+    the parts of a command."""
+    text = "\n\n".join(
+        [
+            "Is the valve there?",
+            "<bash-input>ls /srv</bash-input>",
+            "<bash-stdout>OUTPUT</bash-stdout><bash-stderr>ERROR OUTPUT</bash-stderr>",
+            "<command-name>/clear</command-name>\n            <command-message>clear"
+            "</command-message>\n            <command-args></command-args>",
+            "It is <b>there</b>, in <bash-stdout> as well.",
+        ]
+    )
+    queue(text, uri="/home/me/.claude/projects/-srv-acme/0b1c2d3e.jsonl:0-4096")
+    build()
+    assert [" ".join(kept.split()) for kept in texts()] == [
+        "Is the valve there? It is <b>there</b>, in <bash-stdout> as well."
+    ]
+
+
 def test_plain_text_that_a_chat_sent_in_is_kept_too():
     queue("We talked about the valve.\nIt stays.\nThe pump goes.\nNo date yet.", uri="chat 7")
     queue("One more talk.\nAnd a second line.\nAnd a third.\nAnd a fourth.", uri=None)
@@ -529,6 +575,18 @@ def test_a_row_that_cannot_be_cut_does_not_hold_up_the_others(monkeypatch, caplo
     assert "secret plan" not in caplog.text
     status = said.status()
     assert (status.cut, status.failed, status.waiting, status.passages) == (2, 1, 0, 1)
+
+
+def test_a_session_name_that_the_index_cannot_hold_does_not_stop_the_building(caplog):
+    """The queue takes a name of 2,690 characters, and the index of the passages, which has more
+    columns, refuses it with an error that Postgres counts among those of the server."""
+    rng = random.Random(29)
+    letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    bad = queue(said_at(0, user("hello")), uri="".join(rng.choices(letters, k=2690)))
+    good = queue(said_at(1, user("goodbye")))
+    assert build() == (2, False, False)
+    assert said_rows() == {bad: None, good: 1} and texts() == ["goodbye"]
+    assert f"queue row {bad} could not be cut" in caplog.text
 
 
 # ----------------------------------------------------------- kb-worker, and the nightly pass

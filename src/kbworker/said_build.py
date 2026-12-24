@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import PureWindowsPath
 from typing import NamedTuple
 
@@ -39,13 +39,18 @@ PAUSE = 300.0  # seconds until it looks again when nothing was left
 LOCK_WAIT = "5s"  # who holds a table for longer must not hold up the rest of kb-worker
 
 _ROLES = frozenset({"user", "assistant"})
+#: Trouble of the database and not of the row, but for one of them: the name of a session can be
+#: too long for the index (ProgramLimitExceeded).
+_DATABASE = (psycopg.OperationalError, psycopg.InterfaceError)
 #: The name of a row from a session of this server: ``/path/<session>.jsonl:0-4096#p1``. Its
 #: content is plain text, the words of all speakers one after the other.
 _LOCAL = re.compile(r"((?:/|[A-Za-z]:[\\/]).+):\d+-\d+(?:#p\d+)?")
 #: What the program puts between the words: notices, commands and their output, what the editor
-#: shows. Such a block stands in front of a typed message, and as a whole in old plain text.
+#: shows. Such a block stands in front of a typed message, and as a whole in plain text. It
+#: begins a line, or follows another one: ``<bash-stdout>…</bash-stdout><bash-stderr>…``.
 _BLOCK = re.compile(
-    r"^<(task-notification|system-reminder|user-prompt-submit-hook|command-(?:name|message|args)"
+    r"(?:^[ \t]*|(?<=>))"
+    r"<(task-notification|system-reminder|user-prompt-submit-hook|command-(?:name|message|args)"
     r"|local-command-(?:stdout|stderr|caveat)|bash-(?:input|stdout|stderr)"
     r"|ide_(?:opened_file|selection))>",
     re.MULTILINE,
@@ -110,9 +115,9 @@ def _cut_row(conn: psycopg.Connection, row: said.Row) -> None:
             before = said.last_words(conn, row.project, session, pieces[0].said_at)
             pieces[0] = pieces[0]._replace(lead_in=_end_of(before))
         said.store_passages(conn, row, session, pieces)
-    except (psycopg.OperationalError, psycopg.InterfaceError):
-        raise  # the database, not the row
     except Exception as e:  # noqa: BLE001 — one odd row must not hold up the rest
+        if isinstance(e, _DATABASE) and not isinstance(e, psycopg.errors.ProgramLimitExceeded):
+            raise  # the database, not the row
         # Its number and no text: a message can quote what it could not read.
         logger.error("queue row %d could not be cut (%s)", row.id, type(e).__name__)
         said.store_passages(conn, row, session, None)
@@ -194,12 +199,16 @@ def _without_blocks(text: str) -> str:
     return "".join([*out, text[end:]])
 
 
-def _time(stamp: object, otherwise: datetime) -> datetime:
+def _time(stamp: object, arrived: datetime) -> datetime:
+    """When it was said; when it arrived, where the record has no time or one that cannot be.
+    A message from the future would stand before all others for ever, and one from the edge of
+    the calendar cannot be read back, so every search that finds it would fail."""
     try:
         at = datetime.fromisoformat(stamp)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return otherwise
-    return at if at.tzinfo else at.replace(tzinfo=UTC)
+        at = at.astimezone(UTC) if at.tzinfo else at.replace(tzinfo=UTC)
+    except (TypeError, ValueError, OverflowError):
+        return arrived
+    return at if at < arrived + timedelta(days=1) else arrived  # a clock may be a little fast
 
 
 def cut(text: str, size: int = SIZE) -> list[str]:

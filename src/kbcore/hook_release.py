@@ -114,16 +114,16 @@ def _going_out() -> list[Release]:
     return [r for r in releases() if not (r.withdrawn or r.taken_back)]
 
 
-def current_versions(now: float | None = None) -> set[str]:
+def current_versions(now: float | None = None, days: int = 2) -> set[str]:
     """The hook versions that a machine may have now without being behind: what the KB serves, and
-    every release down to the one that each machine has had two days to install."""
+    every release down to the newest that has been due for ``days``, the time to install it."""
     now = time.time() if now is None else now
     found = {setup_manifest.version()}
     for release in releases():
         if not release.withdrawn:
             found.add(release.version)
             wait = 0 if release.stable else WAIT_DAYS
-            if not release.taken_back and release.released + (wait + 2) * DAY <= now:
+            if not release.taken_back and release.released + (wait + days) * DAY <= now:
                 break
     return found
 

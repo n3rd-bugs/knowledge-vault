@@ -8,6 +8,7 @@ seeded the way the guard (item S2) UPSERTs it. Nothing here touches public.
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -377,7 +378,7 @@ def test_another_machine_or_label_clears_nobody(kb):
 def test_a_machine_that_waits_for_the_week_of_a_release_is_not_stale(kb, monkeypatch, tmp_path):
     """Machines install a release a week after it was signed, so for that week they rightly run
     the one before it. Named in every morning message, the list would say nothing any more."""
-    now, day, served = 1_800_000_000, 86_400, setup_manifest.version()
+    now, day, served = int(time.time()), 86_400, setup_manifest.version()
     made: list[hook_release.Release] = []
 
     def release(version: str, days_ago: float, **more) -> None:
@@ -413,6 +414,50 @@ def test_a_machine_that_waits_for_the_week_of_a_release_is_not_stale(kb, monkeyp
     )
 
 
+def _released(monkeypatch, *made: tuple[str, float]) -> None:
+    """Releases of these versions, so many days ago, the newest first."""
+    found = [
+        hook_release.Release(int(time.time() - days * 86_400), version, False, {})
+        for version, days in made
+    ]
+    monkeypatch.setattr(hook_release, "releases", lambda: found)
+
+
+@pytest.mark.parametrize(
+    ("released", "quiet", "named"),
+    [
+        (8.9, 0, False),
+        (9.1, 0, True),
+        (9.1, 2, True),
+        (9.1, 2.2, False),
+        (29, 21, True),
+        (29, 23, False),
+    ],
+)
+def test_a_machine_that_was_off_when_a_release_was_due_is_not_stale(
+    kb, monkeypatch, released, quiet, named
+):
+    """It looks for one when a session starts, so it could not have installed it. One that is in
+    use has two days, as before, and one that sent something after that day had its chance."""
+    served = setup_manifest.version()
+    _released(monkeypatch, (served, released), (OLD_HOOKS, 60))
+    _row("x", box="acme@pc", hook_version=OLD_HOOKS, stamp=_stamp(0, 1, 1), hours_ago=24 * quiet)
+    stale = {"server": served, "boxes": {"acme@pc/lab": OLD_HOOKS}}
+    assert fleet_flush.stale_hook_boxes() == (stale if named else {})
+
+
+def test_a_machine_that_was_behind_before_it_was_off_stays_visible(kb, monkeypatch):
+    _released(monkeypatch, (setup_manifest.version(), 12), ("b" * 12, 20), ("a" * 12, 60))
+    quiet = {"stamp": _stamp(0, 1, 1), "hours_ago": 24 * 6}  # a day before the newest was due
+    _row("one", box="acme@pc", hook_version="b" * 12, **quiet)
+    _row("two", box="acme@laptop", hook_version="a" * 12, **quiet)
+    _row("three", box="acme@server", hook_version=OLD_HOOKS, **quiet)
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {
+        "acme@laptop/lab": "a" * 12,
+        "acme@server/lab": OLD_HOOKS,
+    }, "the second release was due for a week, and what was never released is never current"
+
+
 @pytest.mark.parametrize("said", ["ok", "new", "by-hand", "off", "no-signer", None])
 def test_a_machine_whose_update_failed_is_named_at_once(kb, said):
     current = setup_manifest.version()
@@ -427,6 +472,48 @@ def test_a_machine_whose_update_failed_is_named_at_once(kb, said):
     extra = {"hook_update": said} if said else {}
     _row("after", box="acme", hook_version=current, stamp=_stamp(2, 1, 3), extra_meta=extra)
     assert fleet_flush.stale_hook_boxes() == {}
+
+
+def _says(project: str, word: str | None, hours_ago: float, label: str = "lab", **more) -> None:
+    more = {"hook_version": setup_manifest.version()} | more
+    _row(
+        f"{project} {word} {hours_ago}",
+        box=project,
+        stamp=_stamp(0, 1, 1, box=label),
+        extra_meta={"hook_update": word} if word else None,
+        hours_ago=hours_ago,
+        **more,
+    )
+
+
+def test_a_failed_update_is_over_when_the_machine_says_so(kb):
+    """Each project of a machine sends the same state. One that is not used any more would keep
+    the machine in the alert for 30 days with the last word that it sent."""
+
+    def named() -> set[str]:
+        return set(fleet_flush.stale_hook_boxes().get("boxes", {}))
+
+    _says("globex@pc", "failed", 60)
+    _says("acme@pc", "refused", 50)
+    assert named() == {"globex@pc/lab", "acme@pc/lab"}
+    _says("acme@laptop", "ok", 40)
+    _says("acme@pc", "ok", 40, label="container")
+    _says("initech@pc", None, 40)
+    assert named() == {"globex@pc/lab", "acme@pc/lab"}, (
+        "another machine, another label and hooks that say nothing of it are no answer"
+    )
+    _says("acme@pc", "ok", 30)
+    assert named() == set()
+    _says("acme@pc", "failed", 20)
+    assert named() == {"globex@pc/lab", "acme@pc/lab"}, "it is the same trouble for both"
+
+
+def test_a_second_home_folder_whose_update_fails_is_named_by_its_version(kb):
+    """The word of the other folder, which sends later, stands for both. Its version does not."""
+    _says("acme@pc", "ok", 100)
+    _says("other@pc", "failed", 9, hook_version=OLD_HOOKS)
+    _says("acme@pc", "ok", 1)
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {"other@pc/lab": OLD_HOOKS}
 
 
 # --- resend_summary ----------------------------------------------------------

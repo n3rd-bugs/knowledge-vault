@@ -277,7 +277,7 @@ installation does not end well. If anything goes wrong, the next session says so
 | In `~/.claude/kb-flush.env` | |
 |---|---|
 | `KB_HOOK_AUTO_UPDATE=0` | no updates by themselves; the pre-brief then says when the scripts are `OUT OF DATE` |
-| `KB_HOOK_UPDATE_DAYS=14` | wait two weeks instead of one; `0` takes every release on the day it comes |
+| `KB_HOOK_UPDATE_DAYS=14` | wait two weeks instead of one; `0` takes every release on the day it comes. The KB does not know this number: from the ninth day of a release its morning message names the machine as out of date |
 
 `~/.claude/hooks/update.sh` takes the newest release at once (`--dry-run` only gets and tries it). Any
 live token of the machine will do: it tries `KB_TOKEN`, the newest lines of `kb-tokens.env` and the

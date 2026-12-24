@@ -505,9 +505,11 @@ nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a
 sends one push of its own per missing report, because a pass that hangs or never starts sends none.
 
 The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
-install, or with an update that failed or was refused. A project that has sent nothing since its machine first sent with
-current hooks is left out: a finished project never sends again. `HOOKS NOT SIGNED` means that the newest release does
-not hold the scripts of this checkout, or that there is none yet: `make deploy` signs what is live then.
+install, or with an update that failed or was refused, until the machine says something better. Two are left out: who
+has sent nothing since that release was due, because a machine looks for one when a session starts, and a project that
+has sent nothing since its machine first sent with current hooks, because a finished project never sends again.
+`HOOKS NOT SIGNED` means that the newest release does not hold the scripts of this checkout, or that there is none yet:
+`make deploy` signs what is live then.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
 the nightly pass runs. It updates the app services that `COMPOSE_PROFILES` switches on, and any other that runs, and

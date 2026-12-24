@@ -23,6 +23,10 @@ machine was updated. Such a group is left out once the same ``(host, label)`` st
 current version AND the group has sent nothing since that first current stamp. A second home
 folder on the host that still sends with old hooks sends after it, and stays named.
 
+In the same way a group keeps the last word that it sent about the updates of the hooks. There is
+one such word for a home folder, so ``failed`` counts only until any group of the same
+``(host, label)`` sends a better one.
+
 Read-only, parameterised, positive-only (``[]`` / ``{}`` when all is well).
 ``fleet_flush`` re-exports both public functions under the names the brief
 uses.
@@ -40,6 +44,8 @@ from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.fleet_health import window_start
 from kbcore.fleet_rows import ROWS_SQL, floor_at, host_of
+
+TROUBLE = ("failed", "refused")  # what a machine says when an update of its hooks went wrong
 
 _GROUPS_SQL = (
     ROWS_SQL
@@ -174,12 +180,18 @@ def fleet_silent(hours: int | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def _had_what_was_due(g: FleetGroup) -> bool:
+    """Whether the group was up to date when it last sent something."""
+    return g.hook_version in hook_release.current_versions(g.last_seen.timestamp(), days=0)
+
+
 def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
     """Groups whose LATEST stamped ``hook_version`` is behind, keyed ``principal/label`` when a
     label is present. Machines install a release a week after it was signed, so more than one
     version can be current (:func:`kbcore.hook_release.current_versions`); ``manifest_version``
-    names a single one instead. A machine whose own update failed or was refused is named at
-    once, with that word.
+    names a single one instead. A machine that has sent nothing since a release was due is not
+    behind for it: it looks for one when a session starts. A machine whose own update failed or
+    was refused is named at once, with that word.
 
     A group whose rows in the window carry NO ``hook_version`` at all is
     ``unversioned`` (weekly 2026-09-13): every served hook since review #8 H15 stamps the
@@ -201,19 +213,27 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
     boxes: dict[str, str] = {}
     groups = fleet_groups(served=current)
     updated: dict[tuple[str, str | None], datetime] = {}
-    for g in groups:
+    said: dict[tuple[str, str | None], str] = {}  # the last word about the updates there
+    for g in sorted(groups, key=lambda g: g.last_seen):
+        key = (host_of(g.box), g.label)
         if g.served_since:
-            key = (host_of(g.box), g.label)
             updated[key] = min(updated.get(key, g.served_since), g.served_since)
+        if g.hook_update:
+            said[key] = g.hook_update
     for g in groups:
         if g.prestamp and not g.rows_window:
             continue
-        since = updated.get((host_of(g.box), g.label))
+        key = (host_of(g.box), g.label)
+        since = updated.get(key)
         if since and g.last_seen < since:
             continue
-        if g.hook_version and g.hook_update in ("failed", "refused"):
+        if g.hook_version and g.hook_update in TROUBLE and said[key] in TROUBLE:
             boxes[g.name] = f"{g.hook_version} (update {g.hook_update})"
-        elif g.hook_version and g.hook_version not in current:
+        elif (
+            g.hook_version
+            and g.hook_version not in current
+            and (manifest_version or not _had_what_was_due(g))
+        ):
             boxes[g.name] = g.hook_version
         # Only the FLUSH HOOK's own traffic can be unversioned: a memory or document
         # submission over MCP (2026-09-14: one owner-token kb_ingest_session row named

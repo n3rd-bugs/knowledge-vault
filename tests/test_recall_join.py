@@ -644,6 +644,32 @@ def test_a_login_that_was_typed_into_a_dialog_is_no_step():
     ]
 
 
+@pytest.mark.parametrize(
+    "result",
+    [
+        None,
+        "Error: The user doesn't want to proceed with this tool use.",
+        {"questions": [{"question": "Which one?", "options": []}], "answers": {"Which": "horse7"}},
+        {"questions": [], "answers": [{"question": "Which one?", "answer": "horse7"}]},
+    ],
+)
+def test_words_typed_into_a_dialog_that_cannot_be_read_are_no_step(result):
+    """The raw sentence of the program would show a login that nothing tells as one."""
+    chat = Chat()
+    chat.typed("Test the pump service on the new box")
+    chat.shown(old_text(f"{PUMP} — or it ends"))
+    chat.calls("AskUserQuestion", questions=[{"question": "What is the password?"}])
+    more = {} if result is None else {"toolUseResult": result}
+    chat.gets("The user refused and said: horsebattery", **more)
+    chat.calls("Bash", call="t2", command="uptime")
+    chat.gets("up 3 days", call="t2")
+    shown = only(chat, asked("Test the pump service on the new box", PUMP))
+    assert [text for kind, text in shown.steps if kind == "gets"] == [
+        "[REDACTED:answer]",
+        "up 3 days",
+    ]
+
+
 def test_of_a_long_answer_the_end_is_shown():
     chat = Chat()
     chat.says("x" * 9_000 + " Shall I start the pump?")

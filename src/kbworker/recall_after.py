@@ -23,6 +23,7 @@ from typing import Any
 
 from kbcore.read_mask import MARGIN
 from kbcore.session_records import CLAUDE, PROGRAM, answered, record_text, speaker
+from kbcore.typed_login import HIDDEN
 from kbworker.recall_join import (
     PROVEN,
     REPORT,
@@ -58,6 +59,7 @@ _CALLS = {
     "kb_link": ("linked", ("src_item_id", "dst_item_id")),
 }
 _REVIEWS = ("kb_review_resolve", "kb_review_bulk")
+_DIALOG = "AskUserQuestion"
 _REJECTED = re.compile(r"\b(?:archived|rejected) item (\d{1,18})\b")
 _NAMED = re.compile(r"(?:\bKB|\bid|\bitem|\bnote|#)[ :#]{0,3}(\d{1,18})\b", re.IGNORECASE)
 _WORD = re.compile(r"[\w./-]+")
@@ -100,6 +102,7 @@ class Session:
         self._known: deque[str] = deque()
         self._known_chars = 0
         self._reviews: set[str] = set()  # the calls that may reject a note
+        self._dialogs: set[str] = set()  # and those that asked the person something
 
     def take(self, project: str, line: str, record: dict[str, Any]) -> None:
         """The next record. One that was sent twice counts once; bookkeeping has no uuid."""
@@ -166,19 +169,25 @@ class Session:
         given = call.get("input")
         for argument in arguments if isinstance(given, dict) else ():
             self._signal(signal, given.get(argument))
-        if name in _REVIEWS and isinstance(call.get("id"), str):
-            self._reviews.add(call["id"])
+        for some, calls in ((_REVIEWS, self._reviews), ((_DIALOG,), self._dialogs)):
+            if name in some and isinstance(call.get("id"), str):
+                calls.add(call["id"])
 
     def _told(self, line: str, record: dict[str, Any]) -> None:
         """What came to the session from outside: results, files, words of others. The result of a
-        question dialog repeats the answers, also a login that :func:`answered` hides."""
+        question dialog repeats the answers, also a login that :func:`answered` hides. Where that
+        finds no answer (the dialog was refused with some words, or a client writes another
+        format), what somebody typed is not shown at all."""
         dialog = "\n".join(a.text for a in answered(record.get("toolUseResult")))
         for result in blocks(record):
             if result.get("type") != "tool_result":
                 continue
+            call = result.get("tool_use_id")
+            call = call if isinstance(call, str) else ""
             said = {"type": "user", "content": result.get("content")}
-            self._step("gets", text := dialog or record_text(said, _USER, notices=True))
-            if isinstance(call := result.get("tool_use_id"), str) and call in self._reviews:
+            words = HIDDEN if call in self._dialogs else record_text(said, _USER, notices=True)
+            self._step("gets", text := dialog or words)
+            if call in self._reviews:
                 for number in _REJECTED.findall(text):
                     self._signal("rejected", number)
         if any(shown.fresh for shown in self._open):

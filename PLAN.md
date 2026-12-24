@@ -313,7 +313,8 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
   most 400 characters is shown whole, of a longer one the passage that matched.
 - A session is shown a note once. After a compaction the hook says so, and it may come again. The server keeps this in
   memory only: 2,000 sessions, 24 hours.
-- Only what is printed is logged as read. `KB_RECALL_MIN_RELEVANCE` (off by default) leaves out notes that the reranker
+- Only what is printed is logged as read and counts as shown. An answer that comes after the hook has given up (20 s at
+  a start, 26 s at a prompt) does neither. `KB_RECALL_MIN_RELEVANCE` (off by default) leaves out notes that the reranker
   finds less relevant than that; then up to eight hits are looked at.
 - One line of numbers tells a session about its unread mail, unless its `wait` is running.
 

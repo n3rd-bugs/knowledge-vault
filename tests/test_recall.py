@@ -7,6 +7,8 @@ relevance that the reranker gave. The hook's side of it is in the hook rig, case
 from __future__ import annotations
 
 import base64
+import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -275,6 +277,26 @@ def test_only_what_is_printed_counts_as_read_and_a_miss_stays_a_miss():
     said = recall.recall("prompt", PROMPT, "acme", "s1")
     assert len(said.ids) == 3
     assert _logged() == [(i, "rest.recall") for i in said.ids]
+
+
+@pytest.mark.parametrize("event", ["prompt", "start"])
+def test_an_answer_that_comes_too_late_counts_for_nothing(monkeypatch, event):
+    """The hook has given up and printed nothing: the session still has to see these notes."""
+    notes = _notes(2)
+    search = recall.search
+    with monkeypatch.context() as slow:
+        slow.setattr(recall, "PATIENCE", {"prompt": 1.5, "start": 1.5})
+        slow.setattr(recall, "search", lambda *a, **kw: time.sleep(0.6) or search(*a, **kw))
+        assert recall.recall(event, PROMPT, "acme", "s1") == recall.Recalled()
+    assert _logged() == [], "nobody read them"
+    assert sorted(recall.recall("prompt", PROMPT, "acme", "s1").ids) == notes
+    assert sorted(i for i, _tool in _logged()) == notes
+
+
+def test_the_hook_waits_as_long_as_the_kb_thinks():
+    hook = Path(__file__).parents[1] / "contrib/claude/kb-session-flush/kb-session-brief.sh"
+    waits = [int(s) for s in re.findall(r"^  ST=(\d+)$", hook.read_text(), re.MULTILINE)]
+    assert waits == [recall.PATIENCE["prompt"], recall.PATIENCE["start"]]
 
 
 def test_a_recalled_note_that_was_opened_is_a_candidate_for_the_search_test():

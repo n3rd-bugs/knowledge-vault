@@ -5,7 +5,8 @@ KB writes all of it, so the choice of notes and the wording can change without a
 machine.
 
 * ONLY WHAT IS PRINTED COUNTS AS READ. A row in access_log keeps a note from expiring and speaks
-  for confirming it, so a note that is left out gets none.
+  for confirming it, so a note that is left out gets none. Nor does an answer that comes when the
+  hook has given up (:data:`PATIENCE`): the session sees those notes another time.
 * A SESSION IS SHOWN A NOTE ONCE, because from then on it has it in its context. After a
   compaction it has not, and the hook says so (``reset``). Only this process remembers what was
   shown: after a restart of the server a note may come a second time.
@@ -38,6 +39,8 @@ PLACES = {"prompt": 3, "start": 5}
 #: note that was shown before leaves its place empty: the next hits are weaker, and nothing says
 #: whether they answer the prompt at all.
 LOOK_AT = 8
+#: So many seconds the hook waits for an answer (ST in kb-session-brief.sh).
+PATIENCE = {"prompt": 26, "start": 20}
 MAX_SESSIONS = 2_000
 REMEMBER_SECONDS = 24 * 3600
 
@@ -89,6 +92,7 @@ def recall(
     nothing is remembered. ``mailbox`` is the name that the session uses for mail, ``-`` for the
     address without a name; if it is empty, nothing is said about mail.
     """
+    began = time.monotonic()
     who = (scope.current().name, session)
     if event != "prompt":
         _shown.forget(who)
@@ -105,6 +109,8 @@ def recall(
 
     def pick(hits: list[SearchHit]) -> list[SearchHit]:
         nonlocal left_out
+        if time.monotonic() - began > PATIENCE[event] - 1:  # a second for the way there and back
+            return []
         relevance = rerank.last_scores()  # empty if the reranker did not run: then all may pass
         new = [h for h in hits if h.item_id not in seen and relevance.get(h.item_id, 1.0) >= floor]
         left_out = len(hits) - len(new)

@@ -170,6 +170,32 @@ def test_topic_summaries_are_one_count_of_those_in_use(web):
     assert f"  -derived_from-> [note {item} · verified] Relay chatter" in _relations(kb_get(copy))
 
 
+def test_kb_get_names_the_ten_newest_sources_of_a_summary_and_counts_the_others(rest, web):
+    """One made from 130 notes printed twenty times as much as its own text."""
+    notes = [ingest("acme", "note", f"Relay {n}", f"Relay {n} chatters.") for n in range(13)]
+    ten = consolidation.create_summary("acme", "hw:relay", "Some relays chatter.", notes[:10])
+    made = consolidation.create_summary("acme", "hw:relay", "All relays chatter.", notes)
+    lines = [f"  -derived_from-> [note {i} · verified] Relay {n}" for n, i in enumerate(notes)]
+
+    replaced, *sources = _relations(kb_get(made))
+    assert replaced.startswith(f"  -supersedes-> [summary {ten} ")
+    assert sources == [*lines[3:], "  and 3 older sources"]
+    assert _relations(kb_get(ten))[-10:] == lines[:10], "ten are named without a count"
+
+    stored = rest.get(f"/api/items/{made}", headers=AUTH).json()["relations"]
+    assert [r["dst_id"] for r in stored if r["rel"] == "derived_from"] == notes
+    page = web.get(f"/item/{made}").text
+    assert all(f'href="/item/{i}"' in page for i in notes)
+
+
+def test_a_note_names_everything_that_it_was_made_from():
+    made = ingest("acme", "runbook", "Warm the relays", "Heat them before the start.")
+    notes = [ingest("acme", "note", f"Relay {n}", f"Relay {n} chatters.") for n in range(12)]
+    for source in notes:
+        graph.link(made, "derived_from", source)
+    assert len(_relations(kb_get(made))) == 12
+
+
 def test_a_note_that_people_derived_from_an_item_is_listed():
     item = ingest("acme", "note", "Relay chatter", "The relay chatters when it is cold.")
     made = ingest("acme", "runbook", "Warm the relay", "Heat it before the start.")

@@ -21,6 +21,10 @@ from kbcore.models import (
 )
 from kbcore.triage_sql import TRIAGE_FAILED_KEY
 
+#: How many sources of a topic summary are named, the newest ones. It can have more than a
+#: hundred, and their titles are far longer than its text. REST and the web page list them all.
+SOURCES_NAMED = 10
+
 
 def _valid_span(valid_from: datetime | None, valid_to: datetime | None) -> str | None:
     """`2024-01-01… .. 2025-01-01…` render of a valid-time interval, or None if unset.
@@ -118,10 +122,17 @@ def render_item(item: ItemDetail) -> str:
     lines.append("")
     lines.append(item.body)
     links, summaries = item_links.shown(item.relations)
+    older: set[int] = set()
+    if item.type == "summary":
+        sources = [r.dst_id for r in links if r.rel == "derived_from" and r.direction == "out"]
+        older = set(sources[:-SOURCES_NAMED])
+        links = [r for r in links if r.rel != "derived_from" or r.dst_id not in older]
     if links or summaries:
         lines.append("")
         lines.append("relations:")
         lines += [_link_line(r) for r in links]
+        if older:
+            lines.append(f"  and {len(older)} older source{'' if len(older) == 1 else 's'}")
         if summaries:
             lines.append(f"  in {summaries} active topic summar{'y' if summaries == 1 else 'ies'}")
     return "\n".join(lines)

@@ -197,7 +197,8 @@ show the trust of every item.
 
 An item is shown with its links to other items (`item_links.py`), each with type, trust, status and title of the
 other one: `supersedes`, `contradicts`, `fixes` and the other typed links first, then what it was made from. The
-topic summaries made from it are one number, those in use only. Tags and code anchors are relations to entities,
+topic summaries made from it are one number, those in use only. Of the notes that a topic summary was made from,
+`kb_get` names the ten newest and counts the others. Tags and code anchors are relations to entities,
 which have numbers of their own; here only REST lists them, with `other_kind` to tell the two apart. The title of a
 web save is withheld here until the owner promotes it, also after it was rejected: who reads one item did not ask
 for the words of its neighbours. `trace` and `timeline`, which are asked for them, show it with its status.

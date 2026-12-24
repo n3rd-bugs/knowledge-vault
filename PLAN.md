@@ -482,7 +482,9 @@ sign-in (`google`, `token`, or `local` for the command line), and the morning pu
 **Batches for a strong model** (`review_batch.py`). The nightly automation leaves alone every note that somebody read
 in the last 30 days, so what the sessions see most waits for the owner. When they have tokens left, they say "do the
 triage" to Claude Code or Codex, whose instructions are the skills `contrib/claude/kb-triage` and
-`contrib/codex/kb-triage`; the KB calls no such model itself. `kb review batch` writes up to `KB_REVIEW_BATCH_MAX` (200)
+`contrib/codex/kb-triage`; the KB calls no such model itself. The model that judges can do little else, because a note
+could talk it into something: in Claude Code it is an agent that reads files and writes nothing but the answer, in Codex
+a second Codex without a shell, if one can be started. `kb review batch` writes up to `KB_REVIEW_BATCH_MAX` (200)
 machine notes into a private text, the most shown first, each with its quote and at most two close notes of its
 project that are confirmed or older. Left out are the sides of an open contradiction, what the night takes out itself,
 and notes that quote a question of the search test. One row in ten is settled already and has a known answer, which

@@ -3,6 +3,17 @@ name: kb-judge
 description: Judges one batch of machine notes of the Knowledge Vault. Only the skill kb-triage starts it, with the path of a text and the path for the answer.
 tools: Read, Write
 model: sonnet
+# A note could talk the judge into writing another file. This stops it, also where no permission is asked.
+hooks:
+  PreToolUse:
+    - matcher: Write
+      hooks:
+        - type: command
+          command: |
+            python3 -I -c 'import json, re, sys
+            path = json.load(sys.stdin)["tool_input"]["file_path"]
+            sys.exit(not re.search(r"/triage/[0-9a-f]{6}\.answer\.txt\Z", path))' 2>/dev/null ||
+              { echo "kb-judge may write only the answer of a batch" >&2; exit 2; }
 ---
 
 You get two paths: a text to read, and a file for your answer.

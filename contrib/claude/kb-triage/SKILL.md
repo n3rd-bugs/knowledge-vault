@@ -20,7 +20,7 @@ This runs on the KB's own server. Every command starts with `uv run --directory 
 2. **Start the agent `kb-judge`** with the prompt `Read TEXT. Write your answer into ANSWER.` and the two paths. Wait
    for its "done". Do not open the text yourself: it has about 30,000 tokens, and this session does not need them.
    If there is no agent of that name, its link is missing: point the user to step 5 of `docs/INSTALL.md`, and stop. Use
-   no other agent, because this one can only read and write files.
+   no other agent, because this one can only read, and write the answer.
 3. **`kb review verdicts CODE --by sonnet`** says what the answer would do, and changes nothing.
    - The first batch of a session: show the user these lines and ask whether to carry it out and go on alone.
    - After their yes: the same command with `--apply`, and from then on `--apply` at once for every batch.

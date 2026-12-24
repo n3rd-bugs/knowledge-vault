@@ -4,7 +4,10 @@ each command in them exists, with its options, and so does each file that the in
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,8 +15,10 @@ import typer
 import yaml
 from fastmcp import Client
 
+from kbcli import batch_cmds
 from kbcli.main import app
 from kbcore import review_batch, review_list
+from kbcore.config import settings
 from kbmcp.server import mcp
 
 REPO = Path(__file__).resolve().parents[1]
@@ -87,6 +92,30 @@ def test_the_judge_may_read_and_write_and_no_more():
     head = _front_matter(JUDGE)
     assert head["tools"] == "Read, Write" and head["model"] == "sonnet"
     assert f"`{head['name']}`" in CLAUDE.read_text("utf-8") and JUDGE.stem == head["name"]
+
+
+def test_the_judge_can_write_nothing_but_an_answer(tmp_path, monkeypatch):
+    """Claude Code runs this command before each Write, and only the exit code 2 stops it."""
+    (guard,) = _front_matter(JUDGE)["hooks"]["PreToolUse"]
+    (hook,) = guard["hooks"]
+    assert guard["matcher"] == "Write" and hook["type"] == "command"
+    monkeypatch.setattr(settings, "kb_state_dir", tmp_path)
+    text, answer, refused = batch_cmds._paths(batch_cmds._folder(), "7f3a12")
+
+    def write(path: Path | str) -> str:
+        return json.dumps({"tool_input": {"file_path": str(path), "content": str(answer)}})
+
+    def stopped(call: str, programs: str = os.environ["PATH"]) -> bool:
+        command = ["/bin/sh", "-c", hook["command"]]
+        run = subprocess.run(command, input=call, text=True, check=False, env={"PATH": programs})
+        assert run.returncode in (0, 2)
+        return run.returncode == 2
+
+    assert not stopped(write(answer))
+    for path in (text, refused, f"{answer}.sh", tmp_path / ".bashrc"):
+        assert stopped(write(path)), path
+    assert stopped("no JSON, as if the format had changed")
+    assert stopped(write(answer), programs=str(tmp_path)), "without python3 it cannot tell"
 
 
 def test_codex_is_told_to_ask_for_its_own_projects_only():

@@ -9,8 +9,9 @@ import json
 
 import pytest
 
-from kbcore import db, ingest_queue, report_meta, reprocess, resend_repair_replay_rows
+from kbcore import db, ingest_queue, llm, report_meta, reprocess, resend_repair_replay_rows
 from kbcore.checkpoints import get_checkpoint
+from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbworker import consolidate, digest, digest_health_lines, drainstats, sessions
@@ -380,7 +381,60 @@ def test_pieces_with_ordinary_words_add_up_and_are_no_alert(kb, reads):
 def test_the_figures_stay_out_of_the_text_that_search_finds():
     drainstats.reset_cohort_stats(1)
     drainstats.note_transcript(1000, 10, 1)
-    assert not [k for k in report_meta.body_scalars(consolidate._COHORT_STATS) if "transcript" in k]
+    drainstats.note_yield(0, 3)
+    assert consolidate._COHORT_STATS["read_again"] == {"windows": 1, "notes": 3}
+    shown = report_meta.body_scalars(consolidate._COHORT_STATS)
+    assert not [k for k in shown if "transcript" in k or "read_again" in k]
+
+
+# --------------------------------------------------------------- a session read twice
+
+
+@pytest.fixture
+def notes_of(monkeypatch):
+    """Every line of a text becomes a note, stored for real."""
+
+    def extract(text, *_a, **_k):
+        lines = [line for line in text.splitlines() if "volts" in line]
+        return [{"type": "note", "title": x, "body": x, "quote": x, "tags": []} for x in lines]
+
+    monkeypatch.setattr(settings, "kb_extract_ensemble", "")
+    monkeypatch.setattr(llm, "extract_items", extract)
+    monkeypatch.setattr(consolidate, "_cohort_prepare", lambda batch: ({}, {}))
+
+
+def _read_them_again() -> None:
+    """What a lost checkpoint does: the rows are waiting as if nobody had read them."""
+    with db.transaction() as conn:
+        conn.execute("UPDATE ingest_queue SET status = 'pending', processed_at = NULL")
+
+
+@pytest.mark.parametrize(("sessions_", "alert"), [(9, False), (10, True)])
+def test_a_night_that_reads_the_same_text_twice_is_an_alert(kb, notes_of, sessions_, alert):
+    """2026-12-24: 150 windows and six hours for 7 new notes, and the log had not one error."""
+    for n in range(sessions_):
+        _queue(jsonl(user(f"Pump number {n} stops at 30 volts.")), f"session:s{n}")
+    assert consolidate._drain_ingest_queue() == (sessions_, sessions_)
+    assert "read_again" not in consolidate._COHORT_STATS
+    _read_them_again()
+    assert consolidate._drain_ingest_queue() == (sessions_, 0)
+    assert consolidate._COHORT_STATS["read_again"] == {"windows": sessions_, "notes": sessions_}
+    lines = digest_health_lines.health_alert_lines(consolidate._COHORT_STATS)
+    assert lines == [
+        "ALERT: 10 windows gave hardly a note that was not there before: was a session read "
+        "twice? (kbcore.queue_checkpoint)"
+    ] * int(alert)
+
+
+def test_a_window_with_as_much_new_as_known_is_a_normal_one(kb, notes_of):
+    old = "Pump number 1 stops at 30 volts."
+    qid = _queue(jsonl(user(old)))
+    consolidate._drain_ingest_queue()
+    with db.transaction() as conn:  # the same session again, with one more thing said in it
+        conn.execute("DELETE FROM ingest_queue WHERE id = %s", (qid,))
+    _queue(jsonl(user(f"{old}\nPump number 2 stops at 40 volts.")))
+    assert consolidate._drain_ingest_queue() == (1, 1)
+    assert "read_again" not in consolidate._COHORT_STATS
 
 
 def test_a_submitted_document_of_json_lines_is_still_read(kb, reads):

@@ -123,6 +123,19 @@ def note_transcript(raw_chars: int, text_chars: int, rows: int, copied_chars: in
         seen["unread_rows"] += rows
 
 
+def note_yield(saved: int, known: int) -> None:
+    """Count a window in ``read_again`` when most of its notes were there before it was read.
+
+    The same text gives the same notes, so many such windows are a session that was read a
+    second time. Nothing else shows it: on 2026-12-24 a lost checkpoint cost 150 windows and
+    six hours for 7 new notes, in a log without one error. Nested like ``transcripts``.
+    """
+    if known > saved:
+        again = _COHORT_STATS.setdefault("read_again", {"windows": 0, "notes": 0})
+        again["windows"] += 1
+        again["notes"] += known
+
+
 def note_prefetch(replies: list[dict[str, Any]]) -> bool:
     """Count what one cohort's models read, and say whether the primary extractor is alive.
 

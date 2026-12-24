@@ -51,6 +51,8 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(outage)
     if silent := _transcripts_line(counts):
         lines.append(silent)
+    if again := _read_again_line(counts):
+        lines.append(again)
     if lost := eval_lost_reason(counts):
         lines.append(f"ALERT: {eval_lost_words(counts)} ({lost})")
     return lines
@@ -101,6 +103,23 @@ def _transcripts_line(counts: Mapping[str, Any]) -> str | None:
     return (
         f"ALERT: almost no words in {silent / 1e6:.1f} MB of sessions: has the format of "
         "Claude Code's transcripts changed? (kbworker.session_records)"
+    )
+
+
+#: A few such windows are chance (a short session that came twice). Ten are about half an hour
+#: of reading that the checkpoint of a half-read session should have saved.
+_READ_AGAIN_WINDOWS = 10
+
+
+def _read_again_line(counts: Mapping[str, Any]) -> str | None:
+    """``ALERT: 150 windows gave hardly a note that was not there before: ...`` or None."""
+    again = counts.get("read_again")
+    windows = again.get("windows") if isinstance(again, Mapping) else None
+    if not windows or windows < _READ_AGAIN_WINDOWS:
+        return None
+    return (
+        f"ALERT: {windows} windows gave hardly a note that was not there before: was a "
+        "session read twice? (kbcore.queue_checkpoint)"
     )
 
 

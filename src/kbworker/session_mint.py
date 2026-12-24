@@ -171,7 +171,7 @@ def _mint_entries(
     identical on every review row this window writes, so all verdicts are computed
     before the first row is inserted. Returns the number of items saved.
     """
-    from kbworker import sessions
+    from kbworker import drainstats, sessions
 
     raw = text.encode("utf-8")
     planned: list[tuple[dict[str, Any], Hygiene, str, str, str]] = []
@@ -204,7 +204,7 @@ def _mint_entries(
         detail["noise_skipped"] = len(skipped)
         detail["noise_detail"] = skipped
 
-    saved = 0
+    saved = known = 0
     for entry, hygiene, type_, title, body in planned:
         it, repair = entry["item"], entry["repair"]
         # Scrub the quote before storing it in meta: a secret in the source must
@@ -245,4 +245,7 @@ def _mint_entries(
         )
         if item_id is not None:
             saved += 1
+        else:
+            known += 1
+    drainstats.note_yield(saved, known)
     return saved

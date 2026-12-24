@@ -511,7 +511,8 @@ One ALERT line also names a disk that is `KB_DISK_ALERT_PCT` percent full (80; 0
 one of `KB_BACKUPS` where that is another filesystem. It comes back every morning, so it does not raise the push.
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
-line each, when a step failed, when a model did not answer (windows not read, triage stopped), and when the search
+line each, when a step failed, when a model did not answer (windows not read, triage stopped), when ten or more text
+windows gave hardly a note that was not there before (a session read twice), and when the search
 test did not run, or ran and could not be compared. That line names a mistake in the test file by the number of the
 case, and of any other error only the class, because its text may quote a private test question; a missing test file
 counts only if the test ran in the last 30 days. Triage counts as failed when at least three rows raised an unexpected

@@ -285,6 +285,30 @@ def test_an_old_summary_that_does_not_name_its_notes_stays():
     assert status(old) == "active"
 
 
+def test_only_the_summary_of_that_topic_in_that_project_goes_out_of_use():
+    pumps, valves = notes(3), notes(3, "hw:valve")
+    elsewhere = [
+        ingest("globex", "note", f"pump {n}", f"Pump {n} is blue.", tags=["hw:pump"])
+        for n in range(3)
+    ]
+    old, valve = summary(pumps), summary(valves, "hw:valve")
+    other = consolidation.create_summary("globex", "hw:pump", "The pumps are blue.", elsewhere)
+    for item_id in (pumps[0], valves[0], elsewhere[0]):
+        reject(item_id)
+    assert consolidation.retire_summary("acme", "hw:pump")
+    assert [status(i) for i in (old, valve, other)] == ["archived", "active", "active"]
+
+
+def test_a_summary_stays_when_its_notes_were_only_merged():
+    """Nobody turned them down: what they said is in the copy."""
+    sources = notes(4)
+    old = summary(sources)
+    for item_id in sources[1:]:
+        consolidation.mark_duplicate(item_id, sources[0])
+    assert not consolidation.retire_summary("acme", "hw:pump")
+    assert status(old) == "active"
+
+
 def test_a_summary_stays_when_its_notes_are_only_too_long_for_the_model(monkeypatch):
     monkeypatch.setattr(
         tail_ops.summary_budget, "fit_summary_sources", lambda _tag, sources: ([], len(sources))

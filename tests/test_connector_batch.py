@@ -14,6 +14,7 @@ import asyncio
 import pytest
 from fastmcp import Client, FastMCP
 
+from kbcore.config import settings
 from kbmcp import KB_TOOLSET_VERSION
 
 
@@ -89,6 +90,20 @@ def test_serverinfo_version_is_toolset_version():
     from kbmcp.server import mcp
 
     assert mcp.version == KB_TOOLSET_VERSION
+
+
+def test_a_tool_that_a_setting_brings_makes_a_newer_version(monkeypatch):
+    """claude.ai keeps the list of tools that it once got. Without another version nobody tells
+    the owner to reconnect after KB_STATUS_DAYS was switched on, and kb_status is not there."""
+    import kbmcp
+    from kbmcp import tools_status
+
+    assert kbmcp._version() == KB_TOOLSET_VERSION, "the premise: it is off here"
+    monkeypatch.setattr(settings, "kb_status_days", 3)
+    server = FastMCP("as it is made when the container starts")
+    tools_status.register(server)
+    assert asyncio.run(server.get_tool("kb_status")) is not None
+    assert kbmcp._version() > KB_TOOLSET_VERSION
 
 
 def test_instructions_mention_schema_version():

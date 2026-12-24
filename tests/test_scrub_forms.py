@@ -498,6 +498,7 @@ LEFT_ALONE = [
     "**Password:** `${DB_PASSWORD_2}`",
     "| Token | 15 minutes | 2026-12-24 |",
     "| Fix the token | f344e57abc | done |",
+    f"| Fix the token | {'3f2a9c1e' * 5} | done |",
     "| Session token | 01234567-89ab-4cde-8f01-23456789abcd |",
     "| Secret | acme-tls-2026 | k8s/acme-tls-2026/db |",
     "| Token | Team2Alpha and Team3Beta |",

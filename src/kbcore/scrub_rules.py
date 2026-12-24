@@ -359,13 +359,15 @@ SECRET_PATTERNS += [
     ),
     # `| Password | … |`. Commits, dates and versions stand behind such a word too, so the value
     # must look random: a digit beside both cases of letters, or 16 letters and digits in a run.
+    # A commit number has 40 of them (`| Fix the token | 3f2a… | done |`) and stays.
     (
         "credential",
         _rule(
             rf"""( \| (?<!\|\|) [\w./@\x20*`-]{{0,40}}? (?i: passw(?:or)?d | passphrase | secret
                      | token | (?:api|access|secret)[\x20_-]?key )
                    (?:{_WHOSE})? [*`:]{{0,4}} {_GAP} \| (?!\|) {_GAP} [*`]{{0,3}} )
-                 {_NOR} {_holds("0-9")} (?: {_holds("a-z")} {_holds("A-Z")}
+                 {_NOR} (?! [0-9a-f]{{40}} \b )
+                 {_holds("0-9")} (?: {_holds("a-z")} {_holds("A-Z")}
                    | {_holds("A-Za-z")} (?= [^{_NO}|\"'`\\]{{0,20}}? [A-Za-z0-9]{{16}} ) )
                  {_NOT_A_SECRET} [^{_NO}|\"'`\\]{{8,128}}+ (?= [*`]{{0,3}} {_GAP} \| )"""
         ),

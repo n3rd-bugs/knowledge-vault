@@ -160,7 +160,8 @@ It knows forms, not meanings. These pass:
 - in HTML, a value behind the closing tag of its label (`<b>Password:</b> …`) or on the line below a `<br>`;
 - in a patch, the new value where only the line below the label changed;
 - in a table, a value that does not look random (a digit beside both cases of letters, or 16 letters and digits in a
-  run) or shares its cell with other text, and a column under the heading "Password";
+  run), one with the 40 digits of a commit number, one that shares its cell with other text, and a column under the
+  heading "Password";
 - behind `pass:`, `pwd:` and `passphrase:`, a value of fewer than 8 characters or with one digit and one case of letters,
   and every one behind `PASS` or behind `pass` and `pwd` after another word (`SMTP pass:`); in `<password>`, one without
   a digit;

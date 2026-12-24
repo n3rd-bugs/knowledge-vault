@@ -156,7 +156,9 @@ row ids and never a value. A new kind of credential needs a rule here first. The
    (`pg_stats`) pick the candidates, up to 24 words they do not list as common and the 12 rarest they do, and an
    exact count drops those that occur nowhere (`search_words.py`). A word here is a lexeme: a hyphenated name or a
    date counts as several. In the first pass `or` and a leading dash are ordinary text ("the tunnel or not",
-   `curl -K`); they mean OR and NOT only in a query with a double quote or an upper-case `OR` in it.
+   `curl -K`); they mean OR and NOT only in a query with a double quote or an upper-case `OR` in it. The minus of a
+   number never means NOT: `-9` finds the texts with `-9`, not those with `9`. Nor does a dash without a word behind
+   it, or a whole row of them (a ruler, a table).
 2. Fused with reciprocal ranks (`Σ 1/(60+rank)`), the best chunk per item. `boost_project` multiplies by 1.25:
    it decides between hits that are close, and a hit from another project that is clearly better stays ahead.
 3. The optional reranker orders the top results by how well they answer. Between answers that are about equally good

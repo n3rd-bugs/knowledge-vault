@@ -29,15 +29,6 @@ LEXEME_QUERY = (
 )
 
 
-_SIGN = re.compile(r"(?<!\S)-(?=\d)")
-
-
-def without_signs(query: str) -> str:
-    """``query`` for ``websearch_to_tsquery``, where a leading minus means NOT: "-71 dBm" would
-    look for texts without 71. A minus before a word stays the operator that it is."""
-    return _SIGN.sub("", query)
-
-
 # Where websearch_to_tsquery begins a new word: at the start, after a space, or after one of the
 # characters that it skips there. Only there is "or" an OR (unless a letter, a digit, "_" or "-"
 # follows) and a dash a NOT, also one that stands alone: "the fix - restart it". "<" is one of
@@ -46,6 +37,17 @@ _WORD_START = r"(?<![^\s!&|()<])"
 _DASHES = re.compile(rf"{_WORD_START}-+")
 _OR = re.compile(rf"{_WORD_START}or(?![\w-])", re.IGNORECASE)
 _ON_PURPOSE = re.compile(rf'"|{_WORD_START}OR(?![\w-])')
+# The index keeps the minus of a number: "kill -9" is found by "-9" and not by "9". Before a date
+# or a name with a dash in it ("-2026-12-17", "-3d-printer") it is no minus.
+_NEGATIVE = re.compile(rf'{_WORD_START}-(\d[^\s!&|()<"]*)')
+# Dashes with no word between them (a ruler, a table) and one before a blank. "--force" is
+# neither. Postgres reads each as a NOT, and 32 of them in a row are an error there.
+_NO_WORD = re.compile(rf"{_WORD_START}-(?:(?!-\w)(?:[\s!&|()<]*-)+|(?=[\s|]))")
+
+
+def _signs_kept(text: str) -> str:
+    """``text`` with its negative numbers in quotes, where a minus is no NOT."""
+    return _NEGATIVE.sub(lambda m: m[1] if "-" in m[1] else f'"{m[0]}"', text)
 
 
 def strict_query(query: str) -> str:
@@ -54,12 +56,16 @@ def strict_query(query: str) -> str:
     That function reads "or" as OR and a leading dash as NOT, and hardly any prompt means it:
     "restart the tunnel or not" matched every text with "not" in it, and "curl -K" only those
     without the K. So both are plain text here, unless a double quote or an upper-case OR shows
-    that somebody wrote a search expression. Nothing else changes: a name or a date of several
-    parts is still looked up as a phrase, which ``plainto_tsquery`` would give up.
+    that somebody wrote a search expression. There a dash before a word stays a NOT, but not
+    the minus of a number or a dash that belongs to no word. Nothing else changes: a name or a
+    date of several parts is still looked up as a phrase, which ``plainto_tsquery`` would give up.
     """
     if _ON_PURPOSE.search(query):
-        return without_signs(query)
-    return _OR.sub(r'"\g<0>"', _DASHES.sub("", query))  # dashes first: "-or" becomes an "or"
+        parts = query.split('"')  # every second one is a phrase in quotes, and stays as it is
+        parts[::2] = [_NO_WORD.sub(" ", _signs_kept(part)) for part in parts[::2]]
+        return '"'.join(parts)
+    # The dashes before the "or": of "-or" stays an "or".
+    return _OR.sub(r'"\g<0>"', _DASHES.sub("", _signs_kept(query)))
 
 
 def _common_words(conn, lexemes: list[str]) -> dict[str, float]:

@@ -210,10 +210,31 @@ def test_a_date_or_a_negative_number_is_never_searched_as_not():
         assert set(found) >= {dated, signal} and other not in found
 
 
-def test_only_a_minus_before_a_number_is_taken_away():
-    plain = search_words.without_signs
-    assert plain("-71 dBm at 2026-12-17, -4.5 V and x-3") == "71 dBm at 2026-12-17, 4.5 V and x-3"
-    assert plain('export -csv "a -b" --flag') == 'export -csv "a -b" --flag'
+@pytest.mark.parametrize(
+    "query",
+    [
+        "kill -9 ollama",
+        "exit code -1",
+        '"exit code -1"',
+        '"exit code -1',
+        '"exit code" -1',
+        "exit code (-1)",
+        "signal -71 dBm",
+        "offset -1.5 volts",
+        "tail -100 log",
+        "- tail -100 log",
+        "ollama OR -9",
+    ],
+)
+def test_a_negative_number_finds_the_note_that_has_it(query):
+    """The index keeps the minus, so "-9" and "9" are two words. Asked for "9", the first search
+    found enough other notes to stop there, and never showed the only right one."""
+    text = "kill -9 ollama, exit code -1, signal -71 dBm, offset -1.5 volts, tail -100 log"
+    with _corpus() as conn:
+        right = _item(conn, text)
+        for n in range(8):
+            _item(conn, f"{text.replace('-', '')} x{n}")
+        assert _leg(conn, query)[0] == right
 
 
 @pytest.mark.parametrize(
@@ -310,9 +331,16 @@ def test_an_upper_case_or_and_quotes_still_make_a_search_expression():
         ("-or", '"or"'),
         ("either/or, or-else and or_x of the floor", None),
         ("kb-session-flush on 2026-12-17 at drv_spi_write", None),
-        ("-71 dBm - or less", '71 dBm  "or" less'),
-        ("-71 dBm OR -cold", "71 dBm OR -cold"),
+        ("-71 dBm at 2026-12-17, (-4.5) V or x-3", '"-71" dBm at 2026-12-17, ("-4.5") V "or" x-3'),
+        ("-71 dBm - or less", '"-71" dBm  "or" less'),
+        ("-71 dBm OR -cold", '"-71" dBm OR -cold'),
+        ("-20ms, -2026-12-17 and -3d-printer", '"-20ms," 2026-12-17 and 3d-printer'),
+        ('"dump" -2026-12-17, (-3d-printer)', '"dump" 2026-12-17, (3d-printer)'),
+        ('"a -1" -1 "b', '"a -1" "-1" "b'),
         ('"or not" -cold or warm', None),
+        ('export -csv "a -b" --flag -"c d" -(e) 1-2 a->b', None),
+        ('"the relay" - it hangs', '"the relay"   it hangs'),
+        ('"a" - -K, - --flag', '"a"  K,  flag'),
         ("floor ORDER or ORACLE", 'floor ORDER "or" ORACLE'),
         ("wait <-ctx.Done, relay<->tunnel", "wait <ctx.Done, relay<>tunnel"),
         ("less <or equal -> more", 'less <"or" equal > more'),
@@ -359,3 +387,69 @@ def test_no_mix_of_or_and_dashes_reaches_postgres_as_an_operator():
         ).fetchall()
     assert sum("|" in raw or "!" in raw for _q, _strict, raw in rows) > 1000, "the premise"
     assert [(q, strict) for q, strict, _raw in rows if "|" in strict or "!" in strict] == []
+
+
+_LINE = "-" * 70
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        f'"gearbox" relay {"-" * 32}',
+        f'"gearbox" {_LINE} relay',
+        f"gearbox OR relay {_LINE}",
+        f'{_LINE}"gearbox" relay',
+        '"gearbox" | relay | cold | |-----------|-----------|-----------|-----------| | a |',
+        '"gearbox" relay ' + "|-" * 40 + "|",
+        '"gearbox" relay ' + "- " * 40,
+        '"gearbox" ' + "-(" * 40 + "relay",
+    ],
+)
+def test_a_ruler_or_a_table_in_a_search_is_no_error(query):
+    """Postgres read every dash as a NOT and gave up at 32 of them. The search answered 500, and
+    the prompt hook then left all sessions of that machine without notes for five minutes."""
+    with _corpus() as conn:
+        answer = _item(conn, "the gearbox stalls when the relay is cold")
+        assert _leg(conn, query) == [answer]
+
+
+def test_no_search_expression_ends_in_an_error():
+    """Quotes, operators and dashes in any order, and long runs of them."""
+    pieces = ["-", "--", "---", "|", "(", ")", "<", "&", "!", "-(", "|-", "-x", "--x", "-9", "-1.5"]
+    pieces += ['"', '"a b"', '-"a b"', "OR", "or", "relay", "2026-12-17", "\n"]
+    rng = random.Random(5)
+    queries = [
+        '"relay" '
+        + "".join(
+            rng.choice(pieces) * rng.choice([1, 1, 1, 40]) + rng.choice(["", " "])
+            for _ in range(rng.randint(2, 9))
+        )
+        for _ in range(3000)
+    ]
+    with _corpus() as conn:
+        rows = conn.execute(
+            "SELECT websearch_to_tsquery('simple', q)::text FROM unnest(%s::text[]) AS q",
+            ([search_words.strict_query(q) for q in queries],),
+        ).fetchall()
+    assert len(rows) == len(queries)
+    assert sum("!" in parsed for (parsed,) in rows) > 500, "a dash before a word is still a NOT"
+
+
+def test_a_pasted_table_gets_an_answer_over_rest(kb, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from kbcore.config import settings
+    from kbcore.ingest import ingest
+    from kbrest.server import build_app
+
+    token = "kbtest-" + "0" * 32
+    monkeypatch.setattr(settings, "kb_token", token)
+    item = ingest("p", "note", "Gearbox stall", "The gearbox stalls when the relay is cold.")
+    table = 'why "gearbox" | relay | cold | |-----------|-----------|-----------|-----------|'
+    answer = TestClient(build_app(), raise_server_exceptions=False).get(
+        "/api/search",
+        params={"q": table, "k": 3},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert answer.status_code == 200, answer.text
+    assert [hit["item_id"] for hit in answer.json()] == [item]

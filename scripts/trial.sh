@@ -282,7 +282,8 @@ if (( CARD )); then ! WHY="$(busy)" || CARD=0; else WHY="--no-card"; fi
 forward() { # <setting> <port in the box> <default>: the server that a setting names, as a socket
   local url host
   url="$(setting "$1" "$3")"
-  if (( CARD )) && [[ "${url}" =~ ^http://([^/@:]+)(:([0-9]+))?(/.*)?$ ]]; then
+  # A name or an address and nothing else: a shell and socat get these words below.
+  if (( CARD )) && [[ "${url}" =~ ^http://([A-Za-z0-9._-]+)(:([0-9]+))?(/.*)?$ ]]; then
     host="${BASH_REMATCH[1]}:${BASH_REMATCH[3]:-80}"
     url="http://127.0.0.1:$2${BASH_REMATCH[4]:-}"
     if timeout 3 bash -c "exec 3<>/dev/tcp/${host/:/\/}" 2>/dev/null; then

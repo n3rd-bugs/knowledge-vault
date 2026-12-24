@@ -254,6 +254,16 @@ def test_a_backup_that_lies_somewhere_else(rig, where):
     assert _row(done.stdout, "originals") == ["2", "2", "ok"]
 
 
+@sealed
+def test_a_command_in_the_address_of_a_model_server_is_not_run(rig):
+    """offsite_proof.sh hands in settings that lay on Drive."""
+    rig.write_settings(models="http://$(cd; touch run-outside)")
+    done = rig.run("--tree", rig.small_tree(), "--run", "ls /run/kb")
+    assert _row(done.stdout, "notes") == ["3", "3", "ok"], done.stdout + done.stderr
+    assert not (rig.home / "run-outside").exists()
+    assert "tcp-" not in done.stdout.partition(COPY_STARTS)[2]
+
+
 NOT_WHOLE = DUMP[: DUMP.index("2\tb")]
 
 

@@ -169,6 +169,8 @@ def test_an_answer_is_read_from_the_queue_with_its_day_project_and_machine(kb):
         (("Shall I go on?", "\U0001f44d"), "GO_AHEAD"),
         (("How many?", "8"), "TOO_SHORT"),
         (("Shall I go on?", "no"), "TOO_SHORT"),
+        (("Shall I go on?", "??"), "NO_WORD"),
+        (("Which origins may call it?", "*"), "GO_AHEAD"),
         # Kept all the same.
         (("Encrypt the backup?", "Yes", ("Yes", "With a second key"), ("No", "")), ""),
         (("Encrypt the backup?", "Go", ("Go", "With a second key")), ""),
@@ -349,7 +351,10 @@ def test_a_dialog_in_a_document_that_was_sent_in_is_nobodys_answer(desk):
 
 @pytest.mark.parametrize(
     "call",
-    [lambda: store.queued(0, 1), lambda: store.notes([]), store.ids, lambda: store.store(None)],
+    [
+        *[lambda: store.queued(0, 1), lambda: store.notes([]), store.ids],
+        *[lambda: store.store(None), lambda: store.close_earlier(None)],
+    ],
 )
 def test_a_token_can_neither_list_nor_store_answers(kb, call):
     guest = scope.Principal("acme@desk", read_projects=frozenset({"acme"}))
@@ -666,6 +671,31 @@ def test_an_answer_without_a_note_ends_no_later_and_no_confirmed_one_and_no_othe
     assert [n["status"] for n in notes()] == ["active"] * 2
 
 
+def test_only_the_owner_s_answer_in_the_same_project_ends_an_earlier_one(desk):
+    ask, options = "Shall the import run on the live server?", (("Yes", ""), ("No", ""))
+    said = "yes, but only the orders of last week"
+    sent(dialog((ask, said, *options), call="old", at=at(3)))
+    assert answers.collect() == 1
+
+    def then(call: str, answer: str = "no", **by) -> str:
+        """What became of the old answer after a newer one."""
+        record = dialog((ask, answer, *options), call=call, at=at(9))
+        if call == "hook":
+            record["permissionDecision"]["source"] = "userSettings"
+        sent(record, **by)
+        assert answers.collect() == 0
+        return notes()[0]["status"]
+
+    assert then("elsewhere", project="globex", by="globex@desk") == "active"
+    assert then("a phone", by="acme@phone") == "active", "nobody said who sits there"
+    assert then("a token", by="acme") == "active"
+    assert then("hook") == "active", "a rule of the settings answered"
+    assert then("what", answer="?") == then("dots", answer=" ... ") == "active", "no answer yet"
+    corrected = supersede(notes()[0]["id"], new_body=f"Answer: {said}, not more", reason="typo")
+    assert then("now") == "superseded"
+    assert rows("SELECT status FROM items WHERE id = %s", corrected) == [("active",)]
+
+
 def test_a_confirmed_answer_is_not_replaced_by_itself(desk):
     sent(postgres(call="old", at=at(3)))
     assert answers.collect() == 1
@@ -738,6 +768,35 @@ def test_while_the_database_is_away_the_marker_stays(desk, monkeypatch):
     assert not marker().exists()
     monkeypatch.setattr(store, "ingest_in", real)
     assert answers.collect() == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "made", "warning"),
+    [
+        (ValueError("a bug"), [2, 0], "no note of the answer dialog:no#1"),
+        (psycopg.OperationalError("gone"), [1, 1], "answers in dialogs: stopped, the next run"),
+    ],
+)
+def test_an_earlier_answer_that_cannot_be_closed_stops_no_other(
+    desk, monkeypatch, caplog, error, made, warning
+):
+    """A run that ended at such an answer would end there every ten minutes. Without a database
+    all of them wait."""
+    sent(postgres(call="old", at=at(3)), dialog((DATABASE, "no", SERVER, FILE), call="no"))
+    sent(asked("one"))
+    real, errors = store.archive_item, iter([error])
+
+    def fails(*args, **kw):
+        for e in errors:
+            raise e
+        return real(*args, **kw)
+
+    monkeypatch.setattr(store, "archive_item", fails)
+    with caplog.at_level(logging.WARNING, logger="kbworker.watcher"):
+        assert [answers.collect(), answers.collect()] == made
+    (said,) = [r.getMessage() for r in caplog.records if r.name == "kbworker.watcher"]
+    assert said.startswith(warning)
+    assert [n["status"] for n in notes()] == ["archived", "active"], "the second run ends it"
 
 
 def test_a_text_that_the_embedder_refuses_costs_one_warning(desk, monkeypatch, caplog):

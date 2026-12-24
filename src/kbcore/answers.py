@@ -181,17 +181,18 @@ def close_earlier(answer: Answer) -> int:
     """Archive the earlier answers to the question of ``answer``, which gets no note itself: they
     are not the owner's last word any more. A confirmed one stays. Returns how many."""
     scope.require_owner(_NOTES)
-    with connect() as conn:
-        earlier = conn.execute(
-            """
-            SELECT i.id FROM items i JOIN sources s ON s.id = i.source_id
-             WHERE i.project = %s AND i.status = 'active' AND i.type = 'decision'
-               AND i.meta->>'said_by' = %s AND i.meta->'dialog'->>'key' = %s
-               AND i.valid_from < %s AND s.trust <> 'verified'
-            """,
-            (answer.project, OWNER, answer.key, answer.given_at),
-        ).fetchall()
-    return sum(archive_item(note, reason=NEWER_WITHOUT) for (note,) in earlier)
+    with fail_fast():
+        with connect() as conn:
+            earlier = conn.execute(
+                """
+                SELECT i.id FROM items i JOIN sources s ON s.id = i.source_id
+                 WHERE i.project = %s AND i.status = 'active' AND i.type = 'decision'
+                   AND i.meta->>'said_by' = %s AND i.meta->'dialog'->>'key' = %s
+                   AND i.valid_from < %s AND s.trust <> 'verified'
+                """,
+                (answer.project, OWNER, answer.key, answer.given_at),
+            ).fetchall()
+        return sum(archive_item(note, reason=NEWER_WITHOUT) for (note,) in earlier)
 
 
 def notes(uris: Collection[str]) -> dict[str, Note]:

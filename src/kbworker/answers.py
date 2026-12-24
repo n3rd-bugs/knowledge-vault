@@ -49,6 +49,7 @@ TITLE_CHARS = 160
 SECRET = "it may hold a secret"
 GO_AHEAD = "it only says yes or go on"
 TOO_SHORT = "it is too short"
+NO_WORD = "it holds no word"
 NOBODY = "its record does not say that a person gave it"
 NO_ID = "its record has no id"
 
@@ -57,6 +58,8 @@ _GO_AHEAD = frozenset(
     "yes yep yeah sure ok okay fine good right correct agreed please thanks "
     "continue proceed go ahead on do it that now".split()
 )
+#: An answer of nothing but these is none ("?", "..."). A star can be one, and a thumb says yes.
+_SIGNS = "?!. \N{HORIZONTAL ELLIPSIS}"
 #: What an id of a record looks like. Another one may not fit into an index of the database.
 _ID = re.compile(r"[\w-]{1,200}", re.ASCII)
 _MASTER = "owner"  # the name of the master token; it belongs to no machine
@@ -90,13 +93,15 @@ def collect() -> int:
 
 def _stored(answer: Answer) -> bool:
     """Whether a note was made. An answer that cannot be stored costs one warning."""
-    if machine(answer.sent_by) not in settings.answer_machines or answer.no_note == NOBODY:
+    if machine(answer.sent_by) not in settings.answer_machines:
         return False
-    if answer.no_note:
-        answers.close_earlier(answer)
+    if answer.no_note in (NOBODY, NO_WORD):  # these do not end an earlier answer either
         return False
     for again in (True, False):
         try:
+            if answer.no_note:
+                answers.close_earlier(answer)
+                return False
             return answers.store(answer) is not None
         except DatabaseUnavailable:
             raise
@@ -255,6 +260,8 @@ def _judged(a: Answered) -> tuple[str, str]:
         return quote, SECRET
     if a.meanings or a.note:
         return quote, ""  # also a "Yes": the description says what was decided
+    if not a.answer.strip(_SIGNS):
+        return quote, NO_WORD
     if _GO_AHEAD.issuperset(re.findall(r"\w+", a.answer.lower())):
         return quote, GO_AHEAD
     return quote, TOO_SHORT if sum(map(str.isalnum, a.answer)) < 3 else ""

@@ -402,8 +402,9 @@ empty by default, and then nothing is read.
   made-up transcript with that token, passes for the owner. So the setting is the owner's own statement that nobody
   else works there. Only the owner, or a code that the owner made, gives a token the name of such a machine (§10).
 - The same question with the same options, asked again in the same project, has one answer in use, the latest. If that
-  gets no note, the earlier one is archived all the same. A confirmed answer is not replaced. Other words or options are
-  another question: both answers stand, with their days.
+  gets no note, the earlier one is archived all the same, unless nothing was answered ("?") or the earlier one arrives
+  more than 50 queue rows after it. A confirmed answer is not replaced. Other words or options are another question: both
+  answers stand, with their days. What an option means, the text below its name, makes no other question.
 - Search results, recalled lines and `kb_get` call it an answer of the owner, with the day it was given, and it ranks
   like a confirmed note (§5.4). In a project that has one, a starting session is told to look for an earlier answer
   before it asks its user to decide something, and that such an answer approves nothing new (`kbrest/mail_note.py`).

@@ -17,7 +17,12 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 
 from kbcore.config import settings
-from kbcore.doc_revisions import follow_git, shows_another_text, supersede_doc_refresh
+from kbcore.doc_revisions import (
+    address,
+    follow_git,
+    shows_another_text,
+    supersede_doc_refresh,
+)
 from kbcore.errors import KBError
 from kbcore.ingest import ingest
 from kbcore.items import project_for_repo
@@ -210,9 +215,10 @@ def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
         file_path = _safe_repo_file(repo, rel)
         if file_path is None:
             continue
+        uri = address(repo_name, rel)
         try:
             raw = file_path.read_bytes()
-            text, uri = raw.decode("utf-8", errors="replace"), f"{repo_name}:{rel}"
+            text = raw.decode("utf-8", errors="replace")
             store = partial(
                 ingest,
                 project,
@@ -244,7 +250,7 @@ def scan_repo(path: str | Path, *, follow: bool = False) -> RepoScanSummary:
         if item_id is None:
             skipped += 1
         else:
-            ingested.append(f"{repo_name}:{rel}")
+            ingested.append(uri)
     return RepoScanSummary(
         repo=str(repo),
         project=project,

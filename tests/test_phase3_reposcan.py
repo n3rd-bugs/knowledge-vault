@@ -15,6 +15,7 @@ import pytest
 from kbcore import db
 from kbcore.config import settings
 from kbcore.errors import KBError
+from kbcore.ingest import ingest
 from kbcore.items import archive_item, set_project
 from kbworker import reposcan
 from kbworker.reposcan import is_doc_path, scan_repo
@@ -408,3 +409,58 @@ def test_an_empty_list_or_a_shared_folder_name_hides_nothing(kb, tmp_path, monke
     monkeypatch.setattr(reposcan, "_tracked_files", lambda _repo: [])
     assert [s.gone for s in reposcan.scan_all()] == [0]
     assert [r[1] for r in _statuses_for_uri("same:docs/design.md")] == ["active"]
+
+
+def _shown(project: str) -> list[tuple[str, str]]:
+    """(address, title) of the documents that search can find."""
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT s.uri, i.title FROM items i JOIN sources s ON s.id = i.source_id "
+            "WHERE s.kind = 'git' AND i.project = %s AND i.status = 'active' ORDER BY i.title",
+            (project,),
+        ).fetchall()
+
+
+@pytest.mark.parametrize("folder", ["service-token", "passwd", "client-secret", "api-key"])
+def test_a_folder_named_like_a_secret_keeps_its_documents_apart(kb, tmp_path, monkeypatch, folder):
+    """The address service-token:docs/design.md reads like a setting with its secret. The filter
+    left one address for all documents: each replaced the one before, the next scan hid the last."""
+    repo = tmp_path / folder
+    _init_fixture_repo(repo)
+    (repo / "docs" / "2026-12-24-plan-b2.md").write_text("# Plan\n\nThe bus gets a second line.")
+    _commit(repo, "a plan")
+    monkeypatch.setattr(settings, "kb_git_repos", str(repo))
+    titles = ["README.md", "docs/2026-12-24-plan-b2.md", "docs/design.md"]
+    # what the version before stored: every document under the address that the filter left
+    for title in titles:
+        ingest(folder, "spec", title, f"the old {title}", kind="git", uri=f"{folder}:{title}")
+
+    (first,) = reposcan.scan_all()
+    assert first.saved == 3
+    for _day in range(2):
+        shown = _shown(folder)
+        assert sorted(title for _uri, title in shown) == sorted(titles)
+        assert len({uri for uri, _title in shown}) == 3
+        assert not any("REDACTED" in uri for uri, _title in shown)
+        (again,) = reposcan.scan_all()
+        assert (again.saved, again.gone, again.back) == (0, 0, 0)
+
+    (repo / "README.md").write_text("# Fixture\n\nIt has two lines now.")
+    _git(repo, "rm", "-q", "docs/design.md")
+    _commit(repo, "edit one, drop one")
+    (last,) = reposcan.scan_all()
+    assert (last.saved, last.superseded, last.gone) == (1, 1, 1)
+    assert sorted(title for _uri, title in _shown(folder)) == titles[:2]
+
+
+def test_a_secret_in_the_name_of_a_file_is_still_filtered(kb, tmp_path, monkeypatch):
+    repo = tmp_path / "tools"
+    _init_fixture_repo(repo)
+    token = "ghp_" + "0" * 36
+    (repo / "docs" / f"{token}.md").write_text("# Oops\n\nSomebody named a file like this.")
+    _commit(repo, "oops")
+    monkeypatch.setattr(settings, "kb_git_repos", str(repo))
+    assert [reposcan.scan_all()[0].saved for _day in range(3)] == [3, 0, 0]
+    shown = [uri for uri, _title in _shown("tools")]
+    assert len(shown) == 3 and "tools:README.md" in shown
+    assert not any(token in uri for uri in _git_uris())

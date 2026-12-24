@@ -24,6 +24,15 @@ logger = logging.getLogger("kbcore.doc_revisions")
 GONE = "auto: no longer in git"
 
 
+def address(repo: str, path: str) -> str:
+    """The address of a document: ``repo:path``, with ``repo`` the name of the folder.
+
+    In a folder named service-token that reads like a setting with its secret, and the filter
+    would leave one address for all documents. There it is ``repo/path``."""
+    usual, other = f"{repo}:{path}", f"{repo}/{path}"
+    return other if scrub(usual)[0] != usual and scrub(other)[0] == other else usual
+
+
 def supersede_doc_refresh(new_item_id: int) -> list[int]:
     """Supersede ALL prior ACTIVE items sharing the new item's source ``(kind, uri)``.
 
@@ -86,16 +95,15 @@ def follow_git(project: str, repo: str, tracked: set[str]) -> tuple[list[int], l
     repository without any document is more likely a broken one: nothing happens."""
     if not tracked:
         return [], []
-    start = f"{repo}:"
     with connect() as conn:
         rows = conn.execute(
             "SELECT i.id, s.uri, i.status FROM items i JOIN sources s ON s.id = i.source_id "
-            "WHERE s.kind = 'git' AND i.project = %s AND starts_with(s.uri, %s) "
-            "AND (i.status = 'active' "
+            "WHERE s.kind = 'git' AND i.project = %s "
+            "AND (starts_with(s.uri, %s) OR starts_with(s.uri, %s)) AND (i.status = 'active' "
             "OR i.status = 'archived' AND i.meta->'archived'->>'reason' = %s) ORDER BY i.id",
-            (project, start, GONE),
+            (project, f"{repo}:", f"{repo}/", GONE),
         ).fetchall()
-    here = {f"{start}{path}" for path in tracked}
+    here = {scrub(address(repo, path))[0] for path in tracked}  # as ingest stores it
     shown = {uri for _id, uri, status in rows if status == "active"}
     gone = [id_ for id_, uri, status in rows if status == "active" and uri not in here]
     for id_ in gone:

@@ -10,6 +10,10 @@ that were sent back for a new one because their target had died, and the ``deriv
 that a duplicate mark writes. It counts as lost in a project if a person archived one of the
 project's items as a duplicate and no item of the group is active there.
 
+A person can link two notes the same way (:func:`kbcore.graph.link`), and on an archived note the
+two edges look alike. So the link counts, and a fact that would be lost without it is listed with
+that reason, for a person to look at.
+
 ONLY A DUPLICATE COMES BACK. An item that was archived for any other reason (noise, a note the
 owner rejected although triage wanted to keep it, one they had confirmed before, ``kb
 archive``, a repair) was retired on purpose, and what is said of one copy holds for the others.
@@ -34,6 +38,7 @@ RETIRED = ("archived", "duplicate")
 NEWER = "a newer version replaced it"
 OTHER_REASON = "a copy was archived for another reason"
 ELSEWHERE = "another project still has a copy"
+LINKED = "a link says another copy exists"
 
 
 class LostCopy(NamedTuple):
@@ -59,8 +64,9 @@ class _Item(NamedTuple):
     changed: datetime
 
 
-def _graph(conn) -> tuple[list[set[int]], set[int]]:
-    """(groups that lost an item to a person's duplicate verdict, all such items)."""
+def _graph(conn) -> tuple[list[set[int]], list[set[int]], set[int]]:
+    """(groups that lost an item to a person's duplicate verdict, the same groups without the
+    links that a person may have set, all such items)."""
     # The bulk path took unverified items only. One that a person had confirmed and that is
     # archived now went for another reason.
     verdicts = conn.execute(
@@ -82,15 +88,21 @@ def _graph(conn) -> tuple[list[set[int]], set[int]]:
     # is meant, so the source end must be a retired note.
     folded = conn.execute(
         """
-        SELECT r.src_id, r.dst_id FROM relations r JOIN items i ON i.id = r.src_id
+        SELECT r.src_id, r.dst_id, i.status = 'archived'
+        FROM relations r JOIN items i ON i.id = r.src_id
         WHERE i.status IN ('duplicate', 'archived') AND i.type NOT IN ('summary', 'report')
           AND r.rel = 'derived_from' AND r.src_kind = 'item' AND r.dst_kind = 'item'
         """
     ).fetchall()
-    edges = [(int(a), int(b)) for a, b in folded]
-    edges += [(i, int(d)) for i, d, _ in verdicts if d and d.isdigit()]
+    said = [(i, int(d)) for i, d, _ in verdicts if d and d.isdigit()]
+    folds = [(a, b) for a, b, archived in folded if not archived]
+    links = [(a, b) for a, b, archived in folded if archived]  # a fold, or a person's link
     by_hand = {i for i, _d, hand in verdicts if hand}
-    return [g for g in cluster_util.clusters(edges) if g & by_hand], by_hand
+
+    def lost(edges: list[tuple[int, int]]) -> list[set[int]]:
+        return [g for g in cluster_util.clusters(edges) if g & by_hand]
+
+    return lost(said + folds + links), lost(said + folds), by_hand
 
 
 def _items(conn, ids: list[int]) -> dict[int, _Item]:
@@ -109,16 +121,11 @@ def _items(conn, ids: list[int]) -> dict[int, _Item]:
     return {int(r[0]): _Item(*r[1:]) for r in rows}
 
 
-def find(project: str | None = None) -> list[LostCopy]:
-    """Read-only: for every lost group, the copy per project that should come back, chosen by
-    the nightly dedupe's rule (oldest verified, else oldest). Groups that stay as they are
-    carry the reason in ``skip``."""
-    scope.require_owner("lost copies")
-    with connect() as conn:
-        groups, by_hand = _graph(conn)
-        ids = sorted(set().union(*groups)) if groups else []
-        info = _items(conn, ids)
-    ranks = consolidation.item_ranks(ids)
+def _choose(
+    groups: list[set[int]], by_hand: set[int], info: dict[int, _Item], project: str | None
+) -> list[LostCopy]:
+    """For every lost group, the copy per project that should come back."""
+    ranks = consolidation.item_ranks(list(info))
     out: list[LostCopy] = []
     for group in groups:
         members = [i for i in group if i in info]
@@ -150,6 +157,24 @@ def find(project: str | None = None) -> list[LostCopy]:
                     members=tuple(sorted(copies)),
                 )
             )
+    return out
+
+
+def find(project: str | None = None) -> list[LostCopy]:
+    """Read-only: for every lost group, the copy per project that should come back, chosen by
+    the nightly dedupe's rule (oldest verified, else oldest). Groups that stay as they are
+    carry the reason in ``skip``."""
+    scope.require_owner("lost copies")
+    with connect() as conn:
+        groups, unlinked, by_hand = _graph(conn)
+        info = _items(conn, sorted(set().union(*groups)))
+    out = _choose(groups, by_hand, info, project)
+    listed = {c.item_id for c in out}
+    out += [
+        c._replace(skip=LINKED)
+        for c in _choose(unlinked, by_hand, info, project)
+        if c.skip is None and c.item_id not in listed
+    ]
     return sorted(out, key=lambda c: (c.skip or "", c.project, c.item_id))
 
 

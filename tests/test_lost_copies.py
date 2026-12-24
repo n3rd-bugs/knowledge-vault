@@ -11,6 +11,7 @@ from kbcli.main import app
 from kbcore import (
     consolidation,
     db,
+    graph,
     items,
     lost_copies,
     principals,
@@ -197,7 +198,8 @@ def test_rejecting_a_replaced_or_folded_item_does_not_make_it_lost(kb):
     assert consolidation.mark_duplicate(d, original)
     _reject_as_before(qd)
     review.reject(qe)
-    assert [c for c in lost_copies.find() if c.item_id in (d, _e)] == []
+    found = [c for c in lost_copies.find() if c.item_id in (d, _e)]
+    assert [(c.item_id, c.skip) for c in found] == [(d, lost_copies.LINKED)], "shown, but it stays"
 
 
 def test_a_note_that_was_confirmed_before_it_was_archived_stays_away(kb):
@@ -252,6 +254,30 @@ def test_a_fact_is_left_out_by_any_of_its_copies_and_by_every_exclude(kb):
     out = runner.invoke(app, argv, input="y\n")
     assert out.exit_code == 0 and "1 fact(s)" in out.output, out.output
     assert _state(a, c, d, e, f, g, h) == ["active", *["archived"] * 6]
+
+
+def test_a_fact_that_only_a_link_keeps_off_the_list_is_shown_and_stays(kb):
+    """`kb link` writes the same edge as a duplicate mark. The fact counted as still there, and
+    nobody was told; two lost facts with a link between them came back as one."""
+    (a, qa), (b, qb) = _pair("tied")
+    living, _q = _note("a decision about something else")
+    graph.link(b, "derived_from", living)
+    (c, qc), (d, qd) = _pair("one")
+    (e, qe), (f, qf) = _pair("two")
+    graph.link(d, "derived_from", e)
+    for qid in (qa, qb, qc, qd, qe, qf):
+        review.reject(qid)
+
+    linked = lost_copies.LINKED
+    assert [(x.item_id, x.skip) for x in lost_copies.find()] == [
+        (c, None),
+        (a, linked),
+        (e, linked),
+    ]
+    out = runner.invoke(app, ["repair", "lost-copies", "--apply"], input="y\n")
+    assert out.exit_code == 0 and out.output.count(linked) == 2, out.output
+    assert _state(a, b, c, d, e, f) == ["archived", "archived", "active", *["archived"] * 3]
+    assert [(x.item_id, x.skip) for x in lost_copies.find()] == [(a, linked), (e, linked)]
 
 
 def test_a_stamp_from_before_the_damage_does_not_hide_it(kb):

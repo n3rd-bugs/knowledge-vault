@@ -71,9 +71,10 @@ def repair_lost_copies(
 ) -> None:
     """Bring back one copy of each fact whose copies were all archived as duplicates of each
     other. `kb review bulk --suggested-rejects --apply` did that until 2026-12-23. A copy that
-    was archived for any other reason never comes back. Two copies that you rejected one by one
-    look the same as that damage: --left-on narrows the list to its day, --exclude leaves
-    single facts out. An id that no fact in the list has stops the command."""
+    was archived for any other reason never comes back, nor does a fact that a link ties to
+    another note: `kb trace ID` shows whether that one is a copy. Two copies that you rejected
+    one by one look the same as that damage: --left-on narrows the list to its day, --exclude
+    leaves single facts out. An id that no fact in the list has stops the command."""
     try:
         day = date.fromisoformat(left_on) if left_on else None
         without = {int(x) for given in exclude for x in given.split(",") if x.strip()}

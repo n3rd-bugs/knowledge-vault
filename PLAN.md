@@ -128,23 +128,39 @@ definitions; Tree-sitter stays out until the search tests show a need (V8).
 ### 5.3 Scrubber (`scrub.py`, rules in `scrub_rules.py`)
 
 Removes credentials in a known form before they are stored: from items (title, body, tags, source, anchor, and the
-reason of a correction), queued transcripts, originals that are text, and logged searches. The forms: private keys;
-tokens of AWS, GitHub, GitLab, Slack, Stripe, Google and ntfy, and `sk-…`; our own `kbg_` and `kbe_`; age keys; JWTs;
-authorization headers; passwords in URLs and after `curl -u`; what is set as `password`, `secret`, `token`, `api_key`,
-`access_key` or `secret_key` in `.env`, YAML, JSON or code, also when the value stands alone on a line below (`Password:`,
-at most two empty lines, the value), alone behind a bold label (`**Password:** …`) or in the next cell of a table
-(`| Password | … |`); what is set as `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after `--token` and `--password`; and the
-secret values of this server's own `.env`. The count goes into `meta.redactions`. Session mail with such text is refused.
+reason of a correction), queued transcripts, originals that are text, and logged searches. The forms:
 
-It knows forms, not meanings. These pass: a password in a sentence, one of fewer than 6 characters, what follows a
-blank, quote or backslash inside one, a short value or a plain word under a quoted key, a Windows login in a URL or
-after `curl -u` whose user name begins with n, r or t (`ACME\nina`: `\n` reads as a line break), the inside of a binary
-original, and the question and report of a deep-search job. On a line below its label or behind a bold one also these
-pass: a plain word, what reads like the next setting (`name:…`, `NAME=…`), and a value with other text beside it, unless
-it is in quotes. In a table a value passes that does not look random (8 characters with a digit and both cases of
-letters, or 16 letters and digits in a run), and so does a column under the heading "Password". Code, names, web
-addresses and paths stay on purpose (`token = mint_token()`, `${DB_PASSWORD}`, `password: /run/secrets/db`). A transcript
-line stays valid JSON; one that a rule would break is scrubbed value by value (`scrub_lines.py`).
+- private keys; tokens of AWS, GitHub, GitLab, Slack, Stripe, Google and ntfy, and `sk-…`; our own `kbg_` and `kbe_`;
+  age keys; JWTs; authorization headers; passwords in URLs and after `curl -u`; and the secret values of this server's
+  own `.env`;
+- what is set as `password`, `secret`, `token`, `api_key`, `access_key` or `secret_key` in `.env`, YAML, JSON or code, as
+  `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after `--token` and `--password`;
+- the value that stands alone on a line below such a label (at most two empty lines between) or behind a bold one
+  (`**Password:** …`), and the next cell in a table (`| Password | … |`);
+- what follows `Password (root):`, `password for bob:`, `pass:`, `pwd:` or `passphrase:`; `<password>…</password>`;
+  `PASSWORD '…'` and `IDENTIFIED BY '…'` in SQL; the password in `.netrc`, and after `mysql -p`, `sshpass -p` and
+  `docker login -p`.
+
+The count goes into `meta.redactions`. Session mail with such text is refused.
+
+It knows forms, not meanings. These pass:
+
+- a password in a sentence, one of fewer than 6 characters, and what follows a blank, quote or backslash inside one;
+- a short value under a quoted key, and a plain word (no digit, no two special signs) in every form but `password=…`,
+  `curl -u` and a URL;
+- below a label, behind a bold one and behind `Password (root):`, what reads like the next setting (`name:…`, `NAME=…`),
+  and a value without quotes that has other text beside it;
+- in a table, a value that does not look random (a digit beside both cases of letters, or 16 letters and digits in a
+  run), and a column under the heading "Password";
+- behind `pass:`, `pwd:` and `passphrase:`, a value of fewer than 8 characters or with one digit and one case of letters;
+  in `<password>`, one without a digit;
+- a Windows login in a URL or after `curl -u` whose user name begins with n, r or t (`ACME\nina`: `\n` reads as a line
+  break);
+- the inside of a binary original, and the question and report of a deep-search job.
+
+Code, names, web addresses and paths stay on purpose (`token = mint_token()`, `${DB_PASSWORD}`,
+`password: /run/secrets/db`). A transcript line stays valid JSON; one that a rule would break is scrubbed value by value
+(`scrub_lines.py`).
 
 A new rule does not reach what is stored, because that is never rewritten. So the rules run again on what a reader
 gets: item, search, timeline, trace, similar items, items of a tag, review queue, deep search (`read_mask.py`). The

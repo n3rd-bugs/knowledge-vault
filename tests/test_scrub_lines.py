@@ -166,15 +166,16 @@ def test_whatever_a_record_holds_it_parses_and_holds_no_secret():
 
 
 def test_a_full_row_is_scrubbed_quickly():
-    """1 MB rows arrive some 600 times a day. Measured 0.03 s for one of tool output, and 0.15 s
-    for one long line that has to be written again; the bound leaves room for a busy machine."""
+    """1 MB rows arrive some 600 times a day. Measured 0.13 s for one of tool output, and as much
+    for one long line that has to be written again. The time of this process counts, not the
+    clock: other work on a busy machine does not."""
     tool = {"content": "def f(token, password=None):\n    return token\n" * 60, "id": "t", "n": 7}
     rows = _line({"type": "user", "message": tool, "toolUseResult": f"password={PW} " * 3})
     long = {"t": GHP, **BROKEN, "lines": [f"line {i} of the listing" for i in range(20_000)]}
     for text in ("\n".join([rows] * (1_000_000 // len(rows))), _line(long)):
-        started = time.perf_counter()
+        started = time.process_time()
         clean, _ = scrub_lines(text)
-        assert time.perf_counter() - started < 1.5
+        assert time.process_time() - started < 1.5
         assert all(_parses(line) for line in clean.split("\n"))
 
 

@@ -145,6 +145,22 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "a row of a table": ("| Password | %s |", PW, "credential"),
     "a row of a table, marked up": ("| **Admin password** | `%s` | once |", PW, "credential"),
     "a token in a table": ("|API token|%s|", API, "credential"),
+    # Other labels, and the places in SQL and in commands that need none.
+    "a label that says whose": ("Password (root): %s\n", PW, "credential"),
+    "a label that says for whom": ("the password for bob@db01: %s\n", PW, "credential"),
+    "whose, in a table": ("| Password (root) | %s |", PW, "credential"),
+    "pass in YAML": ("smtp:\n  user: bob\n  pass: %s\n", PW, "credential"),
+    "pass in JSON": ('{"user":"bob","pass":"%s"}', PW, "credential"),
+    "Pwd in a connection string": ("Server=db;Uid=sa;Pwd=%s;Encrypt=yes", PW, "credential"),
+    "a passphrase": ("Backup passphrase: %s\n", PW, "credential"),
+    "an element of XML": ("<server><password>%s</password></server>", PW, "credential"),
+    "PASSWORD in SQL": ("ALTER USER app WITH PASSWORD '%s';", PW, "credential"),
+    "IDENTIFIED BY in SQL": ("CREATE USER app IDENTIFIED BY '%s';", PW, "credential"),
+    "mysql -p": ('mysqldump -h db01 -u "root" -p%s shop > x', PW, "credential"),
+    "mariadb -p": ("mariadb -uroot -p'%s' shop", PW, "credential"),
+    "sshpass -p": ("sshpass -p '%s' ssh bob@db01", PW, "credential"),
+    "docker login -p": ("docker login -u bob -p %s r.example.com", PW, "credential"),
+    ".netrc": ("machine db01\n  login bob\n  password %s\n", PW, "credential"),
 }
 # What can stand directly before it. In a row the first five end in a letter.
 LEADS = {
@@ -209,7 +225,7 @@ def test_a_row_and_its_text_are_scrubbed_alike():
     rng = random.Random(20261223)
     names = ["password", "DB_PASSWORD", '"password"', "'token'", "api_key", "SMTP_PASS", "--token"]
     names += ["-u admin", "https://u", "Authorization", "the secret", "sk-", "tk_", "word"]
-    names += ["**Password:**", "**Token**"]
+    names += ["**Password:**", "**Token**", "Password (a)", "pass", "Passphrase", "mysql -p"]
     signs = "=|: |:| = |:\t| |\t|=>|==|:\u00a0|: Bearer |\n|: \x1b[32m|:\n|:\r\n\r\n  ".split("|")
     between = " |\n|\t||\\|, | don't |C:\\new|@h/x |}|\"|\x1b[0m|\x07".split("|")
     changed = 0
@@ -420,6 +436,24 @@ LEFT_ALONE = [
     "| `password` | `String(128)` | not null |",
     "if(e.username||e.password||e.apiKey2Value||null)",
     "re.compile(r'(password|passwd|secret|token|api_key2)')",
+    # the same words with another meaning
+    "First pass: qwen3-14b, second pass: gemma3-12b",
+    "PASS: test-ipv6-12a",
+    "PWD=/home/dev/shop2026/app",
+    "pwd: './shop2026/app22'",
+    "const pass = config.smtp.pass2024",
+    "{pass:182,break:186,continue:190}",
+    "password (str): base64-encoded",
+    "[sudo] password for bob: 3a7bd3e2360a3d29eea436fcfb7e44c7",
+    "<password>your-password</password><password>${env.DB_PW_2}</password>",
+    'log("wrong password "+user2name+" on "+host)',
+    "cur.execute('ALTER USER app PASSWORD %s', (new2pw,))",
+    "GRANT ALL ON shop.* TO app IDENTIFIED BY '<password-2>'",
+    "mysql -u root -p shop_2026 < dump.sql",
+    'mysqldump -uroot -p"$MYSQL_PASSWORD" shop2026',
+    "docker run --name login -p 127.0.0.1:8080:80 acme/app",
+    "docker login -u bob --password-stdin registry2.example.com",
+    "the login and password fields of step2",
 ]
 
 
@@ -526,6 +560,10 @@ SLOW = [
     "**Password:**x1",
     "**Password:** x1",
     "\n| Token | **a1B2|x1",
+    "Pwd=**.pass1→]",
+    "<password>token:</",
+    "mysql mysql 1→**",
+    'login a password "-token:',
     "-----BEGIN PRIVATE KEY-----",
     "-----BEGIN PRIVATE KEY-----" + "A" * 39 + " ",
     "-----BEGIN PRIVATE KEY-----" + "A" * 40 + "\\n" + "A" * 20 + " ",

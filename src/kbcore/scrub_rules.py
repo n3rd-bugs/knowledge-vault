@@ -255,10 +255,11 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 # --- how a person writes a login down -------------------------------------------------
 #
-# The value does not follow its label directly. What is written ABOUT passwords looks much the
-# same, so a rule here also wants to see where the value ends: with its line, its quotes or its
-# cell. And two places where a rule can begin never share a value, or the time grows with the
-# square: 80 KB of `**Password:**x1` took three minutes until a blank had to follow the label.
+# The value does not follow its label directly, or the word in front of it has other meanings.
+# What is written ABOUT passwords looks much the same, so a rule here also wants to see where the
+# value ends: with its line, its quotes or its cell. And two places where a rule can begin never
+# share a long value, or the time grows with the square: 80 KB of `**Password:**x1` took three
+# minutes until a blank had to follow the label.
 
 _BREAK = r"(?: \r?\n | (?: \\{1,7}r )? \\{1,7}n )"
 # On a line below: up to two empty ones between, each with the number that a listing gives it.
@@ -266,6 +267,10 @@ _BELOW = rf"""(?: {_BREAK} {_GAP} (?: \d{{1,6}} (?: → | \t | \\{{1,7}}(?:t|u21
               ){{1,3}}"""
 _ALONE = rf"""(?= {_GAP} (?: {_BREAK} | \\{{0,7}} (?: \r?\n | \Z )
                 | (?: {_Q} ){{1,4}}+ (?: [{_NO},;)\]}}] | \\ | \Z ) ) )"""
+# `Password (root): …`, `password for bob: …`. Not the prompt of sudo: what follows that is the
+# output of the command.
+_WHOSE = r"""(?<!\[sudo\]\x20password) \x20
+             (?: \( [^()\n\"'\\]{1,40} \) | for (?: \x20 [\w.@-]{1,30}+ ){1,5} )"""
 # What else can stand there and is no secret.
 _NOR = rf"""(?!
     [-+*>]{{0,3}} [\w./@-]{{1,60}}+ \*{{0,2}} {_GAP} (?: : | [+*|&^%]?=(?!=?{_END}) )  # x: x= x+=
@@ -275,21 +280,29 @@ _NOR = rf"""(?!
   | \d++ (?: [.,:/-] \d++ )++ {_END}                   # a date, a version, an address
   | (?i: u?int\d | base\d | sha-?\d | argon2 | pbkdf2 | oauth | jwt )
 )"""
+# A value of 8 characters or more up to its quote, up to a sign between two settings, or alone.
+_BARE = rf"[^{_NO}\"'`\\,;&|(){{}}<>"
+_WORD = rf"""(?: (?<=[\"'`]) {_V}{{8,128}}+ (?= {_Q} | \Z )
+               | (?= {_BARE}\d]{{0,99}}+ \d ) {_BARE}]{{8,128}}+ (?= [,;&)}}\]] | {_ALONE} ) )"""
 
 
-def _cell_with(some: str) -> str:
-    """A cell of a table that has one of ``some`` characters."""
-    return rf"(?= [^{_NO}|\"'`\\{some}]{{0,40}}+ [{some}] )"
+def _holds(some: str, end: str = "|") -> str:
+    """One of ``some`` characters stands in the value, which ends at ``end`` at the latest."""
+    return rf"(?= [^{_NO}\"'`\\{end}{some}]{{0,40}}+ [{some}] )"
 
 
 SECRET_PATTERNS += [
-    # `Password:` and the value on a line below; `**Password:** …` and `**Token**: …`.
+    # `Password:` and the value on a line below; `**Password:** …` and `**Token**: …`;
+    # `Password (root): …`; and `PASSWORD '…'` in SQL.
     (
         "credential",
         _rule(
-            rf"""( {_KEY} `? (?: \*{{0,3}} {_GAP} [=:] \*{{0,3}}+ {_GAP} {_BELOW}
-                             | (?: \*{{1,3}} {_GAP} [=:] | {_GAP} [=:] \*{{1,3}} ) {_B}++ )
-                   (?: {_OPEN} (?! [,:}}\]] ) )? )
+            rf"""( {_KEY} (?:
+                    (?: `? \*{{0,3}} {_GAP} [=:] \*{{0,3}}+ {_GAP} {_BELOW}
+                      | `? (?: \*{{1,3}} {_GAP} [=:] | {_GAP} [=:] \*{{1,3}} ) {_B}++
+                      | (?<=[dD]) {_WHOSE} \*{{0,3}} {_GAP} [=:] \*{{0,3}} {_B}++
+                    ) (?: {_OPEN} (?! [,:}}\]] ) )?
+                  | (?<=[dD]) {_B}++ {_Q} (?! [+.%,:;)}}\]] ) ) )
                  {_NOR} {_NO_WORD} {_NOT_A_SECRET} (?> {_value(6)} ) {_ALONE}"""
         ),
     ),
@@ -300,10 +313,56 @@ SECRET_PATTERNS += [
         _rule(
             rf"""( \| (?<!\|\|) [\w./@\x20*`-]{{0,40}}? (?i: passw(?:or)?d | passphrase | secret
                      | token | (?:api|access|secret)[\x20_-]?key )
-                   [*`]{{0,3}} {_GAP} \| (?!\|) {_GAP} [*`]{{0,3}} )
-                 {_NOR} {_cell_with("0-9")} (?: {_cell_with("a-z")} {_cell_with("A-Z")}
-                   | {_cell_with("A-Za-z")} (?= [^{_NO}|\"'`\\]{{0,20}}? [A-Za-z0-9]{{16}} ) )
+                   (?:{_WHOSE})? [*`]{{0,3}} {_GAP} \| (?!\|) {_GAP} [*`]{{0,3}} )
+                 {_NOR} {_holds("0-9")} (?: {_holds("a-z")} {_holds("A-Z")}
+                   | {_holds("A-Za-z")} (?= [^{_NO}|\"'`\\]{{0,20}}? [A-Za-z0-9]{{16}} ) )
                  {_NOT_A_SECRET} [^{_NO}|\"'`\\]{{8,128}}+ (?= [*`]{{0,3}} {_GAP} \| )"""
         ),
     ),
+    # `pass: …`, `Pwd=…;` and `passphrase: …`, where a setting can stand. The short words mean
+    # other things too: `First pass: qwen3`, `PASS: test-12`, the folder in `PWD=/srv/x2`.
+    (
+        "credential",
+        _rule(
+            rf"""( {_not_in_a_word("[pP]", "[A-Za-z0-9@:/.-]")}
+                   (?: (?<! [A-Za-z0-9\]]\x20[pP] ) | (?<= \\[nrt]\x20[pP] )
+                     | (?= \w{{2,3}}=[^{_NO}] | (?i:assphrase) ) )
+                   (?: ass(?:phrase)? | ASSPHRASE | wd | WD )
+                   (?:{_Q})? \*{{0,2}} {_IS} (?!=) \*{{0,2}}+ {_GAP} (?:{_OPEN})? )
+                 (?={_WORD}) (?! (?: ~\w*+ | \.{{1,2}} | \$\w++ | [A-Za-z]: )? [\\/]
+                   | [A-Za-z_]\w*+ (?: \.[A-Za-z_]\w*+ )++ {_END} )
+                 {_NOR} {_MIXED} {_NOT_A_SECRET} {_WORD}"""
+        ),
+    ),
+    # `<password>…</password>`, also as `<db:adminPassword>`.
+    (
+        "credential",
+        _rule(
+            rf"""( <[\w:.-]{{0,40}}? (?i: passw(?:or)?d | passphrase | pwd ) > )
+                 {_holds("0-9", "<")} {_NOT_A_SECRET} [^{_NO}<\"'`\\]{{6,128}}+ (?= </ )"""
+        ),
+    ),
+]
+# Commands, `.netrc` and SQL. Each is a rule of its own, because a rule that begins with fixed
+# letters is ten times faster than one that has a choice there.
+_ARG = rf"(?: {_B}++ (?!-p) (?: [^{_NO};|&\\]++ | {_Q} ){{1,9}}+ )"
+_SPACE = rf"(?: {_B} | {_BREAK} )++"
+SECRET_PATTERNS += [
+    # `-p 8080:8080` belongs to `docker run --name login`, and `&` begins an entity of HTML.
+    (
+        "credential",
+        _rule(
+            rf"""( {before} (?:{_Q})? ) (?! [\d.]*: | & )
+                 {_NO_WORD} {_NOT_A_SECRET} {_value(6)}"""
+        ),
+    )
+    for before in (
+        rf"mysql [\w.-]*+ {_ARG}{{0,8}} {_B}++ -p",
+        rf"mariadb [\w.-]*+ {_ARG}{{0,8}} {_B}++ -p",
+        rf"sshpass {_ARG}{{0,3}} {_B}++ -p {_GAP}",
+        rf"login {_ARG}{{0,6}} {_B}++ -p (?: {_B}++ | = )",  # docker login -u bob -p …
+        rf"login {_SPACE} {_V}{{1,64}}+ {_SPACE} password {_SPACE}",  # .netrc
+        rf"IDENTIFIED\x20 (?: WITH\x20[\w']{{1,40}}+\x20 )? BY {_B}++ (?={_Q})",
+        rf"identified\x20 (?: with\x20[\w']{{1,40}}+\x20 )? by {_B}++ (?={_Q})",
+    )
 ]

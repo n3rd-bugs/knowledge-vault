@@ -187,8 +187,9 @@ def scrub(
     for label, pattern in rules:
         if label == "jwt" and "eyJ" not in text:
             continue  # its search is the slowest of all, and this test costs nothing
+        if not pattern.search(text):
+            continue  # most texts hold nothing, and `subn` takes ten times longer to say so
         kept = "".join(f"\\{i + 1}" for i in range(pattern.groups))  # see scrub_rules
         text, n = pattern.subn(f"{kept}[{marker}:{label}]", text)
-        if n:
-            redactions[label] = redactions.get(label, 0) + n
+        redactions[label] = redactions.get(label, 0) + n
     return text, redactions

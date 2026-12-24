@@ -63,7 +63,7 @@ tokens are long-lived and refresh silently.
 
 | Tool | Purpose |
 |---|---|
-| `kb_search(query, project?, domain?, tags?, type?, boost_project?, include_superseded?, include_archived?, include_duplicate?, as_of?, expand?, k?)` | Hybrid search across all projects (cross-domain recall); `as_of` = point-in-time, `expand` = pull in linked neighbors, `include_…` = also what a normal search leaves out |
+| `kb_search(query, project?, domain?, tags?, type?, boost_project?, include_superseded?, include_archived?, include_duplicate?, as_of?, expand?, k?, said?)` | Hybrid search across all projects (cross-domain recall); `as_of` = point-in-time, `expand` = pull in linked neighbors, `include_…` = also what a normal search leaves out. `said=true` searches the words of past conversations instead: who said what, and when (owner only, `KB_SAID`) |
 | `kb_deep_search(question, project?, save?, wait?)` | **Multi-query retrieval + grounded, cited synthesis** for architecture digs (see §5). It takes minutes; with `wait=false` it returns a job id at once, for a client that ends long calls (claude.ai) |
 | `kb_deep_search_status(job_id)` | How such a job is doing, and its report when it is done |
 | `kb_get(id, with_relations?)` | Full item: body, tags, code anchor, relations, supersession chain |
@@ -87,7 +87,7 @@ tokens are long-lived and refresh silently.
 | `kb_project_tokens(project?)` | List live per-project tokens (never secrets), including expired ones |
 | `kb_put_doc(project, name, content?/content_b64?, upload_id?, note?, tags?, extract?)` | **Store a RAW document for reference** — a spec, config, log or dataset from the workspace. Archived verbatim and replayable forever; `extract=true` also mines it into knowledge. Returns the `source_id` other items cite |
 | `kb_put_doc_chunk(upload_id, offset, content?/content_b64?)` | Stage one chunk of a document larger than ~900 KB, then finalise with `kb_put_doc(upload_id=…)` |
-| `kb_read_raw(source_id, start?, end?)` | Read the original bytes behind a source — how a `raw_ref` citation gets **checked** rather than trusted (owner-only: `CAP_EXPORT`) |
+| `kb_read_raw(source_id?, start?, end?, passage?)` | Read the original bytes behind a source — how a `raw_ref` citation gets **checked** rather than trusted (owner-only: `CAP_EXPORT`). `passage` alone: what was said around a result of `kb_search(said=true)` |
 | `kb_describe_raw(source_id)` | Size, line count and digest of a source's raw content, without transferring it |
 
 On claude.ai there are four more for session mail, `kb_mail_*` ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)).
@@ -420,7 +420,7 @@ watcher + daily repo-docs scan, and the nightly consolidation on a timer).
   per-project token** — never the master key — so no enrolled machine holds owner authority and any
   one can be revoked alone. See [SHARING.md §2.5](SHARING.md#25-enrolment-codes).
 - Reading whole archived originals (`kb_read_raw`) requires `CAP_EXPORT`, which no role bundle
-  carries, so it is owner-only.
+  carries, so it is owner-only. So is the search in the words of past conversations.
 - **Withholding projects from an instance:** with `KB_PUBLIC_ONLY=true` a server instance shows only the
   projects marked public (`kb project set`). It is off by default.
 

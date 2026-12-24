@@ -6,6 +6,7 @@ The search itself is in tests/test_said.py. All words here are invented.
 from __future__ import annotations
 
 import ast
+import asyncio
 import json
 import re
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,8 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from typer.testing import CliRunner
 
 from kbcli.main import app
@@ -26,10 +29,12 @@ from kbcore import (
     recall,
     render_said,
     said,
+    scope,
     search,
 )
 from kbcore.config import settings
 from kbcore.said import Piece
+from kbmcp.server import mcp
 from kbworker import consolidate
 from tests.test_said import NOON, no_statistics, number_of, talk
 
@@ -61,6 +66,28 @@ def _phase_two() -> int:
 def run(*args: str) -> tuple[int, str]:
     result = CliRunner().invoke(app, [*args])
     return result.exit_code, result.output
+
+
+def tool(name: str, **arguments: object) -> str:
+    """The answer of an MCP tool, asked through the server itself."""
+
+    async def ask() -> str:
+        async with Client(mcp) as client:
+            return (await client.call_tool(name, arguments)).content[0].text
+
+    return asyncio.run(ask())
+
+
+def someone(role: str) -> scope.Principal:
+    """Somebody who may read and write everything in acme, with this role."""
+    acme = frozenset({"acme"})
+    return scope.Principal(
+        "acme@host-b",
+        read_projects=acme,
+        write_projects=acme,
+        role=role,
+        caps=scope.ROLE_CAPS[role],
+    )
 
 
 # --------------------------------------------------------------- the command line
@@ -123,6 +150,62 @@ def test_no_stored_text_can_pass_for_a_passage_of_its_own():
             r" · passage \d+\]",
             headers[2],
         )
+
+
+# ---------------------------------------------------------------------------- MCP
+
+
+def test_the_tools_answer_as_the_command_does():
+    number = _phase_two()
+    talk("s2", "the pump test of example", project="example")
+    query = "phase two pump test"
+    assert f"{tool('kb_search', query=query, said=True)}\n" == run("search", "--said", query)[1]
+    ours = tool("kb_search", query="pump test", said=True, project="example")
+    assert ours.count("[said · ") == 1 and "the pump test of example" in ours
+    around = tool("kb_read_raw", passage=number)
+    assert f"{around}\n" == run("said", "show", str(number))[1]
+
+
+def test_without_the_new_word_the_search_never_looks_there():
+    ingest.ingest("acme", "note", "pump test in the lab", "The pump test runs on Mondays.")
+    before = tool("kb_search", query="pump test")
+    _phase_two()
+    assert tool("kb_search", query="pump test") == before
+    assert tool("kb_search", query="pump test", said=False) == before
+
+
+@pytest.mark.parametrize("role", sorted(scope.ROLE_CAPS))
+def test_the_tools_refuse_everybody_but_the_owner(role):
+    number = _phase_two()
+    refusal = "the search in conversations is available to the KB owner only"
+    with scope.use_principal(someone(role)):
+        for ask in (
+            lambda: tool("kb_search", query="pump test", said=True),
+            lambda: tool("kb_read_raw", passage=number),
+        ):
+            with pytest.raises(ToolError, match=f"^{refusal}$"):
+                ask()
+
+
+def test_the_tools_say_in_one_sentence_that_it_is_switched_off(monkeypatch):
+    number = _phase_two()
+    monkeypatch.setattr(settings, "kb_said", False)
+    for ask in (
+        lambda: tool("kb_search", query="pump test", said=True),
+        lambda: tool("kb_read_raw", passage=number),
+    ):
+        with pytest.raises(ToolError, match=r"^the search in conversations is switched off on"):
+            ask()
+
+
+def test_a_passage_or_a_source_and_not_both():
+    for given in ({}, {"source_id": 1, "passage": 1}):
+        with pytest.raises(ToolError, match="^pass exactly one of source_id or passage$"):
+            tool("kb_read_raw", **given)
+    with pytest.raises(ToolError, match="^passage 999 does not exist$"):
+        tool("kb_read_raw", passage=999)
+    with pytest.raises(ToolError, match="^no source 999$"):
+        tool("kb_read_raw", source_id=999)
 
 
 # ------------------------------------------------------------------ the neighbours
@@ -196,7 +279,13 @@ def test_the_nightly_pass_reads_the_queue_and_never_a_passage(monkeypatch, sent_
 
 
 #: Who may ask kbcore.said for anything. No hook, no note and no nightly step is among them.
-READERS = {"eval/said_trial.py", "src/kbcli/said_cmds.py", "src/kbworker/said_build.py"}
+READERS = {
+    "eval/said_trial.py",
+    "src/kbcli/said_cmds.py",
+    "src/kbmcp/tools_core.py",
+    "src/kbmcp/tools_docs.py",
+    "src/kbworker/said_build.py",
+}
 
 
 def _imports_said(tree: ast.AST) -> bool:

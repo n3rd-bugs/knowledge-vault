@@ -65,9 +65,10 @@ def test_a_machine_is_refused_and_learns_nothing(kb):
     assert looks() == {"kb_status": (3, 3)}
 
 
-def _tools(days: int, monkeypatch) -> dict:
-    """What the server offers if it starts with that setting: a second one, under its own name."""
+def _tools(days: int, monkeypatch, *, public_only: bool = False) -> dict:
+    """What the server offers if it starts like that: a second one, under its own name."""
     monkeypatch.setattr(settings, "kb_status_days", days)
+    monkeypatch.setattr(settings, "kb_public_only", public_only)
     spec = importlib.util.spec_from_file_location("kbmcp_server_again", server.__file__)
     again = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(again)
@@ -79,6 +80,7 @@ def test_the_server_has_this_tool_only_while_it_is_switched_on(monkeypatch):
     for days in (0, -1):
         off = _tools(days, monkeypatch)
         assert on.keys() - off.keys() == {"kb_status"} and not off.keys() - on.keys()
+    assert _tools(3, monkeypatch, public_only=True).keys() == off.keys()
     tool = on["kb_status"]
     assert tool.annotations.readOnlyHint and not tool.annotations.destructiveHint
     assert "Call it when the user asks for the status of everything" in " ".join(

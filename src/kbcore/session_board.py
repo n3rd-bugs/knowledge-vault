@@ -70,14 +70,23 @@ class Board(BaseModel):
     older_count: int
 
 
+def available() -> bool:
+    """False while ``KB_STATUS_DAYS`` is 0, and always where only public projects may be seen
+    (``KB_PUBLIC_ONLY``), because the list holds the sessions of all projects."""
+    return settings.kb_status_days > 0 and not scope.public_only()
+
+
 @read_mask.masked
 def board(by: str | None = None, project: str | None = None) -> Board:
     """The sessions of the last ``KB_STATUS_DAYS`` days: those that wait first, then the others
     by project, always the newest first; and the older ones, waiting or not. ``by`` names the
     surface for the count of looks (kbcore.tool_calls); an MCP tool is counted already."""
     scope.require_owner("the status of the sessions")
-    if settings.kb_status_days <= 0:
-        raise InvalidOperation("the status of the sessions is switched off: KB_STATUS_DAYS is 0")
+    if not available():
+        raise InvalidOperation(
+            "the status of the sessions is switched off: "
+            "KB_STATUS_DAYS is 0, or KB_PUBLIC_ONLY is set"
+        )
     failed = True
     try:
         made = _made(project)

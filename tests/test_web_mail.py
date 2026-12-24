@@ -306,6 +306,9 @@ def test_signing_in_leads_back_to_two_kinds_of_page_and_nowhere_else(app, monkey
     assert sign_in("/status") == "/", "the page of the sessions is switched off"
     monkeypatch.setattr(settings, "kb_status_days", 3)
     assert sign_in("/status") == sign_in("/status?next=//evil.example") == "/status"
+    with monkeypatch.context() as public:
+        public.setattr(settings, "kb_public_only", True)
+        assert sign_in("/status") == "/", "there is no such page here"
     for other in (
         "/mail",
         "/stats",

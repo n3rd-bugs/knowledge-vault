@@ -171,6 +171,11 @@ def test_only_the_owner_sees_it_and_only_while_it_is_on(monkeypatch):
     kept("a", 1)
     with machine(), pytest.raises(InvalidOperation, match="available to the KB owner only"):
         session_board.board()
+    with monkeypatch.context() as public:
+        public.setattr(settings, "kb_public_only", True)
+        with pytest.raises(InvalidOperation, match="KB_PUBLIC_ONLY is set"):
+            session_board.board()
+    assert session_board.board().projects
     monkeypatch.setattr(settings, "kb_status_days", 0)
     with pytest.raises(InvalidOperation, match="KB_STATUS_DAYS is 0"):
         session_board.board()

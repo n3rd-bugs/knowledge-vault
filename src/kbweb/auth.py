@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 import httpx
 from itsdangerous import BadData, URLSafeTimedSerializer
 
+from kbcore import session_board
 from kbcore.config import settings
 
 log = logging.getLogger("kbweb.auth")
@@ -107,7 +108,7 @@ def cookie_identity(value: str | None) -> str | None:
 
 def next_page(path: str | None) -> str | None:
     """``path`` if it is a page to come back to after signing in."""
-    if path == "/status" and settings.kb_status_days > 0:
+    if path == "/status" and session_board.available():
         return path
     return path if path and _NEXT_RE.fullmatch(path) else None
 

@@ -185,6 +185,13 @@ def test_switched_off_there_is_no_such_page_and_every_other_is_as_before(owner, 
     assert asked.headers == unknown.headers, "nor does the sign-in remember it"
 
 
+def test_where_only_public_projects_are_shown_there_is_no_such_page(owner, monkeypatch):
+    kept("a", 1, asks="Shall I push it?")
+    monkeypatch.setattr(settings, "kb_public_only", True)
+    assert_ghost_identical(owner, "/status")
+    assert "/status" not in owner.get("/").text
+
+
 def _steady(html: str) -> str:
     """The form token of a page is new every time."""
     return re.sub(r'(name="csrf" value=")[^"]+', r"\1", html)

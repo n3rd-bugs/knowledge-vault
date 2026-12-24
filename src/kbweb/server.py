@@ -35,7 +35,7 @@ from starlette.responses import HTMLResponse, PlainTextResponse, RedirectRespons
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from kbcore import logsafe, offsite_config, principals, scope
+from kbcore import logsafe, offsite_config, principals, scope, session_board
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable, InvalidOperation, KBError, NotFound, client_text
 from kbmcp.bearer import is_tunneled, master_refused
@@ -121,7 +121,7 @@ def _zone(path: str) -> str:
 
 def switched_off(zone: str) -> bool:
     """A page whose setting is off is a path that never existed, for the owner as well."""
-    return zone == "/status" and settings.kb_status_days <= 0
+    return zone == "/status" and not session_board.available()
 
 
 def assert_route_caps_total(routes) -> None:

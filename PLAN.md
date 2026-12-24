@@ -270,8 +270,8 @@ the server, no build step, only its own script files. Sign-in with Google or a t
 supersede and link; a reviewer may also reject and dismiss. Nobody promotes there (invariant 11).
 
 `/status` shows the owner where every Claude session stands (§7.2). It is a page to read, the first link of the
-navigation, and signing in leads back to it. While `KB_STATUS_DAYS` is 0 it is an unknown path for the owner as well,
-and nothing links to it (`server.switched_off`).
+navigation, and signing in leads back to it. While `KB_STATUS_DAYS` is 0, and on a server with `KB_PUBLIC_ONLY`, it is
+an unknown path for the owner as well, and nothing links to it (`server.switched_off`).
 
 ### 6c. Public address (optional)
 
@@ -343,9 +343,9 @@ First comes how the KB itself is: what waits in the queue, and what the newest n
 sessions that wait, and then the others by project, always the newest first. A session is on the list for
 `KB_STATUS_DAYS` days, waiting or not. Every line begins with its age, because the text arrives 5 to 35 minutes after a
 session falls quiet, and a short typed answer is only seen with the next piece. A machine's token is refused, because
-the list holds the sessions of all projects. While the setting is 0, there is no such page and no such tool.
-`kb status --fill DAYS` reads the pieces that are in the queue already, once after switching it on. Every look is
-counted (`kb tools`).
+the list holds the sessions of all projects. While the setting is 0, and on a server with `KB_PUBLIC_ONLY`, there is no
+such page and no such tool. `kb status --fill DAYS` reads the pieces that are in the queue already, once after switching
+it on. Every look is counted (`kb tools`: `web.status`, `cli.status`, `kb_status`).
 
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the

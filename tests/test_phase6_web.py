@@ -158,6 +158,18 @@ def test_web_item_missing_is_404(client):
     assert client.get("/item/999999").status_code == 404
 
 
+@pytest.mark.parametrize("param", ["from", "to"])
+def test_the_page_for_a_wrong_date_shows_the_address_as_text(client, param):
+    """The address can come from a link that somebody sent to the owner."""
+    _login(client)
+    sent = "<h2>Please sign in again</h2><a href=//example.com>here</a>"
+    r = client.get("/timeline", params={"project": "acme", param: sent})
+    assert r.status_code == 400 and r.headers["content-type"].startswith("text/html")
+    assert "<h2" not in r.text and "<a href=//" not in r.text
+    assert f"{param}_date must be YYYY-MM-DD, got " in r.text
+    assert "&lt;h2&gt;Please sign in again&lt;/h2&gt;" in r.text
+
+
 # The Inv. 11 carve-out (amended 2026-07-18 A11-1; extended 2026-07-19 A11-2,
 # ADVERSARIAL_REVIEW.md): the ONLY mutating web routes — owner-only
 # AUTHORIZATION-CONFIG actions (project-share grant/revoke + google-grantee

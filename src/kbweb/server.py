@@ -25,6 +25,7 @@ Run: ``python -m kbweb.server``.
 
 from __future__ import annotations
 
+import html
 import logging
 
 from starlette.applications import Starlette
@@ -340,7 +341,8 @@ def _not_found(request, exc) -> Response:
 
 def _bad_request(request, exc) -> Response:
     log.info("400 on %s: %s: %s", request.url.path, type(exc).__name__, exc)
-    text = client_text(exc)  # a search ends here when the embedder refuses its text
+    # A search ends here when the embedder refuses its text. A wrong date stands in the text itself.
+    text = html.escape(client_text(exc), quote=False)
     return HTMLResponse(f"<h1>400 — {text}</h1><p><a href='/'>search</a></p>", status_code=400)
 
 

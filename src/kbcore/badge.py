@@ -4,7 +4,10 @@
 `unverified · acme · 2026-12-22 · id 42`: how far it can be trusted, whose it is and how old. An
 answer of the owner (:mod:`kbcore.answers`) is named as one, with the day on which it was given:
 
-`unverified · answer of the owner · acme · 2026-12-22 · id 42`
+`unverified · answer of the owner, approves nothing new · acme · 2026-12-22 · id 42`
+
+Many of these answers let a session do something once ("Push it"). A later session, also one of
+another project, must not take that for a leave of its own, so the mark itself says so.
 
 Only the mark in ``meta`` counts, which no client can write (what it proves:
 :mod:`kbcore.answers`). What a text says about itself is never read.
@@ -18,7 +21,7 @@ if TYPE_CHECKING:
     from kbcore.models import ItemDetail, SearchHit
 
 OWNER = "owner"  # the value of meta.said_by
-SAID_BY_OWNER = "answer of the owner"
+SAID_BY_OWNER = "answer of the owner, approves nothing new"
 
 
 def said_by(meta: Any) -> str | None:

@@ -111,7 +111,8 @@ def test_an_answer_of_the_owner_says_so_with_the_day_of_the_answer():
     given = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
     note = ingest("acme", "decision", title, body, trust="unverified", meta=mark, valid_from=given)
     assert _hit_lines(recall.recall("prompt", PROMPT, "acme").text) == [
-        f"- [decision · unverified · answer of the owner · acme · 2026-12-22 · id {note}] "
+        "- [decision · unverified · answer of the owner, approves nothing new · acme · 2026-12-22 "
+        f"· id {note}] "
         f"{title} — {body}"
     ]
 

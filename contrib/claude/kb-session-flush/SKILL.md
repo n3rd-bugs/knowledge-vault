@@ -474,4 +474,5 @@ differ. `KB_HOOK_UPDATE_DAYS` changes the week. A machine without the key (a KB 
 manifest only.
 
 Any live token will do. It tries four at most, `KB_TOKEN`, the newest lines of `kb-tokens.env` and the
-oldest one, and names the one that the KB accepted.
+oldest one, and names the one that the KB accepted. If the KB refuses all of them, the next session says
+so: delete the lines of dead tokens, or get a new token with `kb_setup`.

@@ -625,6 +625,56 @@ def test_a_kb_that_is_away_is_asked_again_in_an_hour(machine, shelf, monkeypatch
     assert machine.auto()["result"] == "ok"
 
 
+def test_tokens_that_the_kb_refuses_are_said(machine, shelf, monkeypatch):
+    """Four are tried at most. With those four revoked no release came any more, the state said
+    ok, and the sessions of a project whose token still worked heard nothing."""
+    due = release(shelf, 8, monkeypatch)
+    tokens = machine.home / ".claude" / "kb-tokens.env"
+    good, dead = tokens.read_text(), []
+    for name in ("one", "two", "three", "four"):
+        token = principals.create_principal(f"{name}@desk", kind="token", role="contributor")[1]
+        principals.revoke(f"{name}@desk")
+        dead.append(f"KB_TOKEN_{name.upper()}={token}\n")
+    tokens.write_text(dead[0] + good + "".join(dead[1:]))
+    before = machine.files()
+
+    state = machine.auto()
+    assert state["result"] == "failed" and state["bad"] == "", "nothing is wrong with the release"
+    assert machine.auto(again=False) == state, "asked once a day, not at every start"
+    said = _start(machine)
+    refused = "KB_TOKEN_FOUR, KB_TOKEN_THREE, KB_TOKEN_TWO, KB_TOKEN_ONE"
+    assert f"the KB refused every credential tried here: {refused}. Nothing changed." in said
+    assert 'kb_setup(project="...")' in said and "kbg_" not in said
+    assert machine.files() == before
+    by_hand = machine.update()
+    assert by_hand.returncode == 1 and f"tried here: {refused}. Nothing" in by_hand.stderr
+
+    tokens.write_text(good)
+    assert machine.auto()["result"] == "ok" and machine.stamp() == due.version
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write everywhere")
+def test_a_folder_that_cannot_be_written_is_said(machine, shelf, monkeypatch):
+    """It belongs to root after an installation with sudo, say. No lock can be made there, which
+    looked like another update: nothing ever came, and by hand the reason was a wrong one."""
+    due = release(shelf, 8, monkeypatch)
+    before = machine.files()
+    machine.setup.chmod(0o555)
+    try:
+        state = machine.auto()
+        assert state["result"] == "failed" and state["bad"] == ""
+        assert "~/.claude/kb-setup cannot be written" in _start(machine)
+        by_hand = machine.update()
+        assert by_hand.returncode == 1 and "kb-setup cannot be written" in by_hand.stderr
+        assert "another update" not in by_hand.stderr
+    finally:
+        machine.setup.chmod(0o755)
+    assert machine.files() == before
+    assert machine.auto()["result"] == "ok" and machine.stamp() == due.version
+    left = {p.name for p in machine.setup.iterdir()} - set(due.files)
+    assert left == {"update.log"}
+
+
 @pytest.mark.parametrize("program", ["ssh-keygen", "sha256sum"])
 def test_a_machine_that_cannot_check_signatures(
     url, shelf, machine, monkeypatch, tmp_path, program

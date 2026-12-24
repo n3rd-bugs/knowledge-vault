@@ -154,7 +154,15 @@ LOCK="$SETUP/.update.lock"
 ME="$$ ${HOSTNAME:-here}"
 STAGE=""
 TOLD=""
-mkdir -p "$SETUP" || exit 1
+mkdir -p "$SETUP" 2>/dev/null
+# Where nothing can be written there is no lock either, and that must not look like another run.
+if [ "$MODE" != trust ] && ! (: >"$LOCK.$$") 2>/dev/null; then
+  WHY="the folder ~/.claude/kb-setup cannot be written, so the KB hook scripts of this machine stay as they are. It must belong to you; after an installation with sudo it may belong to root."
+  [ "$MODE" = auto ] || echo "update.sh: $WHY" >&2
+  [ "$MODE" != auto ] || remember "$NOW" failed "$(known bad)" "$WHY" 2>/dev/null
+  exit 1
+fi
+rm -f "$LOCK.$$"
 take_lock() { (set -C && echo "$ME" >"$LOCK") 2>/dev/null; }
 maker() { # -> MAKER, without a program: one that does not start must not look like a lost lock
   MAKER=""
@@ -207,7 +215,7 @@ trap clean_up EXIT
 STAGE=$(mktemp -d "$SETUP/.update.XXXXXX") || exit 1
 [ "$MODE" != auto ] || exec >"$STAGE/.log" 2>&1
 
-later() { # <what happened>: the KB is not there, or takes none of the tokens. Again in an hour
+later() { # <what happened>: the KB is not there. Again in an hour
   echo "update.sh: $1" >&2
   [ "$MODE" != auto ] || remember "$((NOW - 68400))" "$(known result)" "$(known bad)" "$(known why)"
   exit 1
@@ -246,8 +254,11 @@ ask() { # <path> <file> -> CODE 200 or 404; the credential that the KB accepts s
   case "$CODE" in
     200 | 404) echo "update.sh: the KB accepted $NAME${REFUSED:+ (it refused $REFUSED)}" ;;
     401)
-      later "the KB refused every credential tried here: $REFUSED. Nothing changed.
-           It needs a new token: kb_setup(project=\"...\") in a session that is connected to the KB prints one block to run here."
+      WHY="the KB refused every credential tried here: $REFUSED. Nothing changed."
+      HOW="It needs a new token: kb_setup(project=\"...\") in a session that is connected to the KB prints one block to run here."
+      # Waiting brings none, so the next session has to say it.
+      [ "$MODE" != auto ] || give_up failed "$(known bad)" "an update of the KB hook scripts stopped: $WHY $HOW"
+      later "$WHY$LF           $HOW"
       ;;
     *) later "could not fetch $BASE$1 (HTTP $CODE; 000 = not reached). Nothing changed." ;;
   esac

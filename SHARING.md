@@ -288,7 +288,8 @@ installation does not end well. If anything goes wrong, the next session says so
 
 `~/.claude/hooks/update.sh` takes the newest release at once (`--dry-run` only gets and tries it). Any
 live token of the machine will do: it tries `KB_TOKEN`, the newest lines of `kb-tokens.env` and the
-oldest one, four at most. It checks signatures with `ssh-keygen` of OpenSSH 8.1 or newer (2019; Git for
+oldest one, four at most. If the KB refuses all of them, delete the lines of dead tokens or run the block
+of a new `kb_setup`. It checks signatures with `ssh-keygen` of OpenSSH 8.1 or newer (2019; Git for
 Windows and macOS bring it). On a machine without that, or with a KB that signs nothing, it takes what
 the KB serves, compared with the KB's own digests, and only when somebody runs it.
 

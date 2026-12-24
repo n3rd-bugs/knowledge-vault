@@ -140,15 +140,29 @@ def show_again(project: str, here: set[str]) -> list[int]:
     return back + _unfold(id_ for id_ in folded if not visible.get(id_))
 
 
-def show_saved_notes(project: str) -> list[int]:
+def show_saved_notes(project: str, followed: set[str]) -> list[int]:
     """Show the notes again that somebody saved and the night folded into a document that is
-    gone now. Returns their ids. What a model read out of a session stays hidden with it."""
+    gone now. Returns their ids. What a model read out of a session stays hidden with it.
+
+    The newest text of a document counts as a saved note too, unless its folder is one of
+    ``followed``: those are read every day, and :func:`show_again` knows what git has."""
     with connect() as conn:
         rows = conn.execute(
-            "SELECT i.id FROM items i JOIN sources s ON s.id = i.source_id "
-            "WHERE i.project = %s AND i.status = 'duplicate' AND s.kind <> 'git' "
-            "AND (s.kind <> 'session' OR s.trust = 'verified')",
-            (project,),
+            """
+            SELECT i.id FROM items i JOIN sources s ON s.id = i.source_id
+            WHERE i.project = %(project)s AND i.status = 'duplicate' AND CASE s.kind
+                WHEN 'session' THEN s.trust = 'verified'
+                WHEN 'git' THEN i.id IN (
+                    SELECT max(n.id) FROM items n JOIN sources t ON t.id = n.source_id
+                    WHERE n.project = %(project)s AND t.kind = 'git' GROUP BY t.uri
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM unnest(%(followed)s::text[]) AS f(repo)
+                    WHERE starts_with(s.uri, f.repo || ':') OR starts_with(s.uri, f.repo || '/')
+                )
+                ELSE TRUE
+            END
+            """,
+            {"project": project, "followed": sorted(followed)},
         ).fetchall()
         visible = _ends(conn, [id_ for (id_,) in rows], follow_edits=True)
     return _unfold(id_ for id_, at_a_visible_note in visible.items() if not at_a_visible_note)

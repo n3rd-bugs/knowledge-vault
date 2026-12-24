@@ -324,7 +324,8 @@ def scan_all() -> list[RepoScanSummary]:
             summary.gone = len(hide_gone(summary.project, repo.name, here))
     for _repo, summary, here, _no_embedder in scans:
         summary.back = len(show_again(summary.project, here))
+    followed = {repo.resolve().name for repo in settings.git_repos}
     for project in sorted({scan.summary.project for scan in scans}):
-        if notes := show_saved_notes(project):
+        if notes := show_saved_notes(project, followed):
             logger.info("%s: shown again, as their document is gone: notes %s", project, notes)
     return [scan.summary for scan in scans]

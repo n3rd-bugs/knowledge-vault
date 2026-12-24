@@ -378,6 +378,36 @@ def test_a_saved_note_outlives_the_document_it_was_folded_into(
     _quiet_days({"README.md": "A shop."} | ({"Two lines": BUS} if returns else {}))
 
 
+def test_a_document_that_was_scanned_by_hand_outlives_its_twin_too(
+    kb, tmp_path, monkeypatch, lookalikes
+):
+    """No daily scan reads its repository, so nothing else would show it again. Only the newest
+    text of it comes back."""
+    listed = _repo(tmp_path / "web", {"README.md": "A shop.", "docs/bus.md": BUS})
+    by_hand = _repo(tmp_path / "boards", {"docs/bus.md": COPY, "docs/old.md": BUS})
+    set_project("web", repos=[str(listed), str(by_hand)])
+    _listed(monkeypatch, listed)
+    reposcan.scan_all()
+    scan_repo(by_hand)
+    dedupe._dedupe("web")
+    with db.connect() as conn:
+        uris = "SELECT s.uri FROM items i JOIN sources s ON s.id = i.source_id WHERE i.status = %s"
+        assert {uri for (uri,) in conn.execute(uris, ("duplicate",))} == {
+            "boards:docs/bus.md",
+            "boards:docs/old.md",
+        }
+        _write(by_hand, {"docs/old.md": "Now about fuses."})
+        scan_repo(by_hand)
+        _write(listed, {"docs/bus.md": None})
+        for _day in range(2):
+            reposcan.scan_all()
+            assert sorted(uri for (uri,) in conn.execute(uris, ("active",))) == [
+                "boards:docs/bus.md",
+                "boards:docs/old.md",
+                "web:README.md",
+            ]
+
+
 def test_what_the_owner_replaced_or_archived_does_not_come_back(
     kb, tmp_path, monkeypatch, lookalikes
 ):

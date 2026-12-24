@@ -14,8 +14,9 @@ from kbcore.checkpoints import get_checkpoint
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
-from kbcore.session_records import SILENT_MAX_CHARS, records, speaker
+from kbcore.session_records import PROGRAM, SESSION, SILENT_MAX_CHARS, records, speaker
 from kbworker import consolidate, digest, digest_health_lines, drainstats, sessions
+from tests.test_program_text import AS_DATA, CONTINUED, MARKER, RESUME, _message, _reminder
 
 URI = "session:1b2c"
 
@@ -454,6 +455,94 @@ def test_the_figures_stay_out_of_the_text_that_search_finds():
     assert not [k for k in shown if "transcript" in k or "read_again" in k]
 
 
+# --------------------------------------------------------------- the program's own sentences
+
+
+@pytest.fixture
+def cut(monkeypatch):
+    monkeypatch.setattr(settings, "kb_program_text", True)
+
+
+WRAPPED = (
+    user(f"{_reminder()}\nWhy does the pump stop?"),
+    assistant(f"{_message('I was sent this.')}\n{CONTINUED}"),
+    while_working(_message("The bench is free."), "prompt", "peer"),
+    while_working(
+        notice(
+            "<summary>Agent finished</summary>",
+            f"<result>The valve is open.\n{MARKER}\n{AS_DATA}</result>",
+        ),
+        "task-notification",
+    ),
+    summary(f"{CONTINUED}\n\nSummary: it stops at 30 volts.\n\n{RESUME}"),
+    user(OPENED),
+    user("<ide_selection>Lines 1 to 2 of a.c:\nint pump;</ide_selection>\nWhat is this?"),
+    user(_reminder()),
+)
+
+
+def test_what_others_wrote_is_read_without_the_sentences_of_the_program(cut):
+    assert text_of(*WRAPPED) == (
+        "Why does the pump stop?\n\n"
+        f"{_message('I was sent this.')}\n{CONTINUED}\n\n"
+        "The bench is free.\n\n"
+        "Agent finished\nThe valve is open.\n\n"
+        "Summary: it stops at 30 volts.\n\n"
+        "why?\n\n"
+        "<ide_selection>Lines 1 to 2 of a.c:\nint pump;</ide_selection>\nWhat is this?"
+    )
+    assert [speaker(r) for r in (WRAPPED[2], WRAPPED[7])] == [SESSION, PROGRAM], "as before"
+
+
+def test_without_the_setting_and_for_a_repair_every_sentence_is_there(monkeypatch):
+    text = text_of(*WRAPPED)
+    for sentence in (_reminder(), _message("The bench is free."), MARKER, CONTINUED, RESUME):
+        assert sentence in text
+    raw = jsonl(*WRAPPED).encode()
+    monkeypatch.setattr(settings, "kb_program_text", True)
+    assert sessions.assemble_transcript(raw, cut=False) == text
+    whole = sessions.assemble_text(raw, notices=True)
+    assert whole.replace("<task-notification>", "") != whole and RESUME in whole
+    monkeypatch.setattr(settings, "kb_program_text", False)
+    assert sessions.assemble_text(raw, notices=True) == whole
+
+
+def _large_and_only_the_programs(n: int = 0) -> str:
+    return _large_and_silent(n) + jsonl(user(f"{CONTINUED}\n{RESUME}"), user(_reminder()))
+
+
+def test_a_piece_of_nothing_but_the_programs_sentences_is_closed_unread(kb, quiet, cut):
+    """It is no sign of a new format: the sentences were found where they always stand."""
+    ids = [_queue(_large_and_only_the_programs(n), f"session:s{n}") for n in range(3)]
+    assert consolidate._drain_ingest_queue() == (3, 0)
+    assert [_row(qid)[:2] for qid in ids] == [("extracted", 0)] * 3
+    stats = consolidate._COHORT_STATS
+    assert (stats["content_failures"], stats["cohort_jobs"]) == (0, 0)
+    assert stats["transcripts"]["raw_chars"] > digest_health_lines._SILENT_NIGHT_CHARS
+    seen = {k: stats["transcripts"][k] for k in ("text_chars", "silent_chars", "unread_rows")}
+    assert seen == {"text_chars": 0, "silent_chars": 0, "unread_rows": 3}
+    assert digest_health_lines.health_alert_lines(stats) == []
+
+
+def test_a_large_piece_without_any_words_still_fails(kb, quiet, cut):
+    ids = [_queue(_large_and_silent(n), f"session:s{n}") for n in range(2)]
+    assert consolidate._drain_ingest_queue() == (0, 0)
+    for qid in ids:
+        assert _row(qid)[0] == "failed" and "has its format changed?" in _row(qid)[2]
+    (line,) = digest_health_lines.health_alert_lines(consolidate._COHORT_STATS)
+    assert line.startswith("ALERT: almost no words in 0.2 MB")
+
+
+def test_the_local_path_steps_over_the_programs_sentences_but_not_over_silence(kb, tmp_path, cut):
+    path = tmp_path / "s.jsonl"
+    path.write_text(_large_and_only_the_programs())
+    assert sessions.ingest_session(path, "acme", queue=True).offset == path.stat().st_size
+    with path.open("a") as fh:
+        fh.write(_large_and_silent())
+    with pytest.raises(InvalidOperation, match="has the format changed"):
+        sessions.ingest_session(path, "acme", queue=True)
+
+
 # --------------------------------------------------------------- a session read twice
 
 
@@ -491,6 +580,15 @@ def test_a_night_that_reads_the_same_text_twice_is_an_alert(kb, notes_of, sessio
         "ALERT: 10 windows gave hardly a note that was not there before: was a session read "
         "twice? (kbcore.queue_checkpoint)"
     ] * int(alert)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_the_same_session_makes_no_second_note_in_either_form(kb, notes_of, monkeypatch, first):
+    _queue(jsonl(user(_message("Pump number 1 stops at 30 volts.")), user(_reminder())))
+    for setting, notes in ((first, 1), (first, 0), (not first, 0)):
+        monkeypatch.setattr(settings, "kb_program_text", setting)
+        assert consolidate._drain_ingest_queue() == (1, notes)
+        _read_them_again()
 
 
 def test_a_window_with_as_much_new_as_known_is_a_normal_one(kb, notes_of):

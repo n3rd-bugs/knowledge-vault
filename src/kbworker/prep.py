@@ -16,7 +16,7 @@ from typing import Any
 from kbcore import ingest_queue, session_copies
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
-from kbcore.session_records import SILENT_MAX_CHARS
+from kbcore.session_records import FEW_WORDS, SILENT_MAX_CHARS
 from kbworker import capacity_stats, sessions
 from kbworker.cohort import _COHORT_STATS, _fail_group
 from kbworker.drainstats import note_transcript
@@ -89,6 +89,15 @@ def _resume_windows(row: dict[str, Any], windows: list[str]) -> tuple[set[int], 
     return done, saved, rejected
 
 
+def _without_program_text(meta: dict[str, Any]) -> bool:
+    """Whether the models read a group without the program's own sentences: as
+    ``KB_PROGRAM_TEXT`` says, but a session that is half read goes on as it was begun. A
+    finished window is known by its text alone, so after a change of the setting nearly all of
+    them would be read again, and one such session took six hours."""
+    begun = ingest_queue.window_checkpoint(meta) if settings.kb_drain_window_checkpoint else None
+    return settings.kb_program_text if begun is None else begun.get("cut") is True
+
+
 def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One JOB per CONTEXT-SIZED WINDOW of each coalesced group's assembled text.
 
@@ -147,11 +156,15 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if transcript:
                 own = session_copies.own_text(raw, uri)
                 raw, copied = own, len(raw) - len(own)
-            text = sessions.assemble_text(raw, row["kind"], transcript=transcript)
+            cut = _without_program_text(meta)
+            text = whole = sessions.assemble_text(raw, row["kind"], transcript=transcript, cut=cut)
+            if cut and len(text) < len(raw) * FEW_WORDS:
+                # Is it silent, or were nearly all of its words the program's own sentences?
+                whole = sessions.assemble_text(raw, row["kind"], transcript=transcript, cut=False)
             if transcript:
-                note_transcript(len(raw), len(text), len(ids), copied)
+                note_transcript(len(raw), len(text), len(ids), len(whole), copied_chars=copied)
             if not text.strip():
-                if len(raw) > SILENT_MAX_CHARS:
+                if len(raw) > SILENT_MAX_CHARS and not whole.strip():
                     size = len(raw) / 1e6
                     raise InvalidOperation(
                         f"no words in {size:.1f} MB of transcript: has its format changed?"
@@ -179,6 +192,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 # A single-window group has nothing to resume to, so checkpointing
                 # it would be an UPDATE per drained note for no benefit.
                 "checkpoint": bool(settings.kb_drain_window_checkpoint and len(windows) > 1),
+                "cut": cut,
             }
             for i, window in enumerate(windows):
                 if i in resumed:

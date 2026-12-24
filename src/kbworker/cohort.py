@@ -149,6 +149,7 @@ def _record_window(state: dict[str, Any], job: dict[str, Any]) -> None:
             rejected=state["rejected"],
             upto_id=max(state["ids"]),  # KB 57972: what a live group is pinned back to
             ids=state["ids"],  # a step forward: their failed nights are counted from here
+            cut=state.get("cut", False),
         )
     except Exception:  # noqa: BLE001 — never let bookkeeping fail the group
         _COHORT_STATS["cohort_checkpoint_failures"] = (

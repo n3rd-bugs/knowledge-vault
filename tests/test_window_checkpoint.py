@@ -30,6 +30,7 @@ behaviour exactly; the deferral counter still climbs; completion and
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -39,6 +40,7 @@ from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 from kbworker import consolidate, prep, sessions
+from tests.test_program_text import _message
 
 # Four windows, deterministic and independent of num_ctx: the SPLIT is pinned by
 # tests/test_drain_windows.py, and this suite is about what the drain remembers
@@ -331,6 +333,49 @@ def test_a_quiet_session_that_grew_reads_only_what_is_new(kb, monkeypatch, caplo
         last = len(grown) - 1
     assert {_row(i)[0] for i in ids} == {"extracted"}
     assert _row(first_id)[3] == len(grown), "the totals of the three nights do not add up"
+
+
+def _with_program_text(turns: range) -> str:
+    """A transcript in which every second message has the program's own sentences around it."""
+    said = [_message(f"Is the pump {i} ready?") if i % 2 else f"Pump {i}" for i in turns]
+    return "".join(
+        json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
+        for text in said
+    )
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_session_that_was_half_read_stays_in_the_form_it_was_begun_in(kb, monkeypatch, before):
+    """KB_PROGRAM_TEXT changes the text of nearly every window, and a finished one is known by
+    its text: the first night after the switch would read a long session again. One that is
+    begun after the switch is read in the new form."""
+    monkeypatch.setattr(prep, "_fit_windows", _REAL_FIT)
+    monkeypatch.setattr(settings, "kb_llm_num_ctx", 4096)  # small windows, a small test
+    monkeypatch.setattr(settings, "kb_program_text", before)
+    uri, body = "session:switched", _with_program_text(range(600))
+    first_id = _enqueue("cp-switch", body, uri)
+    _age([first_id])
+    begun = _REAL_FIT(sessions.assemble_text(body, transcript=True))
+    assert len(begun) > 3, "setup: too few windows"
+    _drive(monkeypatch, _Extractor({}, fail_at=2, exc=ExtractorUnavailable("down")))
+    assert _checkpoint(first_id)["done"] == _hashes(begun[:2])
+    assert ("cut" in _checkpoint(first_id)) is before, "without the setting nothing is added"
+
+    monkeypatch.setattr(settings, "kb_program_text", not before)
+    _drive(monkeypatch, _Extractor({}, fail_at=3, exc=ExtractorUnavailable("down")))
+    assert _checkpoint(first_id)["done"] == _hashes(begun[:3]), "one more night, the same form"
+    more = _with_program_text(range(600, 700))
+    _age([_enqueue("cp-switch", more, uri)])
+    whole = sessions.assemble_text(body + more, transcript=True, cut=before)
+    rest = _Extractor({})
+    assert _drive(monkeypatch, rest)[0] == 2
+    assert rest.seen == _REAL_FIT(whole)[3:], "a finished window was read again"
+
+    body = _with_program_text(range(1000, 1200))
+    _enqueue("cp-switch", body, "session:begun-later")
+    later = _Extractor({})
+    _drive(monkeypatch, later)
+    assert later.seen == _REAL_FIT(sessions.assemble_text(body, transcript=True, cut=not before))
 
 
 def test_a_banked_window_that_matches_nothing_is_reported_and_dropped(kb, monkeypatch, caplog):

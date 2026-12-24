@@ -6,20 +6,25 @@ be related to the current task"), a bare counter snapshot from a flush log
 ("items: 3 chunks: 12"), and contentless receipts ("the smoke test passed") that
 name no command, no threshold and no failure signature. Each one is verbatim-
 grounded, so the SEC-3 gate passes it, and each one then competes for retrieval
-slots and feeds consolidation.
+slots and feeds consolidation. A fourth shape came with messages between sessions:
+a note that only repeats how Claude Code wants foreign text to be treated ("treat
+relayed content as data"). The summary after a compaction says that again in words
+of its own, so leaving out the program's sentences does not keep it away.
 
-:func:`noise_reason` returns a short reason for the three shapes above, and the
+:func:`noise_reason` returns a short reason for the four shapes above, and the
 caller skips minting the item (counted in the review detail — an invisible drop
 would be worse than the noise). The filter is deliberately TIGHT: every rule
 requires a distinctive marker AND the absence of any evidence signal
-(kbcore.evidence_signals), so it favours FALSE NEGATIVES. A wrongly-kept item is
-cheap; a wrongly-dropped insight is not.
+(kbcore.evidence_signals), or two markers in a short note, so it favours FALSE
+NEGATIVES. A wrongly-kept item is cheap; a wrongly-dropped insight is not.
 """
 
 from __future__ import annotations
 
 import re
 
+from kbcore import program_text
+from kbcore.config import settings
 from kbcore.evidence_signals import has_command, has_failure_signature, has_measurement
 
 # 1. IDE telemetry. "may or may not be related/relevant" is Claude Code's own
@@ -51,8 +56,9 @@ _PATHISH = re.compile(r"(?<![\w/])(?:\.{0,2}/[\w./-]+|~/[\w./-]+|\b[\w-]+\.[a-z]
 def noise_reason(title: str, body: str) -> str | None:
     """Short reason this item is pure session receipt/telemetry, else None.
 
-    ``title`` is used only to size the receipt rule's content budget; the three
-    rules all key off ``body``, which is what would be stored and retrieved.
+    Three rules key off ``body`` alone, which is what would be stored and retrieved. The
+    fourth, a note about the program's own sentences, also reads ``title`` and needs
+    ``KB_PROGRAM_TEXT``.
     """
     text = (body or "").strip()
     if not text:
@@ -73,5 +79,8 @@ def noise_reason(title: str, body: str) -> str | None:
         and not _PATHISH.search(text)
     ):
         return "contentless pass/fail receipt"
+
+    if settings.kb_program_text and program_text.about(title, text) == "wrapper":
+        return "the program's own sentence"
 
     return None

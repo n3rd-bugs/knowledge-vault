@@ -71,26 +71,26 @@ def _hard_split(line: str, max_bytes: int) -> list[str]:
     return out
 
 
-def _message_text(obj: dict[str, Any], *, notices: bool = False) -> str:
+def _message_text(obj: dict[str, Any], *, notices: bool = False, cut: bool | None = None) -> str:
     """The words in one transcript JSON object, without the tool noise."""
     from kbworker import sessions
 
-    return record_text(obj, sessions._KEEP_ROLES, notices=notices)
+    return record_text(obj, sessions._KEEP_ROLES, notices=notices, cut=cut)
 
 
-def assemble_transcript(data: bytes, *, notices: bool = False) -> str:
+def assemble_transcript(data: bytes, *, notices: bool = False, cut: bool | None = None) -> str:
     """Assemble what was said from a slice of a ``.jsonl`` transcript
     (:mod:`kbcore.session_records`).
 
     Unparseable lines (e.g. a partially written trailing line) are skipped, so
-    a mid-write read simply yields less text rather than crashing. ``notices``: see
-    :func:`~kbcore.session_records.record_text`.
+    a mid-write read simply yields less text rather than crashing. ``notices`` and ``cut``:
+    see :func:`~kbcore.session_records.record_text`.
     """
     from kbworker import sessions
 
     out: list[str] = []
     for obj in records(data):
-        text = sessions._message_text(obj, notices=notices)
+        text = sessions._message_text(obj, notices=notices, cut=cut)
         if text:
             out.append(text)
     # json.loads turns an orphaned "\ud83e" escape (a Node.js slice that split a
@@ -124,6 +124,7 @@ def assemble_text(
     *,
     transcript: bool = False,
     notices: bool = False,
+    cut: bool | None = None,
 ) -> str:
     """Text to extract from, for either a JSONL transcript OR a plain blob.
 
@@ -143,7 +144,7 @@ def assemble_text(
     if kind == "memory" or not sessions._mostly_jsonl(plain):
         return plain
     raw = data.encode("utf-8") if isinstance(data, str) else data
-    assembled = sessions.assemble_transcript(raw, notices=notices)
+    assembled = sessions.assemble_transcript(raw, notices=notices, cut=cut)
     return assembled if transcript or assembled.strip() else plain
 
 

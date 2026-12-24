@@ -108,7 +108,8 @@ def ingest_session(
 
         transcript_text = assemble_transcript(chunk)
         if not transcript_text.strip():
-            if len(chunk) > SILENT_MAX_CHARS:  # the words are there: do not step over them
+            if len(chunk) > SILENT_MAX_CHARS and not assemble_transcript(chunk, cut=False).strip():
+                # The words are there, only not where they used to be: do not step over them.
                 size = len(chunk) / 1e6
                 raise InvalidOperation(
                     f"no words in {size:.1f} MB of {abs_path.name}: has the format changed?"

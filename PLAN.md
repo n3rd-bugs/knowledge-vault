@@ -302,14 +302,15 @@ the text again (`judging.py`): by one question that it thinks about, or by short
 survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
 session), the answers in a question dialog, and the summary after a compaction. Tool output is never read, nor are the
-notices about background commands. A piece of a session without words is closed unread; one over 100 KB fails, and
-more than 0.2 MB of them in a night raises an ALERT, because then the transcript format has changed. A fork begins
-with a copy of all that was said before. The hooks send what was said in the fork itself, once its original has sent
-the rest. What they send twice all the same is not read again under the fork, and a piece that holds nothing else is
-not stored (`kbcore/session_copies.py`). An item about the KB's own tooling moves to `kb-system` only if the owner
-sent the text, or a machine whose project shares a group with `kb-system` (§10); any other stays where it is, marked
-`meta.kb_tooling`. A session that several senders added to counts as nobody's. Only sessions of machines that were set
-up for it are read.
+notices about background commands. With `KB_PROGRAM_TEXT` (off by default) neither are the sentences that Claude Code
+itself puts around these texts (`program_text.py`), and an item that only repeats one is not stored. A piece of a
+session without words is closed unread; one over 100 KB fails, and more than 0.2 MB of them in a night raises an
+ALERT, because then the transcript format has changed. A fork begins with a copy of all that was said before. The
+hooks send what was said in the fork itself, once its original has sent the rest. What they send twice all the same is
+not read again under the fork, and a piece that holds nothing else is not stored (`kbcore/session_copies.py`). An item
+about the KB's own tooling moves to `kb-system` only if the owner sent the text, or a machine whose project shares a
+group with `kb-system` (§10); any other stays where it is, marked `meta.kb_tooling`. A session that several senders
+added to counts as nobody's. Only sessions of machines that were set up for it are read.
 
 **What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
 to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the

@@ -12,7 +12,8 @@ transcripts (2026-12-23). Three kinds of record hold words that a person or an a
 
 Everything else is machinery: tool calls and their results, file snapshots, settings. So are
 the notices about background commands: only the report of an agent is read
-(:func:`kbcore.program_text.report`).
+(:func:`kbcore.program_text.report`). With ``KB_PROGRAM_TEXT`` so are the sentences that the
+program puts around what others wrote.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from kbcore import program_text
+from kbcore.config import settings
 
 #: A piece of a transcript in which nobody said anything is a few KB of bookkeeping (19 in three
 #: weeks, the largest 6 KB). In a larger one the words are there and this module missed them.
@@ -116,26 +118,33 @@ def speaker(obj: dict[str, Any]) -> str:
     return PROGRAM if origin or obj.get("isMeta") else PERSON
 
 
-def record_text(obj: dict[str, Any], roles: frozenset[str], *, notices: bool = False) -> str:
+def record_text(
+    obj: dict[str, Any], roles: frozenset[str], *, notices: bool = False, cut: bool | None = None
+) -> str:
     """The words in one transcript record; empty for machinery. ``roles`` are the record
     types that count as conversation. ``notices`` keeps the program's notices whole, as they
-    were read until 2026-12-24: a repair that looks up an old quote needs that text."""
+    were read until 2026-12-24: a repair that looks up an old quote needs that text.
+
+    ``cut`` leaves out the program's own sentences (:func:`kbcore.program_text.inner`); None is
+    ``KB_PROGRAM_TEXT``. What Claude writes is never cut: there they are a quotation."""
     kind = obj.get("type") or obj.get("role")
+    cut = not notices and (settings.kb_program_text if cut is None else cut)
     if kind == "attachment":
         note = obj.get("attachment")
         if not isinstance(note, dict) or note.get("type") != "queued_command":
             return ""
         spoken = note.get("commandMode") in _SPOKEN_MODES
-        return _blocks(note.get("prompt"), notices) if spoken else ""
+        return _blocks(note.get("prompt"), notices, cut) if spoken else ""
     if not isinstance(kind, str) or kind not in roles:
         return ""
     message = obj.get("message")
     message = message if isinstance(message, dict) else obj
-    parts = (_blocks(message.get("content"), notices), _dialog(obj.get("toolUseResult")))
+    words = _blocks(message.get("content"), notices, cut and kind != "assistant")
+    parts = (words, _dialog(obj.get("toolUseResult")))
     return "\n".join(part for part in parts if part)
 
 
-def _blocks(content: Any, notices: bool) -> str:
+def _blocks(content: Any, notices: bool, cut: bool = False) -> str:
     """The text blocks of a message. Tool calls, tool results and images are left out."""
     if isinstance(content, list):
         content = "\n".join(
@@ -149,7 +158,9 @@ def _blocks(content: Any, notices: bool) -> str:
     if not isinstance(content, str):
         return ""
     text = content.strip()
-    return program_text.report(text) if text.startswith(_NOTICE) and not notices else text
+    if text.startswith(_NOTICE) and not notices:
+        text = program_text.report(text)
+    return program_text.inner(text).strip() if cut else text
 
 
 def _dialog(result: Any) -> str:

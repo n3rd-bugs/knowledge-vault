@@ -100,16 +100,27 @@ def reset_cohort_stats(cohort_size: int) -> None:
         counters.update(dict.fromkeys(counters, 0))
 
 
-def note_transcript(raw_chars: int, text_chars: int, rows: int, copied_chars: int = 0) -> None:
+def note_transcript(
+    raw_chars: int,
+    text_chars: int,
+    rows: int,
+    whole_chars: int | None = None,
+    *,
+    copied_chars: int = 0,
+) -> None:
     """Add one piece of a session to ``transcripts``: how much of the night's transcripts was
     words, and how much came in pieces with next to none (``silent_chars``; the push warns of
     it, :mod:`kbworker.digest_health_lines`). ``unread_rows`` left the queue without a model.
     ``copied_chars``, which a fork took over from its original (:mod:`kbcore.session_copies`),
     are in none of the other figures.
 
+    ``whole_chars`` counts the words before the program's own sentences were left out. A piece
+    that held only those is not silent: they were found where they always stand.
+
     ONE nested value on purpose: a plain number would become a line in the body of the
     report, and that body is searched (kbcore.report_meta).
     """
+    said = text_chars if whole_chars is None else whole_chars
     seen = _COHORT_STATS.setdefault(
         "transcripts", {"raw_chars": 0, "text_chars": 0, "silent_chars": 0, "unread_rows": 0}
     )
@@ -117,9 +128,9 @@ def note_transcript(raw_chars: int, text_chars: int, rows: int, copied_chars: in
     seen["text_chars"] += text_chars
     if copied_chars:
         seen["copied_chars"] = seen.get("copied_chars", 0) + copied_chars
-    if text_chars < raw_chars * FEW_WORDS:
+    if said < raw_chars * FEW_WORDS:
         seen["silent_chars"] += raw_chars
-    if not text_chars and raw_chars <= SILENT_MAX_CHARS:
+    if not text_chars and (said or raw_chars <= SILENT_MAX_CHARS):
         seen["unread_rows"] += rows
 
 

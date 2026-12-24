@@ -105,7 +105,8 @@ it (`copied_rows`, `copied_mb` in `resend_summary`, `copied_chars` in `transcrip
 
 The rows of a session flip together, after its last window. A session that was cut off
 part way keeps what was read: the first row carries `extract_checkpoint`, a short hash of
-the text of every finished window (and `upto_id`, the newest row it covers). The next run
+the text of every finished window (with `upto_id`, the newest row it covers, and `cut`, if they
+were read without the program's own sentences, see §3). The next run
 skips each window whose exact text is there and reads the rest, so a quiet session that
 grew costs only its new text. A session that is still being written is first cut back to
 `upto_id`; its later rows are the next piece. A window that changed, or was cut elsewhere
@@ -124,6 +125,16 @@ that a watched command printed, is tool output. A few pieces a week hold no word
 bring back exactly these. The format is Claude Code's own and can change with any update, so a
 piece over 100 KB without a word fails like one that cannot be read, and a night with more than
 0.2 MB in pieces of under 0.1 % words is an ALERT (in three weeks: 35 KB in all).
+
+With `KB_PROGRAM_TEXT` (off by default) the models do not read what Claude Code itself puts around
+those words (`kbcore.program_text`): the tags around a message of another session or of an agent and
+around a pasted text, the reminders of the program and the note about the open file, the sentences
+around the summary after a compaction, and the line that calls foreign text data. Such a sentence goes
+only where it fills a line, word for word; what Claude wrote and the lines that somebody marked in
+the editor stay as they are. The model, the check of the quotes and the stored source see the same
+text, and the queued rows stay whole. A piece that held nothing else is closed unread. A session that
+was half read when the setting changed is read to its end in the form in which it was begun, because
+its finished windows are known by their text.
 
 **Drain** (GPU-heavy, first): refills cohort-by-cohort, oldest first. A long session gets
 30 windows, then every other one has its turn, then it goes on. Each session is split into token-fitted windows (at most 6,233 tokens by `cl100k`; a prompt past

@@ -181,7 +181,8 @@ class LLMSettings(BaseSettings):
     # Tell the sentences that Claude Code itself writes from what somebody wrote
     # (kbcore.program_text). A prompt is then searched for without them, notes about them are not
     # shown unasked, and a prompt that names no topic, such as "continue", brings no notes
-    # (kbcore.recall). False = every text as it came.
+    # (kbcore.recall). The nightly pass reads sessions without them and makes no notes of them
+    # (kbcore.session_records, kbcore.session_noise). False = every text as it came.
     kb_program_text: bool = False
 
     @property

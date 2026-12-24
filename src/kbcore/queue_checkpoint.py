@@ -81,6 +81,7 @@ def save_window_checkpoint(
     rejected: int,
     upto_id: int | None = None,
     ids: Sequence[int] = (),
+    cut: bool = False,
 ) -> None:
     """Record which windows of a multi-window group are already extracted.
 
@@ -106,6 +107,9 @@ def save_window_checkpoint(
     unread. A text that nobody can read still ends it: what stands before it is banked in this
     same transaction, so every later night begins with it and lands nothing. A row that was
     given up stays so.
+
+    ``cut``: the windows were read without the program's own sentences (``KB_PROGRAM_TEXT``),
+    and the rest of the group is read in the same form (:mod:`kbworker.prep`).
     """
     from kbcore.ingest_queue import MAX_ATTEMPTS  # lazy: that module imports this one
 
@@ -119,6 +123,8 @@ def save_window_checkpoint(
     if upto_id is not None:
         # KB 57972: the newest row the windows were cut from (see :func:`pinned_rows`).
         payload["upto_id"] = int(upto_id)
+    if cut:
+        payload["cut"] = True
     with transaction() as conn:
         conn.execute(
             "UPDATE ingest_queue SET meta = coalesce(meta, '{}'::jsonb) || %(patch)s "

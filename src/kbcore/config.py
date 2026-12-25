@@ -107,7 +107,7 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # lowercase mon..sun and a malformed value fails toward OFF (topup pattern).
     kb_weekly_report: bool = True
     kb_weekly_day: str = "sun"
-    # 401-burst alert (Package O): >N failed-auth/10min pushes one ntfy line, 1/h max; 0=off.
+    # So many refused sign-ins in 10 minutes push one line, 1/h max (kbrest.auth_alert); 0=off.
     kb_auth_alert_threshold: int = 20
     # Lifetime of the FastMCP-issued access token. Decoupled from Google's ~1h
     # upstream expiry so a client hiccup doesn't surface as an hourly logout;

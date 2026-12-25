@@ -14,6 +14,11 @@ bearer middleware. It counts the 401s the bearer layer already emits in a slidin
 hour so a sustained probe cannot spam it, and it is dispatched on a daemon thread
 so it can NEVER block — or fail — the request that triggered it.
 
+ONLY A KNOCK AT THE DOOR COUNTS (:func:`wants_in`): a request that brought a key, or
+one for an address that the KB has. Scanners ask every host of the internet for file
+names like ``/.env``, without a key. They find nothing here, and the log names each of
+them; but most of the alerts came from them, and nobody can do anything about a scan.
+
 No DB, no new table, no request-body or token logging: the counter holds only
 event timestamps and client IPs for the current window (bounded), and the
 response bytes are forwarded untouched.
@@ -24,7 +29,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 
 from kbcore.config import settings
 from kbmcp.bearer import client_ip
@@ -36,6 +41,17 @@ ALERT_COOLDOWN_SECONDS = 3600.0  # at most one alert per hour, however long a pr
 # Hard cap on retained events so a genuine flood cannot grow the window without
 # bound; far above any sane threshold, and the reported count saturates here.
 MAX_WINDOW_EVENTS = 10_000
+#: Every address of this service begins with it.
+OURS = "/api/"
+
+
+def wants_in(asgi_scope) -> bool:
+    """Whether a refused request may come from a computer with an old key, or from somebody who
+    tries keys. A scan for file names is neither."""
+    if str(asgi_scope.get("path", "")).startswith(OURS):
+        return True
+    headers = asgi_scope.get("headers") or []
+    return any(name == b"authorization" and value.strip() for name, value in headers)
 
 
 class AuthAlertCounter:
@@ -69,8 +85,21 @@ class AuthAlertCounter:
         if count < threshold or now - self._last_alert < ALERT_COOLDOWN_SECONDS:
             return None
         self._last_alert = now
-        ips = len({ip for _, ip in self._events if ip})
-        return f"AUTH: {count} failed-auth in 10min from {ips} IPs"
+        return _in_words(count, Counter(ip for _, ip in self._events if ip))
+
+
+def _in_words(count: int, clients: Counter[str]) -> str:
+    """What the phone shows. The address tells the owner whether it is one of their computers."""
+    if not clients:
+        where = "an unknown address"
+    elif len(clients) == 1:
+        where = f"one address ({next(iter(clients))})"
+    else:
+        where = f"{len(clients)} addresses, for example {clients.most_common(1)[0][0]}"
+    return (
+        f"{count} sign-ins refused in 10 minutes, from {where}. If that is one of your computers, "
+        "its key is old: kb_setup makes a new one. If not, there is nothing to do."
+    )
 
 
 def push_alert(line: str) -> None:
@@ -113,13 +142,14 @@ class AuthAlertMiddleware:
             return
 
         async def _send(message):
-            if message["type"] == "http.response.start" and message.get("status") == 401:
+            refused = message["type"] == "http.response.start" and message.get("status") == 401
+            if refused and wants_in(asgi_scope):
                 line = self.counter.record(_client_ip(asgi_scope), time.time())
                 if line:
                     # Journald is the DURABLE firing record (review #6): the ntfy
                     # push below is best-effort and its history is lossy. The line
-                    # holds only window/IP COUNTS — no token, no body, no client
-                    # payload — so logging it leaks nothing the alert would not.
+                    # holds a count and an address that the log has already — no token,
+                    # no body, nothing that the client wrote.
                     log.info("auth alert fired: %s", line)
                     threading.Thread(target=push_alert, args=(line,), daemon=True).start()
             await send(message)

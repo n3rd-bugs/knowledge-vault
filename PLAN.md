@@ -738,6 +738,9 @@ nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a
 sends one push of its own per missing report, because a pass that hangs or never starts sends none.
 It also asks Docker every five minutes how often it started each container again. Three times within an hour send
 one push, and the next one only after an hour without a crash. A container that is stopped raises no alarm.
+The REST service pushes one line when it refused 20 sign-ins within ten minutes (`KB_AUTH_ALERT_THRESHOLD`, at most one
+push an hour): requests with a key that it does not know, and requests without a key for an address that it has. A scan
+for file names such as `/.env` stands only in the log.
 
 The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
 install, or with an update that failed or was refused, until the machine says something better. Two are left out: who

@@ -58,7 +58,7 @@ def test_threshold_crossing_fires_exactly_once(monkeypatch):
     c = _counter(monkeypatch, 5)
     for i in range(4):
         assert c.record(f"10.0.0.{i}", 1000.0 + i) is None
-    assert c.record("10.0.0.9", 1004.0) == "AUTH: 5 failed-auth in 10min from 5 IPs"
+    assert c.record("10.0.0.9", 1004.0).startswith("5 sign-ins refused in 10 minutes, from 5 addr")
     # every later 401 inside the hour is rate-limited to silence
     for i in range(5, 40):
         assert c.record("10.0.0.9", 1000.0 + i) is None
@@ -86,7 +86,16 @@ def test_alert_line_counts_distinct_client_ips(monkeypatch):
     line = None
     for n, ip in enumerate(("a", "b", "a", "b")):  # 4 events, 2 distinct IPs
         line = c.record(ip, 1000.0 + n)
-    assert line == "AUTH: 4 failed-auth in 10min from 2 IPs"
+    assert "4 sign-ins refused in 10 minutes, from 2 addresses, for example a. If" in line
+
+
+def test_alert_line_names_a_single_address_and_says_what_to_do(monkeypatch):
+    line = _counter(monkeypatch, 1).record("203.0.113.7", 1000.0)
+    assert line == (
+        "1 sign-ins refused in 10 minutes, from one address (203.0.113.7). If that is one of your "
+        "computers, its key is old: kb_setup makes a new one. If not, there is nothing to do."
+    )
+    assert "from an unknown address." in _counter(monkeypatch, 1).record("", 1000.0)
 
 
 def test_sustained_probe_alerts_at_most_once_per_hour(monkeypatch):
@@ -116,7 +125,7 @@ def _app_sending(messages):
     return app
 
 
-def _run(mw, client_ip: str = "203.0.113.7") -> list[dict]:
+def _run(mw, client_ip: str = "203.0.113.7", path: str = "/api/stats", headers=()) -> list[dict]:
     out: list[dict] = []
 
     async def receive():
@@ -125,7 +134,8 @@ def _run(mw, client_ip: str = "203.0.113.7") -> list[dict]:
     async def send(m):
         out.append(m)
 
-    asyncio.run(mw({"type": "http", "client": (client_ip, 4444), "headers": []}, receive, send))
+    scope = {"type": "http", "client": (client_ip, 4444), "path": path, "headers": list(headers)}
+    asyncio.run(mw(scope, receive, send))
     return out
 
 
@@ -150,7 +160,7 @@ def test_alert_fires_on_a_separate_thread_off_the_request_path(monkeypatch):
 
     assert _run(mw) == _401_MESSAGES, "the request is served regardless of the push"
     assert done.wait(timeout=5), "the alert was never dispatched"
-    assert seen["line"] == "AUTH: 1 failed-auth in 10min from 1 IPs"
+    assert seen["line"].startswith("1 sign-ins refused in 10 minutes, from one address (203.0.113")
     assert seen["thread"] != threading.get_ident(), "the push must not run on the request thread"
 
 
@@ -168,6 +178,32 @@ def test_non_401_responses_are_never_counted(monkeypatch):
     assert fired == [], "only 401s count toward the burst"
 
 
+def test_a_scan_for_file_names_wakes_nobody(monkeypatch):
+    """On 2026-12-25 a scanner asked for 29 names in 4 seconds, without a key, and the owner's
+    phone rang. A box with an old key brings it, and a broken installer asks for /api/setup/."""
+    monkeypatch.setattr(settings, "kb_auth_alert_threshold", 2)
+    fired: list[str] = []
+    monkeypatch.setattr(auth_alert, "push_alert", fired.append)
+    monkeypatch.setattr(auth_alert, "threading", types.SimpleNamespace(Thread=_InlineThread))
+    mw = auth_alert.AuthAlertMiddleware(_app_sending(_401_MESSAGES))
+    for path in ("/", "/.env", "/config.json", "/graphql", "/apifox", "/openapi.json") * 5:
+        assert _run(mw, path=path) == _401_MESSAGES, "the answer stays the same"
+        _run(mw, path=path, headers=[(b"authorization", b" "), (b"user-agent", b"scan")])
+    assert fired == [] and len(mw.counter._events) == 0
+    _run(mw, path="/", headers=[(b"authorization", b"Bearer kbg_" + b"0" * 32)])
+    assert fired == []
+    _run(mw, path="/api/setup/manifest.json")
+    assert len(fired) == 1, "a key that is not known, and an address of the KB, do count"
+
+
+def test_every_address_of_the_service_counts():
+    from kbrest.server import create_app
+
+    ours = list(create_app().openapi()["paths"])
+    assert len(ours) > 20
+    assert [path for path in ours if not path.startswith(auth_alert.OURS)] == []
+
+
 def test_alert_push_names_itself_at_high_priority(monkeypatch):
     """First real firing (2026-08-23) rode the default 'KB nightly' title and the
     owner read it as the nightly reporting an auth failure — the alert must
@@ -181,8 +217,8 @@ def test_alert_push_names_itself_at_high_priority(monkeypatch):
     import kbcore.notify as notify_mod
 
     monkeypatch.setattr(notify_mod, "push_digest", capture)
-    auth_alert.push_alert("AUTH: 21 failed-auth in 10min from 1 IPs")
-    assert sent["lines"] == ["AUTH: 21 failed-auth in 10min from 1 IPs"]
+    auth_alert.push_alert("21 sign-ins refused")
+    assert sent["lines"] == ["21 sign-ins refused"]
     assert sent["kw"] == {"title": "KB ALERT", "priority": "high"}
 
 
@@ -247,7 +283,7 @@ def test_build_app_installs_the_counter_end_to_end(kb, monkeypatch):
     authed = client.get("/api/projects", headers={"Authorization": f"Bearer {_TOKEN}"})
     assert authed.status_code == 200
     assert client.get("/api/stats").status_code == 401  # the 3rd 401 crosses
-    assert len(pushed) == 1 and pushed[0].startswith("AUTH: 3 failed-auth in 10min")
+    assert len(pushed) == 1 and pushed[0].startswith("3 sign-ins refused in 10 minutes")
     for _ in range(5):  # a sustained probe does not spam
         client.get("/api/stats")
     assert len(pushed) == 1

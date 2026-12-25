@@ -1,6 +1,6 @@
 """Wave G (review #6) small instrument fix: the 401-burst alert leaves ONE INFO
 log line at fire time, so journald — not lossy ntfy phone history — is the
-durable record of every firing. The line carries only window/IP counts (no
+durable record of every firing. The line carries a count and an address (no
 token, no body), and the no-oracle 401 forwarding is untouched. No DB.
 """
 
@@ -37,7 +37,8 @@ def _run(mw, client_ip: str = "203.0.113.7") -> list[dict]:
     async def send(m):
         out.append(m)
 
-    asyncio.run(mw({"type": "http", "client": (client_ip, 4444), "headers": []}, receive, send))
+    scope = {"type": "http", "client": (client_ip, 4444), "path": "/api/stats", "headers": []}
+    asyncio.run(mw(scope, receive, send))
     return out
 
 
@@ -52,8 +53,8 @@ def test_fire_time_writes_exactly_one_info_line(monkeypatch, caplog):
     assert pushed.wait(timeout=5), "the push still dispatches off-thread"
 
     lines = [r.getMessage() for r in caplog.records if r.name == "kbrest.auth_alert"]
-    assert lines == ["auth alert fired: AUTH: 1 failed-auth in 10min from 1 IPs"]
-    assert "kbg_" not in lines[0] and "Bearer" not in lines[0], "counts only — no credential"
+    assert len(lines) == 1 and lines[0].startswith("auth alert fired: 1 sign-ins refused in 10 min")
+    assert "kbg_" not in lines[0] and "Bearer" not in lines[0], "no credential"
 
 
 def test_no_fire_no_log_line(monkeypatch, caplog):
@@ -75,4 +76,4 @@ def test_log_line_lands_even_when_the_push_delivers_nothing(monkeypatch, caplog)
     with caplog.at_level(logging.INFO, logger="kbrest.auth_alert"):
         assert _run(mw) == _401_MESSAGES
     lines = [r.getMessage() for r in caplog.records if r.name == "kbrest.auth_alert"]
-    assert lines == ["auth alert fired: AUTH: 1 failed-auth in 10min from 1 IPs"]
+    assert len(lines) == 1 and lines[0].startswith("auth alert fired: 1 sign-ins refused in 10 min")

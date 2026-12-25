@@ -366,9 +366,11 @@ def test_the_copies_are_fetched_without_a_key(small):
 
 
 # --- cut off, and refused -------------------------------------------------------------------------
-def _heed_ctrl_c() -> None:
-    """A test run in the background ignores SIGINT, and so would everything it starts."""
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
+def _heed_signals() -> None:
+    """A test run in the background ignores SIGINT, one under nohup SIGHUP, and so would everything
+    it starts."""
+    for name in (signal.SIGINT, signal.SIGHUP):
+        signal.signal(name, signal.SIG_DFL)
 
 
 def _until(path: Path, proc: subprocess.Popen) -> None:
@@ -395,7 +397,7 @@ def test_a_proof_that_is_cut_off_leaves_nothing_open(small, when, name):
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        preexec_fn=_heed_ctrl_c,
+        preexec_fn=_heed_signals,
     )
     if when == "the vault is made":
         proc.stdin.write(small.key.encode())
@@ -522,7 +524,7 @@ def _in_terminal(small: Drive, *typed: bytes) -> tuple[str, int, bool]:
     outer, inner = pty.openpty()
 
     def own_terminal() -> None:
-        _heed_ctrl_c()
+        _heed_signals()
         os.setsid()
         fcntl.ioctl(inner, termios.TIOCSCTTY, 0)
 

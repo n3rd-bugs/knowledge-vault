@@ -311,9 +311,11 @@ def test_a_database_that_does_not_come_up_ends_the_trial(rig):
     assert "the database says why" in done.stderr and rig.nothing_left()
 
 
-def _heed_ctrl_c() -> None:
-    """A test run in the background ignores SIGINT, and so would everything it starts."""
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
+def _heed_signals() -> None:
+    """A test run in the background ignores SIGINT, one under nohup SIGHUP, and so would everything
+    it starts."""
+    for name in (signal.SIGINT, signal.SIGHUP):
+        signal.signal(name, signal.SIG_DFL)
 
 
 def _started(rig: Rig) -> subprocess.Popen:
@@ -323,7 +325,7 @@ def _started(rig: Rig) -> subprocess.Popen:
         env=rig.env | {"STUB_HANG": "1"},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        preexec_fn=_heed_ctrl_c,
+        preexec_fn=_heed_signals,
     )
     for _ in range(600):
         if (rig.stub / "hangs").exists():
@@ -359,7 +361,7 @@ def test_ctrl_c_in_the_shell_of_the_copy_ends_only_the_command_there(rig):
     outer, inner = pty.openpty()
 
     def own_terminal() -> None:
-        _heed_ctrl_c()
+        _heed_signals()
         os.setsid()
         fcntl.ioctl(inner, termios.TIOCSCTTY, 0)
 

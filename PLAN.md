@@ -355,10 +355,11 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
 On weekdays it starts nothing new after noon. At the weekend it reads until the queue is empty, at the latest until
 `KB_DRAIN_WEEKEND_TAIL_HOURS` (10) before Monday, then does everything else once, so that the report is written and
 Monday's pass can start. A pass that begins after that hour is Monday's pass, early. Topic summaries get at most
-`KB_SUMMARY_MINUTES` (120) of a pass, those that somebody read first. It pauses on battery. What is left
-waits for the next night. The report says why a step stopped early and how much it left, triage included (time
-limit, battery, its share of the tail, a model that does not answer, no usable replies). Limits, models and
-measurements: [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
+`KB_SUMMARY_MINUTES` (120) of a pass, those that somebody read first. It pauses on battery: while the house is cut off
+from the grid, also when the sun charges the battery meanwhile (`power_rules.py`). What is left waits for the next
+night. The report says why a step stopped early and how much it left, triage included (time limit, battery, its share of
+the tail, a model that does not answer, no usable replies). Limits, models and measurements:
+[docs/DATA_FLOW.md](docs/DATA_FLOW.md).
 
 ### 7.4 Review
 

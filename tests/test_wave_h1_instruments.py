@@ -692,6 +692,6 @@ def test_power_rules_docstring_carries_the_measured_distribution_and_no_constant
     assert "no overlap in the measured history" not in doc, "the first cut's claim is retracted"
     assert "23 off-grid-signature runs" in doc and "15 of them only 3-13 rows" in doc
     assert "12 one/two-row grid-tied matches" in doc and "ONE row (2 vs 3)" in doc
-    assert "not confirmed outages" in doc and "running_state" in doc
+    assert "not confirmed outages" in doc and "system_state_code" in doc
     assert power_rules.OFFGRID_CONSECUTIVE_ROWS == 3, "a docstring edit moves no constant"
     assert settings.kb_power_window == 5 or isinstance(settings.kb_power_window, int)

@@ -110,8 +110,9 @@ def verdicts() -> dict[int, bool]:
     """What strong models said about notes in review batches (:mod:`kbcore.review_verdicts`), the
     latest word on each: ``keep`` and ``confirm`` are lasting, ``noise`` and ``old`` are not.
     ``wrong`` and ``dup`` say nothing about it. A word counts only while what its batch did stands.
-    To ask which batches were taken back is not enough: the next decision on a row, whoever makes
-    it, writes over that."""
+    To ask which batches were taken back is not enough: another batch, a dismissal and the night
+    write over that. The words are those of the models: what a person decides later about a note,
+    also the no to one that was worth a yes, does not change them."""
     with connect() as conn:
         rows = conn.execute(
             """

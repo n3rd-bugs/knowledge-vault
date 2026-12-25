@@ -223,6 +223,14 @@ def test_what_was_taken_back_stays_out_when_the_owner_decides_by_hand():
     assert lasting.verdicts() == {}
 
 
+def test_the_owners_answer_to_a_note_worth_a_yes_changes_no_word():
+    (confirmed, q_confirmed), (refused, q_refused) = note("confirmed"), note("refused")
+    _judged({confirmed: "confirm: useful", refused: "confirm: useful"})
+    review.promote(q_confirmed)
+    review.reject(q_refused)
+    assert lasting.verdicts() == {confirmed: True, refused: True}
+
+
 def test_a_row_that_waits_for_a_yes_speaks_for_the_batch_that_asks_for_it():
     """An older batch is finished after that one, and then taken back."""
     item, _qid = note("judged twice")

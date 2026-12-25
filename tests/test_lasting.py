@@ -797,7 +797,7 @@ def test_learn_writes_nothing_without_apply(few, tmp_path, monkeypatch):
     marks.write_text("\n".join(lines))
     before = everything()
     dry = _kb("learn", "--marks", marks)
-    assert (_rows(), everything()) == (0, before)
+    assert (_rows(), everything()) == (0, before) and len(dry.splitlines()) == 9
     assert dry.startswith(
         "learned from 12 marked notes (6 lasting, 6 others) and 0 notes of review batches\n"
         "judged on the marked notes alone: area under the curve "
@@ -820,6 +820,26 @@ def test_learn_writes_nothing_without_apply(few, tmp_path, monkeypatch):
     monkeypatch.setattr(lasting, "ENOUGH", 7)
     assert "There are 6 lasting ones and 6 others" in _kb("learn", "--apply", exit_code=1)
     assert _rows() == 1
+
+
+def test_learn_says_what_it_could_not_use(few, tmp_path):
+    """Marks that taught nothing, and open machine notes that no floor knows of yet."""
+    marks = tmp_path / "marks.jsonl"
+    bare = _plant([None] * 2) + _plant([[1.0] * DIM], model="another-model")
+    _plant([[1.0] * DIM], ord_=1)  # only a later part of it has a vector
+    _plant([None], trust="verified")
+    _plant([None], said_by="owner")
+    _plant([None], status="archived")
+    given = few | dict.fromkeys(bare[1:], True) | {10**6: False}
+    marks.write_text("\n".join(json.dumps({"id": i, "lasting": x}) for i, x in given.items()))
+    idle = f"3 marks taught nothing: their notes have no vector of {settings.kb_embed_model}, "
+    open_ = f"4 open machine notes have no vector of {settings.kb_embed_model} yet. "
+    end = [idle + "or are not there", open_ + "Learn again once they have"]
+    assert _kb("learn", "--marks", marks, "--apply").splitlines()[-3:-1] == end
+    assert _kb("learn").splitlines()[-3:-1] == end, "the marks of the time before count too"
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'archived' WHERE id <> ALL(%s)", (list(few),))
+    assert _kb("learn").splitlines()[-2] == end[0]
 
 
 def test_show_prints_how_much_of_each_kind_goes():

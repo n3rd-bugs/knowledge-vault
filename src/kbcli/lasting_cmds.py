@@ -19,7 +19,10 @@ lasting_app = typer.Typer(
     "machine notes, those that score lowest, make room for the next ones. It is far from sure: "
     "with 30, the recommended share, half of the misleading lines go, and with them about one "
     "helpful line in seventeen. So no note is archived or changed for its score, a search "
-    "still finds every one, and it is off by default.",
+    "still finds every one, and it is off by default.\n\n"
+    "But a note that makes room does not count as read. When nobody finds it another way either, "
+    "the night archives it after KB_ARCHIVE_AFTER_DAYS, and may carry out a verdict of the local "
+    "model on it, which a reading holds back for 30 days (kb review undo-auto takes it back).",
     no_args_is_help=True,
 )
 
@@ -52,6 +55,16 @@ def learn_cmd(
     except KBError as e:
         fail(e)
     typer.echo(_figures(learned.figures))
+    if learned.idle:
+        typer.echo(
+            f"{learned.idle:,} marks taught nothing: their notes have no vector of "
+            f"{learned.embed_model}, or are not there"
+        )
+    if learned.bare:
+        typer.echo(
+            f"{learned.bare:,} open machine notes have no vector of {learned.embed_model} yet. "
+            "Learn again once they have"
+        )
     typer.echo(_setting() if apply else "Nothing is written. --apply uses it from now on.")
 
 

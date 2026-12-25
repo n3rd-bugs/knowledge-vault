@@ -453,17 +453,20 @@ The score is far from sure. A lasting note has a higher one than another note in
 With a share of 30, the recommended one, 188 real prompts brought 46 misleading lines instead of 95, but also 131
 helpful ones instead of 139: about one in seventeen goes with the misleading ones. So no note is archived or changed for
 its score, a search still finds every one, and the setting is off by default. If the scores cannot be read, every note
-keeps its place.
+keeps its place. But a note that makes room does not count as read. When nobody finds it another way either, the night
+archives it after `KB_ARCHIVE_AFTER_DAYS` like any other (§7.3), and may carry out a verdict of the local model on it,
+which a reading holds back for 30 days (§7.4; `kb review undo-auto` takes that back).
 
 `kb lasting learn --marks FILE` learns the line from the marks in a file (`{"id": 123, "lasting": true}` in each line),
 from those of every learning before, and from the verdicts of review batches (§7.4: `keep` and `confirm`, `noise` and
 `old`) that were not taken back. On a note that has both, the mark counts. The marks and the verdicts have a centre
 each, because batches take the most shown notes first: with one centre for all, another share of `keep` would teach the
-line which notes are shown, and not which ones last. It prints how well the line does on notes that it has not learned
-from, and stores it only with `--apply`. `kb lasting show` prints that again with the setting, `--lowest N` names the
-notes with the lowest score among those that were shown in the last 30 days, and `--item ID` says where one lies. What
-was learned holds for one embedder. After a change of the embedder no note makes room until `kb lasting learn --apply`
-has run.
+line which notes are shown, and not which ones last. For the same reason only marks are judged, and 100 of each kind are
+needed. It prints how well the line does on marks that it has not learned from, and stores it only with `--apply`. It
+also says how many marks taught nothing and how many open machine notes have no vector of the present embedder yet, if
+there are any. `kb lasting show` prints the figures again with the setting, `--lowest N` names the notes with the lowest
+score among those that were shown in the last 30 days, and `--item ID` says where one lies. What was learned holds for
+one embedder. After a change of the embedder no note makes room until `kb lasting learn --apply` has run.
 
 **How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
 (`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder

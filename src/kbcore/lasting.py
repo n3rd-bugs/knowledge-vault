@@ -41,16 +41,17 @@ ENOUGH = 100
 #: What tells the state of a day is still of use right after it.
 YOUNG = timedelta(days=3)
 
-# The open machine notes with the vector of their first chunk. An answer of the owner is none.
-_NOTES = """
+# An open machine note. An answer of the owner is none.
+_OPEN = "i.status = 'active' AND s.trust = 'unverified' AND NOT (i.meta ? 'said_by')"
+# These notes with the vector of their first chunk.
+_NOTES = f"""
     notes AS (
       SELECT i.id, i.project, i.title, i.created_at, c.embedding
       FROM items i
       JOIN sources s ON s.id = i.source_id
       JOIN chunks c ON c.item_id = i.id AND c.ord = 0
-      WHERE i.status = 'active' AND s.trust = 'unverified' AND NOT (i.meta ? 'said_by')
-        AND c.embed_model = %(model)s AND c.embedding IS NOT NULL
-    )"""
+      WHERE {_OPEN} AND c.embed_model = %(model)s AND c.embedding IS NOT NULL
+    )"""  # noqa: S608 — a constant fragment
 _NEWEST = """
     newest AS (
       SELECT * FROM lasting_models WHERE embed_model = %(model)s ORDER BY id DESC LIMIT 1
@@ -67,6 +68,8 @@ class Learned:
     good: list[int]  # the marks that were handed in for it
     other: list[int]
     figures: dict[str, Any]  # of kbcore.lasting_fit.Fit
+    idle: int  # marks that taught nothing: their note has no vector of the embedder, or is gone
+    bare: int  # open machine notes without a vector of it, which no floor knows of
 
 
 class Newest(NamedTuple):
@@ -173,6 +176,8 @@ def learn(marks: dict[int, bool]) -> Learned:
         good=sorted(item_id for item_id, lasts in marks.items() if lasts),
         other=sorted(item_id for item_id, lasts in marks.items() if not lasts),
         figures=fit.figures(floors),
+        idle=len(marked) - len(taught),
+        bare=_bare(),
     )
 
 
@@ -222,6 +227,20 @@ def _vectors(ids: Collection[int]) -> list[tuple[int, bytes]]:
             "AND embedding IS NOT NULL ORDER BY item_id",
             {"ids": list(ids), "model": settings.kb_embed_model},
         ).fetchall()
+
+
+def _bare() -> int:
+    """How many open machine notes have no vector of the present embedder."""
+    with connect() as conn:
+        return conn.execute(
+            f"""
+            SELECT count(*) FROM items i JOIN sources s ON s.id = i.source_id
+            WHERE {_OPEN} AND NOT EXISTS (
+              SELECT 1 FROM chunks c WHERE c.item_id = i.id AND c.ord = 0
+                AND c.embed_model = %(model)s AND c.embedding IS NOT NULL)
+            """,  # noqa: S608 — a constant fragment
+            {"model": settings.kb_embed_model},
+        ).fetchone()[0]
 
 
 def _floors(lines: list[list[float]]) -> list[list[float]]:

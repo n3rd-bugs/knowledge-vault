@@ -160,12 +160,13 @@ if [[ "${WHOLE}" == ok ]]; then
   { grep -vE "${servers}" "${OPEN}/settings/.env" || true; grep -E "${servers}" "${ENV_FILE}" || true; } > "${OPEN}/env"
   mv -- "${OPEN}/env" "${OPEN}/settings/.env"
   LOG="${TRIAL_DIR}/log.txt"
-  before="$(tail -n 1 -- "${LOG}" 2>/dev/null || true)"
+  before="$(grep -c '' "${LOG}" 2>/dev/null || true)"
   step bash "${REPO_DIR}/scripts/trial.sh" --dump "${OPEN}/kb-${NIGHT}.sql.zst" \
     --raw "${OPEN}/$(basename "${RAW}" .age)" --settings "${OPEN}/settings" || true
-  after="$(tail -n 1 -- "${LOG}" 2>/dev/null || true)"
-  [[ "${after}" != "${before}" ]] || refuse "the trial did not begin"
-  case "${after##* verdict=}" in
+  # The number of its lines, not the last one: that one is the same after two trials in one second.
+  [[ "$(grep -c '' "${LOG}" 2>/dev/null || true)" != "${before}" ]] || refuse "the trial did not begin"
+  verdict="$(tail -n 1 -- "${LOG}")"
+  case "${verdict##* verdict=}" in
     ok) RESULT=pass ;;
     "cut off") refuse "the trial was cut off" ;;
   esac

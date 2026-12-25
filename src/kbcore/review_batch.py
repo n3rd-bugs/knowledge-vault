@@ -162,7 +162,7 @@ def may_see(reader: str) -> list[str] | None:
         raise InvalidOperation(f"the reader is one of {', '.join(READERS)}, not {reader!r}")
     if reader == CLAUDE:
         return None
-    if not settings.review_codex_projects:
+    if settings.review_codex_projects == []:
         raise InvalidOperation(
             "Codex may see no project yet: the owner names them in KB_REVIEW_CODEX_PROJECTS"
         )

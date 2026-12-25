@@ -350,7 +350,8 @@ class Settings(SettingsViews, LLMSettings, FleetSettings, PowerSettings, BaseSet
     # The KB calls no such model itself. This is the most notes one text may hold; 0 switches
     # `kb review batch`, `kb review verdicts` and their two MCP tools off.
     kb_review_batch_max: int = 200
-    # The projects whose notes may go to Codex (OpenAI) this way, comma separated. Empty = none.
+    # The projects whose notes may go to Codex (OpenAI) this way, comma separated, or * for all of
+    # them. Empty = none.
     kb_review_codex_projects: str = ""
     # Search-quality regression sentinel (§8): the nightly consolidation replays
     # the golden retrieval eval and flags a hit@5/MRR drop vs the prior run. Set

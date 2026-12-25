@@ -590,7 +590,7 @@ machine notes into a private text, the most shown first, each with its quote and
 project that are confirmed or older. Left out are the sides of an open contradiction, what the night takes out itself,
 and notes that quote a question of the search test. One row in ten is settled already and has a known answer, which
 nothing in the text shows: the note is of the last 90 days, and a person, an earlier batch or the local model decided.
-Claude may see every project, Codex only those in `KB_REVIEW_CODEX_PROJECTS` (default none).
+Claude may see every project, Codex only those in `KB_REVIEW_CODEX_PROJECTS` (default none, `*` = all).
 A batch changes no note, and keeps its rows for a day. One that was left without an answer is handed out again; when
 the command or the owner (`--refuse`) refuses an answer, the notes are free again after that day.
 

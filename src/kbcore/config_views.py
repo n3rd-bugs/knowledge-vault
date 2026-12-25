@@ -94,9 +94,11 @@ class SettingsViews:
         return [u.strip() for u in self.kb_oauth_redirects.split(",") if u.strip()]
 
     @property
-    def review_codex_projects(self) -> list[str]:
-        """`KB_REVIEW_CODEX_PROJECTS` parsed: whose notes Codex may read in a review batch."""
-        return [p.strip() for p in self.kb_review_codex_projects.split(",") if p.strip()]
+    def review_codex_projects(self) -> list[str] | None:
+        """`KB_REVIEW_CODEX_PROJECTS` parsed: whose notes Codex may read in a review batch.
+        None: those of every project, for which the line has a `*`."""
+        named = [p.strip() for p in self.kb_review_codex_projects.split(",") if p.strip()]
+        return None if "*" in named else named
 
     @property
     def embed_url(self) -> str:

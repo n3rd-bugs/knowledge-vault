@@ -174,7 +174,7 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   that your sessions see most, and keeps a note or takes it out; confirming one is left to you. The commands behind
   it: `kb review batch` writes the notes into a private text for the model to judge, `kb review verdicts <code>
   --by <model>` says what its answer would do and does it with `--apply`, `kb review batches` lists all batches, and
-  `kb review undo-auto --batch <code>` takes one back. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS`.
+  `kb review undo-auto --batch <code>` takes one back. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS` (`*` = all).
   On claude.ai, on the phone and on other machines the same goes with `kb_review_batch` and `kb_review_verdicts`.
 
 ### Claude Code session hooks (both directions)

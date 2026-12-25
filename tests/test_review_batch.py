@@ -599,6 +599,15 @@ def test_codex_sees_only_the_projects_that_the_owner_named(monkeypatch):
         review_batch.open_batch(reader="gemini")
 
 
+def test_a_star_lets_codex_see_every_project(monkeypatch):
+    notes = {note("open", project="acme")[0], note("closed", project="globex")[0]}
+    monkeypatch.setattr(settings, "kb_review_codex_projects", "acme, *")
+    batch = review_batch.open_batch(reader="codex")
+    assert set(stamps(batch.code)) == notes
+    assert {s["reader"] for s in stamps(batch.code).values()} == {"codex"}
+    assert kb_review("batch", "--for", "codex").startswith("nothing to judge: no machine note")
+
+
 def test_a_server_for_public_projects_shows_its_owner_no_others(monkeypatch):
     set_project("acme", public=True)
     set_project("globex", public=False)

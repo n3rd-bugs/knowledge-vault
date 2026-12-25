@@ -161,9 +161,9 @@ ln -sfn ~/kb/repo/contrib/claude/kb-triage ~/.claude/skills/kb-triage
 ln -sfn ~/kb/repo/contrib/claude/kb-triage/kb-judge.md ~/.claude/agents/kb-judge.md
 ```
 
-Claude Code asks before it runs a command, and before it touches files outside the folder that you work in. To let it go
-from batch to batch without these questions, add four lines to `permissions.allow` in `~/.claude/settings.json`. The
-skill itself still shows you what the first batch would do, and waits for your yes:
+Claude Code asks before it runs a command, and before it touches files outside the folder that you work in. To do
+without these questions, add four lines to `permissions.allow` in `~/.claude/settings.json`. The skill itself still
+shows you what each batch would do, and waits for your yes:
 
 ```json
 "Bash(uv run --directory ~/kb/repo kb review batch *)",
@@ -173,7 +173,7 @@ skill itself still shows you what the first batch would do, and waits for your y
 ```
 
 Codex can do the same. What it reads goes to OpenAI, so it gets notes only of the projects that you name in `.env`, for
-example `KB_REVIEW_CODEX_PROJECTS=acme,globex`:
+example `KB_REVIEW_CODEX_PROJECTS=acme,globex`, or `*` for all of them:
 
 ```bash
 mkdir -p ~/.codex/skills

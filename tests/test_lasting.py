@@ -309,16 +309,20 @@ def test_the_latest_word_on_a_note_counts(monkeypatch):
 # --- learning ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("words", [0, 12])
 @pytest.mark.parametrize(("notes", "width"), [(30, 50), (50, 30)])
-def test_both_ways_of_solving_give_the_same_line(notes, width):
-    rows, kinds = np.random.default_rng(7).normal(size=(notes, width)), np.arange(notes) % 3 == 0
-    z, t = rows - rows.mean(axis=0), np.where(kinds, 1.0, -1.0)
-    t -= t.mean()
-    ridge = lasting_fit.RIDGE
-    by_notes = z.T @ np.linalg.solve(z @ z.T + ridge * np.eye(notes), t)
-    by_width = np.linalg.solve(z.T @ z + ridge * np.eye(width), z.T @ t)
-    for found in (by_notes, by_width):
-        assert np.allclose(lasting_fit.line(rows, kinds), found / np.linalg.norm(found))
+def test_both_ways_of_solving_give_the_same_line(notes, width, words):
+    """A centre is a column of ones that costs nothing. The marks have one, and the words of
+    review batches, which lie elsewhere and say something else more often, have their own."""
+    n = np.arange(notes)
+    marked, kinds = n >= words, np.where(n >= words, n % 3 == 0, n % 4 > 0)
+    rows = np.random.default_rng(7).normal(size=(notes, width)) + 5 * marked[:, None]
+    centres = np.column_stack([marked, ~marked] if words else [marked])
+    wide = np.hstack([rows, centres])
+    ridge = np.diag([lasting_fit.RIDGE] * width + [0] * centres.shape[1])
+    found = np.linalg.solve(wide.T @ wide + ridge, wide.T @ np.where(kinds, 1, -1))[:width]
+    line = lasting_fit.line(rows, kinds, marked)
+    assert np.allclose(line, found / np.linalg.norm(found))
 
 
 def test_a_vector_counts_by_its_direction_and_equal_scores_count_half():
@@ -332,7 +336,8 @@ def test_the_figures_come_from_notes_that_the_line_has_not_seen():
     rng = np.random.default_rng(5)
     kinds = rng.permutation([True] * 200 + [False] * 300)
     rows = rng.normal(size=(500, 600)).astype(">f4")
-    fit = lasting_fit.Fit([struct.pack("!hh", 600, 0) + row.tobytes() for row in rows], kinds)
+    sent = [struct.pack("!hh", 600, 0) + row.tobytes() for row in rows]
+    fit = lasting_fit.Fit(sent, kinds, [True] * 500)
     by_heart = rows @ np.array(fit.lines[0])
     assert lasting_fit._area(by_heart[kinds], by_heart[~kinds]) > 0.95
 
@@ -351,7 +356,7 @@ def test_the_figures_are_those_of_all_five_parts():
     kinds = [True, False] * 10
     sent = [struct.pack("!hh2f", 2, 0, 1 if lasts else -1, 0) for lasts in kinds]
     for turned in range(1, 6):
-        fit = lasting_fit.Fit(sent, kinds)
+        fit = lasting_fit.Fit(sent, kinds, [True] * 20)
         fit.lines[turned] = [-1.0, 0.0]
         found = fit.figures([[0.0] * 50] * 6)
         assert found["area"] == 0.8
@@ -400,6 +405,40 @@ def test_a_planted_direction_is_found_again(monkeypatch):
         lasting.learn(one_short)
 
 
+def _said(monkeypatch, words: dict[int, bool]) -> None:
+    """Review batches said this."""
+    monkeypatch.setattr(lasting, "verdicts", lambda: words)
+
+
+@pytest.mark.parametrize("kept", [180, 20])
+def test_words_that_lean_to_one_side_do_not_teach_which_notes_are_shown(monkeypatch, kept):
+    """Batches take the most shown notes first. Here all of those have a topic of their own, the
+    second axis, and a batch kept nine of ten of them, or one of ten."""
+    marks = _marked(120)
+    vectors = np.random.default_rng(4).normal(size=(200, DIM))
+    vectors[:, 1] += 9
+    vectors[:kept, 0] += 3
+    vectors[kept:, 0] -= 3
+    ids = _plant(vectors.tolist())
+    alone = lasting.learn(marks).direction
+    _said(monkeypatch, dict.fromkeys(ids[:kept], True) | dict.fromkeys(ids[kept:], False))
+    learned = lasting.learn(marks).direction
+    assert abs(learned[1]) < 0.05, "with one centre for all it is 0.22"
+    assert learned[0] > alone[0] + 0.01, "what they say about the notes themselves counts"
+
+
+@pytest.mark.parametrize("words", [1, 150])
+def test_words_of_one_kind_teach_nothing_and_break_nothing(monkeypatch, words):
+    marks = _marked(120)
+    ids = _plant(np.random.default_rng(4).normal(size=(words, DIM)).tolist())
+    alone = lasting.learn(marks)
+    for kind in (True, False):
+        _said(monkeypatch, dict.fromkeys(ids, kind))
+        learned = lasting.learn(marks)
+        assert np.allclose(learned.direction, alone.direction)
+        assert np.allclose(learned.floors, alone.floors)
+
+
 def test_it_needs_enough_notes_of_each_kind_with_a_vector(monkeypatch):
     marks = _marked(5) | dict.fromkeys(_plant([[1.0] * DIM] * 2), False)
     monkeypatch.setattr(lasting, "ENOUGH", 6)
@@ -435,19 +474,19 @@ def used(monkeypatch) -> dict[int, bool]:
     return marks
 
 
-def test_a_new_mark_beats_a_verdict_and_that_beats_an_earlier_mark(few, used):
-    earlier, judged, marked = (note(name)[0] for name in ("earlier", "judged", "marked"))
-    three = dict.fromkeys((earlier, judged, marked), True)
-    lasting.save(lasting.learn(few | three))
-    code = _judged({earlier: "wrong: no", judged: "old: over", marked: "old: over"})
+def test_a_new_mark_beats_an_earlier_one_and_each_of_them_the_word_of_a_batch(few, used):
+    earlier, marked, judged, wrong = (note(n)[0] for n in ("earlier", "marked", "judged", "wrong"))
+    lasting.save(lasting.learn(few | {earlier: True, marked: False}))
+    words = dict.fromkeys((earlier, marked, judged), "old: over") | {wrong: "wrong: no"}
+    code = _judged(words)
     learned = lasting.learn({marked: True})
-    assert used == few | three | {judged: False}
+    assert used == few | {earlier: True, marked: True, judged: False}
     assert learned.figures["lasting"] + learned.figures["others"] == len(used)
 
     lasting.save(learned)
     review_apply.undo_auto_applied(batch=code)
     lasting.learn({})
-    assert used == few | three, "what the batch said is not among the marks that a row keeps"
+    assert used == few | {earlier: True, marked: True}, "a row keeps no word of a batch"
 
 
 def test_the_newest_row_of_the_present_embedder_counts(few, used, monkeypatch):

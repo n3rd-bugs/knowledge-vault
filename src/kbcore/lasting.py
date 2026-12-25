@@ -140,14 +140,15 @@ def verdicts() -> dict[int, bool]:
 
 
 def learn(marks: dict[int, bool]) -> Learned:
-    """Learn the line from ``marks``, the :func:`verdicts` and the marks of the rows so far, of
-    whatever embedder. Where they disagree about a note, the first of these counts. Reads only."""
+    """Learn the line from ``marks``, those of the rows so far, of whatever embedder, and the
+    :func:`verdicts`. Where they disagree about a note, the first of these counts. Reads only."""
     scope.require_owner(_LEARNING)
     # One core is enough, and numpy would take all of them (as in kbcore.lead_pairs).
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     from kbcore.lasting_fit import Fit
 
-    known = _marks_before() | verdicts() | marks
+    marked = _marks_before() | marks
+    known = verdicts() | marked
     vectors = _vectors(known)
     kinds = [known[item_id] for item_id, _ in vectors]
     good, other = kinds.count(True), kinds.count(False)
@@ -156,7 +157,9 @@ def learn(marks: dict[int, bool]) -> Learned:
             f"learning needs {ENOUGH} marked notes of each kind with a vector of "
             f"{settings.kb_embed_model}. There are {good} lasting ones and {other} others"
         )
-    fit = Fit([vector for _, vector in vectors], kinds)
+    fit = Fit(
+        [vector for _, vector in vectors], kinds, [item_id in marked for item_id, _ in vectors]
+    )
     floors = _floors(fit.lines)
     return Learned(
         embed_model=settings.kb_embed_model,

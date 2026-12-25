@@ -19,14 +19,16 @@ SHARES = (10, 20, 30, 40, 50)
 class Fit:
     """Lines learned from marked notes: the first from all of them, and one for each part, learned
     without the notes of that part. The figures come from the latter, each judging its own part,
-    so no note is judged by a line that has seen it."""
+    so no note is judged by a line that has seen it. ``marked`` is false for a note that no person
+    marked: what is said about it are the words of a review batch."""
 
-    def __init__(self, vectors: list[bytes], lasting: list[bool]) -> None:
+    def __init__(self, vectors: list[bytes], lasting: list[bool], marked: list[bool]) -> None:
         self._rows, self._lasting = unit_rows(vectors), np.array(lasting)
-        self._part = _parts(self._lasting)
+        self._marked, self._part = np.array(marked), _parts(self._lasting)
         without = [self._part != n for n in range(PARTS)]
-        found = [line(self._rows, self._lasting)]
-        found += [line(self._rows[some], self._lasting[some]) for some in without]
+        known = self._rows, self._lasting, self._marked
+        found = [line(*known)]
+        found += [line(*(each[some] for each in known)) for some in without]
         self.lines: list[list[float]] = [each.tolist() for each in found]
 
     def figures(self, floors: list[list[float]]) -> dict[str, Any]:
@@ -60,11 +62,19 @@ def unit_rows(vectors: list[bytes]) -> np.ndarray:
     return rows / length
 
 
-def line(rows: np.ndarray, lasting: np.ndarray) -> np.ndarray:
-    """Where the lasting notes lie, seen from the others: a ridge regression of +1 and -1."""
-    z = rows - rows.mean(axis=0)
-    t = np.where(lasting, 1.0, -1.0)
-    t -= t.mean()
+def line(rows: np.ndarray, lasting: np.ndarray, marked: np.ndarray) -> np.ndarray:
+    """Where the lasting notes lie, seen from the others: a ridge regression of +1 and -1.
+
+    The marks and the words of review batches have a centre each. Batches take the most shown
+    notes first. With one centre, words that lean more to one side than the marks do would teach
+    which notes are shown, and not which ones last."""
+    z, t = rows.copy(), np.where(lasting, 1.0, -1.0)
+    for source in (marked, ~marked):
+        if len(np.unique(t[source])) == 2:
+            z[source] -= z[source].mean(axis=0)
+            t[source] -= t[source].mean()
+        else:  # of one kind only, or none: it cannot tell the kinds apart
+            z[source] = t[source] = 0
     notes, width = z.shape
     if notes < width:  # the smaller system of equations; the other one gives the same line
         found = z.T @ np.linalg.solve(z @ z.T + RIDGE * np.eye(notes), t)

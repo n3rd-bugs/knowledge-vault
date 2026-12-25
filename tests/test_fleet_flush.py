@@ -679,7 +679,8 @@ def test_digest_alert_and_fact_lines_exact_ascii():
         "FLEET SILENT: rm1 (last flush 4.1d ago, 12 sessions/30d)",
         "RESEND GUARD: refused 212 rows/13.4 MB to date from rm1"
         " - a box is resending; check its offsets",
-        "QUEUE DEPTH: 16400 pending (82% of 20000 cap) - the drain is falling behind",
+        "QUEUE DEPTH: 16400 pending (82% of 20000 cap) - at 100% new text is refused:"
+        " give the pass more hours or raise KB_INGEST_MAX_PENDING",
         "drained: 4",
         "fleet: usama-server 2.1h, rm1 9.4h, win-laptop 31.0h, box4 50.0h +1",
         "resend guard: overlap rows 1",
@@ -763,6 +764,8 @@ def test_resend_below_the_alert_threshold_is_a_fact(monkeypatch):
     assert hasattr(ingest_queue, "MAX_PENDING") and digest_fleet_lines.MAX_PENDING == 20_000
     assert digest_fleet_lines.queue_depth_line(15_999) is None
     assert digest_fleet_lines.queue_depth_line(16_000).startswith("QUEUE DEPTH: 16000 pending (80%")
+    full = digest_fleet_lines.queue_depth_line(20_000)
+    assert full is not None and "cap) - new text is refused: give the pass more hours" in full
 
 
 @pytest.mark.parametrize(

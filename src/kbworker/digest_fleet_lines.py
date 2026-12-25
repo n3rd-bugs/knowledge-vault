@@ -201,15 +201,17 @@ def resend_guard_alert(summary: Any) -> str | None:
 
 
 def queue_depth_line(pending: Any) -> str | None:
-    """``QUEUE DEPTH: 16400 pending (82% of 20000 cap) - the drain is falling behind``."""
+    """``QUEUE DEPTH: 16400 pending (82% of 20000 cap) - at 100% new text is refused: ...``. It
+    names the consequence: "the drain is falling behind" was read three times and passed over."""
     if not is_num(pending):
         return None
     if not MAX_PENDING or pending < QUEUE_DEPTH_ALERT_SHARE * MAX_PENDING:
         return None
     pct = 100.0 * float(pending) / MAX_PENDING
+    refused = "new text is refused" if pending >= MAX_PENDING else "at 100% new text is refused"
     return (
-        f"QUEUE DEPTH: {int(pending)} pending ({pct:.0f}% of {MAX_PENDING} cap)"
-        " - the drain is falling behind"
+        f"QUEUE DEPTH: {int(pending)} pending ({pct:.0f}% of {MAX_PENDING} cap) - {refused}:"
+        " give the pass more hours or raise KB_INGEST_MAX_PENDING"
     )
 
 

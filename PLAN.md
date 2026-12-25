@@ -338,11 +338,13 @@ something was sent. What the KB refuses stays in the hook's log in the KB's own 
 with the call to make when a token is missing or refused. A machine without `~/.claude/kb-flush.env` sends nothing and
 asks for nothing, so moving that file away stops all of it: a transfer that is running then ends with the piece that
 it sends, a session that waits for mail stops waiting, and an update writes no new file. The text is scrubbed and
-queued at once, without the graphics card. At night language models extract items with a word-for-word quote. A quote
-too short to point at one passage is refused, and so is a repaired one that differs from the source in a number or a
-negation (`quote_rules.py`). An item that only an additional model found is stored only if the main model finds it in
-the text again (`judging.py`): by one question that it thinks about, or by short ones (`KB_JUDGE_QUICK`). The
-survivors are stored as `unverified` and go to the review queue. The models read what a person or an agent said: the
+queued at once, without the graphics card. When `KB_INGEST_MAX_PENDING` pieces wait (20,000; 0 = no limit), new ones are
+refused with 429 and stay on the machines, whose hooks try again; the morning push warns from 80 % on. At night language
+models extract items with a word-for-word quote. A quote too short to point at one passage is refused, and so is a
+repaired one that differs from the source in a number or a negation (`quote_rules.py`). An item that only an additional
+model found is stored only if the main model finds it in the text again (`judging.py`): by one question that it thinks
+about, or by short ones (`KB_JUDGE_QUICK`). The survivors are stored as `unverified` and go to the review queue.
+The models read what a person or an agent said: the
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
 session), the answers in a question dialog, and the summary after a compaction. Where somebody typed a login into a
 dialog, that sentence is hidden from them: whatever has the form of a password or a PIN, with a word for one near it or

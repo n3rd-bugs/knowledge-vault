@@ -95,6 +95,10 @@ one job, never a cross-project blend. A session that is never quiet (always-on)
 drains once its oldest row has waited `COALESCE_MAX_WAIT_HOURS` (20 h): one piece
 a night, and rows that land meanwhile wait for the next.
 
+When `KB_INGEST_MAX_PENDING` rows wait (20,000), the next one is refused with 429. Nothing is lost by
+that: the text stays on the machine that sent it, and its hooks try again. The morning push warns
+from 80 % on, and the page `/status` says that the queue is full.
+
 A fork of a session begins with a copy of everything that was said before, each record written
 anew with `forkedFrom` (the session and the message it was copied from), so no hash sees the
 copy. The rule instead (`kbcore.session_copies`): a copied record belongs to its original, if a

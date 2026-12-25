@@ -178,7 +178,7 @@ def enqueue(
             if origin is not None:
                 copied = queue_guard.copied_uri(guarded_uri)
                 return _refuse(conn, origin, kind=queue_guard.KIND_COPIED, uri=copied, **refuse_kw)
-    if ingest_queue.queue_depth() >= ingest_queue.MAX_PENDING:
+    if ingest_queue.is_full():
         raise ingest_queue.QueueFull("ingest queue is full; try again after the nightly drain")
     clean, redactions = scrub_lines(content)
     content_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()

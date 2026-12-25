@@ -15,6 +15,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 
@@ -55,7 +56,7 @@ logger = logging.getLogger("kbcore.ingest_queue")
 
 QUEUE_KINDS = ("session", "memory")
 MAX_CONTENT_BYTES = 1_000_000  # ~1 MB cap on a single submission
-MAX_PENDING = 5_000  # aggregate cap: refuse new submissions when the backlog is this deep
+MAX_PENDING = settings.kb_ingest_max_pending  # new submissions are refused when so many wait
 # A failed row is re-drained until it has been tried this many times, then left
 # permanently 'failed'. Self-heals a transient DB/OOM failure without any
 # operator requeue tool; a genuinely-bad row stops after a bounded few attempts.
@@ -197,6 +198,11 @@ def queue_depth(before: datetime | None = None) -> int:
         sql = "SELECT count(*) FROM ingest_queue WHERE status = 'pending' AND created_at < %s"
         row = conn.execute(sql, (before or datetime.max.replace(tzinfo=UTC),)).fetchone()
     return int(row[0])
+
+
+def is_full() -> bool:
+    """Whether a new submission is refused (:class:`QueueFull`). A limit of 0 refuses none."""
+    return 0 < MAX_PENDING <= queue_depth()
 
 
 def pending(limit: int = 50) -> list[dict[str, Any]]:

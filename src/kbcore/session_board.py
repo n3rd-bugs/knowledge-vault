@@ -210,7 +210,7 @@ def _known(
 
 
 def _queue(now: datetime) -> tuple[str, bool]:
-    if ingest_queue.queue_depth() >= ingest_queue.MAX_PENDING:
+    if ingest_queue.is_full():
         return "The queue is full: new text is refused, and this list stands still.", True
     rows, size, oldest = queue_flow.waiting()
     if not rows:

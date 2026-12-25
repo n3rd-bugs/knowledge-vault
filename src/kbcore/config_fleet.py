@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -28,6 +28,10 @@ class FleetSettings(BaseSettings):
     # from the same submitter (a /branch or --fork-session copy of the transcript) is
     # refused too. Same-principal only — project-agnostic would refuse fixture reuse.
     kb_ingest_xsession_guard: bool = True
+    # So many pieces of conversations may wait to be read; then the KB refuses new ones (429) and
+    # they stay on the machines that sent them. The limit protects the disk: a piece is a third of
+    # a megabyte on average, one at most. 0 = no limit.
+    kb_ingest_max_pending: int = Field(default=20_000, ge=0)
     # A box with rows in the last 30 days but none in this many hours is named in the
     # digest as FLEET SILENT (evidence-of-work, no heartbeat endpoint).
     kb_fleet_silent_hours: int = 72

@@ -201,7 +201,7 @@ def resend_guard_alert(summary: Any) -> str | None:
 
 
 def queue_depth_line(pending: Any) -> str | None:
-    """``QUEUE DEPTH: 4123 pending (82% of 5000 cap) - the drain is falling behind``."""
+    """``QUEUE DEPTH: 16400 pending (82% of 20000 cap) - the drain is falling behind``."""
     if not is_num(pending):
         return None
     if not MAX_PENDING or pending < QUEUE_DEPTH_ALERT_SHARE * MAX_PENDING:

@@ -255,6 +255,14 @@ def test_enqueue_rejects_when_backlog_full(kb, monkeypatch):
         ingest_queue.enqueue("p", "second distinct submission text", kind="session")
 
 
+def test_the_limit_of_the_backlog_is_a_setting_and_zero_is_none(kb, monkeypatch):
+    assert ingest_queue.MAX_PENDING == settings.kb_ingest_max_pending == 20_000
+    ingest_queue.enqueue("p", "first submission text", kind="session")
+    monkeypatch.setattr(ingest_queue, "MAX_PENDING", 0)
+    assert ingest_queue.is_full() is False
+    assert ingest_queue.enqueue("p", "second distinct submission text", kind="session").id
+
+
 def test_rest_answers_a_full_backlog_with_a_uniform_429(kb, monkeypatch):
     """Wave S item S7: QueueFull -> 429 so the hook's retry set can tell 'wait' from
     'bad request' (a 400 must never be retried; a 429 is retried after a delay)."""

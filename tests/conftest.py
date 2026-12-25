@@ -390,6 +390,7 @@ _KB_TEST_TABLES = (
     "session_states",
     "said_passages",
     "said_rows",
+    "lasting_models",
 )
 
 

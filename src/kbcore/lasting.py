@@ -1,0 +1,211 @@
+"""kbcore.lasting — machine notes that were of use on one day only (PLAN.md §7.2).
+
+Many notes that the local model writes tell the state of a past day: a finished step, an old to-do
+list. No word in them says so reliably, but the vector that each note has anyway does, a little: a
+straight line through the vectors, learned from notes that readers marked, tells the two kinds
+apart. A note's SCORE is the cosine between the vector of its first chunk and that line. It is
+right about many notes together, not about a single one: none is archived or changed by it.
+
+* :func:`learn` reads only, :func:`save` writes one row of ``lasting_models``. The newest row of
+  the present embedder counts. No row is changed or removed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, NamedTuple
+
+from psycopg.types.json import Jsonb
+
+from kbcore import scope
+from kbcore.config import settings
+from kbcore.db import connect, transaction
+from kbcore.errors import InvalidOperation
+
+#: So many marked notes of each kind are needed.
+ENOUGH = 100
+
+# The open machine notes with the vector of their first chunk. An answer of the owner is none.
+_NOTES = """
+    notes AS (
+      SELECT i.id, i.project, i.title, i.created_at, c.embedding
+      FROM items i
+      JOIN sources s ON s.id = i.source_id
+      JOIN chunks c ON c.item_id = i.id AND c.ord = 0
+      WHERE i.status = 'active' AND s.trust = 'unverified' AND NOT (i.meta ? 'said_by')
+        AND c.embed_model = %(model)s AND c.embedding IS NOT NULL
+    )"""
+_NEWEST = """
+    newest AS (
+      SELECT * FROM lasting_models WHERE embed_model = %(model)s ORDER BY id DESC LIMIT 1
+    )"""
+
+
+@dataclass(frozen=True)
+class Learned:
+    """What one learning found, for :func:`save`."""
+
+    embed_model: str
+    direction: list[float]
+    floors: list[float]  # the first: 1 percent of the open machine notes score lower
+    good: list[int]  # the marks that were handed in, now or for an earlier row
+    other: list[int]
+    figures: dict[str, Any]  # of kbcore.lasting_fit.Fit
+
+
+class Newest(NamedTuple):
+    """The learning that counts."""
+
+    id: int
+    made_at: datetime
+    figures: dict[str, Any]
+
+
+# --- the marks -----------------------------------------------------------------
+
+
+def read_marks(text: str) -> dict[int, bool]:
+    """Marks from a file, one in a line: ``{"id": 123, "lasting": true}``."""
+    marks: dict[int, bool] = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            mark = json.loads(line)
+        except (ValueError, RecursionError):
+            mark = None
+        if not isinstance(mark, dict) or mark.keys() != {"id", "lasting"}:
+            mark = {"id": None, "lasting": None}
+        item_id, lasting = mark["id"], mark["lasting"]
+        if type(item_id) is not int or type(lasting) is not bool or not 0 < item_id < 2**63:
+            raise InvalidOperation(f'line {n} is not of the form {{"id": 123, "lasting": true}}')
+        if marks.setdefault(item_id, lasting) != lasting:
+            raise InvalidOperation(f"line {n}: note {item_id} has two different marks")
+    return marks
+
+
+def verdicts() -> dict[int, bool]:
+    """What strong models said about notes in review batches (:mod:`kbcore.review_verdicts`), the
+    latest word on each: ``keep`` and ``confirm`` are lasting, ``noise`` and ``old`` are not.
+    ``wrong`` and ``dup`` say nothing about it. A batch that was taken back does not count."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            WITH said AS (
+              SELECT rq.id, rq.item_id, b.key AS batch, b.value AS stamp,
+                     b.value->>'verdict' AS word, rq.detail->'auto_resolution' AS closed_by,
+                     rq.detail->'confirm'->>'batch' AS confirm
+              FROM review_queue rq, jsonb_each(rq.detail->'batches') b
+            )
+            SELECT DISTINCT ON (item_id) item_id, word IN ('keep', 'confirm')
+            FROM said
+            WHERE word IN ('keep', 'confirm', 'noise', 'old')
+              AND NOT EXISTS (SELECT 1 FROM said back WHERE back.closed_by ? 'undone_at'
+                                AND back.closed_by->>'batch' = said.batch)
+              -- A row that waits for the owner's yes is not closed: it only loses its mark.
+              AND (word <> 'confirm' OR stamp ? 'expect' OR confirm = batch)
+            ORDER BY item_id, (stamp->>'at')::timestamptz DESC, id DESC
+            """
+        ).fetchall()
+    return dict(rows)
+
+
+# --- learning ------------------------------------------------------------------
+
+
+def learn(marks: dict[int, bool]) -> Learned:
+    """Learn the line from ``marks``, the :func:`verdicts` and the marks of the newest row, of
+    whatever embedder. Where they disagree about a note, the first of these counts. Reads only."""
+    # One core is enough, and numpy would take all of them (as in kbcore.lead_pairs).
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    from kbcore.lasting_fit import Fit
+
+    before = _marks_before()
+    known = before | verdicts() | marks
+    vectors = _vectors(known)
+    kinds = [known[item_id] for item_id, _ in vectors]
+    good, other = kinds.count(True), kinds.count(False)
+    if min(good, other) < ENOUGH:
+        raise InvalidOperation(
+            f"learning needs {ENOUGH} marked notes of each kind with a vector of "
+            f"{settings.kb_embed_model}. There are {good} lasting ones and {other} others"
+        )
+    fit = Fit([vector for _, vector in vectors], kinds)
+    floors = _floors(fit.lines)
+    # Without the verdicts: they are read anew each time, because a batch can be taken back.
+    given = before | marks
+    return Learned(
+        embed_model=settings.kb_embed_model,
+        direction=fit.lines[0],
+        floors=floors[0],
+        good=sorted(item_id for item_id, lasts in given.items() if lasts),
+        other=sorted(item_id for item_id, lasts in given.items() if not lasts),
+        figures=fit.figures(floors),
+    )
+
+
+def save(learned: Learned) -> int:
+    """From now on this one counts. Returns the number of its row."""
+    scope.require_owner("learning which notes last")
+    with transaction() as conn:
+        return conn.execute(
+            "INSERT INTO lasting_models (embed_model, direction, floors, good, other, figures) "
+            "VALUES (%s, %s::vector, %s, %s, %s, %s) RETURNING id",
+            (
+                learned.embed_model,
+                json.dumps(learned.direction),
+                learned.floors,
+                learned.good,
+                learned.other,
+                Jsonb(learned.figures),
+            ),
+        ).fetchone()[0]
+
+
+def newest() -> Newest | None:
+    """The learning that counts; None if there is none for the present embedder."""
+    with connect() as conn:
+        row = conn.execute(
+            f"WITH {_NEWEST} SELECT id, made_at, figures FROM newest",  # noqa: S608
+            {"model": settings.kb_embed_model},
+        ).fetchone()
+    return Newest(*row) if row else None
+
+
+def _marks_before() -> dict[int, bool]:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT good, other FROM lasting_models ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    return dict.fromkeys(row[0], True) | dict.fromkeys(row[1], False) if row else {}
+
+
+def _vectors(ids: Collection[int]) -> list[tuple[int, bytes]]:
+    """Of the notes that have one, whatever became of them: an archived note teaches as well."""
+    with connect() as conn, conn.cursor(binary=True) as cur:
+        return cur.execute(
+            "SELECT item_id, vector_send(embedding) FROM chunks "
+            "WHERE item_id = ANY(%(ids)s) AND ord = 0 AND embed_model = %(model)s "
+            "AND embedding IS NOT NULL ORDER BY item_id",
+            {"ids": list(ids), "model": settings.kb_embed_model},
+        ).fetchall()
+
+
+def _floors(lines: list[list[float]]) -> list[list[float]]:
+    """For each line the scores that 1, 2, ... 50 percent of the open machine notes lie below."""
+    each = ", ".join(
+        "percentile_cont(%(shares)s::float8[]) WITHIN GROUP "
+        f"(ORDER BY 1 - (embedding <=> %(line{n})s::vector))"
+        for n in range(len(lines))
+    )
+    values = {f"line{n}": json.dumps(line) for n, line in enumerate(lines)}
+    with connect() as conn:
+        row = conn.execute(
+            f"WITH {_NOTES} SELECT {each} FROM notes",  # noqa: S608 — constant fragments
+            {**values, "shares": [n / 100 for n in range(1, 51)], "model": settings.kb_embed_model},
+        ).fetchone()
+    return list(row)

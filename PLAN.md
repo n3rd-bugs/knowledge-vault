@@ -109,6 +109,7 @@ names a database without any `.env`, and `KB_TEST_ALLOW_NO_DB=1` accepts a run w
 | `said_passages`, `said_rows` | What was said in conversations, in pieces for a word search, and the rows of the queue that are cut: copies, no knowledge (§7.1) |
 | `mail_*` | Session mail: boxes, messages, pools, channels |
 | `session_states` | The last words of each session, for its owner; a state, no knowledge (§7.2) |
+| `lasting_models` | What `kbcore/lasting.py` learned from marked notes: a line through the vectors that tells lasting notes from those of one day, the marks, and how well it does; numbers only (§7.2) |
 
 An item has a type (`note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pattern`, `runbook`, `qa`,
 `config`, and from the machine `summary`, `report`), a status (`active`, `superseded`, `archived`,

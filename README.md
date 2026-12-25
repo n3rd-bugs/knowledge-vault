@@ -289,7 +289,8 @@ also manages shares (`/admin`), backups (`/backups`) and session mail here.
 off until `KB_STATUS_DAYS` is set), `scrub-audit`, `answers`,
 `review {list,promote,reject,supersede,apply,batch,verdicts,batches}`, `seed`, `ingest-repo`, `ingest-session`,
 `backfill-entities`, `reembed`, `migrate`, `consolidate-now`, `consolidate-status`,
-`search --said` and `said {build,status,show,clear}` (the words of past conversations, `KB_SAID`).
+`search --said` and `said {build,status,show,clear}` (the words of past conversations, `KB_SAID`),
+`lasting {learn,show}` (which machine notes were of use on one day only, `KB_LASTING_SHARE`).
 (History browsing lives in the `kb_timeline` MCP tool and the web UI `/timeline` — there is no
 `kb timeline` CLI command.)
 

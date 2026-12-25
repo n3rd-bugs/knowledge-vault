@@ -455,6 +455,13 @@ helpful ones instead of 139: about one in sixteen goes with the misleading ones.
 its score, a search still finds every one, and the setting is off by default. If the scores cannot be read, every note
 keeps its place.
 
+`kb lasting learn --marks FILE` learns the line from the marks in a file (`{"id": 123, "lasting": true}` in each line),
+from the verdicts of review batches (§7.4: `keep` and `confirm`, `noise` and `old`), and from the marks of the time
+before. It prints how well this does on notes that it has not learned from, and stores it only with `--apply`.
+`kb lasting show` prints that again with the setting, `--lowest N` names the notes with the lowest score among those
+that were shown in the last 30 days, and `--item ID` says where one lies. What was learned holds for one embedder. After
+a change of the embedder no note makes room until `kb lasting learn --apply` has run.
+
 **How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
 (`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder
 under `KB_HOOK_RELEASES` with the scripts and a list of their digests, signed with a key that only this server has
@@ -523,7 +530,8 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    the resolved ones, also those of a pass that was cut before its push. The scan for contradictions starts with the
    project after the last one it reached, so that each project gets its turn.
 6. Archive what nobody has used for a long time. On days without a time limit also re-embed after a model change
-   and use the remaining time for the review queue.
+   and use the remaining time for the review queue. Once all is embedded anew, `kb lasting learn --apply` is due
+   (§7.2).
 7. Test search against the golden set (§8), write the report, push a short summary to the owner. The report
    measures capacity: how much text came into the queue and how much was read (7-day rates, days until the queue
    is empty), and how long Ollama worked per step and model, by its own timing of every reply. It books the

@@ -15,12 +15,14 @@ import numpy as np
 import psycopg
 import pytest
 from pydantic import ValidationError
+from typer.testing import CliRunner
 
+from kbcli.main import app
 from kbcore import db, lasting, lasting_fit, recall, review, review_apply, review_batch, search
 from kbcore.config import Settings, settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
-from tests.review_batch_notes import answer, carried_out, close_to_x, everything, note
+from tests.review_batch_notes import answer, carried_out, close_to_x, everything, note, shown
 from tests.test_session_mail import _token, as_
 
 pytestmark = pytest.mark.usefixtures("kb")
@@ -41,7 +43,7 @@ def _plant(
     days: float = 10,
     model: str | None = None,
     ord_: int = 0,
-    **meta: str,
+    **meta: str | None,
 ) -> list[int]:
     """A note for each of the vectors."""
     ids = []
@@ -177,11 +179,15 @@ def test_the_latest_word_on_a_note_counts():
     first, _qid = note("first")
     _judged({})
     assert lasting.verdicts() == {first: True}
+    # From now on it comes with other notes, as one whose answer is known.
     second, _qid = note("second")
-    later = _judged({first: "old: over by now"})  # it was there as a note with a known answer
-    assert lasting.verdicts() == {first: False, second: True}
-    review_apply.undo_auto_applied(batch=later)
-    assert lasting.verdicts() == {first: True}
+    _judged({first: "old: over by now", second: "wrong: it never was"})
+    assert lasting.verdicts() == {first: False}
+    third, _qid = note("third")
+    latest = _judged({first: "confirm: still so", third: "noise: empty"})
+    assert lasting.verdicts() == {first: True, third: False}
+    review_apply.undo_auto_applied(batch=latest)
+    assert lasting.verdicts() == {first: False}
 
 
 # --- learning ------------------------------------------------------------------
@@ -197,6 +203,12 @@ def test_both_ways_of_solving_give_the_same_line(notes, width):
     by_width = np.linalg.solve(z.T @ z + ridge * np.eye(width), z.T @ t)
     for found in (by_notes, by_width):
         assert np.allclose(lasting_fit.line(rows, kinds), found / np.linalg.norm(found))
+
+
+def test_a_vector_counts_by_its_direction_and_equal_scores_count_half():
+    sent = [struct.pack("!hh2f", 2, 0, *vector) for vector in ((3, 4), (0, -2), (0, 0))]
+    assert np.allclose(lasting_fit.unit_rows(sent), [[0.6, 0.8], [0, -1], [0, 0]])
+    assert lasting_fit._area(np.array([1.0, 2.0]), np.array([1.0, 0.0])) == 0.875
 
 
 def test_the_figures_come_from_notes_that_the_line_has_not_seen():
@@ -248,14 +260,15 @@ def test_a_planted_direction_is_found_again():
 
 
 def test_it_needs_enough_notes_of_each_kind_with_a_vector(monkeypatch):
-    marks = _marked(5)
+    marks = _marked(5) | dict.fromkeys(_plant([[1.0] * DIM] * 2), False)
     monkeypatch.setattr(lasting, "ENOUGH", 6)
     marks |= dict.fromkeys(_plant([None, None]), True) | {10**6: False}
     marks |= dict.fromkeys(_plant([[1.0] * DIM] * 2, model="another-model"), False)
-    with pytest.raises(InvalidOperation, match="There are 5 lasting ones and 5 others"):
+    with pytest.raises(InvalidOperation, match="There are 5 lasting ones and 7 others"):
         lasting.learn(marks)
     monkeypatch.setattr(lasting, "ENOUGH", 5)
-    assert lasting.learn(marks).figures["lasting"] == 5
+    figures = lasting.learn(marks).figures
+    assert (figures["lasting"], figures["others"]) == (5, 7)
 
 
 @pytest.fixture()
@@ -380,7 +393,7 @@ def test_each_of_these_keeps_a_note_in_its_place(thirty, monkeypatch):
     stay = {
         "confirmed": _plant(low, trust="verified"),
         "an answer of the owner": _plant(low, said_by="owner"),
-        "nobody's, but marked": _plant(low, said_by=""),
+        "an answer, nobody knows of whom": _plant(low, said_by=None),
         "young": _plant(low, days=2.9),
         "archived": _plant(low, status="archived"),
         "no vector": _plant([None]),
@@ -506,13 +519,16 @@ def test_no_other_low_note_takes_the_place_of_one_shown_before(matching, thirty)
 
 def test_the_start_of_a_session_and_no_setting_change_nothing(matching, asked, monkeypatch):
     _lie_low(matching)
-    answers, statements = {}, {}
+    answers, statements, looked_at = {}, {}, {}
     for share in (0, 30):
         monkeypatch.setattr(settings, "kb_lasting_share", share)
         for event in recall.PLACES:
             asked.clear()
             answers[event, share] = recall.recall(event, PROMPT, "acme")
             statements[event, share] = [query for query, _values in asked]
+            ((hits, _length),) = [values for query, values in asked if "length(body) <=" in query]
+            looked_at[event, share] = len(hits)
+    assert looked_at == {("prompt", 0): 3, ("start", 0): 5, ("prompt", 30): 6, ("start", 30): 5}
     assert answers["prompt", 0].ids == matching[:3] and answers["prompt", 0].left_out == 0
     assert answers["start", 0] == answers["start", 30] and len(answers["start", 0].ids) == 5
     assert statements["start", 0] == statements["start", 30]
@@ -542,4 +558,104 @@ def test_what_is_broken_here_costs_a_session_nothing(matching, thirty, fault, mo
     said = recall.recall("prompt", PROMPT, "acme")
     assert (said.ids, said.left_out) == (matching[:3], 0)
     warned = [r.getMessage() for r in caplog.records if r.name == "kbcore.lasting"]
-    assert len(warned) == (fault != "no floors")
+    assert len(warned) == (fault != "no floors") and "\n" not in "".join(warned)
+
+
+# --- the command ---------------------------------------------------------------
+
+
+def _kb(*argv: object, exit_code: int = 0) -> str:
+    """What ``kb lasting ...`` prints."""
+    result = CliRunner().invoke(app, ["lasting", *map(str, argv)])
+    assert result.exit_code == exit_code, result.output
+    return result.output
+
+
+def test_learn_writes_nothing_without_apply(few, tmp_path, monkeypatch):
+    marks = tmp_path / "marks.jsonl"
+    lines = [json.dumps({"id": item, "lasting": lasts}) for item, lasts in few.items()]
+    marks.write_text("\n".join(lines))
+    before = everything()
+    dry = _kb("learn", "--marks", marks)
+    assert (_rows(), everything()) == (0, before)
+    assert dry.startswith("learned from 6 lasting notes and 6 others\narea under the curve: ")
+    assert dry.count(" % | ") == 5 and dry.endswith(
+        "Nothing is written. --apply uses it from now on.\n"
+    )
+
+    monkeypatch.setattr(settings, "kb_lasting_share", 30)
+    figures = dry.partition("Nothing")[0]
+    applied = _kb("learn", "--marks", marks, "--apply")
+    now = "KB_LASTING_SHARE is 30: at a prompt the lowest 30 percent make room\n"
+    assert applied == figures + now and _rows() == 1 and everything() == before
+    when = f"{lasting.newest().made_at:%Y-%m-%d} for {settings.kb_embed_model}"
+    assert _kb("show") == applied.replace("learned from", f"learned on {when} from")
+    assert _kb("learn") == dry, "the marks of the time before are enough"
+
+    marks.write_bytes(b'{"id": 1, "lasting": true}\n\xff')
+    assert "line 2 is not of the form" in _kb("learn", "--marks", marks, "--apply", exit_code=1)
+    monkeypatch.setattr(lasting, "ENOUGH", 7)
+    assert "There are 6 lasting ones and 6 others" in _kb("learn", "--apply", exit_code=1)
+    assert _rows() == 1
+
+
+def test_show_says_what_to_do_when_nothing_is_learned_for_the_embedder(monkeypatch):
+    _axis(model="another-model")
+    text = f"nothing is learned for {settings.kb_embed_model}. First: kb lasting learn --apply\n"
+    assert _kb("show") == _kb("show", "--lowest", 5) == _kb("show", "--item", 1) == text
+    monkeypatch.setattr(settings, "kb_lasting_share", 30)
+    assert _kb("show") == f"KB_LASTING_SHARE is 30, but no note makes room: {text}"
+
+
+def test_show_names_the_lowest_notes_that_somebody_was_shown():
+    _axis()
+    score = {name: n / 10 - 0.5 for n, name in enumerate("abcdef")}
+    notes = dict(zip(score, _plant([_at(s) for s in score.values()]), strict=True))
+    confirmed = _plant([_at(-1)], trust="verified")[0]
+    for item in (notes["f"], notes["d"], notes["c"], notes["b"], confirmed):
+        shown(item)
+    shown(notes["a"], days_ago=31)
+    shown(notes["e"], tool="mcp.kb_get")  # opened by its number
+    secret = "ghp_" + "0" * 36
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE items SET title = %s, created_at = '2026-12-01T12:00Z' WHERE id = %s",
+            (f"two\nlines {secret}", notes["b"]),
+        )
+    lines = _kb("show", "--lowest", 3).splitlines()
+    assert [int(line.split()[0]) for line in lines] == [notes["b"], notes["c"], notes["d"]]
+    assert lines[0].split(maxsplit=3)[1:3] == ["acme", "2026-12-01"]
+    assert "  two lines [HIDDEN:" in lines[0] and secret not in lines[0]
+    assert len(_kb("show", "--lowest", 9).splitlines()) == 4
+
+
+def test_show_says_where_a_note_lies_or_why_nowhere(thirty):
+    _axis()
+    low, high = _plant([_at(-0.215), _at(0.4)])
+    (young,) = _plant([_at(-0.9)], days=2.9)
+    (young_and_high,) = _plant([_at(0.9)], days=2.9)
+    now = "KB_LASTING_SHARE is 30: at a prompt the lowest 30 percent make room\n"
+    said = {
+        low: "is among the lowest 29 percent",
+        young: "is among the lowest 1 percent, but it stays: it is not 3 days old yet",
+        high: "is above the lowest 50 percent",
+        young_and_high: "is above the lowest 50 percent",
+        _plant([_at(-1)], trust="verified")[0]: "has no place: it is confirmed",
+        _plant([_at(-1)], said_by="owner")[0]: "has no place: it is an answer of the owner",
+        _plant([_at(-1)], status="archived")[0]: "has no place: it is archived",
+        _plant([None])[0]: f"has no place: it has no vector of {settings.kb_embed_model}",
+    }
+    for item, where in said.items():
+        assert _kb("show", "--item", item) == f"note {item} {where}\n{now}"
+        assert (item in lasting.passing([item])) == (item == low), "it is what recall does"
+    assert "note 99999 does not exist" in _kb("show", "--item", 99999, exit_code=1)
+
+
+def test_a_server_for_public_projects_names_no_other_note(monkeypatch):
+    _axis()
+    (item,) = _plant([_at(-1)])
+    shown(item)
+    assert _kb("show", "--lowest", 3) and lasting.place(item).percent == 1
+    monkeypatch.setattr(settings, "kb_public_only", True)
+    assert _kb("show", "--lowest", 3) == ""
+    assert "does not exist" in _kb("show", "--item", item, exit_code=1)

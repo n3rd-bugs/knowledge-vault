@@ -10,6 +10,7 @@ right about many notes together, not about a single one: none is archived or cha
   the present embedder counts. No row is changed or removed.
 * :func:`passing` names the notes that lie lowest. Only :mod:`kbcore.recall` asks for them, about
   notes that nobody asked for. No search leaves one out.
+* :func:`newest`, :func:`lowest` and :func:`place` are for ``kb lasting show``.
 """
 
 from __future__ import annotations
@@ -25,10 +26,11 @@ from typing import Any, NamedTuple
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import scope
+from kbcore import review_batch, scope
 from kbcore.config import settings
 from kbcore.db import connect, fail_fast, transaction
-from kbcore.errors import DatabaseUnavailable, InvalidOperation
+from kbcore.errors import DatabaseUnavailable, InvalidOperation, NotFound
+from kbcore.read_mask import masked
 
 logger = logging.getLogger("kbcore.lasting")
 
@@ -71,6 +73,13 @@ class Newest(NamedTuple):
     id: int
     made_at: datetime
     figures: dict[str, Any]
+
+
+class Place(NamedTuple):
+    """Where a note lies among the open machine notes."""
+
+    percent: int | None  # the smallest share that takes it; None if it is above 50, or nowhere
+    why: str  # why it has no place, or stays all the same; "" if nothing says so
 
 
 # --- the marks -----------------------------------------------------------------
@@ -246,6 +255,68 @@ def passing(ids: Collection[int]) -> set[int]:
                 },
             ).fetchall()
     except (psycopg.Error, DatabaseUnavailable) as e:
-        logger.warning("no note makes room, because the lasting ones cannot be told: %s", e)
+        why = str(e).partition("\n")[0]
+        logger.warning("no note makes room, because the lasting ones cannot be told: %s", why)
         return set()
     return {item_id for (item_id,) in rows}
+
+
+# --- looking at it -------------------------------------------------------------
+
+
+@masked
+def lowest(count: int) -> list[tuple[int, str, datetime, str]]:
+    """Of the open machine notes that somebody was shown in the last 30 days the ``count`` with
+    the lowest score: number, project, date and title."""
+    wall, values = scope.project_predicate_named("notes.project")
+    with connect() as conn:
+        return conn.execute(
+            f"""
+            WITH {_NOTES}, {_NEWEST}
+            SELECT notes.id, notes.project, notes.created_at, notes.title FROM notes, newest
+            WHERE {wall or "true"} AND notes.id IN (
+              SELECT item_id FROM access_log
+              WHERE ts > now() - %(window)s AND tool = ANY(%(places)s))
+            ORDER BY notes.embedding <=> newest.direction DESC, notes.id LIMIT %(count)s
+            """,  # noqa: S608 — constant fragments; every value is bound
+            {
+                **values,
+                "model": settings.kb_embed_model,
+                "window": review_batch.WINDOW,
+                "places": list(review_batch.PLACES),
+                "count": count,
+            },
+        ).fetchall()
+
+
+def place(item_id: int) -> Place:
+    """Where a note lies, or why it has no place."""
+    wall, values = scope.project_predicate_named("i.project")
+    with connect() as conn:
+        row = conn.execute(
+            f"""
+            WITH {_NEWEST}
+            SELECT i.status, s.trust, i.meta ? 'said_by', c.id IS NOT NULL,
+                   i.created_at < now() - %(young)s,
+                   (SELECT min(n) FROM newest, unnest(newest.floors) WITH ORDINALITY AS f(floor, n)
+                    WHERE 1 - (c.embedding <=> newest.direction) < floor)
+            FROM items i
+            LEFT JOIN sources s ON s.id = i.source_id
+            LEFT JOIN chunks c ON c.item_id = i.id AND c.ord = 0
+                              AND c.embed_model = %(model)s AND c.embedding IS NOT NULL
+            WHERE i.id = %(id)s AND {wall or "true"}
+            """,  # noqa: S608 — constant fragments; every value is bound
+            {**values, "id": item_id, "model": settings.kb_embed_model, "young": YOUNG},
+        ).fetchone()
+    if row is None:
+        raise NotFound(f"note {item_id} does not exist")
+    status, trust, said, vector, old, percent = row
+    if status != "active":
+        return Place(None, f"it is {status}")
+    if said:
+        return Place(None, "it is an answer of the owner")
+    if trust != "unverified":
+        return Place(None, "it is confirmed")
+    if not vector:
+        return Place(None, f"it has no vector of {settings.kb_embed_model}")
+    return Place(percent, "" if old or percent is None else f"it is not {YOUNG.days} days old yet")

@@ -20,6 +20,7 @@ from kbcli import (
     group_cmds,
     help_cmds,
     hooks_cmds,
+    lasting_cmds,
     principal_cmds,
     queue_cmds,
     render,
@@ -48,6 +49,7 @@ app.add_typer(bench_cmds.bench_app, name="bench")
 app.add_typer(queue_cmds.queue_app, name="queue")
 app.add_typer(hooks_cmds.hooks_app, name="hooks")
 app.add_typer(said_cmds.said_app, name="said")
+app.add_typer(lasting_cmds.lasting_app, name="lasting")
 # The commands without a group. Those of this file follow below.
 app.command("add")(write_cmds.add)
 app.command("adr")(write_cmds.adr)

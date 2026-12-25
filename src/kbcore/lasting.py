@@ -108,23 +108,26 @@ def read_marks(text: str) -> dict[int, bool]:
 def verdicts() -> dict[int, bool]:
     """What strong models said about notes in review batches (:mod:`kbcore.review_verdicts`), the
     latest word on each: ``keep`` and ``confirm`` are lasting, ``noise`` and ``old`` are not.
-    ``wrong`` and ``dup`` say nothing about it. A batch that was taken back does not count."""
+    ``wrong`` and ``dup`` say nothing about it. A word counts only while what its batch did stands.
+    To ask which batches were taken back is not enough: the next decision on a row, whoever makes
+    it, writes over that."""
     with connect() as conn:
         rows = conn.execute(
             """
             WITH said AS (
               SELECT rq.id, rq.item_id, b.key AS batch, b.value AS stamp,
-                     b.value->>'verdict' AS word, rq.detail->'auto_resolution' AS closed_by,
-                     rq.detail->'confirm'->>'batch' AS confirm
+                     b.value->>'verdict' AS word,
+                     -- It closed the row, or left it open for the owner's yes.
+                     (rq.resolved AND rq.detail->'auto_resolution'->>'batch' = b.key
+                        AND NOT rq.detail->'auto_resolution' ? 'undone_at')
+                       OR rq.detail->'confirm'->>'batch' = b.key AS stands
               FROM review_queue rq, jsonb_each(rq.detail->'batches') b
             )
             SELECT DISTINCT ON (item_id) item_id, word IN ('keep', 'confirm')
             FROM said
             WHERE word IN ('keep', 'confirm', 'noise', 'old')
-              AND NOT EXISTS (SELECT 1 FROM said back WHERE back.closed_by ? 'undone_at'
-                                AND back.closed_by->>'batch' = said.batch)
-              -- A row that waits for the owner's yes is not closed: it only loses its mark.
-              AND (word <> 'confirm' OR stamp ? 'expect' OR confirm = batch)
+              -- With a row whose answer is known it does nothing: there its other rows tell.
+              AND (stands OR stamp ? 'expect' AND batch IN (SELECT batch FROM said WHERE stands))
             ORDER BY item_id, (stamp->>'at')::timestamptz DESC, id DESC
             """
         ).fetchall()

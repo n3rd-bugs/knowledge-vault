@@ -18,11 +18,29 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from kbcli.main import app
-from kbcore import db, lasting, lasting_fit, recall, review, review_apply, review_batch, search
+from kbcore import (
+    db,
+    lasting,
+    lasting_fit,
+    recall,
+    review,
+    review_apply,
+    review_auto,
+    review_batch,
+    search,
+)
 from kbcore.config import Settings, settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
-from tests.review_batch_notes import answer, carried_out, close_to_x, everything, note, shown
+from tests.review_batch_notes import (
+    answer,
+    carried_out,
+    close_to_x,
+    everything,
+    handed_out,
+    note,
+    shown,
+)
 from tests.test_session_mail import _token, as_
 
 pytestmark = pytest.mark.usefixtures("kb")
@@ -173,6 +191,46 @@ def test_a_batch_that_closed_no_row_can_be_taken_back_too():
     assert lasting.verdicts() == {item: True}
     review_apply.undo_auto_applied(batch=code)
     assert lasting.verdicts() == {}
+
+
+def test_what_was_taken_back_does_not_count_again_after_the_next_decision():
+    """Another batch, the owner and the night each write over the mark that it was taken back."""
+    known, q_known = note("a person has confirmed it")
+    review.promote(q_known)
+    (again, _), (dismissed, q_dismissed), (replaced, _) = map(note, ("again", "closed", "replaced"))
+    code = _judged({known: "old: over", again: "old: over"})
+    said = {known: False, again: False, dismissed: True, replaced: True}
+    assert lasting.verdicts() == said
+    review_apply.undo_auto_applied(batch=code)
+    handed_out(code, hours_ago=25)  # until then it keeps its rows
+    review.dismiss(q_dismissed)
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'superseded' WHERE id = %s", (replaced,))
+    assert review_auto.close_moot_rows() == 1
+    _judged({again: "wrong: it never was"})
+    assert lasting.verdicts() == {known: True}, "the word of the second batch"
+
+
+def test_a_row_that_a_cut_left_half_done_does_not_count(monkeypatch):
+    """It carries the code of the batch, but it is open and its note is as before: taking the
+    batch back leaves it alone."""
+    known, q_known = note("a person has confirmed it")
+    review.promote(q_known)
+    item, _qid = note("half done")
+    code = review_batch.open_batch().code
+    text = answer(code, {known: "old: over", item: "old: over"})
+
+    def cut(_qid):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(review, "reject", cut)
+        with pytest.raises(KeyboardInterrupt):
+            carried_out(text)
+    assert review_apply.undo_auto_applied(batch=code) == []
+    assert lasting.verdicts() == {}
+    assert carried_out(text) == 0
+    assert lasting.verdicts() == {known: False, item: False}
 
 
 def test_the_latest_word_on_a_note_counts():

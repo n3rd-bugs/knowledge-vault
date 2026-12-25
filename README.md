@@ -122,7 +122,8 @@ curl -H "$H" -H 'Content-Type: application/json' -X POST \
 ```
 Read: `GET /api/{search,items/{id},projects,timeline,similar/{id},trace/{node_id},stats,review}`.
 Write: `POST /api/{items,items/{id}/supersede,links,review/{queue_id}/resolve,ingest-session}`.
-For the session hooks: `POST /api/recall` (plain text for a prompt or a session start; form fields).
+For the session hooks: `POST /api/recall` (plain text for a prompt or a session start; form fields) and
+`POST /api/mail/turn` (a line or two for the phone about the turn that has ended; the machine's own token).
 Enrolment: `POST /api/enrol` (redeem a one-time `kbe_` code for this machine's own credential) and
 `GET /api/setup/{name}` (fetch one of the hook scripts). Both are reachable with an unredeemed
 enrolment code as the bearer, because a new machine holds nothing else; a GET does **not** spend the
@@ -408,7 +409,8 @@ watcher + daily repo-docs scan, and the nightly consolidation on a timer).
 - Automatic contradiction resolution is bounded: mechanical (git-derived doc refreshes) and
   decisively-corroborated (2-night stable) cases only; everything is a reversible supersession, never
   a delete; both tiers have kill switches. See §9.
-- The large extractor runs only in the nightly pass or explicit user-invoked runs (GPU courtesy).
+- The large models run only in the nightly pass, in runs that somebody asks for, and, where the owner has switched
+  that on, for the line about a finished turn (`KB_TURN_NOTE_MODELS`; GPU courtesy).
 - **Enrolment codes** (`kbe_…`) let a machine credential itself without a bearer being pasted
   anywhere: single-use, ~15 min, SHA-256 at rest, refusals byte-identical, and they authenticate as
   an identity with no projects and no capabilities. A code redeems to a **narrow, revocable

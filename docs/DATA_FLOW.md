@@ -60,6 +60,7 @@ up for it (README §6). They do not wait until a session is over:
 | Before a compaction, and at the end of a session | Everything new |
 | After a reply, in the background | The same, once 4 MB are new and 5 minutes have passed since the last time, or 64 KB and 30 minutes |
 | Every 30 minutes, the sweep | What was left: sessions that were killed or slept through their end, once the file has been quiet for 5 minutes |
+| After every reply, where `~/.claude/notify.env` names a channel for the phone | Claude's last message, for the line that the phone shows (PLAN.md §7.2). The KB keeps neither. It is sent also while the KB has these lines switched off; `KB_TURN_NOTE=0` in that file stops it |
 
 It is the transcript as Claude Code writes it, **with the output of tools**: file contents that
 Claude read, answers of commands. The nightly models read only what people and agents said, but the

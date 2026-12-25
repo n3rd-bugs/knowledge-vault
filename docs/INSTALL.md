@@ -391,7 +391,7 @@ What a new machine gets from these files, and what not:
    others are for the nightly pass and for deep search, and can load while you go on.
 
    ```bash
-   grep -E '^KB_.*(MODEL|ENSEMBLE|JUDGE)=' .env      # the models that the old server used
+   grep -E '^KB_.*(MODELS?|ENSEMBLE|JUDGE)=' .env    # the models that the old server used
    ```
 
    If `.env` sets `KB_RERANK_URL`, set that service up again too

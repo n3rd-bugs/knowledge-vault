@@ -20,6 +20,8 @@ stub_contract.py. Routes:
                              names the project and label it was asked for, then the
                              line every mail answer ends with. POST /__note replaces
                              the whole answer, byte for byte, until the next reset.
+  POST /api/mail/turn        a line or two for the phone about a finished turn
+                             (src/kbrest/turn_note.py), and POST /push/TOPIC, the push server.
   GET  /api/setup/signer, /api/setup/release?days=N and /api/setup/release/N/NAME
                              signed releases of the scripts (stub_releases.py). There are
                              none until POST /__release {"age_days": N, "stable": B,
@@ -48,6 +50,7 @@ case containers, with no route to anything else. It never touches a database.
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import threading
@@ -99,6 +102,8 @@ SETUP_SCRIPTS = frozenset(
         "kb-selftest.sh",
     }
 )
+
+TURN_NOTE = 'The copy failed: the disk "old" is full\nAsks: Shall I delete the copies from March?'
 
 SEARCH_HITS = "\n".join(
     [
@@ -336,6 +341,22 @@ class Handler(BaseHTTPRequestHandler):
             body = f"[KB mail] You can write to other sessions as {name}.\n@kb-mail\n".encode()
         self._send(200, body, "text/plain; charset=utf-8")
 
+    def _mail_turn(self, raw: bytes) -> None:
+        """POST /api/mail/turn (src/kbrest/turn_note.py). The record keeps the bearer, because the
+        real one refuses every key but the project's own, and what Claude said in the event."""
+        from urllib.parse import parse_qs
+
+        form = {k: v[0] for k, v in parse_qs(raw.decode("ascii"), keep_blank_values=True).items()}
+        rec: dict[str, Any] = {"transport": "mail", "method": "POST", "path": "/api/mail/turn"}
+        rec |= {"project": form.get("project", ""), "label": form.get("label", "")}
+        if self._auth() == "missing":
+            self._done(rec, 401, {"error": "unauthorized"})
+            return
+        event = json.loads(gzip.decompress(base64.b64decode(form["event_gz_b64"])))
+        said = event["last_assistant_message"]
+        State.record({**rec, "status": 200, "bearer": self._bearer(), "said": said})
+        self._send(200, TURN_NOTE.encode() + b"\n@kb-mail\n", "text/plain; charset=utf-8")
+
     def _rest_search(self) -> None:
         """GET /api/search -- the REMOTE-mode recall endpoint.
 
@@ -461,6 +482,11 @@ class Handler(BaseHTTPRequestHandler):
             self._rest_ingest(raw)
         elif path == "/api/recall":
             self._rest_recall(raw)
+        elif path == "/api/mail/turn":
+            self._mail_turn(raw)
+        elif path.startswith("/push/"):
+            said = {"title": self.headers.get("Title", ""), "text": raw.decode("utf-8")}
+            self._done({"transport": "push", "path": path, **said}, 200, {"id": "rig"})
         elif path == "/api/enrol":
             self._enrol(raw)
         else:

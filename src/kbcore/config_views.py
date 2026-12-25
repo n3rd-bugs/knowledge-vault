@@ -106,6 +106,11 @@ class SettingsViews:
         return (self.kb_embed_url or self.ollama_url).rstrip("/")
 
     @property
+    def turn_note_models(self) -> list[str]:
+        """`KB_TURN_NOTE_MODELS` parsed: the model to load for a note first, then its stand-ins."""
+        return [m.strip() for m in self.kb_turn_note_models.split(",") if m.strip()]
+
+    @property
     def extract_ensemble(self) -> list[str]:
         """`KB_EXTRACT_ENSEMBLE` parsed as a comma-separated list of extra models."""
         return [m.strip() for m in self.kb_extract_ensemble.split(",") if m.strip()]

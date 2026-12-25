@@ -71,6 +71,9 @@ The stub speaks:
   (`src/kbrest/mail_note.py`): one line naming the project and the label it was
   asked for, then `@kb-mail`, the line every answer of the real endpoints ends with.
   The record keeps the bearer that was presented (`401` without one).
+* `POST /api/mail/turn` — a line or two about a finished turn (`src/kbrest/turn_note.py`), always the
+  same ones; the record keeps the bearer and what Claude said in the event. `POST /push/TOPIC` is the
+  push server (`NTFY_URL=$STUB/push`): the record keeps title and text.
 * `GET /__requests` (the JSONL record), `POST /__reset`, `GET /__health`.
 * `POST /__note` — the body replaces the whole answer of `GET /api/mail/note`, byte
   for byte, until `/__reset`: a login page, a cut answer, or nothing to say.
@@ -190,6 +193,7 @@ production, and a sub-agent once truncated the live schema. So:
 | `73_update_tries_tokens` | update.sh with a dead shared token and dead lines in kb-tokens.env updates with the newest line that works and names the variable, never a value; four tries at most, the last one with the oldest name; a KB that is not reached is asked once | — |
 | `74_turn_stamp_and_push` | the turn's stamp lies in `~/.claude/hooks/state/turns` (0700/0600) and a folder waiting in /tmp is not used; a push server that never answers ends inside the dispatcher's 11 s with a `push rc=28` line | — |
 | `75_setup_on_old_bash` *(image: bash32)* | the parts of install.sh and update.sh that case 52 does not reach, on the bash of macOS: a shared entry behind a link, a second project's code, a spent one, dead tokens, a settings.json that is no JSON | — |
+| `76_push_with_a_note` *(image: winsim)* | the push at the end of a turn says what came out and what Claude asks (owner 2026-12-25), written by a model of the KB, for which a Stop hook has no time: `notify-complete.sh` starts itself again, and that half outlives the process group of the hook, with `setsid`, with perl where there is none, with `nohup` on Git Bash; one push for one turn and one question to the KB, with the project's own key; switched off, with the hooks stopped, without setsid and perl, or without a KB the push says who has finished, and a KB that is away is asked again after five minutes | — |
 | `80_sweep_once_per_interval` | a finished `--auto` run holds the hooks' next one back for `KB_SWEEP_INTERVAL`, with the REAL sweep behind a counter: the run deletes `.sweep.trigger`, the stamp that limits it, so every turn walked all transcripts again (case 31's stand-in never deletes it, case 33 pins the deletion alone); three closed Stops start ONE run, an old `.sweep-last` lets the next one start, and so does one from the future (a clock that was wrong once) | — |
 | `81_pin_until_first_send` | the home folder's name (`how=firing`) is looked at again until something was sent (no offset file, or `state/<okey>.unsent`: every upload so far was refused with a 401): started in `$HOME` without a token for that name, then working in a repository that has one, the whole session files there from byte 0; after the first send the name never changes; the sweep finds the repository too and books its firing under the new name; any other folder without git keeps its own name, also with a repository inside it | — |
 | `82_private_temp_files` | while a slow KB (`stub_delay 3000`) takes an upload, no file of the session in `/tmp` can be read by the group or by others, over REST and over MCP, and none is left afterwards (they hold raw text: scrubbing happens on the server) | — |

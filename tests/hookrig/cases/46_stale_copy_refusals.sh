@@ -233,9 +233,7 @@ notify_setup() {
   mkdir -p "$HOME/nbin"
   cat >"$HOME/nbin/curl" <<'EOF'
 #!/usr/bin/env bash
-prev=""
-for a in "$@"; do [ "$prev" = "-d" ] && printf '%s\n' "$a" >>"$HOME/pushed"; prev="$a"; done
-cat >/dev/null
+sed -n 's/^data-raw = "\(.*\)"$/\1/p' >>"$HOME/pushed"
 exit 0
 EOF
   chmod +x "$HOME/nbin/curl"

@@ -49,7 +49,16 @@ from kbcore.models import ItemDetail, ProjectInfo, SearchHit, SimilarHit
 from kbmcp import principal_ctx
 from kbmcp.bearer import BearerAuthMiddleware
 from kbmcp.server import _validate_runtime_config
-from kbrest import auth_alert, hook_release, mail, mail_channels, mail_note, recall, review
+from kbrest import (
+    auth_alert,
+    hook_release,
+    mail,
+    mail_channels,
+    mail_note,
+    recall,
+    review,
+    turn_note,
+)
 from kbrest.schemas import (
     EnrolRequest,
     IngestSessionRequest,
@@ -106,7 +115,7 @@ def create_app() -> FastAPI:
     _register_read(app)
     app.include_router(hook_release.router)  # before /api/setup/{name}, which would take its paths
     _register_write(app)
-    for part in (mail, mail_channels, mail_note, recall, review):
+    for part in (mail, mail_channels, mail_note, recall, review, turn_note):
         app.include_router(part.router)
     return app
 

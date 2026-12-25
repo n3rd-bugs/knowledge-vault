@@ -4,7 +4,8 @@ One row per day and tool (migration 025), numbers only: no caller, no argument, 
 answers which tools nobody uses and which one is broken. Not knowledge (CLAUDE.md rule 5).
 The owner's list of the sessions is counted here as well, by the place where it was looked at:
 ``web.status``, ``cli.status`` (kbcore.session_board). So are the requests to save, by project
-(:mod:`kbcore.save_request`).
+(:mod:`kbcore.save_request`), and the lines about a finished turn for the phone: ``turn_note``, as
+an error where no model wrote it (:mod:`kbcore.turn_note`).
 """
 
 from __future__ import annotations

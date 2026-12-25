@@ -163,7 +163,7 @@ if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
   case "$LABEL" in
     "$name") ;;
     '') [ "$CMD" != note ] || LABEL=$name # a reminder, so it goes to the address in use
-      [ "$name" = - ] || [ "$CMD" = note ] || die "this session has used the name '$name'. Say --as $name on every command, or --as - for the address without a name." ;;
+      [ "$name" = - ] || [ "$CMD" = note ] || [ "$CMD" = turn ] || die "this session has used the name '$name'. Say --as $name on every command, or --as - for the address without a name." ;;
     *) new_name="$key $LABEL" ;; # kept once the KB has accepted it
   esac
 fi
@@ -171,6 +171,7 @@ fi
 # No --connect-timeout: on Windows it also ends healthy requests that are slow (KB 1195).
 LIMIT=20
 [ "$CMD" != note ] || LIMIT=6 # a session is starting and waits for this
+[ "$CMD" != turn ] || LIMIT=27 # nobody waits, and the KB has a limit of its own (25)
 CFG="$HOME/.claude/kb-flush.env"
 TOKENS="$HOME/.claude/kb-tokens.env"
 token_for() { setting "$TOKENS" "KB_TOKEN_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')"; }
@@ -338,6 +339,15 @@ case "$CMD" in
     [ -n "$RESP" ] || exit 0
     printf '%s\n' "$RESP"
     ! shared || echo "Another session that is open on this machine already uses this address. Keep it if you go on with that session's chat. For another task take a name of your own, and give it on every command: --as NAME."
+    ;;
+  turn) # for notify-complete.sh: the event of a finished turn on stdin -> a line or two for the phone
+    words 1 turn
+    event=$(gzip -c 2>/dev/null | encode)
+    # An older curl takes no line over 100,000 characters from its configuration.
+    [ -n "$event" ] && [ "${#event}" -le 90000 ] || die "the event is empty, or too long"
+    call POST /turn "${me[@]}" event_gz_b64 "$event"
+    [ "$CODE" = 200 ] || fail
+    [ -z "$RESP" ] || printf '%s\n' "$RESP"
     ;;
   inbox)
     warn_shared

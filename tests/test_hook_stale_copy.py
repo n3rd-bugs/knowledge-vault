@@ -770,7 +770,7 @@ def test_a_diverged_copy_is_refused_visibly_and_counted_unflushed(tmp_path: Path
     # live one share the session, and the session's capture is in doubt.
     for transcript in (stale, live):
         msg = _notify_kb(tmp_path, home, transcript, work)
-        assert re.search(r"\(kb \?/\d+(\.\d)?[KMG]?B diverged\)$", msg), msg
+        assert re.search(r"\Akb \?/\d+(\.\d)?[KMG]?B diverged\Z", msg), msg
         assert "synced" not in msg, msg
 
     # The sweep tables it `diverged` (REMAIN = the whole file), never fires it,
@@ -885,7 +885,7 @@ def test_a_frozen_copy_whose_live_copy_is_gone_is_behind_never_restarted(tmp_pat
     _assert_marker(home, "behind", stale, checkpoint, None)
     assert not _marker(home, "diverged").exists()
     msg = _notify_kb(tmp_path, home, stale, work)
-    assert re.search(r"\(kb \?/\d+(\.\d)?[KMG]?B behind\)$", msg) and "synced" not in msg, msg
+    assert re.search(r"\Akb \?/\d+(\.\d)?[KMG]?B behind\Z", msg) and "synced" not in msg, msg
 
     # The sweep: `behind`, an owner decision -- never fired, not unflushed.
     res = _sweep(home)

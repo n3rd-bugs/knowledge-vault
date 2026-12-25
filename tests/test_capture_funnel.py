@@ -267,7 +267,7 @@ def test_credentialed_requests_read_their_auth_from_stdin(path: Path):
     authenticate. Every one of them builds a curl config and pipes it in."""
     text = path.read_text()
     assert "-K -" in text, f"{path.name} no longer feeds curl a config on stdin"
-    assert 'header = "Authorization: Bearer' in text, (
+    assert re.search(r'header (= )?"Authorization: Bearer', text), (
         f"{path.name} builds no Authorization config — its requests are anonymous"
     )
 
@@ -1101,11 +1101,11 @@ def _run_notify(home: Path, binp: Path, rec_dir: Path, event: dict):
 
 
 def _notify_message(rec_dir: Path) -> str:
-    """The exact notification body, lifted back out of the recorded curl argv."""
-    argvs = _recorded(rec_dir, "argv")
-    assert argvs, "the notify hook never invoked curl"
-    m = re.search(r"-d (.*?) https?://", argvs[0])
-    assert m, f"no -d payload in the recorded argv: {argvs[0]!r}"
+    """The exact notification body, lifted back out of the configuration that curl was fed."""
+    configs = _recorded(rec_dir, "stdin")
+    assert configs, "the notify hook never invoked curl"
+    m = re.search(r'^data-raw = "(.*)"$', configs[0], re.M)
+    assert m, f"no message for curl: {configs[0]!r}"
     return m.group(1)
 
 
@@ -1174,7 +1174,7 @@ def test_the_notify_message_reports_this_sessions_own_flushed_bytes(tmp_path):
     assert res.returncode == 0, res.stderr
     msg = _notify_message(rec_dir)
     assert "kb 4.1/5.2MB" in msg, f"the flushed/total figure is wrong or absent: {msg!r}"
-    assert msg.endswith("(kb 4.1/5.2MB)"), f"unexpected message shape: {msg!r}"
+    assert msg == "kb 4.1/5.2MB", f"unexpected message shape: {msg!r}"
 
 
 def test_kb_progress_survives_a_transcript_path_with_spaces(tmp_path):
@@ -1317,9 +1317,7 @@ def test_a_corrupt_offset_beside_the_unseeded_marker_reads_unseeded(tmp_path):
     )
     assert res.returncode == 0, res.stderr
     msg = _notify_message(rec_dir)
-    assert msg.endswith("(kb ?/5.2MB unseeded)"), (
-        f"a refused corrupt checkpoint was not reported: {msg!r}"
-    )
+    assert msg == "kb ?/5.2MB unseeded", f"a refused corrupt checkpoint was not reported: {msg!r}"
 
 
 def test_the_notify_marker_probe_reads_the_single_appendix_I_spelling():
@@ -1399,7 +1397,7 @@ def test_the_published_body_is_pure_ascii_in_its_fullest_shape(tmp_path):
     )
     assert res.returncode == 0, res.stderr
     msg = _notify_message(rec_dir)
-    assert "(3m2" in msg and ", kb " in msg, f"expected the fullest shape, got {msg!r}"
+    assert msg.startswith("3m2") and ", kb " in msg, f"expected the fullest shape, got {msg!r}"
     assert msg.isascii(), (
         f"a non-ASCII byte is back in the published body — this is the Windows-killing "
         f"regression KB 12885 documents: {msg!r}"
@@ -1434,7 +1432,7 @@ def test_a_turns_stamp_is_kept_where_nobody_else_can_reach_it(tmp_path):
     (turns / "s-turn").write_text(str(int(time.time()) - 65))
     res = _run_hook(NOTIFY, event | {"hook_event_name": "Stop"}, home, env)
     assert res.returncode == 0, res.stderr
-    assert "(1m" in _notify_message(rec_dir), "the push carries no duration any more"
+    assert "1m" in _notify_message(rec_dir), "the push carries no duration any more"
     assert not list(turns.iterdir()), "a used stamp stays behind"
 
 
@@ -1464,7 +1462,7 @@ def test_a_network_box_with_no_capture_record_reports_the_honest_zero(tmp_path):
     )
     assert res.returncode == 0, res.stderr
     msg = _notify_message(rec_dir)
-    assert msg.endswith("(kb 0.0/5.2MB)"), f"expected the honest zero, got {msg!r}"
+    assert msg == "kb 0.0/5.2MB", f"expected the honest zero, got {msg!r}"
     # The flush config was sourced in a subshell to learn the transport; its
     # credential must not leak into the push body or any argv.
     assert "kbg_" not in msg
@@ -3489,13 +3487,18 @@ def test_a_stalled_recall_search_ends_before_its_child_is_killed():
 def test_the_finished_push_gives_up_inside_its_own_slot():
     """``--max-time`` starts anew with each retry, so the chain is what must fit. 8 s with two
     retries could need 26 s in a slot of 11: with a hanging ntfy the end of every turn waited
-    the whole slot, and the ``push rc=`` line that makes a failure visible was never written."""
-    (push,) = [c for c in _executed_curl_commands(NOTIFY.read_text()) if "NTFY_TOPIC" in c]
-    seconds, retries, pause = (
-        int(re.search(rf"--{flag} (\d+)", push).group(1))
-        for flag in ("max-time", "retry", "retry-delay")
+    the whole slot, and the ``push rc=`` line that makes a failure visible was never written.
+    Before it the hook may have waited in vain for the half that asks for a note."""
+    text = NOTIFY.read_text()
+    (push,) = [c for c in _executed_curl_commands(text) if " -K - " in c]
+    seconds, retries, pause, last_start = (
+        float(re.search(rf"--{flag} ([\d.]+)", push).group(1))
+        for flag in ("max-time", "retry", "retry-delay", "retry-max-time")
     )
     chain = seconds * (retries + 1) + pause * retries
+    assert seconds + pause < last_start, "a push that got no answer is tried again"
+    rounds, step = re.search(r"for _ in ([\d ]+); do\n.*\n\s+sleep ([\d.]+)", text).groups()
+    chain += len(rounds.split()) * float(step)
     slot = _dispatcher_budgets()["Stop"]["notify-complete.sh"]
     assert chain + 2 <= slot, f"up to {chain}s of push in a slot of {slot}s"
 

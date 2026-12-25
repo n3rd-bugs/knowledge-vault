@@ -52,8 +52,9 @@ This file says how the system is built and which rules it must keep. All phases 
 6. **No network surface without authentication.** Services bind to loopback or to the private container
    network. The only way in from outside is the outbound tunnel (§6c).
 7. **UTC everywhere** (`TIMESTAMPTZ`). Local time only for display and for the nightly schedule.
-8. **The graphics card is a guest.** Language models run in the nightly pass or when the owner asks for it.
-   One model at a time, with a finite keep-alive.
+8. **The graphics card is a guest.** Language models run in the nightly pass, when the owner asks for it, and,
+   where the owner has switched that on, for the line about a turn that has ended (§7.2). One model at a time,
+   with a finite keep-alive.
 9. **The KB is not a code index.** It stores knowledge *about* code, anchored with `code_ref`. The repository
    scanner reads documentation only, never source files (verdict V6).
 10. **Only the owner raises trust.** Promotion to `verified` is an owner action in `kbcore`. No nightly step,
@@ -467,6 +468,31 @@ also says how many marks taught nothing and how many open machine notes have no 
 there are any. `kb lasting show` prints the figures again with the setting, `--lowest N` names the notes with the lowest
 score among those that were shown in the last 30 days, and `--item ID` says where one lies. What was learned holds for
 one embedder. After a change of the embedder no note makes room until `kb lasting learn --apply` has run.
+
+**What the phone says when a turn has ended.** Where `~/.claude/notify.env` names a channel, a push names the session,
+says how long the turn took and how much of the session the KB has. With `KB_TURN_NOTE_MODELS` (off by default) it also
+says in one line what came out, and in a second one what Claude asks, if it asks something; then the title says so too
+(`POST /api/mail/turn`, `turn_note.py`):
+
+- A local model reads the last message of the turn, without the secrets in it (§5.3). The question is a sentence of the
+  message, word for word, or it is left out. What came out may stand in other words, but every number and at least half
+  of the words are in the message. If not, and when no model answers within `KB_TURN_NOTE_SECONDS`, the first sentence
+  of the message stands there. A line is plain ASCII; one that would lose a word or a sign by that is left out.
+- The first model of the list is loaded for it. The others stand in while they are on the card for something else, such
+  as the nightly pass. Beside a model that is not in the list none is asked; only the embedder makes room. A note takes
+  about a second of the card, and 4 seconds more when the model has to be loaded, or 16 from a cold disk.
+- The session does not wait: the push goes on without it. A turn is announced once, whatever becomes of its note, and a
+  KB that was not reached is not asked again for five minutes. A run without a person (`claude -p`) gets no note.
+  `KB_TURN_NOTE=0` in `notify.env` switches the notes off for one machine.
+- Only a machine's own token for the project gets a note. The KB neither stores nor logs the message or the note;
+  `kb tools` counts them as `turn_note`, those without a model as errors. The push server keeps a push for twelve hours.
+
+Readers marked the notes on 115 real messages without knowing where they came from. Those of `gemma4:12b` named the right
+thing in 106, something vague in 6 and something wrong in 3: work told as done that was still to come. They were right
+about the question in 101; in 13 they left out a request or one of several, mostly without a question mark, and they
+invented none. On the first 55 of these messages the first sentence alone was right in 29 and vague in 25; of the models
+of the night `bonsai-2:27b` was right in 49, `qwen3:14b` in 45 and `gemma3:12b` in 42. `granite4.1:8b` was wrong in 5, so
+it is not worth listing.
 
 **How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
 (`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder

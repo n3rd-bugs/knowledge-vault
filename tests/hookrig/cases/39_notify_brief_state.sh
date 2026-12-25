@@ -35,9 +35,7 @@ export KB_VERSION_CHECK=0 KB_RECALL_BREAKER_SECS=0
 # AFTER install_hooks so the installer's own manifest fetch was real.
 cat >"$HOME/bin/curl" <<'EOF'
 #!/usr/bin/env bash
-prev=""
-for a in "$@"; do [ "$prev" = "-d" ] && printf '%s\n' "$a" >>"$HOME/pushed"; prev="$a"; done
-cat >/dev/null
+sed -n 's/^data-raw = "\(.*\)"$/\1/p' >>"$HOME/pushed"
 exit 0
 EOF
 chmod +x "$HOME/bin/curl"
@@ -58,10 +56,10 @@ BRIEF="$HOOKS/kb-session-brief.sh"
 stop_event() { # sid
   "$RIG_JQ" -nc --arg t "$T" --arg c "$WORK" --arg s "$1" '{transcript_path:$t,cwd:$c,session_id:$s,hook_event_name:"Stop"}'
 }
-ping() { # sid -> the recorded body in $BODY
+ping() { # sid -> the recorded body in $BODY, in brackets, so a check can hold both ends of it
   rm -f "$HOME/pushed"
   fire "$NOTIFY" "$(stop_event "$1")"
-  BODY=$(cat "$HOME/pushed" 2>/dev/null)
+  BODY="($(cat "$HOME/pushed" 2>/dev/null))"
 }
 ascii_ok() { if printf '%s' "$1" | LC_ALL=C grep -q '[^ -~]'; then fail "$2 -- non-ASCII byte in the body: $1"; else pass "$2 (ASCII)"; fi; }
 

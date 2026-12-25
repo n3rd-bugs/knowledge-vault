@@ -191,6 +191,15 @@ class LLMSettings(BaseSettings):
     # (kbcore.recall). The nightly pass reads sessions without them and makes no notes of them
     # (kbcore.session_records, kbcore.session_noise). False = every text as it came.
     kb_program_text: bool = False
+    # The models that may say in one line what a turn of Claude brought (kbcore.turn_note), for the
+    # push of the session hooks, comma-separated. The first one is loaded for it; the others only
+    # stand in while the nightly pass has them on the card. Empty = off: the push names the session,
+    # its duration and how much of it the KB has, and nothing else.
+    kb_turn_note_models: str = ""
+    # So many seconds a push waits for its note at most. The session does not wait with it. Not less
+    # than the first model needs from a cold disk (gemma4:12b: 16 s): Ollama gives up a load when
+    # the request that asked for it has gone.
+    kb_turn_note_seconds: float = Field(default=20.0, gt=0, le=25)
 
     @property
     def llm_num_predict(self) -> int | None:

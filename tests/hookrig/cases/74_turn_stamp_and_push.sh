@@ -54,13 +54,11 @@ assert_eq "" "$(ls -A "$TURNS")" "the stamp is used up"
 step "CONTROL: a push that works carries the duration"
 cat >"$HOME/bin/curl" <<'EOS'
 #!/usr/bin/env bash
-prev=""
-for a in "$@"; do [ "$prev" = "-d" ] && printf '%s\n' "$a" >>"$HOME/pushed"; prev="$a"; done
-cat >/dev/null
+sed -n 's/^data-raw = "\(.*\)"$/\1/p' >>"$HOME/pushed"
 EOS
 chmod +x "$HOME/bin/curl"
 printf '%s\n' "$(($(date +%s) - 65))" >"$TURNS/s-turn"
 turn Stop
-assert_contains "$(cat "$HOME/pushed" 2>/dev/null)" "(1m" "65 s ago reads as 1m…s"
+assert_contains "$(cat "$HOME/pushed" 2>/dev/null)" "1m" "65 s ago reads as 1m…s"
 
 finish

@@ -12,7 +12,7 @@ description: Set up, check, stop or repair the Claude Code hooks that connect a 
 | `PreCompact`, `SessionEnd`, `Stop` | `flush-session-to-kb.sh` sends the new text of the session, with the output of tools: before a compaction, at the end, and after a reply once 4 MB are new or 64 KB have waited for half an hour |
 | `SessionStart` | `kb-session-brief.sh` brings notes that fit the repository's latest commits (not after a resume or a compaction: `KB_BRIEF_ON_RESUME=1`), and a note about session mail (off: `KB_MAIL_NOTE=0`). It also starts the updates (off: `KB_HOOK_AUTO_UPDATE=0`) |
 | `UserPromptSubmit` | the same script brings notes that fit the prompt (off: `KB_PROMPT_RECALL=0`) |
-| `Stop` | `notify-complete.sh` says on the phone that Claude has finished, if `~/.claude/notify.env` names a channel |
+| `Stop` | `notify-complete.sh` says on the phone that Claude has finished, if `~/.claude/notify.env` names a channel. Where the KB writes such notes, also what came out and what Claude asks (off: `KB_TURN_NOTE=0` in that file) |
 
 Every 30 minutes a sweep (`kb-flush-backfill.sh --auto`) sends what killed sessions left behind. The switches
 stand in `~/.claude/kb-flush.env`. The hooks work in the background and never stop a session or a prompt. What

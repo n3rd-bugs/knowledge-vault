@@ -54,6 +54,27 @@ handed an empty event anyway, so residual hits stay countable.
   pre-brief and recall are the same script (`kb-session-brief.sh`), branching on
   the hook event.
 
+## What the push at the end of a turn says
+
+`notify-complete.sh` sends one push when Claude has finished, if `~/.claude/notify.env` names a channel:
+
+```
+Claude asks - acme @ laptop                      or: Claude finished - acme @ laptop
+Import stopped: 14 of 3,020 rows have no date
+Asks: Shall I skip these rows?
+4m23s, kb 4.1/5.2MB
+```
+
+The two lines in the middle come from the KB, where a local model reads Claude's last message
+(`kb-mail.sh turn` → `POST /api/mail/turn`). They are there only if the KB has that switched on
+(`KB_TURN_NOTE_MODELS`) and the machine has the project's own token, and never in a run without a
+person (`claude -p`). `KB_TURN_NOTE=0` in `notify.env` turns them off here; as long as it does not,
+the message goes to the KB. That takes seconds, so the script starts itself again
+(`--with-note`) and the hook returns at once. The push comes once in any case, mostly within
+seconds and at the latest about 30 s later (a minute where `KB_MAIL_URL` names a second address and
+neither answers): without those lines if the KB is not reached, and then the KB is not asked again
+for five minutes (`state/turn-note/down`). `~/.claude/hooks/notify.log` has a line for each push.
+
 ## The four ways to send
 
 `install.sh` picks the first one that fits, unless a one-time code sets up REMOTE:
@@ -405,6 +426,7 @@ Box-level: `.checkpoints-trusted-since`, `.sweep.lock`, `.sweep.trigger`, `.swee
 `.notconfigured.stamp`, `.nojson-<tag>.stamp`, `.tripwire.stamp`, and the dispatcher's
 `.dispatch-124-<child>-<EV>.stamp` (one epoch per child/event, e.g.
 `.dispatch-124-flush-session-to-kb-Stop.stamp`: the `dispatch … hit its 3s budget
-(rc 124)` line is logged at most once an hour per child/event). Box-level stamps are
+(rc 124)` line is logged at most once an hour per child/event). `turn-note/` holds the
+event of a turn for the seconds until its push is out. Box-level stamps are
 never per-session files, so the daily state sweep never retires them; `.backfill-done`
 is an inert relic.

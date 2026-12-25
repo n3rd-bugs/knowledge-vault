@@ -13,12 +13,176 @@
 #                   can read your notifications, so use a long random one.)
 #   NTFY_URL     -> a self-hosted ntfy base, if you would rather not use ntfy.sh
 #   otherwise    -> notify-send, which only reaches a desktop session ON THIS BOX
+# With KB_TURN_NOTE=0 there a push never says what came out (see kb_push_with_note).
 set -u
+[ -n "${KB_HOOK_GUARD:-}" ] && exit 0 # a claude -p that a KB hook has started: no turn of the user
 CFG="$HOME/.claude/notify.env"
-[ -r "$CFG" ] && . "$CFG"
-for _v in ${!NTFY_@}; do # a file that was written on Windows leaves a CR at the end of each value
+# Where the file is, it alone says where a push goes: an address that a project put into the
+# environment of its sessions would get the key of the push server, and what came out of the work.
+[ -r "$CFG" ] && unset NTFY_URL NTFY_TOPIC NTFY_TOKEN NTFY_USER NTFY_PASSWORD && . "$CFG"
+for _v in ${!NTFY_@} ${!KB_@}; do # a file that was written on Windows leaves a CR at the end of each value
   case "${!_v}" in *$'\r') printf -v "$_v" '%s' "${!_v%$'\r'}" ;; esac
 done
+
+LOG="$HOME/.claude/hooks/notify.log" # see the invocation log below
+
+# ------------------------------------------------------------- the push itself
+# NOTHING SECRET GOES ON THE COMMAND LINE. `-u user:pass` and
+# `-H "Authorization: ..."` put the credential in argv, which is world-readable
+# through /proc/<pid>/cmdline and shows up in `ps` — on this system an admin
+# password has already leaked into a transcript exactly that way, and a
+# transcript is what these hooks flush into the KB. `curl -K -` reads the same
+# options from a config file; feeding that file on STDIN keeps the credential
+# in a pipe, out of argv and off disk. The text goes the same way: it says what
+# came out of the work, which is nobody's business on a shared machine. And so
+# does the address, because the topic in it is a secret too (see above). The rest
+# stays as normal arguments so the invocation is still readable in a process list.
+#
+# A scoped WRITE-ONLY token is the right credential for a remote machine: it
+# can announce completions and nothing else — it cannot read your notification
+# history (which carries client project names) and cannot publish to another
+# topic. Basic auth remains for the owner box, which holds the admin account.
+NL='
+'
+kb_curl_text() { # <option> <text> -> a line of curl's configuration
+  _cq=${2//\\/\\\\}
+  _cq=${_cq//\"/\\\"}
+  printf '%s = "%s"\n' "$1" "${_cq//$NL/\\n}"
+}
+ntfy_auth_config() { # -> a curl config on stdout; empty when unauthenticated
+  if [ -n "${NTFY_TOKEN:-}" ]; then
+    kb_curl_text header "Authorization: Bearer $NTFY_TOKEN"
+  elif [ -n "${NTFY_USER:-}" ] && [ -n "${NTFY_PASSWORD:-}" ]; then
+    kb_curl_text user "$NTFY_USER:$NTFY_PASSWORD"
+  fi
+}
+kb_push() { # <title> <message>
+  if [ -z "${NTFY_TOPIC:-}" ]; then
+    if command -v notify-send >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+      notify-send "$1" "$2" >/dev/null 2>&1 || true
+    fi
+    return 0
+  fi
+  BASE="${NTFY_URL:-https://ntfy.sh}"
+  # NTFY_TOKEN / NTFY_USER+NTFY_PASSWORD authenticate against a SELF-HOSTED ntfy.
+  # Required there and harmless on ntfy.sh: an instance reachable from the
+  # internet must run auth-default-access=deny-all, or the topic name alone lets
+  # anyone read your notifications — and this payload carries the working
+  # directory, i.e. a client project name.
+  # FOREGROUND, deliberately. This used to be backgrounded with `&` so a slow
+  # push could not delay the session — but the hook then hit `exit 0` while curl
+  # was still in flight, and Claude Code reaps the hook's process group on exit,
+  # so the push was killed mid-request. Delivery became a race that mostly lost:
+  # notifications stopped arriving while the hook still reported success.
+  # The wait is bounded, so a dead push still cannot hold up the session for long.
+  # --max-time starts anew with each retry, so the WHOLE chain counts: 3.5 + 1 + 3.5 s,
+  # and up to a second for the second half (kb_push_with_note), inside the 11 s that
+  # kb-hook-dispatch.sh gives this script. Longer, and it is killed before it can
+  # write the line below. --retry-max-time: a busy server may name a pause of its own
+  # (Retry-After), and curl would keep to it however long it is. Now it gives the push
+  # up instead, but ends with 0 as if the push had arrived: hence the status.
+  # -4: the AAAA record resolves first here and IPv6 egress fails, so happy-eyeballs
+  # wastes part of the budget on a doomed attempt. --retry 1 covers a transient
+  # tunnel blip. The exit code is LOGGED: `|| true` alone made every failure
+  # invisible, which is why a broken push looked identical to a working one for
+  # two rounds of debugging.
+  # data-raw: the others would send the FILE that a text beginning with "@" names.
+  ERR=$({ ntfy_auth_config; kb_curl_text header "Title: $1"; kb_curl_text data-raw "$2"; kb_curl_text url "${BASE%/}/$NTFY_TOPIC"; } |
+    curl -fsS -4 -K - --max-time 3.5 --retry 1 --retry-delay 1 --retry-max-time 5 \
+      -H "Priority: default" -o /dev/null -w 'http=%{http_code}' 2>&1)
+  RC=$?
+  case "$RC $ERR" in "0 "*http=[45]??) RC=22 ;; esac
+  { printf '%s push rc=%s %s\n' "$(date +%H:%M:%S)" "$RC" "${ERR//$NL/ }" >> "$LOG"; } 2>/dev/null || true
+}
+
+# --------------------------------------------------------------- what stands in it
+# The title is all that a locked phone shows for certain, so it says who has finished, and whether
+# Claude waits for an answer. Below it what came out, what Claude asks, and at the end how long
+# the turn took and how much of it the KB has.
+kb_push_turn() { # <what came out and "Asks: ...", a line each, or nothing>; WHO and DETAIL are set
+  _ptitle="Claude finished - $WHO"
+  case "$NL$1" in *"${NL}Asks: "*) _ptitle="Claude asks - $WHO" ;; esac
+  _pbody="$1${1:+${DETAIL:+$NL}}$DETAIL"
+  # A push needs a text, and a title is ASCII: a name in other letters goes into the text.
+  if [ -z "$_pbody" ] || [ -n "$(printf '%s' "$WHO" | LC_ALL=C tr -d '\040-\176')" ]; then
+    _pbody="$_ptitle${_pbody:+$NL}$_pbody" _ptitle="Claude Code"
+  fi
+  kb_push "$_ptitle" "$_pbody"
+}
+
+# ------------------------------------------------- what came out, in a line or two
+# The KB can say what the turn brought, and what Claude asks if it asks something (its
+# KB_TURN_NOTE_MODELS; kb-mail.sh turn). A model of its own reads Claude's last message there, and
+# that takes seconds, of which this script has 11 in all. So the note and the push go on without
+# the session: this script starts itself again in a session of its own, because Claude Code ends
+# the process group of a hook that has returned.
+#
+# ONE PUSH, WHATEVER HAPPENS. The two halves hand over a file, and moving it is what counts: the
+# half that moves it pushes. If the second one has not started within a second, the first one takes
+# the file back and pushes at once, without a note.
+#
+# Without a key for this project, without a KB, or with KB_TURN_NOTE=0 in notify.env the push says
+# who has finished, as it always did.
+NOTES="$HOME/.claude/hooks/state/turn-note"
+if [ "${1:-}" = --with-note ]; then
+  trap : HUP INT TERM # whoever ends this ends the question to the KB, not the push
+  unset KB_MAIL_URL KB_REST_URL # kb-flush.env says where the key of the project goes, see CFG above
+  mv "$KB_NOTE_EVENT" "$KB_NOTE_EVENT.taken" 2>/dev/null || exit 0
+  cd "$KB_NOTE_DIR" 2>/dev/null || true # its name is the project's, if none is known yet
+  NOTE=$(bash "$HOME/.claude/hooks/kb-mail.sh" ${KB_NOTE_PROJECT:+--project "$KB_NOTE_PROJECT"} \
+    turn <"$KB_NOTE_EVENT.taken" 2>/dev/null)
+  # 3 = the KB was not reached: the next turns do not wait for the same again (KB_NOTE_AGAIN).
+  # A refusal is quick, and another project of this machine may well have its key.
+  case $? in 0) rm -f "$NOTES/down" ;; 3) date +%s >"$NOTES/down" ;; esac 2>/dev/null
+  rm -f "$KB_NOTE_EVENT.taken"
+  # The KB sends ASCII already, see WHO below. An old one, or another program, may not.
+  NOTE=$(printf '%s\n' "$NOTE" | LC_ALL=C tr -cd '\040-\176\n' | head -n 2 | cut -c1-160)
+  WHO="$KB_NOTE_WHO" DETAIL="$KB_NOTE_DETAIL"
+  kb_push_turn "$NOTE"
+  exit 0
+fi
+kb_push_with_note() { # 0 = the second half has it, 1 = nobody has pushed yet
+  [ ! -d "$NOTES" ] || find "$NOTES" -type f -name 'event.*' -mmin +60 -delete 2>/dev/null || true # of a crash
+  [ "${KB_TURN_NOTE:-1}" != 0 ] && [ -r "$CFG" ] && [ -n "${NTFY_TOPIC:-}" ] || return 1
+  # A run without a person (claude -p, asked as in kb-session-brief.sh) is over with this turn, and
+  # what started it, a container or a unit of systemd, then ends whatever still runs.
+  _natt="${CLAUDE_CODE_SESSION_ATTENDED:-}"
+  [ -n "$_natt" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" != sdk-cli ] || _natt=0
+  [ "$_natt" != 0 ] || return 1
+  [ -f "$HOME/.claude/hooks/kb-mail.sh" ] && [ -f "$HOME/.claude/kb-tokens.env" ] || return 1
+  [ -f "$HOME/.claude/kb-flush.env" ] || return 1 # moved away: the KB's hooks are to be quiet
+  case "$INPUT" in *'"last_assistant_message"'*) ;; *) return 1 ;; esac
+  # A process group of its own, or no note: with the hook's group the push would end as well. A Mac
+  # has no setsid, but perl. Git Bash has none either; there the flush hook's drain outlives its
+  # hook with nohup, so this half does too.
+  case "${OSTYPE:-}" in
+    msys* | cygwin*) _nrun=(nohup) ;;
+    *)
+      if command -v setsid >/dev/null 2>&1; then _nrun=(setsid)
+      elif command -v perl >/dev/null 2>&1; then _nrun=(perl -e 'use POSIX (); POSIX::setsid() > 0 and exec @ARGV; exit 1')
+      else return 1; fi
+      ;;
+  esac
+  _nat=$(cat "$NOTES/down" 2>/dev/null || echo 0)
+  case "$_nat" in '' | *[!0-9]*) _nat=0 ;; esac
+  _nago=$(($(date +%s) - _nat))
+  [ "$_nago" -lt 0 ] || [ "$_nago" -ge "${KB_NOTE_AGAIN:-300}" ] || return 1
+  (umask 077 && mkdir -p "$NOTES") 2>/dev/null
+  _nev=$(umask 077 && mktemp "$NOTES/event.XXXXXX" 2>/dev/null) || return 1
+  printf '%s' "$INPUT" >"$_nev" 2>/dev/null || { rm -f "$_nev"; return 1; }
+  _nkey=$(printf '%s' "${SID:-none}" | tr -c 'A-Za-z0-9._-' '_' | tail -c 120)
+  _npr=$(cut -f1 "$HOME/.claude/hooks/state/$_nkey.project" 2>/dev/null | head -n 1 | tr -cd 'a-z0-9-')
+  KB_NOTE_EVENT="$_nev" KB_NOTE_PROJECT="$_npr" KB_NOTE_DIR="$(kb_posixpath "$CWD")" \
+    KB_NOTE_WHO="$WHO" KB_NOTE_DETAIL="$DETAIL" \
+    "${_nrun[@]}" bash "$0" --with-note </dev/null >/dev/null 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+    [ -e "$_nev" ] || return 0
+    sleep 0.05
+  done
+  mv "$_nev" "$_nev.back" 2>/dev/null || [ -e "$_nev" ] || return 0
+  rm -f "$_nev.back" "$_nev"
+  return 1
+}
 
 # Claude Code feeds the hook a JSON event on stdin; we only need to know it
 # fired, so drain it rather than risk a blocked write upstream.
@@ -27,7 +191,6 @@ INPUT=$(cat 2>/dev/null || true)
 # Invocation log. Without it there is no way to distinguish "Claude Code never
 # called this hook" from "it ran and the push failed" — and those have opposite
 # fixes. One line per fire, self-truncating.
-LOG="$HOME/.claude/hooks/notify.log"
 SID_LOG=$(printf '%s' "$INPUT" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
 CWD_LOG=$(printf '%s' "$INPUT" | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
 { printf '%s fired sid=%.8s proj=%s\n' "$(date +%H:%M:%S)" "${SID_LOG:-none}" "$(basename "${CWD_LOG:-$PWD}")" >> "$LOG"; } 2>/dev/null || true
@@ -365,18 +528,17 @@ if [ -n "$KBPART" ]; then
   KBPART="$KBPART$(kb_sweep_note "$HOME/.claude/hooks/state" 2>/dev/null || true)"
 fi
 
-# "(3m20s, kb 4.1/5.2MB)", "(3m20s)", "(kb 4.1/5.2MB)" or nothing — the
-# parenthetical carries whatever is actually known.
+# "3m20s, kb 4.1/5.2MB", "3m20s", "kb 4.1/5.2MB" or nothing: whatever is
+# actually known.
 DETAIL="$TOOK"
 if [ -n "$KBPART" ]; then
   if [ -n "$DETAIL" ]; then DETAIL="$DETAIL, $KBPART"; else DETAIL="$KBPART"; fi
 fi
-[ -n "$DETAIL" ] && DETAIL=" ($DETAIL)"
 
 # WHICH MACHINE. With this hook shipped to every box (linux, windows, rm1) the
 # project alone is ambiguous — the same repo is worked on from more than one.
 MACHINE="${NTFY_MACHINE:-$(hostname 2>/dev/null || echo unknown)}"
-# THE BODY IS PURE ASCII — DELIBERATELY (KB 12885). On Windows the MSYS->native
+# THE PUSH IS PURE ASCII — DELIBERATELY (KB 12885). On Windows the MSYS->native
 # argv conversion runs through the ANSI codepage, which rewrites an em dash into
 # the single CP-1252 byte 0x97. That byte is invalid UTF-8, so ntfy classifies
 # the whole body as a binary attachment and, with attachments disabled, rejects
@@ -415,58 +577,7 @@ kb_session_label() {
   return 0
 }
 kb_session_label
-MSG="Claude finished - ${WHERE} @ ${MACHINE}${DETAIL}"
+WHO=$(printf '%s @ %s' "$WHERE" "$MACHINE" | LC_ALL=C tr -d '\000-\037\177')
 
-if [ -n "${NTFY_TOPIC:-}" ]; then
-  BASE="${NTFY_URL:-https://ntfy.sh}"
-  # Bounded and backgrounded: a slow or dead push must never delay the session.
-  #
-  # NOTHING SECRET GOES ON THE COMMAND LINE. `-u user:pass` and
-  # `-H "Authorization: ..."` put the credential in argv, which is world-readable
-  # through /proc/<pid>/cmdline and shows up in `ps` — on this system an admin
-  # password has already leaked into a transcript exactly that way, and a
-  # transcript is what these hooks flush into the KB. `curl -K -` reads the same
-  # options from a config file; feeding that file on STDIN keeps the credential
-  # in a pipe, out of argv and off disk. The URL and everything non-secret stay
-  # as normal arguments so the invocation is still readable in a process list.
-  #
-  # A scoped WRITE-ONLY token is the right credential for a remote machine: it
-  # can announce completions and nothing else — it cannot read your notification
-  # history (which carries client project names) and cannot publish to another
-  # topic. Basic auth remains for the owner box, which holds the admin account.
-  ntfy_auth_config() { # -> a curl config on stdout; empty when unauthenticated
-    if [ -n "${NTFY_TOKEN:-}" ]; then
-      printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN"
-    elif [ -n "${NTFY_USER:-}" ] && [ -n "${NTFY_PASSWORD:-}" ]; then
-      printf 'user = "%s:%s"\n' "$NTFY_USER" "$NTFY_PASSWORD"
-    fi
-  }
-    # NTFY_TOKEN / NTFY_USER+NTFY_PASSWORD authenticate against a SELF-HOSTED ntfy.
-    # Required there and harmless on ntfy.sh: an instance reachable from the
-    # internet must run auth-default-access=deny-all, or the topic name alone lets
-    # anyone read your notifications — and this payload carries the working
-    # directory, i.e. a client project name.
-    # FOREGROUND, deliberately. This used to be backgrounded with `&` so a slow
-    # push could not delay the session — but the hook then hit `exit 0` while curl
-    # was still in flight, and Claude Code reaps the hook's process group on exit,
-    # so the push was killed mid-request. Delivery became a race that mostly lost:
-    # notifications stopped arriving while the hook still reported success.
-    # The wait is bounded, so a dead push still cannot hold up the session for long.
-    # --max-time starts anew with each retry, so the WHOLE chain counts: 4 + 1 + 4 s,
-    # inside the 11 s that kb-hook-dispatch.sh gives this script. Longer, and it is
-    # killed before it can write the line below.
-    # -4: the AAAA record resolves first here and IPv6 egress fails, so happy-eyeballs
-    # wastes part of the budget on a doomed attempt. --retry 1 covers a transient
-    # tunnel blip. The exit code is LOGGED: `|| true` alone made every failure
-    # invisible, which is why a broken push looked identical to a working one for
-    # two rounds of debugging.
-    ERR=$(ntfy_auth_config | curl -fsS -4 -K - --max-time 4 --retry 1 --retry-delay 1 \
-        -H "Title: Claude Code" -H "Priority: default" \
-        -d "$MSG" "${BASE%/}/$NTFY_TOPIC" 2>&1 >/dev/null)
-    RC=$?
-    { printf '%s push rc=%s %s\n' "$(date +%H:%M:%S)" "$RC" "${ERR:-ok}" >> "$LOG"; } 2>/dev/null || true
-elif command -v notify-send >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-  notify-send "Claude Code" "$MSG" >/dev/null 2>&1 || true
-fi
-
+kb_push_with_note || kb_push_turn ""
 exit 0   # never block or fail the session

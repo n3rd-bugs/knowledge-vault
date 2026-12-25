@@ -77,6 +77,17 @@ assert_eq "$(wc -c <"$T" | tr -d ' ')" "$(read_offset)" "the capture sent everyt
 assert_eq "old-name	firing" "$(cat "$HOOKS/state/sess-old.project")" "under the declared name"
 assert_eq "old-name" "$(stub_field '.session_uri=="session:sess-old"' '.project' | sort -u)" "and told the KB so"
 
+step "the push of a turn's end, with a note"
+printf 'NTFY_URL=%s/push\nNTFY_TOPIC=rig\nNTFY_MACHINE=rigbox\n' "$STUB" >"$HOME/.claude/notify.env"
+stub_reset
+hook Stop "$(flush_event "$T" "$WORK/deep" sess-old Stop | "$RIG_JQ" -c '.last_assistant_message = "Is \"this\" right?"')"
+for _ in $(seq 1 60); do [ "$(stub_count '.transport=="push"')" = 0 ] || break; sleep 0.1; done
+assert_eq "Claude asks - deep @ rigbox" "$(stub_field '.transport=="push"' '.title')" "it names the session"
+assert_contains "$(stub_field '.transport=="push"' '.text')" 'The copy failed: the disk "old" is full' "and says what came out"
+assert_eq 'Is "this" right?' "$(stub_field '.path=="/api/mail/turn"' '.said')" "of what Claude said"
+assert_eq "old-name" "$(stub_field '.path=="/api/mail/turn"' '.project')" "under the declared name"
+rm -f "$HOME/.claude/notify.env"
+
 step "the sweep's table, kb-mail.sh and update.sh"
 bash "$HOOKS/kb-flush-backfill.sh" >"$HOME/table.txt" 2>"$HOME/err.txt"
 assert_eq "0|" "$?|$(cat "$HOME/err.txt")" "the sweep: exits 0 with nothing on stderr"

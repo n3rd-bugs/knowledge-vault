@@ -4,9 +4,9 @@
 -- One row is one learning (kbcore.lasting, "kb lasting learn"). The newest row of the present
 -- embedder counts. No row is changed or removed: numbers of notes and figures, no words.
 --
--- good and other are the marks that were handed in, for this row or an earlier one. The next
--- learning starts from them, also with another embedder. What the review batches said is not
--- among them: that is read anew each time, because a batch can be taken back.
+-- good and other are the marks that were handed in for this row. The next learning starts from
+-- those of all rows, also with another embedder. What the review batches said is not among them:
+-- that is read anew each time, because a batch can be taken back.
 
 CREATE TABLE IF NOT EXISTS lasting_models (
   id          BIGSERIAL PRIMARY KEY,

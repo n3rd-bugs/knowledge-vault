@@ -456,11 +456,11 @@ its score, a search still finds every one, and the setting is off by default. If
 keeps its place.
 
 `kb lasting learn --marks FILE` learns the line from the marks in a file (`{"id": 123, "lasting": true}` in each line),
-from the verdicts of review batches (§7.4: `keep` and `confirm`, `noise` and `old`), and from the marks of the time
-before. It prints how well this does on notes that it has not learned from, and stores it only with `--apply`.
-`kb lasting show` prints that again with the setting, `--lowest N` names the notes with the lowest score among those
-that were shown in the last 30 days, and `--item ID` says where one lies. What was learned holds for one embedder. After
-a change of the embedder no note makes room until `kb lasting learn --apply` has run.
+from the verdicts of review batches (§7.4: `keep` and `confirm`, `noise` and `old`) that were not taken back, and from
+the marks of every learning before. It prints how well this does on notes that it has not learned from, and stores it
+only with `--apply`. `kb lasting show` prints that again with the setting, `--lowest N` names the notes with the lowest
+score among those that were shown in the last 30 days, and `--item ID` says where one lies. What was learned holds for
+one embedder. After a change of the embedder no note makes room until `kb lasting learn --apply` has run.
 
 **How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
 (`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder

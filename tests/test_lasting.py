@@ -366,10 +366,11 @@ def test_a_new_mark_beats_a_verdict_and_that_beats_an_earlier_mark(few, used):
     assert used == few | three, "what the batch said is not among the marks that a row keeps"
 
 
-def test_the_newest_row_of_the_present_embedder_counts(few, monkeypatch):
+def test_the_newest_row_of_the_present_embedder_counts(few, used, monkeypatch):
     assert lasting.newest() is None
     lasting.save(lasting.learn(few))
-    turned = lasting.learn({item: not lasts for item, lasts in few.items()})
+    marks = {item: not lasts for item, lasts in few.items()}
+    turned = lasting.learn(marks)
     number = lasting.save(turned)
     now = lasting.newest()
     assert (now.id, now.figures, _rows()) == (number, turned.figures, 2)
@@ -379,15 +380,34 @@ def test_the_newest_row_of_the_present_embedder_counts(few, monkeypatch):
     with db.transaction() as conn:
         conn.execute("UPDATE chunks SET embed_model = 'another-model'")
     again = lasting.learn({})
-    assert (again.good, again.other) == (turned.good, turned.other), "it starts from these marks"
+    assert used == marks, "it starts from these marks"
     assert lasting.save(again) == lasting.newest().id == number + 1
 
 
-def test_only_the_owner_keeps_a_learning(few):
+def test_two_learnings_at_the_same_time_lose_no_mark(few, used):
+    first, *_, last = few
+    lasting.save(lasting.learn(few))
+    corrected = ({first: False}, {last: True})
+    for learned in [lasting.learn(marks) for marks in corrected]:
+        lasting.save(learned)
+    lasting.learn({})
+    assert used == few | {first: False, last: True}
+
+
+def test_without_an_open_note_there_is_no_floor(few):
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'archived'")
+    with pytest.raises(InvalidOperation, match="no open machine note has a vector of"):
+        lasting.learn(few)
+
+
+def test_only_the_owner_learns_and_keeps_it(few):
     learned = lasting.learn(few)
     _token("acme@pc", "acme")
-    with as_("acme@pc"), pytest.raises(InvalidOperation, match="owner only"):
-        lasting.save(learned)
+    with as_("acme@pc"):
+        for call in (lambda: lasting.learn(few), lambda: lasting.save(learned)):
+            with pytest.raises(InvalidOperation, match="owner only"):
+                call()
     assert _rows() == 0
 
 

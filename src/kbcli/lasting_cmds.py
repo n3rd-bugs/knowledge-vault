@@ -39,9 +39,9 @@ def learn_cmd(
 ) -> None:
     """Learn from marked notes, and say how well that does on notes it has not seen.
 
-    The marks are those of the file, the words of review batches (keep and confirm, noise and
-    old) and the marks of the time before. After a change of KB_EMBED_MODEL run it with --apply
-    again, once the notes are embedded anew."""
+    The marks are those of the file, the words of review batches that were not taken back (keep
+    and confirm, noise and old) and the marks of every learning before. After a change of
+    KB_EMBED_MODEL run it with --apply again, once the notes are embedded anew."""
     try:
         given = lasting.read_marks(marks.read_text("utf-8", errors="replace")) if marks else {}
         learned = lasting.learn(given)

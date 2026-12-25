@@ -34,6 +34,7 @@ from kbcore.read_mask import masked
 
 logger = logging.getLogger("kbcore.lasting")
 
+_LEARNING = "learning which notes last"  # what only the owner may do
 #: So many marked notes of each kind are needed.
 ENOUGH = 100
 #: What tells the state of a day is still of use right after it.
@@ -62,7 +63,7 @@ class Learned:
     embed_model: str
     direction: list[float]
     floors: list[float]  # the first: 1 percent of the open machine notes score lower
-    good: list[int]  # the marks that were handed in, now or for an earlier row
+    good: list[int]  # the marks that were handed in for it
     other: list[int]
     figures: dict[str, Any]  # of kbcore.lasting_fit.Fit
 
@@ -138,14 +139,14 @@ def verdicts() -> dict[int, bool]:
 
 
 def learn(marks: dict[int, bool]) -> Learned:
-    """Learn the line from ``marks``, the :func:`verdicts` and the marks of the newest row, of
+    """Learn the line from ``marks``, the :func:`verdicts` and the marks of the rows so far, of
     whatever embedder. Where they disagree about a note, the first of these counts. Reads only."""
+    scope.require_owner(_LEARNING)
     # One core is enough, and numpy would take all of them (as in kbcore.lead_pairs).
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     from kbcore.lasting_fit import Fit
 
-    before = _marks_before()
-    known = before | verdicts() | marks
+    known = _marks_before() | verdicts() | marks
     vectors = _vectors(known)
     kinds = [known[item_id] for item_id, _ in vectors]
     good, other = kinds.count(True), kinds.count(False)
@@ -156,21 +157,20 @@ def learn(marks: dict[int, bool]) -> Learned:
         )
     fit = Fit([vector for _, vector in vectors], kinds)
     floors = _floors(fit.lines)
-    # Without the verdicts: they are read anew each time, because a batch can be taken back.
-    given = before | marks
     return Learned(
         embed_model=settings.kb_embed_model,
         direction=fit.lines[0],
         floors=floors[0],
-        good=sorted(item_id for item_id, lasts in given.items() if lasts),
-        other=sorted(item_id for item_id, lasts in given.items() if not lasts),
+        # Without the verdicts: they are read anew each time, because a batch can be taken back.
+        good=sorted(item_id for item_id, lasts in marks.items() if lasts),
+        other=sorted(item_id for item_id, lasts in marks.items() if not lasts),
         figures=fit.figures(floors),
     )
 
 
 def save(learned: Learned) -> int:
     """From now on this one counts. Returns the number of its row."""
-    scope.require_owner("learning which notes last")
+    scope.require_owner(_LEARNING)
     with transaction() as conn:
         return conn.execute(
             "INSERT INTO lasting_models (embed_model, direction, floors, good, other, figures) "
@@ -197,11 +197,12 @@ def newest() -> Newest | None:
 
 
 def _marks_before() -> dict[int, bool]:
+    """The marks of all rows. Where two differ about a note, the later row counts."""
+    marks: dict[int, bool] = {}
     with connect() as conn:
-        row = conn.execute(
-            "SELECT good, other FROM lasting_models ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    return dict.fromkeys(row[0], True) | dict.fromkeys(row[1], False) if row else {}
+        for good, other in conn.execute("SELECT good, other FROM lasting_models ORDER BY id"):
+            marks |= dict.fromkeys(good, True) | dict.fromkeys(other, False)
+    return marks
 
 
 def _vectors(ids: Collection[int]) -> list[tuple[int, bytes]]:
@@ -228,6 +229,8 @@ def _floors(lines: list[list[float]]) -> list[list[float]]:
             f"WITH {_NOTES} SELECT {each} FROM notes",  # noqa: S608 — constant fragments
             {**values, "shares": [n / 100 for n in range(1, 51)], "model": settings.kb_embed_model},
         ).fetchone()
+    if row[0] is None:
+        raise InvalidOperation(f"no open machine note has a vector of {settings.kb_embed_model}")
     return list(row)
 
 

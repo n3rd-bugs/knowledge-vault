@@ -3,7 +3,8 @@
 Every Wave G pause was a phantom: the guard read BOTH inverters' rows blended,
 and inverter #2 (6 kVA, no battery) parks at 0 V in night standby. Real outages
 hold ~237 V on the 10 kVA UPS inverter — invisible to a voltage floor — but carry
-the inverter's own off-grid status word in raw_data. These tests pin:
+the inverter's own word in raw_data, and before that was stored, a signature.
+These tests pin:
 
 * the has_battery=1 filter is applied BEFORE the window is cut (an inverter-2
   zero row is ignored, however fresh);
@@ -37,7 +38,7 @@ from kbworker.power_rules import longest_offgrid_run, offgrid_match, window_verd
 REPO = Path(__file__).resolve().parents[1]
 
 
-def _raw(importing: bool, exporting: bool, discharging: bool, freq: float) -> str:
+def _raw(importing: bool, exporting: bool, discharging: bool, freq: float, **more: object) -> str:
     """The poller's raw_data JSON, reduced to the keys the rule reads (+ noise)."""
     return json.dumps(
         {
@@ -48,6 +49,7 @@ def _raw(importing: bool, exporting: bool, discharging: bool, freq: float) -> st
             "status_charging": False,
             "status_load_is_active": True,
         }
+        | more
     )
 
 
@@ -227,6 +229,35 @@ def test_the_0730_outage_reads_battery_by_the_off_grid_rule(tmp_path, monkeypatc
     assert powerguard.grid_state() == "battery"
 
 
+def test_an_outage_reads_battery_while_the_sun_charges_the_battery(tmp_path, monkeypatch, caplog):
+    """2026-12-25 09:19 to 09:24, inverter 1, copied from the real DB: the house battery was at its
+    minimum, so the inverter gave the house nothing and put all the sun into the battery. Nothing
+    was discharged, and that read as grid while this server ran on its UPS."""
+    sunny = _raw(
+        False, False, False, 50.0, status_charging=True, load_power=0, system_state_code=0x1000
+    )
+    _use(monkeypatch, tmp_path, [(1, 10 + 60 * i, 237.2, sunny) for i in range(5)])
+    with caplog.at_level(logging.WARNING, logger="kbworker.consolidate"):
+        assert powerguard._on_battery() is True
+    assert "rule=off-grid: 5 consecutive rows off the grid" in caplog.text
+    assert powerguard.grid_state() == "battery"
+
+
+def test_a_discharge_on_the_grid_is_no_outage_however_long(tmp_path, monkeypatch):
+    """In 15 minutes of 48 days three rows and more had the signature while the inverter said that
+    it is tied to the grid."""
+    evening = _raw(False, False, True, 50.0, system_state_code=0)
+    _use(monkeypatch, tmp_path, [(1, 10 + 60 * i, 231.0, evening) for i in range(5)])
+    assert powerguard.grid_state() == "grid" and powerguard._on_battery() is False
+
+
+@pytest.mark.parametrize("state", [None, 0x1400, 0x1600, 0x5500, 65534, "4096", True, False])
+def test_a_code_that_does_not_tell_leaves_it_to_the_signature(state):
+    """Standby, start, a fault, no connection, and what is no code at all."""
+    assert offgrid_match(_raw(False, False, True, 50.0, system_state_code=state)) is True
+    assert offgrid_match(_raw(False, False, False, 50.0, system_state_code=state)) is False
+
+
 def test_the_0901_grid_tied_discharge_reads_grid(tmp_path, monkeypatch, wide_window):
     """A run of TWO (19:00:36, 19:01:36) inside the window — any-row would pause."""
     _use(monkeypatch, tmp_path, GRID_0901)
@@ -338,7 +369,10 @@ def test_both_callers_share_one_verdict(monkeypatch, shape):
             False,
         ),  # no frequency: cannot prove off-grid
         (json.dumps({"grid_frequency": 50.0, "status_discharging": True}), False),  # keys missing
+        (json.dumps({"system_state_code": 0x1000}), True),  # the inverter's word is enough
         ("not json", False),
+        ("[]", False),
+        ("5", False),
         (None, False),
         ("", False),
         (OFFGRID.encode(), True),

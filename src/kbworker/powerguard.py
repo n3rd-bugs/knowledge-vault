@@ -117,9 +117,9 @@ def _on_battery() -> bool:
     :func:`grid_state` via ``power_rules.window_verdict``: any row under
     ``kb_power_min_grid_volts`` (normal 213-256V, outages cluster below 50V, the
     50-150V band holds ~170 readings, so 200 sits in a sparse gap), or >= 3
-    CONSECUTIVE off-grid rows (importing=0 exporting=0 discharging=1 at 50.0 Hz
-    — the real ~237 V outages the floor never saw). The log line names the
-    inverter and the rule that fired.
+    CONSECUTIVE off-grid rows (the inverter says so itself, also while the sun
+    charges the battery — the real ~237 V outages the floor never saw). The log
+    line names the inverter and the rule that fired.
 
     FAIL-SAFE ON UNKNOWN-BUT-CONFIGURED STATE. A MISSING or unreadable power DB
     fails OPEN (returns False, warns): the feature is simply not configured on

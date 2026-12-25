@@ -18,13 +18,14 @@ SHARES = (10, 20, 30, 40, 50)
 
 class Fit:
     """Lines learned from marked notes: the first from all of them, and one for each part, learned
-    without the notes of that part. The figures come from the latter, each judging its own part,
-    so no note is judged by a line that has seen it. ``marked`` is false for a note that no person
-    marked: what is said about it are the words of a review batch."""
+    without the notes of that part. The figures come from the latter, each judging the marks of its
+    own part, so no note is judged by a line that has seen it. ``marked`` is false for a note that
+    no person marked: what is said about it are the words of a review batch. They only teach."""
 
     def __init__(self, vectors: list[bytes], lasting: list[bool], marked: list[bool]) -> None:
-        self._rows, self._lasting = unit_rows(vectors), np.array(lasting)
-        self._marked, self._part = np.array(marked), _parts(self._lasting)
+        self._rows = unit_rows(vectors)
+        self._lasting, self._marked = np.array(lasting), np.array(marked)
+        self._part = _parts(self._lasting, self._marked)
         without = [self._part != n for n in range(PARTS)]
         known = self._rows, self._lasting, self._marked
         found = [line(*known)]
@@ -32,22 +33,26 @@ class Fit:
         self.lines: list[list[float]] = [each.tolist() for each in found]
 
     def figures(self, floors: list[list[float]]) -> dict[str, Any]:
-        """``area``: how often a lasting note scores higher than another one. ``below``: for each
+        """How well this does on marks: ``lasting`` and ``others`` say on how many of each kind.
+        ``area``: how often a lasting note scores higher than another one. ``below``: for each
         share, how many lasting notes and how many others lie under its floor. ``floors`` are
-        those of each line, for 1, 2, ... 50 percent."""
+        those of each line, for 1, 2, ... 50 percent. ``batches``: how many notes had only the
+        word of a batch. Those are the most shown ones, and speak for no others."""
         areas, below = [], {share: [0, 0] for share in SHARES}
         for n in range(PARTS):
-            mine = self._part == n
+            mine = self._marked & (self._part == n)
             scores, lasting = self._rows[mine] @ np.array(self.lines[n + 1]), self._lasting[mine]
             areas.append(_area(scores[lasting], scores[~lasting]))
             for share in SHARES:
                 low = scores < floors[n + 1][share - 1]
                 below[share][0] += int((low & lasting).sum())
                 below[share][1] += int((low & ~lasting).sum())
+        judged = self._lasting[self._marked]
         return {
             "area": round(sum(areas) / PARTS, 4),
-            "lasting": int(self._lasting.sum()),
-            "others": int((~self._lasting).sum()),
+            "lasting": int(judged.sum()),
+            "others": int((~judged).sum()),
+            "batches": int((~self._marked).sum()),
             "below": [[share, *counts] for share, counts in below.items()],
         }
 
@@ -83,12 +88,14 @@ def line(rows: np.ndarray, lasting: np.ndarray, marked: np.ndarray) -> np.ndarra
     return found / np.linalg.norm(found)
 
 
-def _parts(lasting: np.ndarray) -> np.ndarray:
-    """The part of each note. Both kinds are spread evenly."""
+def _parts(lasting: np.ndarray, marked: np.ndarray) -> np.ndarray:
+    """The part of each note. Both kinds are spread evenly, the marks before the other notes, so
+    that a mark stays in its part whatever the batches say."""
     rng, part = np.random.default_rng(SEED), np.empty(len(lasting), dtype=int)
-    for kind in (lasting, ~lasting):
-        notes = rng.permutation(np.flatnonzero(kind))
-        part[notes] = np.arange(len(notes)) % PARTS
+    for source in (marked, ~marked):
+        for kind in (lasting, ~lasting):
+            notes = rng.permutation(np.flatnonzero(source & kind))
+            part[notes] = np.arange(len(notes)) % PARTS
     return part
 
 

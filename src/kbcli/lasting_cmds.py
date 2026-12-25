@@ -37,12 +37,13 @@ def learn_cmd(
         False, "--apply", help="Use it from now on. Without this nothing is written"
     ),
 ) -> None:
-    """Learn from marked notes, and say how well that does on notes it has not seen.
+    """Learn from marked notes, and say how well that does on marks it has not seen.
 
-    The marks are those of the file and of every learning before. The words of review batches
-    that were not taken back (keep and confirm, noise and old) teach as well; on a note that has
-    both, the mark counts. After a change of KB_EMBED_MODEL run it with --apply again, once the
-    notes are embedded anew."""
+    The marks are those of the file and of every learning before, and 100 of each kind are
+    needed. The words of review batches that were not taken back (keep and confirm, noise and
+    old) teach as well, but only marks are judged; on a note that has both, the mark counts.
+    After a change of KB_EMBED_MODEL run it with --apply again, once the notes are embedded
+    anew."""
     try:
         given = lasting.read_marks(marks.read_text("utf-8", errors="replace")) if marks else {}
         learned = lasting.learn(given)
@@ -90,8 +91,10 @@ def show_cmd(
 def _figures(figures: dict[str, Any], when: str = "") -> str:
     good, others = figures["lasting"], figures["others"]
     lines = [
-        f"learned{when} from {good:,} lasting notes and {others:,} others",
-        f"area under the curve: {figures['area']:.3f} (0.5 is chance, 1 is never wrong)",
+        f"learned{when} from {good + others:,} marked notes ({good:,} lasting, {others:,} others) "
+        f"and {figures['batches']:,} notes of review batches",
+        f"judged on the marked notes alone: area under the curve {figures['area']:.3f} "
+        "(0.5 is chance, 1 is never wrong)",
         "share | lasting notes lost | others gone",
     ]
     for share, lost, gone in figures["below"]:

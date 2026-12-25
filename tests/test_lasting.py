@@ -332,12 +332,14 @@ def test_a_vector_counts_by_its_direction_and_equal_scores_count_half():
 
 
 def test_the_figures_come_from_notes_that_the_line_has_not_seen():
-    """With marks that mean nothing a line knows its own notes by heart, and no others."""
+    """With marks that mean nothing a line knows its own notes by heart, and no others. Between
+    the marks stand the words of a batch, which kept 90 of 100: the parts are even all the same."""
     rng = np.random.default_rng(5)
-    kinds = rng.permutation([True] * 200 + [False] * 300)
-    rows = rng.normal(size=(500, 600)).astype(">f4")
-    sent = [struct.pack("!hh", 600, 0) + row.tobytes() for row in rows]
-    fit = lasting_fit.Fit(sent, kinds, [True] * 500)
+    marks, words = [(True, True)] * 200 + [(False, True)] * 300, [(True, False)] * 90
+    kinds, marked = rng.permutation(marks + words + [(False, False)] * 10).T
+    rows = rng.normal(size=(600, 700)).astype(">f4")
+    sent = [struct.pack("!hh", 700, 0) + row.tobytes() for row in rows]
+    fit = lasting_fit.Fit(sent, kinds, marked)
     by_heart = rows @ np.array(fit.lines[0])
     assert lasting_fit._area(by_heart[kinds], by_heart[~kinds]) > 0.95
 
@@ -363,6 +365,16 @@ def test_the_figures_are_those_of_all_five_parts():
         assert found["below"] == [[share, 2, 8] for share in (10, 20, 30, 40, 50)]
 
 
+def test_the_words_of_a_batch_are_not_judged():
+    """They are wrong about every note here, and no figure shows it."""
+    kinds, marked = [True, False] * 15, [True] * 20 + [False] * 10
+    side = [1 if lasts == mark else -1 for lasts, mark in zip(kinds, marked, strict=True)]
+    sent = [struct.pack("!hh2f", 2, 0, x, 0) for x in side]
+    found = lasting_fit.Fit(sent, kinds, marked).figures([[0.0] * 50] * 6)
+    below = [[share, 0, 10] for share in (10, 20, 30, 40, 50)]
+    assert found == {"area": 1, "lasting": 10, "others": 10, "batches": 10, "below": below}
+
+
 def test_a_planted_direction_is_found_again(monkeypatch):
     marks = _marked(120)
     low = [[-100.0] + [0.0] * (DIM - 1)] * 3  # these would pull the floors down
@@ -386,7 +398,8 @@ def test_a_planted_direction_is_found_again(monkeypatch):
     direction = np.array(learned.direction)
     assert direction[0] > 0.7 and np.isclose(np.linalg.norm(direction), 1)
     assert learned.figures["area"] > 0.97
-    assert (learned.figures["lasting"], learned.figures["others"]) == (120, 120)
+    counted = [learned.figures[name] for name in ("lasting", "others", "batches")]
+    assert counted == [120, 120, 0]
     shares, lost, gone = zip(*learned.figures["below"], strict=True)
     assert shares == (10, 20, 30, 40, 50) and sorted(gone) == list(gone)
     assert lost[-1] <= 5 and gone[-1] >= 110, "the lower half of the notes are the others"
@@ -445,11 +458,13 @@ def test_it_needs_enough_notes_of_each_kind_with_a_vector(monkeypatch):
     marks |= dict.fromkeys(_plant([None, None]), True) | {10**6: False}
     marks |= dict.fromkeys(_plant([[1.0] * DIM] * 2, model="another-model"), False)
     marks |= dict.fromkeys(_plant([[1.0] * DIM] * 2, ord_=1), True)
-    with pytest.raises(InvalidOperation, match="There are 5 lasting ones and 7 others"):
+    _said(monkeypatch, {item: n < 9 for n, item in enumerate(_plant([[1.0] * DIM] * 18))})
+    with pytest.raises(InvalidOperation, match="There are 5 lasting ones and 7 others") as few:
         lasting.learn(marks)
+    assert "words of review batches do not count" in str(few.value)
     monkeypatch.setattr(lasting, "ENOUGH", 5)
     figures = lasting.learn(marks).figures
-    assert (figures["lasting"], figures["others"]) == (5, 7)
+    assert [figures[name] for name in ("lasting", "others", "batches")] == [5, 7, 18]
 
 
 @pytest.fixture()
@@ -481,7 +496,8 @@ def test_a_new_mark_beats_an_earlier_one_and_each_of_them_the_word_of_a_batch(fe
     code = _judged(words)
     learned = lasting.learn({marked: True})
     assert used == few | {earlier: True, marked: True, judged: False}
-    assert learned.figures["lasting"] + learned.figures["others"] == len(used)
+    counted = [learned.figures[name] for name in ("lasting", "others", "batches")]
+    assert counted == [8, 6, 1], "of the mark and the word on a note only the mark"
 
     lasting.save(learned)
     review_apply.undo_auto_applied(batch=code)
@@ -782,7 +798,10 @@ def test_learn_writes_nothing_without_apply(few, tmp_path, monkeypatch):
     before = everything()
     dry = _kb("learn", "--marks", marks)
     assert (_rows(), everything()) == (0, before)
-    assert dry.startswith("learned from 6 lasting notes and 6 others\narea under the curve: ")
+    assert dry.startswith(
+        "learned from 12 marked notes (6 lasting, 6 others) and 0 notes of review batches\n"
+        "judged on the marked notes alone: area under the curve "
+    )
     assert dry.count(" % | ") == 5 and dry.endswith(
         "Nothing is written. --apply uses it from now on.\n"
     )
@@ -806,16 +825,17 @@ def test_learn_writes_nothing_without_apply(few, tmp_path, monkeypatch):
 def test_show_prints_how_much_of_each_kind_goes():
     _axis()
     below = [[10, 12, 60], [30, 120, 150]]
-    figures = {"area": 0.7912, "lasting": 1200, "others": 300, "below": below}
+    figures = {"area": 0.7912, "lasting": 1200, "others": 300, "batches": 5000, "below": below}
     with db.transaction() as conn:
         conn.execute(
             "UPDATE lasting_models SET made_at = '2026-12-01T12:00Z', figures = %s",
             (json.dumps(figures),),
         )
     assert _kb("show").splitlines() == [
-        f"learned on 2026-12-01 for {settings.kb_embed_model} from 1,200 lasting notes "
-        "and 300 others",
-        "area under the curve: 0.791 (0.5 is chance, 1 is never wrong)",
+        f"learned on 2026-12-01 for {settings.kb_embed_model} from 1,500 marked notes "
+        "(1,200 lasting, 300 others) and 5,000 notes of review batches",
+        "judged on the marked notes alone: area under the curve 0.791 "
+        "(0.5 is chance, 1 is never wrong)",
         "share | lasting notes lost | others gone",
         " 10 % |            12 (1%) |    60 (20%)",
         " 30 % |          120 (10%) |   150 (50%)",

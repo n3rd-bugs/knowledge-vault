@@ -35,7 +35,8 @@ from kbcore.read_mask import masked
 logger = logging.getLogger("kbcore.lasting")
 
 _LEARNING = "learning which notes last"  # what only the owner may do
-#: So many marked notes of each kind are needed.
+#: So many marks of each kind are needed. The words of review batches do not count for this: only
+#: marks are judged, and few of them would say little about how well the line does.
 ENOUGH = 100
 #: What tells the state of a day is still of use right after it.
 YOUNG = timedelta(days=3)
@@ -150,15 +151,18 @@ def learn(marks: dict[int, bool]) -> Learned:
     marked = _marks_before() | marks
     known = verdicts() | marked
     vectors = _vectors(known)
-    kinds = [known[item_id] for item_id, _ in vectors]
-    good, other = kinds.count(True), kinds.count(False)
+    taught = [marked[item_id] for item_id, _ in vectors if item_id in marked]
+    good, other = taught.count(True), taught.count(False)
     if min(good, other) < ENOUGH:
         raise InvalidOperation(
             f"learning needs {ENOUGH} marked notes of each kind with a vector of "
-            f"{settings.kb_embed_model}. There are {good} lasting ones and {other} others"
+            f"{settings.kb_embed_model}. There are {good} lasting ones and {other} others. "
+            "The words of review batches do not count here"
         )
     fit = Fit(
-        [vector for _, vector in vectors], kinds, [item_id in marked for item_id, _ in vectors]
+        [vector for _, vector in vectors],
+        [known[item_id] for item_id, _ in vectors],
+        [item_id in marked for item_id, _ in vectors],
     )
     floors = _floors(fit.lines)
     return Learned(

@@ -451,7 +451,7 @@ the last three days always keep their place.
 
 The score is far from sure. A lasting note has a higher one than another note in 79 of 100 cases, where chance has 50.
 With a share of 30, the recommended one, 188 real prompts brought 46 misleading lines instead of 95, but also 131
-helpful ones instead of 139: about one in sixteen goes with the misleading ones. So no note is archived or changed for
+helpful ones instead of 139: about one in seventeen goes with the misleading ones. So no note is archived or changed for
 its score, a search still finds every one, and the setting is off by default. If the scores cannot be read, every note
 keeps its place.
 

@@ -18,8 +18,8 @@ lasting_app = typer.Typer(
     "A guess from their stored vectors. At a prompt KB_LASTING_SHARE percent of the unconfirmed "
     "machine notes, those that score lowest, make room for the next ones. It is far from sure: "
     "with 30, the recommended share, half of the misleading lines go, and with them about one "
-    "helpful line in sixteen. So no note is archived or changed for its score, a search still "
-    "finds every one, and it is off by default.",
+    "helpful line in seventeen. So no note is archived or changed for its score, a search "
+    "still finds every one, and it is off by default.",
     no_args_is_help=True,
 )
 
@@ -62,7 +62,9 @@ def show_cmd(
         help="Name so many unconfirmed machine notes with the lowest score, of those that were "
         "shown in the last 30 days",
     ),
-    item: int | None = typer.Option(None, "--item", help="Say where this note lies, or why not"),
+    item: int | None = typer.Option(
+        None, "--item", help="Say where this note lies, or why it has no place"
+    ),
 ) -> None:
     """What was learned, how well it does, and what the setting does with it."""
     try:

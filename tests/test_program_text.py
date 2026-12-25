@@ -308,6 +308,17 @@ def test_a_note_about_anything_else_is_not(title, body):
     assert about(title, body) is None
 
 
+@pytest.mark.parametrize("marked", [300, 3_700, 4_100, 20_000])
+def test_a_question_behind_many_marked_lines_is_found_as_the_hook_sends_it(marked):
+    """Of a prompt of more than 4,000 characters it sends the beginning and the end."""
+    code = ("flow = float(row)\n" * 2_000)[:marked]
+    where = "<ide_selection>The user selected the lines 1 to 9 from /work/pumps.py:\n"
+    may = "\n\nThis may or may not be related to the current task.</ide_selection>\n"
+    prompt = f"{where}{code}{may}{ROW}"
+    sent = prompt if len(prompt) <= 4_000 else f"{prompt[:2_999]}\n{prompt[-1_000:]}"
+    assert program_text.asked(sent) == ROW
+
+
 # ------------------------------------------------------------------- a topic
 
 

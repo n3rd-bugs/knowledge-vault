@@ -537,7 +537,9 @@ kb_recall_ask() { # <prompt|start|reset> <seconds> [text] -> the answer, its sta
     _kra_box="${_kra_box:--}"
   fi
   _kra_text="${3:-}"
-  _kra_text=$(printf '%s' "${_kra_text:0:4000}" | base64 | tr -d '\r\n')
+  # Of a long text also the end: a question stands behind the lines that are marked in the editor.
+  [ "${#_kra_text}" -le 4000 ] || _kra_text="${_kra_text:0:2999}"$'\n'"${_kra_text: -1000}"
+  _kra_text=$(printf '%s' "$_kra_text" | base64 | tr -d '\r\n')
   {
     kb_curl_auth_config
     printf 'data-urlencode = "%s"\n' "event=$1" "project=$PROJECT" "session=${SID:+$SIDK}" \
@@ -593,7 +595,11 @@ if [ "$EV" = "UserPromptSubmit" ]; then
   mkdir -p "$RSTATE" 2>/dev/null || true
   find "$RSTATE" -name 'recall-*.last' -mtime +7 -delete 2>/dev/null || true
   RFILE="$RSTATE/recall-${SIDK:-nosid}.last"
-  QH=$(printf '%s|%s' "$PROJECT" "$QUERY" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cksum | cut -d" " -f1)
+  # Over REST the whole prompt counts: the KB can look behind the lines that are marked in the
+  # editor (KB_PROGRAM_TEXT), and those alone fill the 240 characters of QUERY.
+  SAME="$QUERY"
+  [ -z "${KB_REST_URL:-}" ] || SAME="$PROMPT"
+  QH=$(printf '%s|%s' "$PROJECT" "$SAME" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cksum | cut -d" " -f1)
   NOW=$(date +%s)
   if [ -f "$RFILE" ]; then
     read -r LH LT <"$RFILE" 2>/dev/null || LH=""

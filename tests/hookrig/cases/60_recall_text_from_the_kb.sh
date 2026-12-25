@@ -3,14 +3,15 @@
 # PINS: kb-session-brief.sh asks POST /api/recall (src/kbrest/recall.py) once for a prompt and
 #       once for a session start:
 #         * it sends the event, the session, its project and the text: the prompt word for word,
-#           up to 4,000 characters, or at a start the last commit subjects; and it no longer
-#           searches by itself;
+#           of a long one the first 2,999 characters and the last 1,000, or at a start the last
+#           commit subjects; and it no longer searches by itself;
 #         * it prints the answer without its last line, byte for byte: a note may hold anything
 #           that a shell or a printf would act on;
 #         * neither the prompt nor the token is on a command line, which every user of the
 #           machine can read;
 #         * an answer without a text prints nothing, logs nothing and trips no breaker;
-#         * the same prompt within ten minutes asks nothing.
+#         * the same prompt within ten minutes asks nothing, and another one behind the same
+#           marked lines is another question.
 #       What the KB answers is in tests/test_recall.py.
 . /rig/lib.sh
 
@@ -83,11 +84,27 @@ fire "$BRIEF" "$(prompt_event "$Q" "$WORK" | "$RIG_JQ" -c '.session_id = "sess-6
 assert_empty_file "$OUT_FILE" "prints nothing"
 assert_eq "0" "$(stub_total)" "no request"
 
-step "E. a very long prompt: only its beginning is sent"
+step "E. a very long prompt: its beginning and its end are sent"
 stub_reset
-LONG="relay gauge $(printf 'x%.0s' $(seq 1 6000))"
+LONG="relay gauge $(printf 'x%.0s' $(seq 1 6000)) why does it stall?"
 fire "$BRIEF" "$(prompt_event "$LONG" "$WORK")"
-assert_eq "${LONG:0:4000}" "$(asked .text)" "4,000 characters"
+assert_eq "${LONG:0:2999}"$'\n'"${LONG: -1000}" "$(asked .text)" "4,000 characters"
+
+step "E2. two questions behind the same lines that are marked in the editor"
+MARKED="<ide_selection>The user selected the lines 1 to 9 from /work/pumps.py:
+$(printf 'flow = float(row)\n%.0s' $(seq 1 20))
+This may or may not be related to the current task.</ide_selection>"
+for q in "why does the relay stall when it is cold" "which port has the valve gateway"; do
+  stub_reset
+  fire "$BRIEF" "$(prompt_event "$MARKED
+$q" "$WORK")"
+  assert_eq "$MARKED
+$q" "$(asked .text)" "asked: $q"
+done
+stub_reset
+fire "$BRIEF" "$(prompt_event "$MARKED
+$q" "$WORK")"
+assert_eq "0" "$(stub_total)" "the same one again asks nothing"
 
 step "F. a session start"
 stub_reset

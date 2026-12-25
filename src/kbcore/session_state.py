@@ -25,7 +25,6 @@ from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
 from kbcore.scrub import scrub
-from kbcore.session_question import question
 from kbcore.session_records import CLAUDE, PERSON, record_text, records, speaker
 
 logger = logging.getLogger("kbcore.session_state")
@@ -64,19 +63,16 @@ class _Talk:
     own: bool = False  # one of them spoke, or Claude worked
     first: str = ""
     answer: str = ""
-    at_answer: bool = False  # nothing came after it
     dialogs: dict[str, str] = field(default_factory=dict)  # open ones, by the id of the call
 
     def claude(self, words: str, blocks: list[dict[str, Any]]) -> None:
         self.own = True
         if words:
-            self.answer, self.at_answer = words, True
+            self.answer = words
             self.dialogs.clear()
         for call in blocks:
-            if call.get("type") == "tool_use":
-                self.at_answer = False
-                if call.get("name") in (_QUESTIONS, _PLAN):
-                    self.dialogs[str(call.get("id"))] = _asked_in(call)
+            if call.get("type") == "tool_use" and call.get("name") in (_QUESTIONS, _PLAN):
+                self.dialogs[str(call.get("id"))] = _asked_in(call)
 
     def person(self, words: str, blocks: list[dict[str, Any]]) -> bool:
         """False if the record holds neither words nor the result of a tool. Results come under
@@ -92,8 +88,6 @@ class _Talk:
             self.dialogs.clear()
         for result in results:
             self.dialogs.pop(str(result.get("tool_use_id")), None)
-        if words or results:
-            self.at_answer = False
         return bool(words or results)
 
 
@@ -134,17 +128,15 @@ def read_piece(text: str) -> Piece | None:
         last_at = _time(record.get("timestamp")) or last_at
     if not talk.own:
         return None
-    answer = _safe(talk.answer)
-    if talk.dialogs:
-        asks = _short(_safe([*talk.dialogs.values()][-1]), ASKS_MAX)
-    else:
-        asks = _short(question(answer), ASKS_MAX, end=True) if talk.at_answer else ""
+    # A question in the words of an answer does not count (owner's decision of 2026-12-25): no
+    # rule can tell it from an offer such as "Shall I clean up as well?".
+    asks = [*talk.dialogs.values()][-1] if talk.dialogs else ""
     return Piece(
         last_at=last_at,
         title=_short(_safe(given or made), NAME_MAX),
         first_words=_short(_safe(talk.first), NAME_MAX),
-        answer=_short(answer, ANSWER_MAX),
-        asks=asks,
+        answer=_short(_safe(talk.answer), ANSWER_MAX),
+        asks=_short(_safe(asks), ASKS_MAX),
         copied_from=original if isinstance(original, str) else None,
     )
 
@@ -289,15 +281,10 @@ def _safe(text: Any) -> str:
     return scrub(text)[0] if isinstance(text, str) else ""
 
 
-def _short(text: str, limit: int, *, end: bool = False) -> str:
-    """``text`` on one line and without marks of Markdown, cut at a word: its beginning, or its
-    ``end``."""
+def _short(text: str, limit: int) -> str:
+    """``text`` on one line and without marks of Markdown, cut at a word."""
     line = " ".join(_MARKS.sub("", text).split())
-    if len(line) > limit and end:
-        part = line[-limit:]
-        blank = part.find(" ", 0, limit // 2)
-        line = "…" + part[max(blank, 0) + 1 :]
-    elif len(line) > limit:
+    if len(line) > limit:
         part = line[:limit]
         blank = part.rfind(" ", limit // 2)
         line = part[: blank if blank > 0 else limit - 1] + "…"

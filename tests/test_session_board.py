@@ -30,6 +30,7 @@ from tests.test_session_state import (
     COPY,
     FAKE,
     SID,
+    asks,
     copied,
     failing,
     machine,
@@ -141,23 +142,23 @@ def test_a_session_has_its_title_or_its_first_words_or_its_number_as_name():
 def test_a_session_that_went_on_in_another_project_is_shown_once():
     """Also when a machine of another project only says that it is this session: the newest
     row wins, and the row of this project stays as it was."""
-    send(typed("Go."), says("Shall I push it?"))
+    send(typed("Go."), asks("Shall I push it?"))
     send(says("Now I work here.", 30), project="globex")
     made = session_board.board()
     assert made.waiting == [] and [p.project for p in made.projects] == ["globex"]
-    send(says("Back again. Shall I go on?", 40))
+    send(says("Back again.", 40), asks("Shall I go on?", n=41))
     made = session_board.board()
     assert (names(made.waiting), made.projects) == ([SID], [])
 
 
 def test_an_original_waits_no_more_when_a_copy_of_it_goes_on():
-    talk = [typed("Go."), says("Shall I push it?")]
+    talk = [typed("Go."), asks("Shall I push it?")]
     send(*talk)
     assert names(session_board.board().waiting) == [SID]
     send(*[copied(r) for r in talk], typed("Yes, push it.", 20), says("Pushed.", 21), sid=COPY)
     made = session_board.board()
     assert made.waiting == [] and names(made.projects[0].rows) == [COPY, SID]
-    send(typed("And the tests?", 30), says("Shall I run them?", 31))
+    send(typed("And the tests?", 30), asks("Shall I run them?", n=31))
     assert names(session_board.board().waiting) == [SID]
     at = datetime.now(UTC) - timedelta(minutes=1)
     kept("same", 0, asks="Which port?", last_at=at, went_on_at=at)
@@ -442,7 +443,7 @@ def test_kb_status_prints_the_list_and_counts_the_look():
 
 def test_kb_status_fill_reads_the_pieces_that_are_there_already(monkeypatch):
     monkeypatch.setattr(settings, "kb_status_days", 0)
-    send(typed("Go."), says("Shall I push it?"))
+    send(typed("Go."), asks("Shall I push it?"))
     off = run("--fill", "3")
     assert off.exit_code == 1 and "KB_STATUS_DAYS is 0" in off.output
     assert run().exit_code == 1

@@ -360,14 +360,14 @@ sessions of machines that were set up for it are read.
 
 **Where a session stands.** With `KB_STATUS_DAYS` above 0 (off by default) every piece that is queued also leaves the
 state of its session in `session_states` (`session_state.py`), one row that the next piece writes over: machine, title,
-the first typed words, the time, the last answer, and what it asks. Only the words of Claude and of the person who types
-count, not those of agents, of other sessions, of the program or of a summary, nor what a copy (a fork) took over. A
-session waits for its owner while a question dialog is open, or when its last answer asks something at its end and
-nothing came after it; `session_question.py` knows that by the form, without a model. A copy that goes on ends the
-waiting of its original. This is a state and no knowledge: never indexed, embedded, recalled or extracted, and only the
-owner reads it. If it fails, the piece is queued all the same. A session that the KB's own server queues from its disk
-(the way `LOCAL`, [docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1) has no state, because its text does not come with the
-number of the session.
+the first typed words, the time, the last answer, and what an open dialog asks. Only the words of Claude and of the
+person who types count, not those of agents, of other sessions, of the program or of a summary, nor what a copy (a fork)
+took over. A session waits for its owner only while a question dialog or the dialog about a plan is open. A question in
+the text of an answer does not count, because no rule can tell it from an offer (owner decision, 2026-12-25). A copy
+that goes on ends the waiting of its original. This is a state and no knowledge: never indexed, embedded, recalled or
+extracted, and only the owner reads it. If it fails, the piece is queued all the same. A session that the KB's own
+server queues from its disk (the way `LOCAL`, [docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1) has no state, because its text
+does not come with the number of the session.
 
 The owner sees the list on the page `/status`, with `kb status`, and with the MCP tool `kb_status` (`session_board.py`).
 First comes how the KB itself is: what waits in the queue, and what the newest nightly report says. Then come the

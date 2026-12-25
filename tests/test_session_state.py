@@ -19,7 +19,6 @@ from kbcore import db, ingest_queue, queue_enqueue, scope, session_state
 from kbcore.config import Settings, settings
 from kbcore.errors import InvalidOperation
 from kbcore.models import FlushStamp
-from kbcore.session_question import question
 from kbcore.session_state import read_piece
 
 ACME = "acme-web"
@@ -140,16 +139,17 @@ def test_one_row_per_session_and_the_next_piece_replaces_it(kb):
     send(
         {"type": "custom-title", "customTitle": "Pump service", "sessionId": SID},
         typed("And the tests?", 5),
-        says("All 12 tests pass. Shall I push it?", 6),
+        says("All 12 tests pass.", 6),
+        asks("Shall I push it?", n=7),
     )
     assert states() == {
         (ACME, SID): {
             "machine": "laptop-1",
             "title": "Pump service",
             "first_words": "Please move the pump service to port 9090.",
-            "last_at": minute(6),
-            "answer": "All 12 tests pass. Shall I push it?",
-            "asks": "All 12 tests pass. Shall I push it?",
+            "last_at": minute(7),
+            "answer": "All 12 tests pass.",
+            "asks": "Shall I push it?",
             "went_on_at": None,
         }
     }
@@ -286,6 +286,7 @@ def test_a_dialog_that_was_refused_waits_no_more(kb):
     [
         ([], True),
         ([typed(NOTICE, 9)], True),
+        ([typed("AGENT ORDER", 9, isSidechain=True)], True),
         ([calls("Bash", 9, "toolu_2")], True),  # in the same message
         ([calls("Bash", 9, "toolu_2"), result(10, "toolu_2")], True),
         ([refusal()], False),
@@ -313,71 +314,12 @@ def test_a_dialog_of_an_unknown_shape_still_waits(given):
 
 
 @pytest.mark.parametrize(
-    ("answer", "asked"),
-    [
-        ("All is green. Shall I push it now?", "All is green. Shall I push it now?"),
-        ("Done.\n\n**Shall I push it now?**", "Shall I push it now?"),
-        ("Done.\n\n(Shall I push it now?)", "(Shall I push it now?)"),
-        ("Shall I push it? It is one commit.", "Shall I push it?"),
-        ("- Shall I push it?", "Shall I push it?"),
-        ("Shall I take port 9090 - the free one?", "Shall I take port 9090 - the free one?"),
-        ("Is a + b the same as 2 * c?", "Is a + b the same as 2 * c?"),
-        ("```acme``` is its name. Shall I push it?", "```acme``` is its name. Shall I push it?"),
-        ("کیا میں اسے بھیج دوں؟", "کیا میں اسے بھیج دوں؟"),
-        ("要我现在推送吗？如果是，我需要令牌。", "要我现在推送吗？"),
-        # What stands below a question belongs to it, and so do questions below a heading.
-        ("Which port?\n\n1. 9090\n2. 9191, which is free", "Which port?"),
-        ("Which port?\n- 9090\n  (free)\n- 9191", "Which port?"),
-        ("Which one?\n\n| Port | Free? |\n|---|---|\n| 9090 | yes |", "Which one?"),
-        ("Shall I run this?\n\n```bash\ncurl http://x/?a=1 # why?\n```", "Shall I run this?"),
-        ("Shall I add this?\n\n````md\n```sh\nmake\n```\nIs it on?\n````", "Shall I add this?"),
-        ("Shall I add this?\n\n```md\n```sh\nIs it on?\n```\n```", "Shall I add this?"),
-        ("Shall I add this?\n~~~\n```\nIs it on?\n~~~", "Shall I add this?"),
-        ("Two things:\n1. Port 9090? Free.\n\n2. Push? One commit.", "1. Port 9090? 2. Push?"),
-        # A remark may follow, but only one.
-        ("Shall I push it?\n\nUntil then I leave it alone.", "Shall I push it?"),
-        ("Which port?\n- 9090\n- 9191\n\nI would take 9090.", "Which port?"),
-        ("Shall I push it?\n\nI pushed it.\n\nAll is green.", ""),
-        # No question to the reader.
-        ("All is green.", ""),
-        ("", ""),
-        ("It is at http://acme.example.com/?page=2", ""),
-        ("The rule is now `a?` and `(b ? c : d)`.", ""),
-        ("## What was wrong?\nThe lock.\n\nAll is green.", ""),
-        ("Here is the letter.\n\n> Can you send the file?\n> Thanks!", ""),
-        ("| Test | Passed? |\n|---|---|\n| one | yes |", ""),
-        ("```\nIs it on? \n```", ""),
-        ("---", ""),
-    ],
-)  # fmt: skip
-def test_which_answers_ask_their_reader_something(answer, asked):
-    assert question(answer) == asked
-    if answer:
-        assert read_piece(piece(says(answer))).asks == asked
-
-
-@pytest.mark.parametrize(
-    ("after", "waits"),
-    [
-        ([], True),
-        ([typed(NOTICE, 9), typed("[Request interrupted by user]", 9)], True),
-        ([typed("AGENT ORDER", 9, isSidechain=True)], True),
-        ([calls("Bash", 9)], False),
-        ([result(9)], False),
-        ([typed("Yes, push it.", 9)], False),
-        ([typed("No.", 9), says("Then I leave it.", 10)], False),
-    ],
+    "answer", ["All is green. Shall I push it now?", "Which port?\n- 9090\n- 9191, which is free"]
 )
-def test_a_question_waits_only_while_nothing_came_after_it(after, waits):
-    found = read_piece(piece(typed("Go."), says("Shall I push it?"), *after))
-    assert found.asks == ("Shall I push it?" if waits else "")
-
-
-def test_a_long_question_keeps_its_end():
-    answer = "The pump service is moved and all is green. " * 8 + "Shall I push it now?"
-    shown = read_piece(piece(says(answer))).asks
-    assert shown.startswith("…") and shown.endswith("all is green. Shall I push it now?")
-    assert len(shown) <= 200
+def test_a_question_in_the_text_of_an_answer_is_no_dialog(answer):
+    """The owner's decision of 2026-12-25: no rule can tell it from an offer."""
+    found = read_piece(piece(typed("Go."), says(answer)))
+    assert found.asks == "" and found.answer == " ".join(answer.split())
 
 
 # ------------------------------------------------------------ copies (forks)
@@ -388,7 +330,7 @@ def copied(rec: dict) -> dict:
 
 
 def test_a_copy_that_goes_on_ends_the_waiting_of_its_original(kb):
-    talk = [typed("Go."), says("Shall I push it?")]
+    talk = [typed("Go."), asks("Shall I push it?", n=1)]
     send(*talk)
     send(*[copied(r) for r in talk], sid=COPY)
     assert list(states()) == [(ACME, SID)], "copied words are not those of the copy"
@@ -454,15 +396,17 @@ def test_a_secret_is_neither_kept_nor_cut_in_two(kb):
     send(
         {"type": "custom-title", "customTitle": f"Token {FAKE}"},
         typed(f"Use {FAKE} for it."),
-        says(f"It works with {FAKE}. Shall I keep {FAKE}?"),
+        says(f"It works with {FAKE}."),
+        asks(f"Shall I keep {FAKE}?"),
     )
     assert "ghp_" not in str(states()) and state()["asks"].endswith("?")
     # Without the scrub at the door: the text is cut after a scrub of its own.
     for before in range(255, 302):
         cut = read_piece(piece(says("x" * before + " " + FAKE + " and more. " * 9)))
         assert "ghp_" not in cut.answer and len(cut.answer) <= 300
-    long = read_piece(piece(says(f"{FAKE} " + "word " * 35 + "Shall I?")))
-    assert "0" not in long.asks
+    for before in range(155, 202):
+        cut = read_piece(piece(asks("x" * before + " " + FAKE + " or another one? " * 3)))
+        assert "ghp_" not in cut.asks and len(cut.asks) <= 200
 
 
 def test_a_text_is_cut_at_a_word():
@@ -471,8 +415,8 @@ def test_a_text_is_cut_at_a_word():
     assert found.first_words.endswith(("Please…", "move…", "it.…")) and len(found.first_words) <= 80
     for length, shown in ((300, "x" * 300), (301, "x" * 299 + "…"), (400, "x" * 299 + "…")):
         assert read_piece(piece(says("x" * length))).answer == shown
-    for length, shown in ((199, "x" * 199 + "?"), (200, "…" + "x" * 198 + "?")):
-        assert read_piece(piece(says("x" * length + "?"))).asks == shown
+    for length, shown in ((200, "x" * 200), (201, "x" * 199 + "…")):
+        assert read_piece(piece(asks("x" * length))).asks == shown
 
 
 def test_signs_that_steer_a_terminal_are_not_kept():
@@ -710,7 +654,7 @@ def _arrivals(monkeypatch) -> tuple:
 
 def test_the_queue_is_the_same_with_the_feature_and_without(kb, monkeypatch):
     on = _arrivals(monkeypatch)
-    assert state()["asks"], "the feature was on"
+    assert state()["answer"], "the feature was on"
     monkeypatch.setattr(settings, "kb_status_days", 0)
     off = _arrivals(monkeypatch)
     assert off == on
@@ -784,7 +728,7 @@ def test_the_setting_is_off_unless_it_is_a_number_above_zero(tmp_path):
 
 
 def test_fill_writes_the_rows_that_the_arrival_would_have_written(kb):
-    talk = [typed("Go."), says("Shall I push it?")]
+    talk = [typed("Go."), asks("Shall I push it?", n=1)]
     send(*talk)
     send(says("I am ahead.", 60 * 24), sid=COPY[:-1] + "4", sender="owner")
     send(*[copied(r) for r in talk], typed("Yes.", 20), says("Pushed.", 21), sid=COPY)

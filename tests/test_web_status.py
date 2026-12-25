@@ -15,7 +15,7 @@ from kbcore import principals, session_board
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from tests.test_session_board import QUIET, kept, looks, report
-from tests.test_session_state import ACME, FAKE, says, send, typed
+from tests.test_session_state import ACME, FAKE, asks, says, send, typed
 from tests.test_web_caps import assert_ghost_identical
 
 TEST_TOKEN = "kbtest-" + "0" * 32
@@ -77,10 +77,10 @@ def test_who_waits_stands_on_top_then_every_project(owner):
 
 
 def test_an_arriving_piece_is_on_the_page(owner):
-    send(typed("Move the pump service."), says("It is moved. Shall I delete the old one?"))
+    send(typed("Move the pump service."), says("It is moved."), asks("Shall I delete the old one?"))
     text = words(page(owner))
     assert re.search(r"Waits for you \(1\) \d hours? ago", text)
-    assert "Move the pump service. asks: It is moved. Shall I delete the old one?" in text
+    assert "Move the pump service. asks: Shall I delete the old one?" in text
 
 
 def test_a_quiet_day(owner):

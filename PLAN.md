@@ -421,6 +421,9 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
   such as "continue", brings no notes (`recall_topic.py`), and neither does the notice of a background task or the text
   after a compaction. A note that only repeats how foreign text is to be treated, or says where a session is reached, is
   not shown unasked: the next of up to eight hits takes its place, and a search still finds it (`program_text.about`).
+- With `KB_LASTING_SHARE` above 0 (off by default) the machine notes that most likely were of use on one day only make
+  room at a prompt: the next of up to eight hits takes the place. Two lines stay in any case, if need be the best of
+  these. The start of a session does not change.
 - One line a note, with its trust, project, date and number, so that the session can open or replace it. A text of at
   most 400 characters is shown whole, of a longer one the passage that matched.
 - A session is shown a note once. After a compaction the hook says so, and it may come again. The server keeps this in
@@ -439,6 +442,18 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
 
 With a KB from before that route the hooks search over `GET /api/search`, which leaves topic summaries out for a caller
 that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.
+
+**Which notes last.** Many machine notes tell the state of a past day: a finished step, an old to-do list. No word in
+them says so reliably, but their stored vectors do, a little. A straight line through the vectors, learned from notes
+that readers marked as lasting or not, gives every note a score (`lasting.py`). `KB_LASTING_SHARE` is a share of all open
+machine notes in percent: those of them that score lowest make room. Confirmed notes, answers of the owner and notes of
+the last three days always keep their place.
+
+The score is far from sure. A lasting note has a higher one than another note in 79 of 100 cases, where chance has 50.
+With a share of 30, the recommended one, 188 real prompts brought 46 misleading lines instead of 95, but also 131
+helpful ones instead of 139: about one in sixteen goes with the misleading ones. So no note is archived or changed for
+its score, a search still finds every one, and the setting is off by default. If the scores cannot be read, every note
+keeps its place.
 
 **How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
 (`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder

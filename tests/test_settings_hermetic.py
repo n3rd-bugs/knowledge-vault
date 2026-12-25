@@ -50,6 +50,7 @@ def test_every_setting_is_documented():
     [
         ("KB_STATUS_DAYS", "kb-mcp kb-rest kb-web"),
         ("KB_SAID", "kb-mcp kb-web"),
+        ("KB_LASTING_SHARE", "kb-rest"),
         ("KB_PROGRAM_TEXT", "kb-rest"),
         ("KB_REVIEW_BATCH_MAX", "kb-mcp"),
         ("KB_ANSWER_MACHINES", "kb-mcp kb-rest"),

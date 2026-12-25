@@ -20,6 +20,7 @@ from kbcore import (
     embed,
     eval_harness,
     items,
+    lasting,
     mail,
     mail_channel_admin,
     mail_channels,
@@ -466,6 +467,43 @@ def test_without_the_setting_every_text_is_searched_for_as_it_came(asked):
     for prompt in SILENT.values():
         recall.recall("prompt", prompt, "acme")
     assert asked == [" ".join(prompt.split())[: recall.QUERY_CHARS] for prompt in SILENT.values()]
+
+
+# ------------------------------------------------------------------- what was of use on one day
+
+# With learned lines and real scores in tests/test_lasting.py.
+
+
+@pytest.fixture()
+def one_day(monkeypatch) -> set[int]:
+    """The notes that lie low."""
+    low: set[int] = set()
+    monkeypatch.setattr(settings, "kb_lasting_share", 30)
+    monkeypatch.setattr(lasting, "passing", lambda ids: low & set(ids))
+    return low
+
+
+def test_a_floor_can_still_take_a_line_that_stays(one_day, monkeypatch):
+    _notes(5)
+    order = [h.item_id for h in search.search(PROMPT, boost_project="acme", tool=None)]
+    one_day.update(order[:4])
+    assert recall.recall("prompt", PROMPT, "acme").ids == [order[4], order[0]]
+    monkeypatch.setattr(settings, "kb_recall_min_relevance", 0.05)
+    _judge(monkeypatch, dict.fromkeys(order, 0.9) | {order[0]: 0.02})
+    said = recall.recall("prompt", PROMPT, "acme")
+    assert (said.ids, said.left_out) == ([order[4]], 4), "and no other of one day takes its place"
+
+
+def test_what_is_on_no_subject_is_no_line_that_stays(cut, one_day):
+    hidden, _others = _notes_on_no_subject(), _notes(5)
+    order = [h.item_id for h in search.search(PROMPT, boost_project="acme", tool=None)]
+    order = [i for i in order if i not in hidden]
+    one_day.add(order[0])
+    said = recall.recall("prompt", PROMPT, "acme")
+    assert (said.ids, said.left_out) == (order[1:4], 4)
+    one_day.update(order)
+    said = recall.recall("prompt", PROMPT, "acme")
+    assert (said.ids, said.left_out) == (order[:2], 6)
 
 
 # ------------------------------------------------------------------- without the embedder

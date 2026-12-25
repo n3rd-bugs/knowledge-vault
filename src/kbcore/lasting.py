@@ -8,26 +8,34 @@ right about many notes together, not about a single one: none is archived or cha
 
 * :func:`learn` reads only, :func:`save` writes one row of ``lasting_models``. The newest row of
   the present embedder counts. No row is changed or removed.
+* :func:`passing` names the notes that lie lowest. Only :mod:`kbcore.recall` asks for them, about
+  notes that nobody asked for. No search leaves one out.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from kbcore import scope
 from kbcore.config import settings
-from kbcore.db import connect, transaction
-from kbcore.errors import InvalidOperation
+from kbcore.db import connect, fail_fast, transaction
+from kbcore.errors import DatabaseUnavailable, InvalidOperation
+
+logger = logging.getLogger("kbcore.lasting")
 
 #: So many marked notes of each kind are needed.
 ENOUGH = 100
+#: What tells the state of a day is still of use right after it.
+YOUNG = timedelta(days=3)
 
 # The open machine notes with the vector of their first chunk. An answer of the owner is none.
 _NOTES = """
@@ -209,3 +217,35 @@ def _floors(lines: list[list[float]]) -> list[list[float]]:
             {**values, "shares": [n / 100 for n in range(1, 51)], "model": settings.kb_embed_model},
         ).fetchone()
     return list(row)
+
+
+# --- what is done with it ------------------------------------------------------
+
+
+def passing(ids: Collection[int]) -> set[int]:
+    """Those of these notes that most likely were of use on one day only: open machine notes,
+    older than :data:`YOUNG`, that score under the floor of KB_LASTING_SHARE percent. None while
+    that is 0 or while nothing is learned for the present embedder. None either when the database
+    fails: a session must not miss its other notes for this."""
+    if not settings.kb_lasting_share or not ids:
+        return set()
+    try:
+        with fail_fast(), connect() as conn:
+            rows = conn.execute(
+                f"""
+                WITH {_NOTES}, {_NEWEST}
+                SELECT notes.id FROM notes, newest
+                WHERE notes.id = ANY(%(ids)s) AND notes.created_at < now() - %(young)s
+                  AND 1 - (notes.embedding <=> newest.direction) < newest.floors[%(share)s]
+                """,  # noqa: S608 — constant fragments; every value is bound
+                {
+                    "ids": list(ids),
+                    "young": YOUNG,
+                    "share": settings.kb_lasting_share,
+                    "model": settings.kb_embed_model,
+                },
+            ).fetchall()
+    except (psycopg.Error, DatabaseUnavailable) as e:
+        logger.warning("no note makes room, because the lasting ones cannot be told: %s", e)
+        return set()
+    return {item_id for (item_id,) in rows}

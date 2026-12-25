@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
@@ -179,6 +180,11 @@ class LLMSettings(BaseSettings):
     # (kbcore.recall). 0 = every match is shown, however little it has to do with the prompt.
     # A search that somebody asks for never leaves anything out.
     kb_recall_min_relevance: float = 0.0
+    # So many percent of the open machine notes, those that most likely were of use on one day only
+    # (kbcore.lasting), make room at a prompt for the next hits, but two lines stay in any case
+    # (kbcore.recall). 0 = none does; 30 is the share that was tested. It is right about many
+    # notes, not about each one, so a search leaves nothing out for it.
+    kb_lasting_share: int = Field(default=0, ge=0, le=50)
     # Tell the sentences that Claude Code itself writes from what somebody wrote
     # (kbcore.program_text). A prompt is then searched for without them, notes about them are not
     # shown unasked, and a prompt that names no topic, such as "continue", brings no notes

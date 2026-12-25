@@ -16,6 +16,10 @@ machine.
   Claude Code puts around a prompt are not (:mod:`kbcore.program_text`), and a prompt that names
   no topic (:mod:`kbcore.recall_topic`) brings no notes, only the word about unread mail. A note
   about those sentences, or about the address of a session, makes room for the next hit.
+* WHAT WAS OF USE ON ONE DAY MAKES ROOM TOO (``KB_LASTING_SHARE``, off by default), at a prompt
+  only: the machine notes that most likely tell the state of a past day (:mod:`kbcore.lasting`).
+  Two lines stay in any case. Tested with real prompts, this rule took away many misleading
+  lines and few helpful ones; without the two lines more of the help went.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from kbcore import (
+    lasting,
     mail,
     program_text,
     recall_text,
@@ -49,10 +54,13 @@ TOOL = "rest.recall"  # in access_log and search_misses
 QUERY_CHARS = 240
 #: How many notes one event may bring.
 PLACES = {"prompt": 3, "start": 5}
-#: So many hits are looked at when some make room for what they are: with a floor, or with
-#: ``KB_PROGRAM_TEXT``. Without a floor a note that was shown before leaves its place empty: the
-#: next hits are weaker, and nothing says whether they answer the prompt at all.
+#: So many hits are looked at when some make room for what they are: with a floor, with
+#: ``KB_PROGRAM_TEXT``, or at a prompt with ``KB_LASTING_SHARE``. Without a floor a note that was
+#: shown before leaves its place empty: the next hits are weaker, and nothing says whether they
+#: answer the prompt at all.
 LOOK_AT = 8
+#: So many lines stay at a prompt, also of notes that were of use on one day only.
+STAY = 2
 #: So many seconds the hook waits for an answer (ST in kb-session-brief.sh).
 PATIENCE = {"prompt": 26, "start": 20}
 MAX_SESSIONS = 2_000
@@ -63,8 +71,8 @@ REMEMBER_SECONDS = 24 * 3600
 class Recalled:
     text: str = ""  # ready to print; empty if there is nothing to say
     ids: list[int] = field(default_factory=list)
-    #: Hits that this session was shown before, that are not relevant enough, or that are only
-    #: about the program's own words.
+    #: Hits that this session was shown before, that are not relevant enough, that are only about
+    #: the program's own words, or that most likely were of use on one day only.
     left_out: int = 0
 
 
@@ -122,6 +130,7 @@ def recall(
 
     query = _query(event, text)
     places, floor = PLACES[event], settings.kb_recall_min_relevance
+    sift = event == "prompt" and settings.kb_lasting_share > 0
     seen = _shown.to(who) if session else frozenset()
     found: list[str] = []
     echoes: set[int] = set()
@@ -134,6 +143,8 @@ def recall(
         relevance = rerank.last_scores()  # empty if the reranker did not run: then all may pass
         bodies = _short_bodies(hits)
         fit = _on_a_subject(hits, bodies)
+        if sift:
+            fit = _lasting(fit)
         near = fit if floor > 0 else fit[:places]
         new = [h for h in near if h.item_id not in seen and relevance.get(h.item_id, 1.0) >= floor]
         echoes.update(_echoes(new, places))
@@ -146,7 +157,7 @@ def recall(
     hits = _search(
         query,
         boost_project=project or None,
-        k=LOOK_AT if floor > 0 or settings.kb_program_text else places,
+        k=LOOK_AT if floor > 0 or settings.kb_program_text or sift else places,
         tool=TOOL,
         summaries=False,
         pick=pick,
@@ -182,6 +193,15 @@ def _on_a_subject(hits: list[SearchHit], bodies: dict[int, str]) -> list[SearchH
     return [
         h for h in hits if h.said_by or program_text.about(h.title, bodies.get(h.item_id)) is None
     ]
+
+
+def _lasting(hits: list[SearchHit]) -> list[SearchHit]:
+    """Without the notes that most likely were of use on one day only. Where fewer than
+    :data:`STAY` others are left, the best of them fill up, behind the others."""
+    passing = lasting.passing([h.item_id for h in hits])
+    good = [h for h in hits if h.item_id not in passing]
+    low = [h for h in hits if h.item_id in passing]
+    return good + low[: max(0, STAY - len(good))]
 
 
 def _echoes(hits: list[SearchHit], places: int) -> set[int]:

@@ -5,16 +5,21 @@ how much a note is of the lasting kind."""
 from __future__ import annotations
 
 import json
+import math
 import os
 import struct
+from collections.abc import Collection
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # on a busy machine many threads take minutes
 import numpy as np
+import psycopg
 import pytest
+from pydantic import ValidationError
 
-from kbcore import db, lasting, lasting_fit, review, review_apply, review_batch
-from kbcore.config import settings
+from kbcore import db, lasting, lasting_fit, recall, review, review_apply, review_batch, search
+from kbcore.config import Settings, settings
 from kbcore.errors import InvalidOperation
+from kbcore.ingest import ingest
 from tests.review_batch_notes import answer, carried_out, close_to_x, everything, note
 from tests.test_session_mail import _token, as_
 
@@ -313,3 +318,228 @@ def test_only_the_owner_keeps_a_learning(few):
     with as_("acme@pc"), pytest.raises(InvalidOperation, match="owner only"):
         lasting.save(learned)
     assert _rows() == 0
+
+
+# --- which notes make room -----------------------------------------------------
+
+
+def _line(direction: list[float], floors: list[float], model: str | None = None) -> None:
+    """A row of the table as :func:`lasting.save` writes it."""
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO lasting_models (embed_model, direction, floors, good, other, figures) "
+            "VALUES (%s, %s::vector, %s, '{}', '{}', '{}')",
+            (model or settings.kb_embed_model, json.dumps(direction), floors),
+        )
+
+
+def _axis(sign: int = 1, model: str | None = None) -> None:
+    """The first axis for a line. The floor of n percent is n / 100 - 0.5."""
+    _line([float(sign)] + [0.0] * (DIM - 1), [n / 100 - 0.5 for n in range(1, 51)], model)
+
+
+def _at(score: float) -> list[float]:
+    """A vector with this score on the line of :func:`_axis`."""
+    return [score, math.sqrt(1 - score**2)] + [0.0] * (DIM - 2)
+
+
+@pytest.fixture()
+def thirty(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "kb_lasting_share", 30)
+
+
+@pytest.fixture()
+def asked(monkeypatch) -> list[tuple[str, object]]:
+    """Every statement that is run from here on, with its values."""
+    statements: list[tuple[str, object]] = []
+    execute = psycopg.Cursor.execute
+
+    def spy(cursor, query, params=None, **options):
+        if query != "SELECT current_schema()":  # only a connection of a test asks this
+            statements.append((query, params))
+        return execute(cursor, query, params, **options)
+
+    monkeypatch.setattr(psycopg.Cursor, "execute", spy)
+    return statements
+
+
+def test_the_notes_that_score_under_the_floor_make_room(thirty, monkeypatch):
+    _axis(sign=-1)  # an older line, which does not count any more
+    _axis()
+    lowest, under, over, high, not_asked = _plant([_at(s) for s in (-0.9, -0.21, -0.19, 0.9, -1)])
+    asked_for = [high, over, under, lowest, 10**9]
+    assert lasting.passing(asked_for) == {lowest, under}
+    for share, expected in ((1, {lowest}), (28, {lowest}), (32, {lowest, under, over})):
+        monkeypatch.setattr(settings, "kb_lasting_share", share)
+        assert lasting.passing(asked_for) == expected, share
+    assert lasting.passing({not_asked}) == {not_asked}
+
+
+def test_each_of_these_keeps_a_note_in_its_place(thirty, monkeypatch):
+    low = [_at(-1)]
+    stay = {
+        "confirmed": _plant(low, trust="verified"),
+        "an answer of the owner": _plant(low, said_by="owner"),
+        "nobody's, but marked": _plant(low, said_by=""),
+        "young": _plant(low, days=2.9),
+        "archived": _plant(low, status="archived"),
+        "no vector": _plant([None]),
+        "a vector of another embedder": _plant(low, model="another-model"),
+        "not its first chunk": _plant(low, ord_=1),
+    }
+    goes = _plant(low, days=3.1)
+    everyone = [item for (item,) in (*stay.values(), goes)]
+    assert lasting.passing(everyone) == set(), "nothing is learned"
+    _axis(model="another-model")
+    assert lasting.passing(everyone) == set(), "nothing is learned for this embedder"
+    _axis()
+    assert lasting.passing(everyone) == set(goes)
+    monkeypatch.setattr(settings, "kb_embed_model", "another-model")
+    assert lasting.passing(everyone) == set(stay["a vector of another embedder"])
+
+
+def test_one_statement_asks_for_all_notes_and_binds_their_numbers(thirty, asked, monkeypatch):
+    _axis()
+    ids = _plant([_at(-1), _at(-1), _at(1)])
+    asked.clear()
+    assert lasting.passing(ids) == set(ids[:2])
+    ((query, values),) = asked
+    assert values["ids"] == ids and values["share"] == 30
+    assert "30" not in query and "%(ids)s" in query
+
+    asked.clear()
+    assert lasting.passing([]) == set()
+    monkeypatch.setattr(settings, "kb_lasting_share", 0)
+    assert lasting.passing(ids) == set()
+    assert asked == []
+
+
+def test_the_share_is_a_percentage_up_to_50():
+    assert Settings(_env_file=None).kb_lasting_share == 0
+    assert Settings(_env_file=None, kb_lasting_share="50").kb_lasting_share == 50
+    for wrong in (-1, 51, 0.3, "a third"):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, kb_lasting_share=wrong)
+
+
+# --- what recall does with it --------------------------------------------------
+
+PROMPT = "why does the gearbox relay stall again"
+
+
+@pytest.fixture()
+def matching(monkeypatch) -> list[int]:
+    """Six machine notes of last week that match :data:`PROMPT`, the best match first."""
+    monkeypatch.setattr(recall, "_shown", recall._Shown())
+    for n in range(6):
+        body = f"The gearbox relay stalls: {n}."
+        ingest("acme", "gotcha", f"Gearbox relay {n}", body, trust="unverified")
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET created_at = created_at - interval '7 days'")
+    return _found()
+
+
+def _found() -> list[int]:
+    return [hit.item_id for hit in search.search(PROMPT, boost_project="acme", tool=None)]
+
+
+def _lie_low(low: Collection[int]) -> None:
+    """A line on which these notes lie under every floor, and the others above."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT item_id, embedding::real[] FROM chunks").fetchall()
+    direction = sum(np.array(vector) * (-1 if item in low else 1) for item, vector in rows)
+    _line(direction.tolist(), [0.0] * 50)
+
+
+def _read() -> list[int]:
+    """The notes in access_log."""
+    with db.connect() as conn:
+        rows = conn.execute("SELECT item_id FROM access_log ORDER BY id").fetchall()
+    return [item for (item,) in rows]
+
+
+def test_the_next_hit_takes_the_place_of_a_note_of_one_day(matching, thirty):
+    a, b, c, d, e, f = matching
+    _lie_low([a, c])
+    said = recall.recall("prompt", PROMPT, "acme", "s1")
+    assert (said.ids, said.left_out) == ([b, d, e], 2)
+    assert _read() == said.ids, "a note that was left out was not read"
+    assert said.text.count("\n- [") == 3 and all(f" id {i}]" in said.text for i in said.ids)
+    assert _found() == matching, "a search leaves nothing out"
+
+
+@pytest.mark.parametrize(
+    ("low", "lines"),
+    [
+        ("abcdef", "ab"),  # the best two, in their order
+        ("abcef", "da"),  # the one that lasts comes first
+        ("acdf", "be"),
+        ("bcdef", "ab"),
+        ("def", "abc"),
+        ("", "abc"),
+    ],
+)
+def test_two_lines_stay(matching, thirty, low, lines):
+    names = dict(zip("abcdef", matching, strict=True))
+    _lie_low([names[name] for name in low])
+    said = recall.recall("prompt", PROMPT, "acme")
+    assert said.ids == [names[name] for name in lines]
+    assert said.left_out == len(low) - len(set(low) & set(lines))
+
+
+def test_the_only_note_stays(matching, thirty):
+    only = matching[2]
+    with db.transaction() as conn:
+        conn.execute("UPDATE items SET status = 'archived' WHERE id <> %s", (only,))
+    _lie_low(matching)
+    said = recall.recall("prompt", PROMPT, "acme")
+    assert (said.ids, said.left_out) == ([only], 0)
+
+
+def test_no_other_low_note_takes_the_place_of_one_shown_before(matching, thirty):
+    a, b, c, d, e, f = matching
+    _lie_low([a, b, c, d, e])
+    assert recall.recall("prompt", PROMPT, "acme", "s1").ids == [f, a]
+    again = recall.recall("prompt", PROMPT, "acme", "s1")
+    assert (again.ids, again.text, again.left_out) == ([], "", 6)
+
+
+def test_the_start_of_a_session_and_no_setting_change_nothing(matching, asked, monkeypatch):
+    _lie_low(matching)
+    answers, statements = {}, {}
+    for share in (0, 30):
+        monkeypatch.setattr(settings, "kb_lasting_share", share)
+        for event in recall.PLACES:
+            asked.clear()
+            answers[event, share] = recall.recall(event, PROMPT, "acme")
+            statements[event, share] = [query for query, _values in asked]
+    assert answers["prompt", 0].ids == matching[:3] and answers["prompt", 0].left_out == 0
+    assert answers["start", 0] == answers["start", 30] and len(answers["start", 0].ids) == 5
+    assert statements["start", 0] == statements["start", 30]
+
+    assert answers["prompt", 30].ids == matching[:2]
+    more = [query for query in statements["prompt", 30] if "lasting_models" in query]
+    assert len(more) == 1
+    assert [q for q in statements["prompt", 30] if q not in more] == statements["prompt", 0]
+
+
+@pytest.mark.parametrize("fault", ["no table", "no floors", "no database"])
+def test_what_is_broken_here_costs_a_session_nothing(matching, thirty, fault, monkeypatch, caplog):
+    if fault == "no floors":
+        _line([1.0] * DIM, [])
+    else:
+        _lie_low(matching)
+    if fault == "no table":
+        newest = lasting._NEWEST.replace("lasting_models", "no_such_table")
+        monkeypatch.setattr(lasting, "_NEWEST", newest)
+    elif fault == "no database":
+
+        def refused():
+            assert db._retry_override.get() == 0, "it must not wait for a minute"
+            raise psycopg.OperationalError("Connection refused")
+
+        monkeypatch.setattr(lasting, "connect", refused)
+    said = recall.recall("prompt", PROMPT, "acme")
+    assert (said.ids, said.left_out) == (matching[:3], 0)
+    warned = [r.getMessage() for r in caplog.records if r.name == "kbcore.lasting"]
+    assert len(warned) == (fault != "no floors")

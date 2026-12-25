@@ -417,6 +417,11 @@ place update.sh optional
 MAIL="$HOOKS/kb-mail.sh"
 place kb-mail.sh optional
 
+# What the flush hook before this one refused, the new one may know how to send: a fork, since
+# December 2026. But the mark of a refusal keeps the gate at the end of a turn shut, so an old
+# mark would go on refusing for a hook that is gone. Without it the new hook decides once itself.
+rm -f "$STATE"/*.unseeded 2>/dev/null || true
+
 # Co-locate the jq we just used NEXT TO THE HOOKS (originally a Windows fix, KB
 # item 496: Claude Code may have inherited a PATH from before jq was installed).
 # Extended to every platform for the no-sudo case: the operator drops ONE static

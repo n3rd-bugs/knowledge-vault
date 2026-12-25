@@ -133,6 +133,22 @@ EOF
   wait_log 'unseeded: refusing to send .* sid=efef9999$' 30 || fail "it was not refused: $(tail -3 "$LOGF" | tr '\n' '|')"
   assert_eq "0" "$(sent efef9999-old-fork)" "nothing was sent"
 
+  step "$1: the hook before this one refused a fork: after an update the end of a turn sends it"
+  K="$P/acac9090-refused.jsonl"
+  fork_of "$A" "$K" acac9090-refused
+  COPY=$(size "$K")
+  talk "$K" acac9090-refused 2060 4 later
+  : >"$ST/acac9090-refused.unseeded"
+  fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$K" "$HOME/work/acme" acac9090-refused Stop)"
+  settle
+  assert_eq "0" "$(sent acac9090-refused)" "the mark of the refusal keeps the gate shut"
+  install_hooks >/dev/null
+  assert_file_missing "$ST/acac9090-refused.unseeded" "the installer takes the mark away"
+  assert_eq "$(size "$F")" "$(cat "$ST/bbbb2222-fork.offset")" "and leaves every checkpoint as it was"
+  fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$K" "$HOME/work/acme" acac9090-refused Stop)"
+  wait_log 'flush .* ok bytes=.* ev=Stop sid=acac9090$' 60 || fail "it never went: $(tail -3 "$LOGF" | tr '\n' '|')"
+  assert_eq "$(($(size "$K") - COPY))" "$(sent acac9090-refused)" "exactly what was said in the fork"
+
   step "$1: KB_FLUSH_BRANCH_SCAN=0 switches it off"
   D="$P/baba0000-off.jsonl"
   fork_of "$O" "$D" baba0000-off

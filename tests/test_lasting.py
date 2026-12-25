@@ -690,7 +690,8 @@ def test_show_names_the_lowest_notes_that_somebody_was_shown():
     score = {name: n / 10 - 0.5 for n, name in enumerate("abcdef")}
     notes = dict(zip(score, _plant([_at(s) for s in score.values()]), strict=True))
     confirmed = _plant([_at(-1)], trust="verified")[0]
-    for item in (notes["f"], notes["d"], notes["c"], notes["b"], confirmed):
+    (nowhere,) = _plant([[0.0] * DIM])  # it has no direction, so it does not lie low
+    for item in (nowhere, notes["f"], notes["d"], notes["c"], notes["b"], confirmed):
         shown(item)
     shown(notes["a"], days_ago=31)
     shown(notes["e"], tool="mcp.kb_get")  # opened by its number
@@ -704,7 +705,8 @@ def test_show_names_the_lowest_notes_that_somebody_was_shown():
     assert [int(line.split()[0]) for line in lines] == [notes["b"], notes["c"], notes["d"]]
     assert lines[0].split(maxsplit=3)[1:3] == ["acme", "2026-12-01"]
     assert "  two lines [HIDDEN:" in lines[0] and secret not in lines[0]
-    assert len(_kb("show", "--lowest", 9).splitlines()) == 4
+    everyone = [int(line.split()[0]) for line in _kb("show", "--lowest", 9).splitlines()]
+    assert everyone == [notes[name] for name in "bcdf"] + [nowhere]
 
 
 def test_show_says_where_a_note_lies_or_why_nowhere(thirty):

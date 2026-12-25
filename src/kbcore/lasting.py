@@ -283,7 +283,7 @@ def lowest(count: int) -> list[tuple[int, str, datetime, str]]:
             WHERE {wall or "true"} AND notes.id IN (
               SELECT item_id FROM access_log
               WHERE ts > now() - %(window)s AND tool = ANY(%(places)s))
-            ORDER BY notes.embedding <=> newest.direction DESC, notes.id LIMIT %(count)s
+            ORDER BY 1 - (notes.embedding <=> newest.direction), notes.id LIMIT %(count)s
             """,  # noqa: S608 — constant fragments; every value is bound
             {
                 **values,

@@ -288,7 +288,10 @@ def test_after_a_cut_the_rows_that_are_done_count(monkeypatch):
     assert lasting.verdicts() == dict.fromkeys(items, False)
 
 
-def test_the_latest_word_on_a_note_counts():
+def test_the_latest_word_on_a_note_counts(monkeypatch):
+    # The words lie in the row in the order of the codes: here the oldest first.
+    codes = iter(("aaaaaa", "bbbbbb", "cccccc"))
+    monkeypatch.setattr(review_batch.secrets, "token_hex", lambda _n: next(codes))
     first, _qid = note("first")
     _judged({})
     assert lasting.verdicts() == {first: True}

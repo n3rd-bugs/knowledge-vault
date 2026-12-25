@@ -40,6 +40,7 @@ from tests.review_batch_notes import (
     handed_out,
     note,
     shown,
+    status,
 )
 from tests.test_session_mail import _token, as_
 
@@ -211,6 +212,30 @@ def test_what_was_taken_back_does_not_count_again_after_the_next_decision():
     assert lasting.verdicts() == {known: True}, "the word of the second batch"
 
 
+def test_what_was_taken_back_stays_out_when_the_owner_decides_by_hand():
+    """A yes and a no by hand close the row, and leave there what the batch wrote about it."""
+    (confirmed, q_confirmed), (refused, q_refused) = note("confirmed"), note("refused")
+    code = _judged({refused: "old: over"})
+    assert lasting.verdicts() == {confirmed: True, refused: False}
+    review_apply.undo_auto_applied(batch=code)
+    review.promote(q_confirmed)
+    review.reject(q_refused)
+    assert lasting.verdicts() == {}
+
+
+def test_a_row_that_waits_for_a_yes_speaks_for_the_batch_that_asks_for_it():
+    """An older batch is finished after that one, and then taken back."""
+    item, _qid = note("judged twice")
+    older = review_batch.open_batch().code
+    handed_out(older, hours_ago=25)  # until then it keeps its rows
+    _judged({item: "confirm: useful"})
+    review_batch.hand_out_again(older)
+    assert carried_out(answer(older, {item: "old: over"})) == 0
+    assert lasting.verdicts() == {item: False}
+    review_apply.undo_auto_applied(batch=older)
+    assert lasting.verdicts() == {item: True}
+
+
 def test_a_row_that_a_cut_left_half_done_does_not_count(monkeypatch):
     """It carries the code of the batch, but it is open and its note is as before: taking the
     batch back leaves it alone."""
@@ -231,6 +256,28 @@ def test_a_row_that_a_cut_left_half_done_does_not_count(monkeypatch):
     assert lasting.verdicts() == {}
     assert carried_out(text) == 0
     assert lasting.verdicts() == {known: False, item: False}
+
+
+def test_after_a_cut_the_rows_that_are_done_count(monkeypatch):
+    items = [note(name)[0] for name in ("first", "second")]
+    code = review_batch.open_batch().code
+    text = answer(code, dict.fromkeys(items, "old: over"))
+    reject, asked = review.reject, []
+
+    def cut(qid):
+        asked.append(qid)
+        if len(asked) == 2:
+            raise KeyboardInterrupt
+        return reject(qid)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(review, "reject", cut)
+        with pytest.raises(KeyboardInterrupt):
+            carried_out(text)
+    (done,) = [item for item in items if status(item)[0] != "active"]
+    assert lasting.verdicts() == {done: False}
+    assert carried_out(text) == 0
+    assert lasting.verdicts() == dict.fromkeys(items, False)
 
 
 def test_the_latest_word_on_a_note_counts():
@@ -288,7 +335,19 @@ def test_the_figures_come_from_notes_that_the_line_has_not_seen():
     assert found["below"] == [[share, 40, 60] for share in (10, 20, 30, 40, 50)]
 
 
-def test_a_planted_direction_is_found_again():
+def test_the_figures_are_those_of_all_five_parts():
+    """Four lines tell their parts apart without a fault, and one has it the wrong way round."""
+    kinds = [True, False] * 10
+    sent = [struct.pack("!hh2f", 2, 0, 1 if lasts else -1, 0) for lasts in kinds]
+    for turned in range(1, 6):
+        fit = lasting_fit.Fit(sent, kinds)
+        fit.lines[turned] = [-1.0, 0.0]
+        found = fit.figures([[0.0] * 50] * 6)
+        assert found["area"] == 0.8
+        assert found["below"] == [[share, 2, 8] for share in (10, 20, 30, 40, 50)]
+
+
+def test_a_planted_direction_is_found_again(monkeypatch):
     marks = _marked(120)
     low = [[-100.0] + [0.0] * (DIM - 1)] * 3  # these would pull the floors down
     _plant(low, trust="verified")
@@ -298,6 +357,13 @@ def test_a_planted_direction_is_found_again():
     _plant(low, ord_=1)
     _plant([None])
     before = everything()
+    figures, used = lasting_fit.Fit.figures, []
+
+    def spy(fit, floors):
+        used.extend(zip(fit.lines, floors, strict=True))
+        return figures(fit, floors)
+
+    monkeypatch.setattr(lasting_fit.Fit, "figures", spy)
     learned = lasting.learn(marks)
     assert (everything(), _rows()) == (before, 0), "it reads only"
 
@@ -309,12 +375,18 @@ def test_a_planted_direction_is_found_again():
     assert shares == (10, 20, 30, 40, 50) and sorted(gone) == list(gone)
     assert lost[-1] <= 5 and gone[-1] >= 110, "the lower half of the notes are the others"
 
-    with db.connect() as conn:
-        scores = conn.execute(
-            "SELECT 1 - (embedding <=> %s::vector) FROM chunks WHERE item_id = ANY(%s)",
-            (json.dumps(learned.direction), list(marks)),
-        ).fetchall()
-    assert np.allclose(learned.floors, np.percentile(np.ravel(scores), range(1, 51)), atol=1e-6)
+    assert used[0] == (learned.direction, learned.floors) and len(used) == 6
+    for line, floors in used:  # each line is judged by its own
+        with db.connect() as conn:
+            scores = conn.execute(
+                "SELECT 1 - (embedding <=> %s::vector) FROM chunks WHERE item_id = ANY(%s)",
+                (json.dumps(line), list(marks)),
+            ).fetchall()
+        assert np.allclose(floors, np.percentile(np.ravel(scores), range(1, 51)), atol=1e-6)
+
+    one_short = dict(list(marks.items())[21:])
+    with pytest.raises(InvalidOperation, match="needs 100 .* 99 lasting ones and 120 others"):
+        lasting.learn(one_short)
 
 
 def test_it_needs_enough_notes_of_each_kind_with_a_vector(monkeypatch):
@@ -322,6 +394,7 @@ def test_it_needs_enough_notes_of_each_kind_with_a_vector(monkeypatch):
     monkeypatch.setattr(lasting, "ENOUGH", 6)
     marks |= dict.fromkeys(_plant([None, None]), True) | {10**6: False}
     marks |= dict.fromkeys(_plant([[1.0] * DIM] * 2, model="another-model"), False)
+    marks |= dict.fromkeys(_plant([[1.0] * DIM] * 2, ord_=1), True)
     with pytest.raises(InvalidOperation, match="There are 5 lasting ones and 7 others"):
         lasting.learn(marks)
     monkeypatch.setattr(lasting, "ENOUGH", 5)
@@ -457,13 +530,16 @@ def asked(monkeypatch) -> list[tuple[str, object]]:
 def test_the_notes_that_score_under_the_floor_make_room(thirty, monkeypatch):
     _axis(sign=-1)  # an older line, which does not count any more
     _axis()
-    lowest, under, over, high, not_asked = _plant([_at(s) for s in (-0.9, -0.21, -0.19, 0.9, -1)])
-    asked_for = [high, over, under, lowest, 10**9]
+    scores = (-0.9, -0.21, -0.19, 0, 0.9, -1)  # 0 lies on the floor of 50 percent, not under it
+    lowest, under, over, on, high, not_asked = _plant([_at(score) for score in scores])
+    asked_for = [high, on, over, under, lowest, 10**9]
     assert lasting.passing(asked_for) == {lowest, under}
-    for share, expected in ((1, {lowest}), (28, {lowest}), (32, {lowest, under, over})):
+    three = {lowest, under, over}
+    for share, expected in ((1, {lowest}), (28, {lowest}), (32, three), (50, three)):
         monkeypatch.setattr(settings, "kb_lasting_share", share)
         assert lasting.passing(asked_for) == expected, share
     assert lasting.passing({not_asked}) == {not_asked}
+    assert [lasting.place(item).percent for item in (over, on)] == [32, None]
 
 
 def test_each_of_these_keeps_a_note_in_its_place(thirty, monkeypatch):
@@ -598,7 +674,7 @@ def test_no_other_low_note_takes_the_place_of_one_shown_before(matching, thirty)
 def test_the_start_of_a_session_and_no_setting_change_nothing(matching, asked, monkeypatch):
     _lie_low(matching)
     answers, statements, looked_at = {}, {}, {}
-    for share in (0, 30):
+    for share in (0, 1):
         monkeypatch.setattr(settings, "kb_lasting_share", share)
         for event in recall.PLACES:
             asked.clear()
@@ -606,15 +682,15 @@ def test_the_start_of_a_session_and_no_setting_change_nothing(matching, asked, m
             statements[event, share] = [query for query, _values in asked]
             ((hits, _length),) = [values for query, values in asked if "length(body) <=" in query]
             looked_at[event, share] = len(hits)
-    assert looked_at == {("prompt", 0): 3, ("start", 0): 5, ("prompt", 30): 6, ("start", 30): 5}
+    assert looked_at == {("prompt", 0): 3, ("start", 0): 5, ("prompt", 1): 6, ("start", 1): 5}
     assert answers["prompt", 0].ids == matching[:3] and answers["prompt", 0].left_out == 0
-    assert answers["start", 0] == answers["start", 30] and len(answers["start", 0].ids) == 5
-    assert statements["start", 0] == statements["start", 30]
+    assert answers["start", 0] == answers["start", 1] and len(answers["start", 0].ids) == 5
+    assert statements["start", 0] == statements["start", 1]
 
-    assert answers["prompt", 30].ids == matching[:2]
-    more = [query for query in statements["prompt", 30] if "lasting_models" in query]
+    assert answers["prompt", 1].ids == matching[:2]
+    more = [query for query in statements["prompt", 1] if "lasting_models" in query]
     assert len(more) == 1
-    assert [q for q in statements["prompt", 30] if q not in more] == statements["prompt", 0]
+    assert [q for q in statements["prompt", 1] if q not in more] == statements["prompt", 0]
 
 
 @pytest.mark.parametrize("fault", ["no table", "no floors", "no database"])
@@ -675,6 +751,26 @@ def test_learn_writes_nothing_without_apply(few, tmp_path, monkeypatch):
     monkeypatch.setattr(lasting, "ENOUGH", 7)
     assert "There are 6 lasting ones and 6 others" in _kb("learn", "--apply", exit_code=1)
     assert _rows() == 1
+
+
+def test_show_prints_how_much_of_each_kind_goes():
+    _axis()
+    below = [[10, 12, 60], [30, 120, 150]]
+    figures = {"area": 0.7912, "lasting": 1200, "others": 300, "below": below}
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE lasting_models SET made_at = '2026-12-01T12:00Z', figures = %s",
+            (json.dumps(figures),),
+        )
+    assert _kb("show").splitlines() == [
+        f"learned on 2026-12-01 for {settings.kb_embed_model} from 1,200 lasting notes "
+        "and 300 others",
+        "area under the curve: 0.791 (0.5 is chance, 1 is never wrong)",
+        "share | lasting notes lost | others gone",
+        " 10 % |            12 (1%) |    60 (20%)",
+        " 30 % |          120 (10%) |   150 (50%)",
+        "KB_LASTING_SHARE is 0: no note makes room",
+    ]
 
 
 def test_show_says_what_to_do_when_nothing_is_learned_for_the_embedder(monkeypatch):

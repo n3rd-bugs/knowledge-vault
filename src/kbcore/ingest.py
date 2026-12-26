@@ -8,7 +8,6 @@ is stored zstd-compressed under KB_RAW (OPS-4).
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,12 +16,12 @@ import zstandard
 from psycopg.types.json import Jsonb
 
 from kbcore import chunk as chunk_mod
-from kbcore import embed as embed_mod
 from kbcore import entities as entities_mod
 from kbcore import scope
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
+from kbcore.ingest_chunks import insert_chunks
 from kbcore.models import ITEM_STATUSES, ITEM_TYPES, SOURCE_KINDS, CodeRef
 from kbcore.scrub import merge_redactions, scrub, scrub_tree
 
@@ -107,6 +106,7 @@ def ingest(
     is_source: bool = False,
     valid_from: datetime | None = None,
     valid_to: datetime | None = None,
+    defer_report_embedding: bool = False,
 ) -> int | None:
     """Ingest one item. Returns the new item id, or None if a content-hash duplicate."""
     with transaction() as conn:
@@ -127,6 +127,7 @@ def ingest(
             is_source=is_source,
             valid_from=valid_from,
             valid_to=valid_to,
+            defer_report_embedding=defer_report_embedding,
         )
 
 
@@ -202,6 +203,7 @@ def ingest_in(
     is_source: bool = False,
     valid_from: datetime | None = None,
     valid_to: datetime | None = None,
+    defer_report_embedding: bool = False,
 ) -> int | None:
     """Ingest within the caller's transaction (composition point for supersede).
 
@@ -338,7 +340,7 @@ def ingest_in(
     # routing is by the caller's is_source flag, never by item type.
     chunks = chunk_mod.chunk_text(title, body, is_source=is_source)
     if chunks:
-        _insert_chunks(conn, item_id, chunks)
+        insert_chunks(conn, item_id, chunks, defer=type == "report" and defer_report_embedding)
 
     # Derive entities from the (verbatim) tags + code_ref — GPU-free, so it runs
     # synchronously in-transaction without touching the 14B extractor (Phase 5,
@@ -394,41 +396,6 @@ def find_duplicate(
             (kind, uri, chash, *gate_params),
         ).fetchone()
     return row[0] if row else None
-
-
-def _insert_chunks(conn: psycopg.Connection, item_id: int, chunks: list[str]) -> None:
-    """Embed and insert chunks, reusing embeddings for identical text (DATA-1)."""
-    hashes = [hashlib.sha256(c.encode()).hexdigest() for c in chunks]
-    known: dict[str, str] = {}
-    rows = conn.execute(
-        """
-        SELECT DISTINCT ON (text_hash) text_hash, embedding::text FROM chunks
-        WHERE text_hash = ANY(%s) AND embed_model = %s AND embedding IS NOT NULL
-        """,
-        (hashes, settings.kb_embed_model),
-    ).fetchall()
-    known = {h: e for h, e in rows}
-
-    # Dedupe by hash before embedding: identical chunk texts embed once.
-    missing: dict[str, str] = {}
-    for c, h in zip(chunks, hashes, strict=True):
-        if h not in known and h not in missing:
-            missing[h] = c
-    if missing:
-        vectors = embed_mod.embed_texts(list(missing.values()))
-        for h, vec in zip(missing.keys(), vectors, strict=True):
-            known[h] = json.dumps(vec, separators=(",", ":"))
-
-    conn.cursor().executemany(
-        """
-        INSERT INTO chunks (item_id, ord, text, text_hash, embedding, embed_model)
-        VALUES (%s, %s, %s, %s, %s::vector, %s)
-        """,
-        [
-            (item_id, ord_, text, h, known[h], settings.kb_embed_model)
-            for ord_, (text, h) in enumerate(zip(chunks, hashes, strict=True))
-        ],
-    )
 
 
 def archive_original(project: str, raw: bytes, redactions: dict[str, int] | None = None) -> str:

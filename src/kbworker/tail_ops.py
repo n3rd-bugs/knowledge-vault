@@ -22,7 +22,7 @@ from datetime import datetime
 from kbcore import consolidation, llm, review_judge_gate
 from kbcore.config import settings
 from kbcore.doc_revisions import same_uri_active_pairs
-from kbcore.errors import KBError
+from kbcore.errors import AlreadySuperseded, KBError
 from kbcore.review import close_contradiction_rows_for
 from kbcore.supersede import supersede
 from kbworker import (
@@ -295,13 +295,19 @@ def _doc_refresh(projects: list[str]) -> int:
     dedupe (which would mislabel a revision pair 'duplicate') and before the
     contradiction scan wastes LLM calls on them. Per-pair isolation.
     """
-    resolved = 0
+    resolved = attempted = failed = 0
     for project in projects:
         for stale, newest in same_uri_active_pairs(project):
+            attempted += 1
             try:
                 supersede(stale, new_item_id=newest, reason="auto: newer revision of same document")
                 close_contradiction_rows_for(stale, newest)
                 resolved += 1
+            except AlreadySuperseded:
+                continue
             except Exception:  # noqa: BLE001 — one bad pair must not abort the sweep
+                failed += 1
                 logger.exception("doc-refresh sweep failed for %s -> %s", stale, newest)
+    if attempted and failed == attempted:
+        raise RuntimeError("document refresh failed for every pair")
     return resolved

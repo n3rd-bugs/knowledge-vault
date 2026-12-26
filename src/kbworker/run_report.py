@@ -30,6 +30,7 @@ from kbcore import (
 )
 from kbcore.config import settings
 from kbcore.db import check_lock, lock_retaken
+from kbcore.errors import EmbedderUnavailable
 from kbcore.ingest import ingest
 from kbworker import ensemble_yield
 from kbworker.digest_backup_lines import backup_alert_lines
@@ -252,13 +253,25 @@ def _write_report(counts: dict[str, Any]) -> int:
     body = "Nightly consolidation report\n\n" + "\n".join(
         f"- {k}: {v}" for k, v in report_meta.body_scalars(counts).items()
     )
-    return ingest(
-        "kb-system",
-        "report",
-        f"Consolidation report {ts.date().isoformat()}",
-        body,
-        kind="chat",
-        uri=f"report:{ts.isoformat()}",
-        trust="verified",
-        meta={"consolidation": True, **counts},
-    )
+
+    def store(defer: bool = False) -> int | None:
+        return ingest(
+            "kb-system",
+            "report",
+            f"Consolidation report {ts.date().isoformat()}",
+            body,
+            kind="chat",
+            uri=f"report:{ts.isoformat()}",
+            trust="verified",
+            meta={"consolidation": True, **counts},
+            defer_report_embedding=defer,
+        )
+
+    try:
+        return store()
+    except EmbedderUnavailable:
+        logger.warning("saving the report without vectors", exc_info=True)
+        counts["report_embedding_deferred"] = True
+        if settings.kb_status_days > 0:
+            _note_alerts(counts)
+        return store(defer=True)

@@ -71,13 +71,13 @@ def check(now: float) -> list[str]:
         seen = _seen.setdefault(container, _Seen(count))
         new = count - seen.count
         seen.count = count
-        if new > 0:
-            seen.crashes += [now] * new
-            logger.warning("%s crashed: Docker started it again (%d times)", container, new)
         seen.crashes = [at for at in seen.crashes if now - at < WINDOW]
         if not seen.crashes:
             seen.told = False
-        elif len(seen.crashes) >= CRASHES and not seen.told:
+        if new > 0:
+            seen.crashes += [now] * new
+            logger.warning("%s crashed: Docker started it again (%d times)", container, new)
+        if len(seen.crashes) >= CRASHES and not seen.told:
             looping.append(container)
     if not looping:
         return []

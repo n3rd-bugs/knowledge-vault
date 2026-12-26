@@ -238,6 +238,10 @@ def test_a_labelled_principals_prestamp_rows_never_rescue_its_host(kb):
 # --- stale_hook_boxes --------------------------------------------------------
 
 
+OLD_HOOKS = "4bfd73b21062"
+OLD_UNKNOWN = f"{OLD_HOOKS} (update status unknown)"
+
+
 def test_scripts_that_are_served_but_not_signed_are_said(kb, monkeypatch):
     """A deploy that failed at its last checks: they are live, and no machine updates to them."""
     monkeypatch.setattr(hook_release, "unsigned", lambda: True)
@@ -258,20 +262,26 @@ def test_stale_hooks_compare_against_the_served_manifest(kb, monkeypatch):
 
     _row("idle box, unversioned but outside the window", box="idle", hours_ago=30)
 
-    stale = {"server": current, "boxes": {"old/lab": "4bfd73b21062", "mcp": "unversioned"}}
+    stale = {
+        "server": current,
+        "boxes": {"old/lab": OLD_UNKNOWN, "mcp": "unversioned (update status unknown)"},
+    }
     assert fleet_flush.stale_hook_boxes() == stale, (
         "a labelled group is named principal/label; a group whose window rows never stamp a "
         "version is 'unversioned' with require-stamps OFF (F2); no window rows = not judged"
     )
     assert fleet_flush.stale_hook_boxes("4bfd73b21062") == {
         "server": "4bfd73b21062",
-        "boxes": {"cur/lab": current, "mcp": "unversioned"},
+        "boxes": {
+            "cur/lab": f"{current} (update status unknown)",
+            "mcp": "unversioned (update status unknown)",
+        },
     }
     monkeypatch.setattr(settings, "kb_fleet_require_stamps", True)
     assert fleet_flush.stale_hook_boxes()["boxes"] == {
-        "old/lab": "4bfd73b21062",
-        "mcp": "unversioned",
-        "idle": "unstamped",
+        "old/lab": OLD_UNKNOWN,
+        "mcp": "unversioned (update status unknown)",
+        "idle": "unstamped (update status unknown)",
     }, "the require-stamps arm still names a never-stamping population member"
 
 
@@ -287,9 +297,9 @@ def test_only_hook_traffic_can_be_unversioned(kb):
     assert res.id
     assert fleet_flush.stale_hook_boxes() == {}, "no hook traffic -> nobody is unversioned"
     _row("a hook flush with no version", box="owner", uri="session:0011223344556677")
-    assert fleet_flush.stale_hook_boxes()["boxes"] == {"owner": "unversioned"}, (
-        "the same principal IS unversioned once it flushes session rows without a hook_version"
-    )
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {
+        "owner": "unversioned (update status unknown)"
+    }, "the same principal IS unversioned once it flushes session rows without a hook_version"
 
 
 def test_require_stamps_flags_unstamped_flushes_of_a_versioned_group(kb, monkeypatch):
@@ -301,7 +311,9 @@ def test_require_stamps_flags_unstamped_flushes_of_a_versioned_group(kb, monkeyp
     _row("no flush stamp", box="mix", uri="session:bare", hook_version=current)
     assert fleet_flush.stale_hook_boxes() == {}
     monkeypatch.setattr(settings, "kb_fleet_require_stamps", True)
-    assert fleet_flush.stale_hook_boxes()["boxes"] == {"mix": "unstamped"}, (
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {
+        "mix": "unstamped (update status unknown)"
+    }, (
         "the unstamped row is the labelled principal's pre-stamp group, still arriving in the "
         "window, so the bare principal is named (V4-M-6); the stamped 'mix/lab' group is clean"
     )
@@ -318,7 +330,7 @@ def test_staleness_is_keyed_on_principal_and_label(kb):
 
     assert fleet_flush.stale_hook_boxes() == {
         "server": current,
-        "boxes": {"shared/deskB": "4bfd73b21062"},
+        "boxes": {"shared/deskB": OLD_UNKNOWN},
     }
 
 
@@ -332,10 +344,7 @@ def test_a_labelled_principals_unlabelled_rows_speak_only_while_still_arriving(k
     assert fleet_flush.stale_hook_boxes() == {}, "ten-day-old pre-stamp rows are history"
 
     _row("still on old hooks", box="shared", uri="session:old2", hook_version="4bfd73b21062")
-    assert fleet_flush.stale_hook_boxes()["boxes"] == {"shared": "4bfd73b21062"}
-
-
-OLD_HOOKS = "4bfd73b21062"
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {"shared": OLD_UNKNOWN}
 
 
 def test_a_finished_projects_token_is_not_stale_once_its_machine_is_updated(kb):
@@ -360,7 +369,7 @@ def test_a_second_home_folder_on_an_updated_machine_stays_visible(kb):
     _row("updated", box="live@acme-pc", hook_version=current, stamp=_stamp(0, 1, 1), hours_ago=50)
     _row("second", box="other@acme-pc", hook_version=OLD_HOOKS, stamp=_stamp(0, 1, 1), hours_ago=9)
     _row("again", box="live@acme-pc", hook_version=current, stamp=_stamp(1, 1, 2), hours_ago=1)
-    assert fleet_flush.stale_hook_boxes()["boxes"] == {"other@acme-pc/lab": OLD_HOOKS}
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {"other@acme-pc/lab": OLD_UNKNOWN}
 
 
 def test_another_machine_or_label_clears_nobody(kb):
@@ -401,7 +410,9 @@ def test_a_machine_that_waits_for_the_week_of_a_release_is_not_stale(kb, monkeyp
     release("aaaaaaaaaaaa", 30)
     release("bbbbbbbbbbbb", 10)
     release(served, 1)
-    assert fleet_flush.stale_hook_boxes()["boxes"] == {"old/lab": "a" * 12}
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {
+        "old/lab": "a" * 12 + " (update status unknown)"
+    }
 
     release("cccccccccccc", 3, stable=True)
     made.sort(key=lambda one: one.released, reverse=True)
@@ -442,7 +453,7 @@ def test_a_machine_that_was_off_when_a_release_was_due_is_not_stale(
     served = setup_manifest.version()
     _released(monkeypatch, (served, released), (OLD_HOOKS, 60))
     _row("x", box="acme@pc", hook_version=OLD_HOOKS, stamp=_stamp(0, 1, 1), hours_ago=24 * quiet)
-    stale = {"server": served, "boxes": {"acme@pc/lab": OLD_HOOKS}}
+    stale = {"server": served, "boxes": {"acme@pc/lab": OLD_UNKNOWN}}
     assert fleet_flush.stale_hook_boxes() == (stale if named else {})
 
 
@@ -453,8 +464,8 @@ def test_a_machine_that_was_behind_before_it_was_off_stays_visible(kb, monkeypat
     _row("two", box="acme@laptop", hook_version="a" * 12, **quiet)
     _row("three", box="acme@server", hook_version=OLD_HOOKS, **quiet)
     assert fleet_flush.stale_hook_boxes()["boxes"] == {
-        "acme@laptop/lab": "a" * 12,
-        "acme@server/lab": OLD_HOOKS,
+        "acme@laptop/lab": "a" * 12 + " (update status unknown)",
+        "acme@server/lab": OLD_UNKNOWN,
     }, "the second release was due for a week, and what was never released is never current"
 
 
@@ -467,7 +478,7 @@ def test_a_machine_whose_update_failed_is_named_at_once(kb, said):
         _row(bad, box="acme", hook_version=current, stamp=_stamp(1, 1, 2), extra_meta=extra)
         assert fleet_flush.stale_hook_boxes() == {
             "server": current,
-            "boxes": {"acme/lab": f"{current} (update {bad})"},
+            "boxes": {"acme/lab": f"{current} (update {bad}, check by hand)"},
         }, "its hooks stay as they are until somebody looks, so waiting for the version is too late"
     extra = {"hook_update": said} if said else {}
     _row("after", box="acme", hook_version=current, stamp=_stamp(2, 1, 3), extra_meta=extra)
@@ -484,6 +495,29 @@ def _says(project: str, word: str | None, hours_ago: float, label: str = "lab", 
         hours_ago=hours_ago,
         **more,
     )
+
+
+@pytest.mark.parametrize(
+    ("word", "message"),
+    [
+        ("ok", "updates itself"),
+        ("new", "updates itself"),
+        ("by-hand", "update by hand once"),
+        ("off", "automatic updates off"),
+        ("no-signer", "update by hand, no signer"),
+        ("failed", "update failed, check by hand"),
+        ("refused", "update refused, check by hand"),
+        (None, "update status unknown"),
+    ],
+)
+def test_old_hooks_say_how_the_machine_updates_them(kb, word, message):
+    _says("old@pc", "failed" if word else None, 2, hook_version=OLD_HOOKS)
+    _says("acme@pc", word, 1, hook_version=OLD_HOOKS)
+    found = fleet_flush.stale_hook_boxes()
+    assert digest_fleet_lines.fleet_alert_lines({"fleet_stale_hooks": found}) == [
+        f"STALE HOOKS: acme@pc/lab {OLD_HOOKS} ({message}), "
+        f"old@pc/lab {OLD_HOOKS} ({message}) -- server {setup_manifest.version()}"
+    ]
 
 
 def test_a_failed_update_is_over_when_the_machine_says_so(kb):
@@ -513,7 +547,9 @@ def test_a_second_home_folder_whose_update_fails_is_named_by_its_version(kb):
     _says("acme@pc", "ok", 100)
     _says("other@pc", "failed", 9, hook_version=OLD_HOOKS)
     _says("acme@pc", "ok", 1)
-    assert fleet_flush.stale_hook_boxes()["boxes"] == {"other@pc/lab": OLD_HOOKS}
+    assert fleet_flush.stale_hook_boxes()["boxes"] == {
+        "other@pc/lab": f"{OLD_HOOKS} (updates itself)"
+    }
 
 
 # --- resend_summary ----------------------------------------------------------
@@ -675,10 +711,10 @@ NIGHT = {
 def test_digest_alert_and_fact_lines_exact_ascii():
     lines = digest.digest_lines(NIGHT)
     assert lines == [
-        "STALE HOOKS: rm1 4bfd73b21062 -- server 1a2b3c4d5e6f",
-        "FLEET SILENT: rm1 (last flush 4.1d ago, 12 sessions/30d)",
         "RESEND GUARD: refused 212 rows/13.4 MB to date from rm1"
         " - a box is resending; check its offsets",
+        "STALE HOOKS: rm1 4bfd73b21062 -- server 1a2b3c4d5e6f",
+        "FLEET SILENT: rm1 (last flush 4.1d ago, 12 sessions/30d)",
         "QUEUE DEPTH: 16400 pending (82% of 20000 cap) - at 100% new text is refused:"
         " give the pass more hours or raise KB_INGEST_MAX_PENDING",
         "drained: 4",
@@ -816,7 +852,7 @@ def test_digest_stays_under_the_cap_with_every_alert_on():
     }
     loud = dict(legacy_alerts, **NIGHT)
     alerts = digest._alert_lines(loud)
-    assert len(alerts) == 13 and len(alerts) < digest.DIGEST_MAX_LINES
+    assert len(alerts) == 12 and len(alerts) < digest.DIGEST_MAX_LINES
     lines = digest.digest_lines(loud)
     assert len(lines) <= digest.DIGEST_MAX_LINES == 20
     assert lines[: len(alerts)] == alerts, "the cap trims facts, never an alert"

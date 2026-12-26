@@ -9,11 +9,7 @@ odd shapes (an old report must cost a line, never the digest), pure ASCII
 depend on (the queue cap, the stale-projects rule) are imported at the top so
 a relocation fails loudly at import time instead of silently deleting an alert.
 
-ALERT tier (:func:`fleet_alert_lines`, rendered where the old stale-hook line
-stood): ONE merged ``STALE HOOKS`` line, ``FLEET SILENT``, ``RESEND GUARD``
-above ``KB_RESEND_ALERT_PER_NIGHT``, ``RESEND ALERT`` per session over the
-overlap threshold (:mod:`kbworker.digest_resend_alert`), ``QUEUE DEPTH`` at 80%
-of the cap.
+The digest places refusals and queue depth separately so a full queue comes first.
 FACT tier (:func:`fleet_fact_lines`): the ``fleet:`` age line FIRST, then the
 resend fact (when it is not already an alert), open tails, sweep recovery.
 
@@ -67,9 +63,7 @@ def fleet_alert_lines(counts: Mapping[str, Any]) -> list[str]:
             stale_hooks_line(counts),
             unsigned_hooks_line(counts.get("fleet_stale_hooks")),
             fleet_silent_line(counts.get("fleet_silent")),
-            resend_guard_alert(summary),
             *resend_alert_lines(summary),
-            queue_depth_line(counts.get("ingest_queue_pending")),
         )
         if ln
     ]
@@ -200,15 +194,19 @@ def resend_guard_alert(summary: Any) -> str | None:
     )
 
 
+def queue_full(pending: Any) -> bool:
+    return is_num(pending) and 0 < MAX_PENDING <= pending
+
+
 def queue_depth_line(pending: Any) -> str | None:
     """``QUEUE DEPTH: 16400 pending (82% of 20000 cap) - at 100% new text is refused: ...``. It
     names the consequence: "the drain is falling behind" was read three times and passed over."""
     if not is_num(pending):
         return None
-    if not MAX_PENDING or pending < QUEUE_DEPTH_ALERT_SHARE * MAX_PENDING:
+    if MAX_PENDING <= 0 or pending < QUEUE_DEPTH_ALERT_SHARE * MAX_PENDING:
         return None
     pct = 100.0 * float(pending) / MAX_PENDING
-    refused = "new text is refused" if pending >= MAX_PENDING else "at 100% new text is refused"
+    refused = "new text is refused" if queue_full(pending) else "at 100% new text is refused"
     return (
         f"QUEUE DEPTH: {int(pending)} pending ({pct:.0f}% of {MAX_PENDING} cap) - {refused}:"
         " give the pass more hours or raise KB_INGEST_MAX_PENDING"

@@ -18,6 +18,7 @@ from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.review import list_open_review, queue_review
 from kbcore.review_recency import HOLD_KEY, hold_reason
+from kbworker import digest
 
 TOKEN = "kbtest-" + "0" * 32
 HELD = {
@@ -325,15 +326,15 @@ def test_a_page_number_from_nowhere_is_the_first_page(owner, before):
 # --- the pushes -----------------------------------------------------------------------------
 
 
-def test_a_tap_on_the_morning_push_opens_the_list(monkeypatch):
+def test_a_tap_on_the_morning_push_opens_status(monkeypatch):
     sent = []
     monkeypatch.setattr(settings, "kb_notify_url", "https://ntfy.example")
     monkeypatch.setattr(settings, "kb_notify_topic", "kb-nightly")
     answer = httpx.Response(200, request=httpx.Request("POST", "https://ntfy.example"))
     monkeypatch.setattr(httpx, "post", lambda url, **kw: sent.append(kw["headers"]) or answer)
     monkeypatch.setattr(settings, "kb_web_public_url", "https://kb.example/")
-    assert notify.push_digest(["drained: 1"], page="/review")
-    assert sent[-1]["Click"] == "https://kb.example/review"
+    assert digest.push_run_digest({"queued_drained": 1})
+    assert sent[-1]["Click"] == "https://kb.example/status"
     assert notify.push_digest(["drained: 1"]) and "Click" not in sent[-1]
     monkeypatch.setattr(settings, "kb_web_public_url", "")
-    assert notify.push_digest(["drained: 1"], page="/review") and "Click" not in sent[-1]
+    assert digest.push_run_digest({"queued_drained": 1}) and "Click" not in sent[-1]

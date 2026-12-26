@@ -358,7 +358,7 @@ def test_the_alert_does_not_raise_the_push_and_stands_with_the_alerts(four_weeks
     digest.push_run_digest(dict(quiet))
     digest.push_run_digest({**quiet, "backup": {**backup, "drive": drive}})
     (plain, how), (told, same) = sent
-    assert how == same == {"page": "/review"}
+    assert how == same == {"page": "/status"}
     assert told == ["ALERT: Drive is full in about 2 weeks, 100.0 GB free", *plain]
     monkeypatch.setattr(settings, "kb_drive_alert_weeks", 0)
     digest.push_run_digest({**quiet, "backup": {**backup, "drive": drive}})

@@ -309,7 +309,7 @@ def test_the_report_names_its_alerts_in_the_words_of_the_morning_push(monkeypatc
     assert meta["alerts"] == [
         QUIET,
         "ALERT: no backup record",
-        "ALERT: disk 91% full",
+        "ALERT: disk 91% full - free space before writes fail",
         next(line for line in digest.digest_lines(counts) if line.startswith("EVAL RED")),
     ]
     assert set(meta["alerts"]) <= set(digest.digest_lines(counts))

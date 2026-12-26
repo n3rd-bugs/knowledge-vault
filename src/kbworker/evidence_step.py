@@ -171,10 +171,12 @@ def _evidence(
     # resolves the rows whose suggestion is stable. Split so the precision gate's
     # judge (another model on a ONE-slot card) loads once per pass, not twice per row.
     candidates: list[tuple[int, dict[str, Any], int]] = []
+    attempted = failed = 0
     for n, (queue_id, a_id, b_id, prior) in enumerate(batch):
         if stop is not None and n % STOP_CHECK_EVERY == 0 and (reason := stop()):
             _seam()._note_stop("evidence_refreshed", reason, len(batch) - n)
             break
+        attempted += 1
         try:
             detail = evidence.gather_evidence(a_id, b_id)
             sugg = detail.get("suggested_resolution")
@@ -191,7 +193,10 @@ def _evidence(
             ):
                 candidates.append((queue_id, sugg, detail["suggestion_streak"]))
         except Exception:  # noqa: BLE001 — one bad pair must not abort the step
+            failed += 1
             logger.exception("evidence refresh for queue row %s failed", queue_id)
+    if attempted and failed == attempted:
+        raise RuntimeError("evidence refresh failed for every pair")
     gated = bool(settings.kb_auto_resolve_judge_gate)
     no_verdict_run = 0  # consecutive per-pair judge failures: 2 trip the pass breaker
     unresolved: list[tuple[int, int, int, str | None]] = []  # (qid, keep, retire, hold kind)

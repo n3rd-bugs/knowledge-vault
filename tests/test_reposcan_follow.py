@@ -558,8 +558,8 @@ def test_what_the_owner_replaced_or_archived_does_not_come_back(
     assert _status(copy) == "duplicate"
     right = supersede(wrong, new_body="Three lines now.", reason="wrong")
     document = _document("docs/bus.md")
-    consolidation.mark_duplicate(right, document)
-    consolidation.mark_duplicate(archived, right)
+    assert consolidation.mark_duplicate(archived, right)
+    assert consolidation.mark_duplicate(right, document)
     archive_item(document, reason="noise")
     reposcan.scan_all()
     assert _status(right) == "duplicate", "the owner archived that text"

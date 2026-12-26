@@ -49,6 +49,8 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(f"ALERT: failed step(s): {names} (journalctl --user -u kb-consolidate)")
     if outage := _models_line(counts):
         lines.append(outage)
+    if counts.get("report_embedding_deferred"):
+        lines.append("ALERT: embedder did not answer, report saved without vectors")
     if left_out := counts.get("models_left_out"):
         names = ", ".join(left_out)
         lines.append(f"ALERT: no answer from {names} (the queue was read with the other models)")
@@ -75,7 +77,7 @@ def disk_lines(counts: Mapping[str, Any]) -> list[str]:
         for name, pct in used.items()
         if isinstance(pct, int | float) and not isinstance(pct, bool) and 0 < limit <= pct
     ]
-    return [f"ALERT: {', '.join(full)}"] if full else []
+    return [f"ALERT: {', '.join(full)} - free space before writes fail"] if full else []
 
 
 #: A note that takes more than one line in twenty, over all sessions, hardly answers them all.

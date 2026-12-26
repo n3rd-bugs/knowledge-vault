@@ -96,12 +96,18 @@ def gate_quotes(
                 sessions._record_reason(rejections, it, f"the quote changes {changed}")
                 continue
             repair = {"ratio": round(ratio, 4), "model_quote": quote}
+        whole = quote_rules.whole_passage(final, text)
+        if whole is None:
+            rejected += 1
+            sessions._record_reason(rejections, it, "the quote leaves out a negation or a digit")
+            continue
+        final = whole
         modality = is_aspirational(without_question(final))
         if modality is not None:
             rejected += 1  # FIX 1: grounded, but a PLAN — never established fact
             sessions._record_reason(rejections, it, f"aspirational quote — {modality}")
             continue
-        survivors.append((it if repair is None else {**it, "quote": final}, repair))
+        survivors.append((it if final == quote else {**it, "quote": final}, repair))
     return survivors, rejected, rejections
 
 

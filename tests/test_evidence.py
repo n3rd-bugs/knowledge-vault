@@ -233,6 +233,34 @@ def test_evidence_cap_defers_and_logs(contradiction_pair, monkeypatch, caplog):
     assert any("capped" in r.message for r in caplog.records), "deferral is logged"
 
 
+@pytest.mark.parametrize("successes", [0, 1])
+def test_only_a_batch_where_every_pair_failed_breaks_the_step(monkeypatch, successes):
+    from kbcore import review_trust_guard
+    from kbworker import consolidate, digest, tail_ops
+
+    def refresh(first, *args, **kwargs):
+        if first > successes:
+            raise RuntimeError("pair failed")
+        return {}
+
+    pairs = [(2, 3), (1, 4)]
+    rows = [(a, a, b, {}) for a, b in pairs]
+    monkeypatch.setattr(review_trust_guard, "release", lambda: 0)
+    monkeypatch.setattr(evidence, "open_contradiction_rows", lambda: rows)
+    monkeypatch.setattr(evidence, "gather_evidence", refresh)
+    monkeypatch.setattr(evidence, "update_review_detail", lambda *_: True)
+    monkeypatch.setattr(tail_ops, "same_uri_active_pairs", lambda _: pairs)
+    monkeypatch.setattr(tail_ops, "supersede", refresh)
+    monkeypatch.setattr(tail_ops, "close_contradiction_rows_for", lambda *_: 0)
+    counts = {"evidence_refreshed": 0, "doc_refresh_resolved": 0}
+    consolidate._run_step(counts, "evidence_refreshed", lambda: consolidate._evidence()[0])
+    consolidate._run_step(counts, "doc_refresh_resolved", lambda: consolidate._doc_refresh(["p"]))
+    assert counts["evidence_refreshed"] == counts["doc_refresh_resolved"] == successes
+    failed = [] if successes else ["evidence_refreshed", "doc_refresh_resolved"]
+    assert counts.get("steps_failed", []) == failed
+    assert bool(digest.digest_lines(counts)) == bool(failed)
+
+
 def test_render_and_cli_show_evidence_counts(kb):
     from typer.testing import CliRunner
 

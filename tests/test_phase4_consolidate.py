@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from kbcore import consolidation, db, llm
+from kbcore import consolidation, db, llm, review
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.items import get_item, log_access
@@ -92,6 +92,26 @@ def test_dedupe_collapses_cluster_to_oldest_verified(kb):
     assert _status(a) == "duplicate" and _status(c) == "duplicate"
     assert _has_relation(a, "derived_from", b)
     assert _has_relation(c, "derived_from", b)
+
+
+@pytest.mark.parametrize(("age", "archived"), [(1, 0), (181, 1)])
+def test_a_duplicate_renews_the_survivor_only_as_of_its_own_date(kb, age, archived):
+    old = ingest("p", "note", "bus", "The bus runs at 5 MHz.", trust="unverified")
+    new = ingest("p", "note", "bus", "Bus speed is 5 MHz.", trust="unverified")
+    _age(old, 200)
+    _age(new, age)
+    _force_lead(old, _vec(1.0))
+    _force_lead(new, _vec(0.98, 0.199))
+
+    assert consolidate._dedupe("p") == 1
+    assert _status(new) == "duplicate"
+    with db.connect() as conn:
+        assert conn.execute(
+            "SELECT a.updated_at = b.created_at FROM items a, items b WHERE a.id=%s AND b.id=%s",
+            (old, new),
+        ).fetchone()[0]
+    assert consolidation.archive_stale(datetime.now(UTC) - timedelta(days=180)) == archived
+    assert _status(old) == ("archived" if archived else "active")
 
 
 def test_dedupe_never_collapses_reports_or_summaries(kb):
@@ -294,6 +314,23 @@ def test_archive_stale_respects_access_and_exempts_summaries(kb):
     assert _status(old_accessed) == "active", "recent access keeps it active"
     assert _status(fresh) == "active"
     assert _status(old_summary) == "active", "summaries are exempt from staleness"
+
+
+def test_the_archive_waits_for_the_owner_on_both_sides_and_on_a_confirmation(kb):
+    before = datetime.now(UTC) - timedelta(days=180)
+    a = ingest("p", "decision", "mode", "Use mode 1.")
+    b = ingest("p", "note", "mode", "Use mode 2.", trust="unverified")
+    c = ingest("p", "note", "bus", "Use SPI.", trust="unverified")
+    for item in (a, b, c):
+        _age(item, 200)
+    consolidation.record_contradiction(a, b)
+    row = review.queue_review(c, "unverified_extraction", {"confirm": {"why": "unique"}})
+
+    assert consolidation.archive_stale(before) == 0
+    assert _status(a) == _status(b) == _status(c) == "active"
+    review.close_contradiction_rows_for(a, b)
+    review.dismiss(row)
+    assert consolidation.archive_stale(before) == 3
 
 
 # --- invariants: raw immutability + report ----------------------------------

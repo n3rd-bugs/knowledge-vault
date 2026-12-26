@@ -35,7 +35,6 @@ def _fresh_rerank_state():
 # --- digest hygiene: alerts first + the hard cap ------------------------------
 
 FULL_NIGHT = {
-    # ALERT-class (5)
     "eval_regression": True,
     "eval_hit_at_5": 0.5,
     "eval_trust_status": "watch",
@@ -47,7 +46,6 @@ FULL_NIGHT = {
     "untriaged_expiring_7d": 3,
     "fleet_degenerate_by_project": {"alpha": {"degenerate": 1, "total": 1}},
     "deferral_escalations": 2,
-    # facts (22 possible)
     "queued_drained": 1,
     "queued_items_saved": 2,
     "review_triaged": 3,
@@ -81,18 +79,16 @@ FULL_NIGHT = {
 def test_alert_class_lines_render_first_and_the_digest_is_hard_capped():
     lines = digest_mod.digest_lines(FULL_NIGHT)
     assert len(lines) == digest_mod.DIGEST_MAX_LINES == 20, "hard cap (review #6)"
-    assert lines[0] == "EVAL RED: hit@5 0.5 (floor 0.75)", "conftest pins the floor"
-    assert lines[1].startswith("TRUST WATCH:")
-    assert lines[2] == "EXPIRY: 3 untriaged rows reach expiry age within 7d"
-    assert lines[3] == "STALE HOOKS suspected: alpha"
-    assert lines[4] == "drain: 2 row(s) escalated to failed at the deferral cap"
-    # Review #8 H7b: rerank fallback, the battery PAUSE, swap and the miss
-    # counters are alert-class now, so the 20-line cap trims only routine facts.
-    assert lines[5] == "rerank: active 50 / fallback 2 / off 0"
-    assert lines[6] == "paused (battery): evidence_refreshed(20)"
-    assert lines[7] == "swap: 90% used"
-    assert lines[8] == "empty-result searches: 4"
-    assert lines[9] == "thin-result searches: 2"
+    assert lines[0] == "drain: 1 group(s) retired at attempts cap"
+    assert lines[1] == "drain: 2 row(s) escalated to failed at the deferral cap"
+    assert lines[2] == "EVAL RED: hit@5 0.5 (floor 0.75)", "conftest pins the floor"
+    assert lines[3] == "rerank: active 50 / fallback 2 / off 0"
+    assert lines[4] == "paused (battery): evidence_refreshed(20)"
+    assert lines[5] == "triage stuck (needs owner): 2"
+    assert lines[6] == "STALE HOOKS suspected: alpha"
+    assert lines[7].startswith("TRUST WATCH:")
+    assert lines[8] == "EXPIRY: 3 untriaged rows reach expiry age within 7d"
+    assert lines[9] == "swap: 90% used"
     assert lines[10] == "drained: 1", "facts follow the alerts in their old order"
     assert digest_mod._alert_lines(FULL_NIGHT) == lines[:10], "the cap never trims an alert"
     # On this 30-line fixture the cap trims ROUTINE facts (the saturation line
@@ -103,6 +99,14 @@ def test_alert_class_lines_render_first_and_the_digest_is_hard_capped():
 
 def test_a_quiet_night_is_unchanged_by_the_ordering():
     assert digest_mod.digest_lines({"queued_drained": 7}) == ["drained: 7"]
+
+
+def test_the_push_says_how_to_find_and_restore_unused_notes_only_when_archived():
+    for n in (0, -1):
+        assert digest_mod.digest_lines({"archived": n}) == []
+    assert digest_mod.digest_lines({"archived": 18}) == [
+        "unused notes archived: 18 (kb search --include-archived WORDS, kb archive --undo ID)"
+    ]
 
 
 def test_the_wallpaper_expiry_line_is_retired():

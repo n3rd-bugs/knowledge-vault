@@ -74,7 +74,10 @@ def test_one_note_with_many_lines_is_named_by_its_number_after_the_disk(push):
     top, *_others = _shown(73, *[37] * 19, 36)
     lines, title, priority = push()
     line = f"RECALL: note {top} took 9% of 812 lines in 7 days (kb get {top})"
-    assert lines[:2] == ["ALERT: disk 91% full", line] and line.isascii()
+    assert (
+        lines[:2] == ["ALERT: disk 91% full - free space before writes fail", line]
+        and line.isascii()
+    )
     assert TITLE not in "\n".join(lines), "a title is stored text"
     assert (title, priority) == ("KB nightly", "default"), "a hint raises no alarm"
 
@@ -102,7 +105,10 @@ def test_a_query_that_fails_costs_only_this_line(push, monkeypatch, caplog):
 
     monkeypatch.setattr(recall_count, "most_shown", broken)
     lines, title, _priority = push()
-    assert (lines, title) == (["ALERT: disk 91% full", "drained: 1"], "KB nightly")
+    assert (lines, title) == (
+        ["ALERT: disk 91% full - free space before writes fail", "drained: 1"],
+        "KB nightly",
+    )
     assert "the share of recall is unavailable" in caplog.text
 
 
@@ -110,4 +116,4 @@ def test_without_the_setting_nothing_is_counted(push, monkeypatch):
     _shown(200, 200)
     monkeypatch.setattr(settings, "kb_program_text", False)
     monkeypatch.setattr(recall_count, "most_shown", lambda: pytest.fail("it counted"))
-    assert push()[0] == ["ALERT: disk 91% full", "drained: 1"]
+    assert push()[0] == ["ALERT: disk 91% full - free space before writes fail", "drained: 1"]

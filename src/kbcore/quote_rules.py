@@ -31,7 +31,12 @@ _NEGATION = re.compile(
     r"|nicht|kein\w*|nie|niemals|ohne|pas|jamais|sans|nunca|sin)_*(?!\w)",
     re.IGNORECASE,
 )
+_NEGATION_BEFORE = re.compile(
+    rf"""(?:{_NEGATION.pattern}|(?<!\w)no\s+longer(?!\w))[\s*"'“‘`(]*\Z""", re.IGNORECASE
+)
+_OPPOSITE = re.compile(r"un|in|im|il|ir|non|dis", re.IGNORECASE)  # "stable" of "unstable"
 _NUMBER = re.compile(r"0x[0-9a-f]+|\d+(?:[.:]\d+)*", re.IGNORECASE)
+_NUMBER_JOIN = re.compile(r"(?<=\d)[.:](?=\d)")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _LIST_NUMBER = re.compile(r"(?m)^[ \t]*\d{1,2}[.)][ \t]+")  # a longer one can be a port or a year
 # Where a sentence, a paragraph or a list entry begins. A new line alone can be a wrapped one.
@@ -122,6 +127,38 @@ def _inside_a_word(text: str, i: int) -> bool:
 
 def _is_wide(c: str) -> bool:
     return unicodedata.east_asian_width(c) in ("W", "F")
+
+
+def _cuts_word_or_number(text: str, i: int) -> bool:
+    if not 0 < i < len(text):
+        return False
+    if _inside_a_word(text, i) or text[i - 1 : i + 1].isdecimal():
+        return True
+    # Either side of the point in 12.5 is inside the number.
+    return any(
+        join.match(text, i - 1) or join.match(text, i) for join in (_NUMBER_JOIN, _THOUSANDS)
+    )
+
+
+def whole_passage(span: str, text: str) -> str | None:
+    """``span`` completed to whole words and numbers, at the first place in ``text`` where that
+    says the same. None if there is none: "port 880" of "port 8803", or the words behind a "not"."""
+    at = text.find(span)
+    while at >= 0:
+        start, end = at, at + len(span)
+        while start > at - _MAX_WORD and _cuts_word_or_number(text, start):
+            start -= 1
+        while end < at + len(span) + _MAX_WORD and _cuts_word_or_number(text, end):
+            end += 1
+        whole = text[start:end]
+        if not (
+            changed_fact(span, whole)
+            or _OPPOSITE.fullmatch(text, start, at)
+            or _NEGATION_BEFORE.search(text, max(0, start - 2 * _MAX_WORD), start)
+        ):
+            return whole
+        at = text.find(span, at + 1)
+    return None
 
 
 def changed_fact(quote: str, span: str) -> str | None:

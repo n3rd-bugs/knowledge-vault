@@ -16,11 +16,13 @@ import pytest
 
 from kbcore import (
     db,
+    embed,
     eval_harness,
     ingest_queue,
     items,
     llm,
     notify,
+    reembed,
     review_triage,
     triage_rest,
 )
@@ -31,6 +33,7 @@ from kbcore.review import queue_review
 from kbworker import (
     consolidate,
     digest,
+    digest_fleet_lines,
     digest_health_lines,
     eval_sentinel,
     run_report,
@@ -64,7 +67,7 @@ def pushes(monkeypatch):
     sent: list[tuple[list[str], str, str]] = []
 
     def push(lines, *, title="KB nightly", priority="default", page=""):
-        assert page == "/review", "a tap opens what waits for the owner"
+        assert page == "/status"
         sent.append((list(lines), title, priority))
         return True
 
@@ -129,6 +132,44 @@ def test_a_night_without_a_failure_stays_an_ordinary_push(kb, pushes):
     assert (title, priority) == ("KB nightly", "default")
 
 
+def test_a_report_without_vectors_reaches_the_phone_and_is_embedded_later(kb, monkeypatch, pushes):
+    _backed_up()
+
+    def down(*args, **kwargs):
+        raise EmbedderUnavailable("no host answered")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(embed, "embed_texts", down)
+        counts = consolidate.main()
+        report = items.get_item(counts["report_item_id"])
+        assert report.meta["report_embedding_deferred"] and "step_secs" in report.meta
+        assert "queued_drained: 0" in report.body
+        again = ingest(
+            report.project, "report", report.title, report.body, kind="chat", uri=report.source_uri
+        )
+        assert again is None
+        with pytest.raises(EmbedderUnavailable):
+            ingest("acme", "note", "a note", "its own text", defer_report_embedding=True)
+
+    ((lines, title, priority),) = pushes
+    assert lines[0] == "ALERT: embedder did not answer, report saved without vectors"
+    assert (title, priority) == ("KB ALERT", "high")
+    with db.connect() as conn:
+        chunks = conn.execute(
+            "SELECT text, embedding, embed_model FROM chunks WHERE item_id = %s", (report.item_id,)
+        ).fetchall()
+    assert chunks and all(
+        text and vector is None and model is None for text, vector, model in chunks
+    )
+    assert reembed.reembed() == len(chunks)
+    with db.connect() as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM chunks WHERE item_id = %s AND embedding IS NOT NULL "
+            "AND embed_model = %s",
+            (report.item_id, settings.kb_embed_model),
+        ).fetchone()[0] == len(chunks)
+
+
 def test_a_night_without_a_backup_is_a_broken_one(kb, pushes, monkeypatch):
     """No unit failed, because none ran: the morning push is the only one to say it."""
     monkeypatch.setattr(settings, "kb_weekly_day", "never")
@@ -141,6 +182,36 @@ def test_a_night_without_a_backup_is_a_broken_one(kb, pushes, monkeypatch):
     assert (title, priority) == ("KB ALERT", "high")
     meta = _report_meta(counts)
     assert meta["backup"] == meta["restore_drill"] == {"missing": True}
+
+
+@pytest.mark.parametrize(
+    ("limit", "pending", "alarm"),
+    [
+        (20000, 16000, False),
+        (20000, 19999, False),
+        (20000, 20000, True),
+        (20000, 20001, True),
+        (0, 20000, False),
+    ],
+)
+def test_only_a_full_queue_leads_and_raises_the_push(monkeypatch, pushes, limit, pending, alarm):
+    monkeypatch.setattr(digest_fleet_lines, "MAX_PENDING", limit)
+    monkeypatch.setattr(settings, "kb_disk_alert_pct", 80)
+    counts = {
+        "ingest_queue_pending": pending,
+        "disk_pct": 97,
+        "untriaged_expiring_7d": 2,
+        "fleet_silent": [{"host": "acme"}],
+        "auto_apply_counts": {"triage_unresolvable": 1},
+    }
+    assert digest.push_run_digest(counts)
+    ((lines, title, priority),) = pushes
+    assert (title, priority) == (("KB ALERT", "high") if alarm else ("KB nightly", "default"))
+    assert lines[0].startswith("QUEUE DEPTH:") == alarm
+    assert sum(line.startswith("QUEUE DEPTH:") for line in lines) == int(limit > 0)
+    assert lines.index("triage stuck (needs owner): 1") < lines.index(
+        "ALERT: disk 97% full - free space before writes fail"
+    )
 
 
 # --- a disk that fills ------------------------------------------------------------
@@ -185,7 +256,9 @@ def test_a_disk_that_fills_is_one_alert_line(kb, monkeypatch, tmp_path, pushes, 
     counts = consolidate.main()
 
     ((lines, title, _priority),) = pushes
-    assert [ln for ln in lines if "disk" in ln] == ([line] if line else [])
+    assert [ln for ln in lines if "disk" in ln] == (
+        [line + " - free space before writes fail"] if line else []
+    )
     assert title == "KB nightly", "it comes back every morning, so it does not raise the push"
     report = items.get_item(counts["report_item_id"])
     assert report.meta["disk_pct"] == raw
@@ -196,7 +269,9 @@ def test_a_disk_that_fills_is_one_alert_line(kb, monkeypatch, tmp_path, pushes, 
 def test_the_disk_alert_can_be_moved_or_switched_off(monkeypatch):
     monkeypatch.setattr(settings, "kb_disk_alert_pct", 90)
     assert digest_health_lines.disk_lines({"disk_pct": 89.9}) == []
-    assert digest_health_lines.disk_lines({"disk_pct": 90.0}) == ["ALERT: disk 90% full"]
+    assert digest_health_lines.disk_lines({"disk_pct": 90.0}) == [
+        "ALERT: disk 90% full - free space before writes fail"
+    ]
     monkeypatch.setattr(settings, "kb_disk_alert_pct", 0)
     assert digest_health_lines.disk_lines({"disk_pct": 100.0}) == []
 
@@ -602,6 +677,15 @@ def test_the_cap_cannot_cut_the_reason_for_small_counts():
         "drained_deferred": 1,
         "attempts_cap_retirements": 1,
         "attempts_cap_rows_retired": 1,
+        "attempts_cap_names": {
+            "attempts_cap_retirements": ["acme::session:12345"],
+            "attempts_cap_rows_retired": ["acme::session:67890"],
+        },
+        "search_misses_24h": 12,
+        "search_misses_thin_24h": 7,
+        "untriaged_expiring_7d": 4,
+        "capacity": {"pending_mb": 50},
+        "models_left_out": ["small"],
         "wall_blocked_closed": 1,
         "review_triaged_topup": 1,
         "auto_apply_counts": {
@@ -617,11 +701,17 @@ def test_the_cap_cannot_cut_the_reason_for_small_counts():
         "run_secs": 60.0,
         "stopped": {"summaries_written": {"reason": "deadline", "deferred": 4}},
     }
-    assert len(digest._fact_lines(counts)) > digest.DIGEST_MAX_LINES
-    assert digest.digest_lines(counts)[4] == "stopped early (deadline): summaries_written(4)"
+    lines = digest.digest_lines(counts)
+    assert len(lines) == digest.DIGEST_MAX_LINES
+    assert lines[0].startswith("ALERT: no answer")
+    for name in ("acme::session:12345", "acme::session:67890"):
+        assert "\n".join(lines).count(name) == 1 and name in "\n".join(lines[:3])
+    assert lines[3] == "triage stuck (needs owner): 1"
+    assert lines[4].startswith("EXPIRY:")
+    assert lines[9] == "stopped early (deadline): summaries_written(4)"
 
     # Nor what is said once only: the test set is new, and its floors must be set again.
     counts["eval_epoch_reset"] = {"golden_hash": "e" * 12, "queries": 71, "skipped_epoch": 7}
     counts["eval_floor_hit_at_5"] = 0.97
-    reminder = digest.digest_lines(counts)[5]
+    reminder = digest.digest_lines(counts)[10]
     assert reminder.startswith("eval epoch ") and "set the floors again" in reminder

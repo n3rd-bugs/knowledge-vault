@@ -142,14 +142,8 @@ def _apply_one(row: Row, cooling_days: int, batch: str, *, by: str | None = None
         if row.action == "reject_noise":
             review.reject(row.qid)  # archives the item + resolves the row
             return True
-        # RE-CHECK THE CANONICAL AT APPLY TIME, not just at selection. Within one
-        # batch a reject_noise row can archive the canonical BEFORE this
-        # reject_duplicate row flips (verifier reproduced it: B archived first,
-        # then A retired as a duplicate whose derived_from pointed at the dead B).
-        # mark_duplicate re-checks only the DUP's status, so the canonical's
-        # liveness is this call's responsibility. A dead canonical means the
-        # cluster changed under us — leave the row for the next run to re-select
-        # against fresh cluster state rather than guessing a new canonical here.
+        # Another verdict in this batch can archive the target. Leave the next run
+        # to choose from the copies that are still active.
         if not _canonical_still_active(row.dup_of):
             logger.info(
                 "auto-apply: canonical %s no longer active; row %s deferred",

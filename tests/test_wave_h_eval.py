@@ -6,7 +6,7 @@ hit satisfied each golden case (``eval_satisfier_types`` /
 ``eval_summary_only_cases`` / ``eval_satisfier_ids``) behind its own guard.
 H7 — digest truth-telling: the rerank rollup is fallback > active > off and
 the tally renders VERBATIM (alert tier on a fallback night), a battery pause /
-swap > 70% / the miss counters are alert-class, the honest ``drained_deferred``
+swap > 70% are alert-class, the honest ``drained_deferred``
 line, zero-count steps dropped from the stopped line, the RESUME line for a
 resumed pause, a run-duration line, and the shared LOCAL-night rule.
 
@@ -221,7 +221,7 @@ def test_swap_is_alert_class_past_70_percent_only():
     assert digest_mod.digest_lines({"queued_drained": 1, "swap_used_pct": 70.0}) == ["drained: 1"]
 
 
-def test_miss_counters_and_battery_pause_are_alert_class_but_a_deadline_cut_is_a_fact():
+def test_a_battery_pause_leads_and_search_counts_and_a_deadline_cut_are_facts():
     counts = {
         "queued_drained": 1,
         "search_misses_24h": 4,
@@ -229,12 +229,12 @@ def test_miss_counters_and_battery_pause_are_alert_class_but_a_deadline_cut_is_a
         "stopped": {"evidence_refreshed": {"reason": "battery", "deferred": 20}},
     }
     lines = digest_mod.digest_lines(counts)
-    assert lines[:3] == [
+    assert lines == [
         "paused (battery): evidence_refreshed(20)",
+        "drained: 1",
         "empty-result searches: 4",
         "thin-result searches: 2",
     ]
-    assert lines[3] == "drained: 1"
     deadline = digest_mod.digest_lines(
         {
             "queued_drained": 1,

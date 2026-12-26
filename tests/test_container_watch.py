@@ -58,6 +58,19 @@ def test_one_push_for_a_container_that_keeps_crashing(counts, pushes):
     assert len(pushes) == 2
 
 
+def test_new_crashes_on_the_poll_that_forgets_the_old_ones(counts, pushes):
+    watch.check(0)
+    counts["kb-web"] += 3
+    assert watch.check(5 * MINUTES) == ["kb-web"]
+    for minute in range(10, 65, 5):
+        assert watch.check(minute * MINUTES) == []
+    counts["kb-web"] += 3
+    assert watch.check(65 * MINUTES) == ["kb-web"]
+    counts["kb-web"] += 3
+    assert watch.check(70 * MINUTES) == []
+    assert len(pushes) == 2
+
+
 def test_slow_crashes_count_and_a_single_one_does_not(counts, pushes):
     assert watch.check(0) == []
     counts["kb-web"] = 1

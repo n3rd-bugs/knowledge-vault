@@ -293,8 +293,9 @@ the server, no build step, only its own script files. Sign-in with Google or a t
 supersede and link; a reviewer may also reject and dismiss. Nobody promotes there (invariant 11).
 
 `/status` shows the owner where every Claude session stands (§7.2). It is a page to read, the first link of the
-navigation, and signing in leads back to it. While `KB_STATUS_DAYS` is 0, and on a server with `KB_PUBLIC_ONLY`, it is
-an unknown path for the owner as well, and nothing links to it (`server.switched_off`).
+navigation, and signing in leads back to it. With `KB_WEB_PUBLIC_URL` set, a tap on the morning push leads to
+`/status`. While `KB_STATUS_DAYS` is 0, and on a server with `KB_PUBLIC_ONLY`, the path is unknown even to the
+owner and the web page leaves the link out (`server.switched_off`).
 
 ### 6c. Public address (optional)
 
@@ -347,11 +348,14 @@ with the call to make when a token is missing or refused. A machine without `~/.
 asks for nothing, so moving that file away stops all of it: a transfer that is running then ends with the piece that
 it sends, a session that waits for mail stops waiting, and an update writes no new file. The text is scrubbed and
 queued at once, without the graphics card. When `KB_INGEST_MAX_PENDING` pieces wait (20,000; 0 = no limit), new ones are
-refused with 429 and stay on the machines, whose hooks try again; the morning push warns from 80 % on. At night language
-models extract items with a word-for-word quote. A quote too short to point at one passage is refused, and so is a
-repaired one that differs from the source in a number or a negation (`quote_rules.py`). An item that only an additional
-model found is stored only if the main model finds it in the text again (`judging.py`): by one question that it thinks
-about, or by short ones (`KB_JUDGE_QUICK`). The survivors are stored as `unverified` and go to the review queue.
+refused with 429 and stay on the machines, whose hooks try again. The morning push warns from 80 % on. A full queue
+comes first and raises the push to a high-priority `KB ALERT`.
+At night language models extract items with a word-for-word quote. A quote too short to point at one passage is
+refused, and so is a repaired one that differs from the source in a number or a negation. One that ends inside a
+word gets the rest of that word; if it cuts a number, or leaves out a negation just before it, at every place where
+it stands, it is refused too (`quote_rules.py`). An item that only an additional model found is stored only if the
+main model finds it in the text again (`judging.py`), by one question that it thinks about, or by short ones
+(`KB_JUDGE_QUICK`). The survivors are stored as `unverified` and go to the review queue.
 The models read what a person or an agent said: the
 conversation, what arrived while the session was working (a typed message, an agent's report, a message from another
 session), the answers in a question dialog, and the summary after a compaction. Where somebody typed a login into a
@@ -566,12 +570,13 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    limit, at most 30 before every other one had its turn. One that is cut off part way keeps its finished windows, by
    a hash of their text: the next night reads only the others, also when the session grew. After a failed window the
    session's later windows wait too. After three such nights with no window read in between the session is given up,
-   and the push names it.
+   and the push names it near the top, also when only part of it was given up.
    When the model server takes requests and answers none, not even one for a single word, reading ends for the night.
    When only an extra model does so, the queue is read without it, and the push names it. A server that is away is
    waited for, ten minutes in all; then reading ends too (`llm_silence.py`).
-2. Newer revisions of repository documents replace the older ones; near-duplicates are marked. Of two confirmed
-   notes that differ in a number or a negation neither is: the pair goes to the review queue once, as a contradiction.
+2. Newer revisions of repository documents replace the older ones. A near-duplicate folded into an older note
+   counts as a change to that note when the copy was written. Two confirmed notes that differ in a number or a
+   negation stay separate and go to the review queue once, as a contradiction.
    Two documents of repositories that differ so just stay, because git has both. The path of one is no part of this.
    Every note is compared with every other one of its project: numpy multiplies all their vectors and proposes
    the near pairs, and Postgres decides about each (`lead_pairs.py`; 15 seconds for 34,000 notes, where the same
@@ -600,11 +605,15 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    owner and not judged again, unless the owner confirms the item to keep. The push counts the held pairs and names
    the resolved ones, also those of a pass that was cut before its push. The scan for contradictions starts with the
    project after the last one it reached, so that each project gets its turn.
-6. Archive what nobody has used for a long time. On days without a time limit also re-embed after a model change
-   and use the remaining time for the review queue. Once all is embedded anew, `kb lasting learn --apply` is due
-   (§7.2).
-7. Test search against the golden set (§8), write the report, push a short summary to the owner. The report
-   measures capacity: how much text came into the queue and how much was read (7-day rates, days until the queue
+6. Archive notes that have gone `KB_ARCHIVE_AFTER_DAYS` (180) without a change or a read, confirmed ones too.
+   Summaries and reports stay, as do both sides of an open contradiction, the copies they were folded into and
+   notes that wait for the owner's yes. When the archive takes any, the push says how many and how to find them
+   (`kb search --include-archived WORDS`) and bring them back (`kb archive --undo ID`).
+   On days without a time limit also re-embed after a model change and use the remaining time for the review
+   queue. Once all is embedded anew, `kb lasting learn --apply` is due (§7.2).
+7. Test search against the golden set (§8), write the report, push a short summary to the owner. If the embedder
+   does not answer, the report goes in without vectors, the push says so and the next re-embedding adds them.
+   The report measures how much text came into the queue and how much was read (7-day rates, days until the queue
    is empty), and how long Ollama worked per step and model, by its own timing of every reply. It books the
    drain's model time per window, per thousand tokens and per MB; a group's bytes count in step with the windows
    read, so a run that reads half of a group books half of its bytes. From the windows per MB of the groups it
@@ -633,8 +642,7 @@ the tail, a model that does not answer, no usable replies). Limits, models and m
 Every list of the review queue (command line, MCP, REST, web page; `review_list.py`) starts with what only the owner
 can settle: web proposals, a failed search test, and contradictions that a guard holds (§7.3). The nightly pass works
 through the rest, which is a filter away. A list shows a page at a time, the newest rows first, each with the text of
-the notes that it asks about. A reviewer's web page starts with all rows of their projects. With `KB_WEB_PUBLIC_URL`
-set, a tap on the morning push opens that page.
+the notes that it asks about. A reviewer's web page starts with all rows of their projects.
 
 `kb review` lists, promotes, rejects, supersedes, and applies or undoes suggestions, singly or in batches.
 `kb review bulk --program-text` rejects the unverified notes that only repeat sentences of Claude Code (§7.2): it shows
@@ -793,7 +801,8 @@ with the next 00:30 backup. The web page reads a small status file instead of th
 mounted into it.
 
 One ALERT line also names a disk that is `KB_DISK_ALERT_PCT` percent full (80; 0 = never): the one of `KB_RAW`, and the
-one of `KB_BACKUPS` where that is another filesystem. It comes back every morning, so it does not raise the push.
+one of `KB_BACKUPS` where that is another filesystem. It asks to free space before writes fail. It comes back
+every morning, so it does not raise the push.
 With `KB_PROGRAM_TEXT` (§7.2) a RECALL line names a note that took more than 5 % of the lines, from 200 lines on, that
 sessions were shown unasked in the last 7 days (`recall_count.py`), by its number and never by its title. It is a hint
 to open that note and raises nothing either.
@@ -811,21 +820,28 @@ when ten or more text windows gave hardly a note that was not there before (a se
 test did not run, or ran and could not be compared. That line names a mistake in the test file by the number of the
 case, and of any other error only the class, because its text may quote a private test question; a missing test file
 counts only if the test ran in the last 30 days. Triage counts as failed when at least three rows raised an unexpected
-error and no other row got an answer. The weekly push says beside its trend when the newest night has no completed
-search test. The push names the steps that were stopped early, and the first night of a changed test set, before its
-optional lines, so its 20-line limit cannot cut either. It is tried three times. If the newest
+error and no other row got an answer. The steps that gather evidence and replace old document revisions count
+as failed when they tried at least one pair and every pair failed. The weekly push says beside its trend when
+the newest night has no completed search test.
+The morning push puts failures and losses first, then what only the owner can settle, including stuck triage,
+then warnings about levels. Searches with few or no results come with the ordinary counts. The push names the
+steps that were stopped early and the first night of a changed test set before the optional counts. It stops
+at 20 lines and is tried three times. If the newest
 nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker`
 sends one push of its own per missing report, because a pass that hangs or never starts sends none.
 It also asks Docker every five minutes how often it started each container again. Three times within an hour send
-one push, and the next one only after an hour without a crash. A container that is stopped raises no alarm.
+one push. After an hour without a new crash, those seen at the next check count towards a new push.
+A container that is stopped raises no alarm.
 The REST service pushes one line when it refused 20 sign-ins within ten minutes (`KB_AUTH_ALERT_THRESHOLD`, at most one
 push an hour): requests with a key that it does not know, and requests without a key for an address that it has. A scan
 for file names such as `/.env` stands only in the log.
 
 The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
-install, or with an update that failed or was refused, until the machine says something better. Two are left out: who
-was up to date when it last sent something, because a machine looks for a release when a session starts, and a project
-that has sent nothing since its machine first sent with current hooks, because a finished project never sends again.
+install, or with an update that failed or was refused, until the machine says something better. It says which
+machines update themselves, which need an update by hand, where updates are off and where this is unknown.
+A machine up to date when it last sent something is left out, because it looks for a release when a session starts.
+So is a project that has sent nothing since its machine first sent with current hooks, because a finished project
+never sends again.
 `HOOKS NOT SIGNED` means that the newest release does not hold the scripts of this checkout, or that there is none yet:
 `make deploy` signs what is live then.
 

@@ -22,6 +22,7 @@ from kbcore.ingest import ingest_in
 from kbcore.lead_pairs import lead_pairs
 from kbcore.quote_rules import changed_fact
 from kbcore.review import queue_review_in
+from kbcore.review_apply_rails import contested_items
 from kbcore.summary_need import (  # noqa: F401 — which topics: the step reaches it from here
     SUMMARY_EXCLUDING_META,
     UNUSED,
@@ -29,6 +30,7 @@ from kbcore.summary_need import (  # noqa: F401 — which topics: the step reach
     tags_needing_summary,
 )
 from kbcore.supersede import supersede
+from kbcore.triage_sql import sql_worth_a_yes
 
 
 def last_consolidation_at() -> datetime | None:
@@ -249,20 +251,31 @@ def another_fact(a_id: int, b_id: int) -> bool:
 def mark_duplicate(dup_id: int, canonical_id: int) -> bool:
     """Flag ``dup_id`` as a duplicate of ``canonical_id`` (Invariant 5: no delete).
 
-    Adds ``relations(dup -derived_from-> canonical)``. Skips (returns False) if
-    the item is already non-active — re-runs must not churn.
+    Both must still be active. The copy is fresh evidence as of its creation,
+    even when the two are folded much later.
     """
     with transaction() as conn:
-        row = conn.execute("SELECT status, project FROM items WHERE id = %s", (dup_id,)).fetchone()
-        if row is None:
+        statuses = dict(
+            conn.execute(
+                "SELECT id, status FROM items WHERE id IN (%s, %s) ORDER BY id FOR UPDATE",
+                (dup_id, canonical_id),
+            ).fetchall()
+        )
+        if dup_id not in statuses:
             raise NotFound(f"item {dup_id} does not exist")
-        status, project = row
-        if status != "active":
+        if dup_id == canonical_id or statuses.get(canonical_id) != "active":
             return False
-        conn.execute(
+        row = conn.execute(
             "UPDATE items SET status = 'duplicate', updated_at = now() "
-            "WHERE id = %s AND status = 'active'",
+            "WHERE id = %s AND status = 'active' RETURNING project, created_at",
             (dup_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        project, created_at = row
+        conn.execute(
+            "UPDATE items SET updated_at = GREATEST(updated_at, %s) WHERE id = %s",
+            (created_at, canonical_id),
         )
         conn.execute(
             """
@@ -361,22 +374,33 @@ def archive_stale(before: datetime) -> int:
     not aging source knowledge). Only ``status`` changes (Invariant 1), and
     ``meta.archived`` says why, as :func:`kbcore.items.archive_item` does.
     """
+    contested = list(contested_items())
     with transaction() as conn:
         rows = conn.execute(
-            """
+            f"""
             UPDATE items SET status = 'archived', updated_at = now(),
                    meta = meta || jsonb_build_object('archived', jsonb_build_object(
                        'at', %(at)s::text, 'reason', %(why)s::text))
             WHERE status = 'active'
               AND type NOT IN ('summary', 'report')
               AND created_at < %(before)s AND updated_at < %(before)s
+              AND id <> ALL(%(contested)s)
+              AND NOT EXISTS (
+                  SELECT 1 FROM review_queue rq
+                  WHERE rq.item_id = items.id AND NOT rq.resolved AND {sql_worth_a_yes()}
+              )
               AND NOT EXISTS (
                   SELECT 1 FROM access_log al
                   WHERE al.item_id = items.id AND al.ts >= %(before)s
               )
             RETURNING id
             """,
-            {"before": before, "at": datetime.now(UTC).isoformat(), "why": UNUSED},
+            {
+                "before": before,
+                "at": datetime.now(UTC).isoformat(),
+                "why": UNUSED,
+                "contested": contested,
+            },
         ).fetchall()
     return len(rows)
 

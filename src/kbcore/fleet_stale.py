@@ -46,6 +46,15 @@ from kbcore.fleet_health import window_start
 from kbcore.fleet_rows import ROWS_SQL, floor_at, host_of
 
 TROUBLE = ("failed", "refused")  # what a machine says when an update of its hooks went wrong
+_UPDATE = {
+    "ok": "updates itself",
+    "new": "updates itself",
+    "by-hand": "update by hand once",
+    "off": "automatic updates off",
+    "no-signer": "update by hand, no signer",
+    "failed": "update failed, check by hand",
+    "refused": "update refused, check by hand",
+}
 
 _GROUPS_SQL = (
     ROWS_SQL
@@ -205,7 +214,7 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
     old-hooks machine sharing the credential), never for its history. A group that went
     quiet before its machine was updated is not judged at all (module docstring).
     Returns ``{}`` when every group is current, else ``{"server": <version>,
-    "boxes": {name: <its version> | "unversioned" | "unstamped"}}``. ``"unsigned": True`` is added
+    "boxes": {name: <version and update status>}}``. ``"unsigned": True`` is added
     when the newest release does not hold the scripts of this checkout: no machine gets them then.
     """
     current = {manifest_version} if manifest_version else hook_release.current_versions()
@@ -227,21 +236,22 @@ def stale_hook_boxes(manifest_version: str | None = None) -> dict[str, Any]:
         since = updated.get(key)
         if since and g.last_seen < since:
             continue
-        if g.hook_version and g.hook_update in TROUBLE and said[key] in TROUBLE:
-            boxes[g.name] = f"{g.hook_version} (update {g.hook_update})"
-        elif (
-            g.hook_version
-            and g.hook_version not in current
-            and (manifest_version or not _had_what_was_due(g))
+        update = said.get(key, "")
+        if g.hook_version and (
+            (g.hook_update in TROUBLE and update in TROUBLE)
+            or (g.hook_version not in current and (manifest_version or not _had_what_was_due(g)))
         ):
-            boxes[g.name] = g.hook_version
+            version = g.hook_version
         # Only the FLUSH HOOK's own traffic can be unversioned: a memory or document
         # submission over MCP (2026-09-14: one owner-token kb_ingest_session row named
         # the OWNER 'unversioned') carries no hook at all.
         elif g.hook_rows_window and not g.versioned_window:
-            boxes[g.name] = "unversioned"
+            version = "unversioned"
         elif require and (not g.hook_version or g.unstamped_window):
-            boxes[g.name] = "unstamped"
+            version = "unstamped"
+        else:
+            continue
+        boxes[g.name] = f"{version} ({_UPDATE.get(update, 'update status unknown')})"
     server = manifest_version or setup_manifest.version()
     found: dict[str, Any] = {"server": server, "boxes": boxes} if boxes else {}
     if not manifest_version and hook_release.unsigned():

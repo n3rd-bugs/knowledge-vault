@@ -12,14 +12,6 @@ DIGEST HYGIENE (review #6): ALERT-class lines render FIRST (phone previews
 truncate; the 08-18/19 red nights rendered EVAL RED dead last) and the digest
 is hard-capped at :data:`DIGEST_MAX_LINES` — kbcore.notify bounds bytes, not
 lines, and 25+ lines are now reachable.
-
-TRUTH-TELLING BUNDLE (review #8 H7, KB 31857): the alert tier gained the lines
-the cap must never truncate — a rerank FALLBACK tally, a battery PAUSE, swap
-past :data:`SWAP_ALERT_PCT`, the miss counters — so the 20-line cap trims only
-routine facts; a resumed run says so in its FIRST fact line; the drain's
-deferred count renders the honest H6 number; a run-duration line closes the
-facts. Rendering only — every number comes from the run's counts, and a key the
-run does not carry still contributes NO line.
 """
 
 from __future__ import annotations
@@ -80,24 +72,21 @@ def digest_lines(counts: Mapping[str, Any]) -> list[str]:
 
 def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     """The lines that must survive a truncated phone preview, rendered first."""
-    lines: list[str] = health_alert_lines(counts) + backup_alert_lines(counts) + disk_lines(counts)
-    lines += recall_lines(counts)
-    lines += drive_alert_lines(counts)  # like a full disk: no KB ALERT
-    if counts.get("eval_regression") or counts.get("eval_regression_open"):  # + EVAL CASE lines
-        lines += [_eval_red_line(counts), *eval_case_lines(counts)]
-    if counts.get("eval_trust_status") == "watch":
-        lines.append(_trust_watch_line(counts))
-    # Untriaged rows reaching the age at which a TRIAGED row would close. Since
-    # the untriaged gate they are HELD OPEN, so this is a pile-up warning.
-    if expiring_7d := counts.get("untriaged_expiring_7d"):
-        lines.append(f"EXPIRY: {expiring_7d} untriaged rows reach expiry age within 7d")
-    # Wave S (KB 33784): ONE merged STALE HOOKS line (named boxes + the legacy
-    # no-session-id signal), FLEET SILENT, RESEND GUARD, QUEUE DEPTH.
-    lines += digest_fleet_lines.fleet_alert_lines(counts)
-    # An escalation to terminal 'failed' used to be SILENT (review #3 P1 rider);
-    # it is the drain's most consequential outcome, so it rides with the alerts.
+    lines = health_alert_lines(counts)
+    # The queue gives up on these sessions, so no later push can name them.
+    if retired := counts.get("attempts_cap_retirements"):
+        names = _capped_names(counts, "attempts_cap_retirements")
+        lines.append(f"drain: {retired} group(s) retired at attempts cap{names}")
+    if rows := counts.get("attempts_cap_rows_retired"):
+        names = _capped_names(counts, "attempts_cap_rows_retired")
+        lines.append(
+            f"drain: {rows} row(s) of a still-retrying group retired at attempts cap{names}"
+        )
     if escalations := counts.get("deferral_escalations"):
         lines.append(f"drain: {escalations} row(s) escalated to failed at the deferral cap")
+    lines += backup_alert_lines(counts)
+    if counts.get("eval_regression") or counts.get("eval_regression_open"):
+        lines += [_eval_red_line(counts), *eval_case_lines(counts)]
     # Review #8 H7a/b: a rerank FALLBACK night was measured on the fused order —
     # the tally rides the alert tier VERBATIM so the scalar can never hide it.
     tally = counts.get("eval_rerank_tally")
@@ -108,17 +97,34 @@ def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
     stopped_line = _stopped_line(counts.get("stopped"))
     if stopped_line and stopped_line.startswith("paused"):
         lines.append(stopped_line)
+    if refused := digest_fleet_lines.resend_guard_alert(counts.get("resend_summary")):
+        lines.append(refused)
+
+    if stuck := (counts.get("auto_apply_counts") or {}).get("triage_unresolvable"):
+        lines.append(f"triage stuck (needs owner): {stuck}")
+    archived = counts.get("archived")
+    if digest_fleet_lines.is_num(archived) and archived > 0:
+        lines.append(
+            f"unused notes archived: {archived} "
+            "(kb search --include-archived WORDS, kb archive --undo ID)"
+        )
+    lines += digest_fleet_lines.fleet_alert_lines(counts)
+
+    pending = counts.get("ingest_queue_pending")
+    if queue := digest_fleet_lines.queue_depth_line(pending):
+        if digest_fleet_lines.queue_full(pending):
+            lines.insert(0, queue)
+        else:
+            lines.append(queue)
+    lines += disk_lines(counts) + recall_lines(counts) + drive_alert_lines(counts)
+    if counts.get("eval_trust_status") == "watch":
+        lines.append(_trust_watch_line(counts))
+    if expiring_7d := counts.get("untriaged_expiring_7d"):
+        lines.append(f"EXPIRY: {expiring_7d} untriaged rows reach expiry age within 7d")
     # Host swap telemetry (review #5 strat-7/ops-3), alert tier past 70% (H7b).
     swap = counts.get("swap_used_pct")
     if isinstance(swap, int | float) and not isinstance(swap, bool) and swap > SWAP_ALERT_PCT:
         lines.append(f"swap: {swap:.0f}% used")
-    # Demand-side gap counters (review #4 Wave E, KB 21332; thin split Wave F) —
-    # alert tier since H7b: a truncated preview must still show what agents
-    # asked for and never got.
-    if misses := counts.get("search_misses_24h"):
-        lines.append(f"empty-result searches: {misses}")
-    if thin := counts.get("search_misses_thin_24h"):
-        lines.append(f"thin-result searches: {thin}")
     return lines
 
 
@@ -161,16 +167,6 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
     # every stop path) — rows older than the run start still pending.
     if deferred_line := _drain_deferred_line(counts):
         lines.append(deferred_line)
-    # Attempts-cap retirement (review #4 P0 rider): a content-failing group's
-    # LAST act — the owner hears it here or from nobody.
-    if retired := counts.get("attempts_cap_retirements"):
-        names = _capped_names(counts, "attempts_cap_retirements")
-        lines.append(f"drain: {retired} group(s) retired at attempts cap{names}")
-    if rows := counts.get("attempts_cap_rows_retired"):  # KB 57972: a live group, partly
-        names = _capped_names(counts, "attempts_cap_rows_retired")
-        lines.append(
-            f"drain: {rows} row(s) of a still-retrying group retired at attempts cap{names}"
-        )
     # Review #5 val-3/strat-8: wall-blocked reject suggestions given their
     # terminal (reversible) disposition tonight.
     if closed := counts.get("wall_blocked_closed"):
@@ -179,14 +175,9 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
     # triaged: 0" every weekday night would be noise.
     if topup := counts.get("review_triaged_topup"):
         lines.append(f"topup triaged: {topup}")
-    # The auto-apply breakdown: re-queued (deadlock-breaker fired), stuck (the
-    # machine gave up — the owner is the only remaining path), winners
-    # (cluster-winner duplicate closes let through by the cap — wfulfrf33).
     auto = counts.get("auto_apply_counts") or {}
     if invalidated := auto.get("triage_invalidated"):
         lines.append(f"triage re-queued: {invalidated}")
-    if stuck := auto.get("triage_unresolvable"):
-        lines.append(f"triage stuck (needs owner): {stuck}")
     if winners := auto.get("skipped_cluster_winner"):
         lines.append(f"cluster winners: {winners} ({auto.get('cluster_winners_closed', 0)} closed)")
     # Quiet expiry + cap saturation (review #6): 08-28 hit the cap invisibly on
@@ -213,6 +204,10 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
     if counts.get("rerank_probe") == "failed":
         lines.append("rerank probe: failed")
     lines += digest_fleet_lines.fleet_fact_lines(counts)  # wave S: `fleet:` first among them
+    if misses := counts.get("search_misses_24h"):
+        lines.append(f"empty-result searches: {misses}")
+    if thin := counts.get("search_misses_thin_24h"):
+        lines.append(f"thin-result searches: {thin}")
     if duration := _run_duration_line(counts):
         lines.append(duration)
     return lines
@@ -236,9 +231,10 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
         try:
             from kbcore import notify
 
-            how = {"page": "/review"}  # what waits for the owner
+            how = {"page": "/status"}
             broken = health_alert_lines(counts) or backup_alert_lines(counts, unpaged=True)
-            if escalates(counts) or broken:
+            full = digest_fleet_lines.queue_full(counts.get("ingest_queue_pending"))
+            if full or escalates(counts) or broken:
                 # A red eval night (review #5 ops-1) or a broken one: no unit failed, so
                 # OnFailure never fires. Green nights keep the defaults.
                 how |= {"title": "KB ALERT", "priority": "high"}

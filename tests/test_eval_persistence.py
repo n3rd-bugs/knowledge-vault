@@ -765,6 +765,6 @@ def test_a_repeat_persistence_night_pushes_the_default_digest(monkeypatch):
         "eval_hit_at_5": 0.98,
     }
     assert digest.push_run_digest(repeat) is True
-    assert calls[-1] == {"page": "/review"}, "a green night's call"
+    assert calls[-1] == {"page": "/status"}, "a green night's call"
     assert digest.push_run_digest({**repeat, "eval_persistence_repeat": False}) is True
-    assert calls[-1] == {"page": "/review", "title": "KB ALERT", "priority": "high"}
+    assert calls[-1] == {"page": "/status", "title": "KB ALERT", "priority": "high"}

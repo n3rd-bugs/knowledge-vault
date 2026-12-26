@@ -14,7 +14,7 @@ import pytest
 from kbcore.db import connect
 from kbcore.quote_repair import find_span
 from kbcore.quote_rules import changed_fact, points_nowhere, true_span
-from kbworker.sessions import extract_and_ingest
+from kbworker.sessions import extract_and_ingest, gate_quotes
 
 NOTE = "deploy rules\nRun `make deploy` from a clean master; git gc first. It works, OK. Fixed."
 
@@ -225,6 +225,60 @@ TEXT = (
     "The bus runs at 5 MHz, in mode 1, with CPHA=1, MSB first, and with a 4.7 k pull-up.\n\n"
     "Then run make deploy. OK."
 )
+
+
+@pytest.mark.parametrize(
+    ("source", "quote", "keep"),
+    [
+        ("We must not restart the queue on deploy", "restart the queue on deploy", False),
+        ("It does not work on Windows without WSL", "works on Windows without WSL", False),
+        (
+            "It does not work on Windows without WSL. It can work on Windows without WSL.",
+            "works on Windows without WSL",
+            True,
+        ),
+        (
+            "The worker must not restart the queue on every deploy.",
+            "The worker must restart the queue on every deploy.",
+            False,
+        ),
+        ("We no longer use the old queue", "use the old queue", False),
+        ("We never restart the queue", "restart the queue", False),
+        ("Do not\n" + " " * 40 + "restart the queue", "restart the queue", False),
+        ("It runs without a local database", "a local database", False),
+        ("We don't restart the queue", "restart the queue", False),
+        ("مت استعمال کریں", "استعمال کریں", False),
+        ("bina ijazat ke", "ijazat ke", False),
+        ("nicht neu starten", "neu starten", False),
+        ("sans le serveur local", "le serveur local", False),
+        ("nunca reiniciar la cola", "reiniciar la cola", False),
+        ("The limit is 16384", "The limit is 163", False),
+        ("The limit is １６３８４", "The limit is １６３", False),
+        ("Use port 8803", "Use port 880", False),
+        ("We allow 12.75 seconds", "We allow 12", False),
+        ("We allow 12.75 seconds", "75 seconds", False),
+        ("We allow 12.75 seconds.", "We allow 12.75", True),
+        ("We allow 16,384 rows", "We allow 16", False),
+        ("The voltage is unstable under load", "stable under load", False),
+        ("restart the queues", "restart the queue", True),
+        ("The limit is 16384.", "The limit is 16384", True),
+        ("Not here, but restart the queue", "restart the queue", True),
+        ("Do not restart the queue. Now restart the queue.", "restart the queue", True),
+        ("The limit is 16384. The limit is 163.", "The limit is 163", True),
+        ("第一步关闭水泵并等待九十秒。", "关闭水泵并等待", True),
+    ],
+)
+def test_the_gate_needs_one_occurrence_with_intact_edges(source, quote, keep):
+    kept, rejected, _ = gate_quotes([_item("test", quote, body=quote)], source, 0.95)
+    assert bool(kept) == keep and rejected == int(not keep)
+
+
+def test_a_quote_that_was_cut_inside_a_word_is_stored_whole():
+    """One in forty lacks some letters at an end. Hardly any of them says something else."""
+    source = "The night restarts the queues at 01:45, after the backup."
+    quote = "tarts the queues at 01:45, after the back"
+    kept, rejected, _ = gate_quotes([_item("test", quote, body="x")], source, 0.95)
+    assert rejected == 0 and kept == [({**_item("test", source[10:-1], body="x")}, None)]
 
 
 def test_the_gate_refuses_a_changed_fact_and_an_empty_quote_and_keeps_the_rest(kb):

@@ -356,6 +356,43 @@ def test_copy_failure_exits_nonzero_and_leaves_local_intact(tmp_path):
         assert list(remote.iterdir()) == []
 
 
+@pytest.mark.parametrize("push", [True, False])
+def test_a_transfer_uses_the_backup_disk_and_cleans_up_on_failure(tmp_path, push):
+    dump, remote, _, env = _setup(tmp_path)
+    backups, bindir = tmp_path / "backups", tmp_path / "bin"
+    backups.mkdir()
+    dump = dump.rename(backups / dump.name)
+    (remote / f"{dump.name}.age").touch()
+    old, fresh, other = (
+        backups / name
+        for name in (".kb-offsite.0123456789", ".kb-offsite.abcdefghij", "other.0123456789")
+    )
+    for folder in (old, fresh, other):
+        folder.mkdir()
+        (folder / "file").touch()
+    for folder in (old, other):
+        os.utime(folder, (1, 1))
+    _write_stub(bindir, "docker", "#!/bin/sh\nexit 0\n")
+    log = tmp_path / "stub.log"
+    env.update(
+        HOME=str(tmp_path),
+        TMPDIR=str(tmp_path),
+        PATH=f"{bindir}:{os.environ['PATH']}",
+        KB_BACKUPS="~/backups",
+        KB_ENV_FILE="/dev/null",
+        STUB_LOG=str(log),
+        STUB_FAIL_CMD="copy",
+        KB_RCLONE_BIN=str(_write_stub(bindir, "rclone", STUB_RCLONE)),
+    )
+    args = [str(OFFSITE), "push", str(dump)] if push else [str(RESTORE), "--offsite"]
+    done = subprocess.run(["bash", *args], env=env, capture_output=True, text=True)
+    assert done.returncode == 1 and "rclone copy" in done.stderr
+    copy = next(line.split() for line in log.read_text().splitlines() if "rclone copy" in line)
+    stage = Path(copy[2]).parent if push else Path(copy[3])
+    assert stage.parent == backups and not stage.exists()
+    assert not old.exists() and fresh.exists() and other.exists()
+
+
 def test_disabled_switch_is_a_noop(tmp_path):
     dump, remote, _, env = _setup(tmp_path)
     env["KB_OFFSITE_ENABLED"] = "false"

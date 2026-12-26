@@ -22,7 +22,9 @@
 #                    that end in TOKEN, PASSWORD, SECRET, KEY, URL or DIR are not taken over.
 #   --no-card        leave the model server alone: search by words only, no search test
 #   --night MINUTES  also one short nightly pass (10 to 240). Refused while the real pass or a
-#                    backup runs, and when the real pass could begin before it ends.
+#                    backup runs or could begin before it ends, on battery, while a pass waits
+#                    for the grid and in the first 15 minutes after boot. A configured power
+#                    check must confirm the grid is up.
 #   --run COMMAND    after the checks run COMMAND in the copy, with the services up
 #   --clean          only remove what a trial that was killed left behind
 #
@@ -141,14 +143,37 @@ busy() { # says which unit of the night runs; an error when none does
   done
   return 1
 }
+
+night_power() {
+  # Only the live checkout knows about the UPS, whatever --tree and --settings name.
+  local ENV_FILE="${KB_ENV_FILE:-${REPO_DIR}/.env}" state power db
+  [[ -f "${ENV_FILE}" ]] || ENV_FILE=/dev/null
+  state="${KB_STATE_DIR:-$(setting KB_STATE_DIR "${HOME}/kb/state")}"
+  [[ ! -f "${state/#\~/${HOME}}/battery-pause.json" ]] ||
+    refuse "the nightly pass is waiting for the grid and may start again at any moment"
+  power="$(cd "${REPO_DIR}" &&
+    "${PYTHON_BIN:-.venv/bin/python}" -m kbworker.powerguard 2>/dev/null || true)"
+  case "${power}" in
+    grid) ;;
+    battery) refuse "the house is on battery" ;;
+    *) db="${KB_POWER_DB-$(setting KB_POWER_DB "")}"
+       [[ -z "${db}" ]] || refuse "the source of power is unknown" ;;
+  esac
+  awk 'NR == 1 { exit ($1 < 900) }' "${KB_TRIAL_UPTIME:-/proc/uptime}" ||
+    refuse "wait 15 minutes after the computer starts"
+}
+
 if [[ "${NIGHT}" != 0 ]]; then
   [[ "${NIGHT}" =~ ^([1-9][0-9]|1[0-9][0-9]|2[0-3][0-9]|240)$ ]] || refuse "--night takes 10 to 240 minutes"
   (( CARD )) || refuse "--night needs the card"
   ! WHY="$(busy)" || refuse "--night has to wait: ${WHY}"
+  night_power
   # trial_checks.py stops a pass that takes more than twice its minutes and ten.
-  STARTS="$(sed -n 's/^OnCalendar=.* \([0-9:]*\)$/\1/p' "${REPO_DIR}/systemd/kb-consolidate.timer")"
-  (( ($(date -d "${STARTS}" +%s) - $(date +%s) + 86400) % 86400 > (2 * NIGHT + 20) * 60 )) ||
-    refuse "--night ${NIGHT} could still run at ${STARTS}, when the real pass begins"
+  for timer in kb-backup kb-consolidate; do
+    STARTS="$(sed -n 's/^OnCalendar=.* \([0-9:]*\)$/\1/p' "${REPO_DIR}/systemd/${timer}.timer")"
+    (( ($(date -d "${STARTS}" +%s) - $(date +%s) + 86400) % 86400 > (2 * NIGHT + 20) * 60 )) ||
+      refuse "--night ${NIGHT} could still run at ${STARTS}, when ${timer} starts"
+  done
 fi
 
 if [[ -z "${DUMP}" ]]; then

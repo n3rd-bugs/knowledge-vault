@@ -131,7 +131,10 @@ age_shape_ok() {
 if [[ "${MODE}" == "offsite" ]]; then
   # offsite.sh fetch: rclone-pull the newest .age object + age-decrypt it; the
   # decrypted dump path arrives on stdout (its logs go to stderr).
-  TMP_FETCH="$(mktemp -d)"
+  find "${KB_BACKUPS}" -mindepth 1 -maxdepth 1 -type d -name '.kb-offsite.??????????' \
+    -mmin +1440 -exec rm -rf -- {} + || fail "cannot clean up in ${KB_BACKUPS}"
+  TMP_FETCH="$(mktemp -d -p "${KB_BACKUPS}" .kb-offsite.XXXXXXXXXX)" ||
+    fail "cannot fetch into ${KB_BACKUPS}"
   NEWEST="$(bash "${REPO_DIR}/scripts/offsite.sh" fetch "${TMP_FETCH}")" \
     || fail "offsite fetch/decrypt failed"
   [[ -s "${NEWEST}" ]] || fail "offsite fetch produced no dump"

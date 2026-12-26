@@ -191,12 +191,17 @@ cmd_push() {
     command -v "${AGE_BIN}" >/dev/null 2>&1 || die "age not found"
   fi
 
-  STAGE="$(mktemp -d)"
-  local name enc
+  local name enc backups
   if [[ "${dump}" == *.age ]]; then
     name="$(basename "${dump}")"
     enc="${dump}"
   else
+    backups="${KB_BACKUPS:-$(dirname -- "${dump}")}"
+    backups="${backups/#\~/${HOME}}"
+    find "${backups}" -mindepth 1 -maxdepth 1 -type d -name '.kb-offsite.??????????' \
+      -mmin +1440 -exec rm -rf -- {} +
+    STAGE="$(mktemp -d -p "${backups}" .kb-offsite.XXXXXXXXXX)" ||
+      die "cannot make a folder in ${backups}"
     name="$(basename "${dump}").age"
     enc="${STAGE}/${name}"
     "${AGE_BIN}" -r "${KB_AGE_RECIPIENT}" -o "${enc}" "${dump}" \

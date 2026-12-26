@@ -28,11 +28,12 @@ RECIPIENT = "age1" + "a" * 58
 AGE = 'if [[ "$3" == -o ]]; then cat "$5" > "$4"; else cat; fi'
 
 
-def _rows(tmp_path: Path, **counts: int) -> None:
+def _rows(tmp_path: Path, **counts: int | range) -> None:
     """What the next pg_dump returns: GOOD, unless a table is named."""
     text = ""
     for table, n in (GOOD | counts).items():
-        rows = "".join(f"{i}\tx\n" for i in range(n))
+        ids = range(n) if isinstance(n, int) else n
+        rows = "".join(f"{i}\tx\n" for i in ids)
         text += f"COPY public.{table} (id, title) FROM stdin;\n{rows}\\.\n"
     (tmp_path / "fake.sql").write_text(text)
 
@@ -157,6 +158,20 @@ def test_the_night_cannot_hide_a_loss(night):
     assert _run(BACKUP, night["env"]).returncode == 1
 
 
+def test_more_new_items_than_lost_ones_are_still_a_loss(night):
+    counts = night["backups"] / f"kb-{night['today']}.sql.zst.counts"
+    counts.write_text("items=3\nchunks=2\nrelations=2\n")
+    _rows(night["tmp"], items=range(1000, 0, -1))
+    assert _run(BACKUP, night["env"]).returncode == 0
+    _rows(night["tmp"], items=range(301, 1501))
+    proc = _run(BACKUP, night["env"])
+    assert proc.returncode == 1 and "SUSPECT — 300 earlier items missing" in proc.stderr
+    assert "items_max=1000\n" in counts.read_text()
+    assert _run(BACKUP, night["env"], "--accept-fewer").returncode == 0
+    assert "items_max=1500\n" in counts.read_text()
+    assert _run(BACKUP, night["env"]).returncode == 0
+
+
 def test_the_newest_earlier_count_is_the_yardstick(night):
     _yesterday(night)
     backups = night["backups"]
@@ -196,15 +211,28 @@ def test_a_lost_original_is_a_suspect_and_an_upload_part_is_not(night):
     assert _run(BACKUP, night["env"], "--accept-fewer").returncode == 0
 
 
-def test_an_original_that_arrives_after_tar_is_not_counted(night):
+@pytest.mark.parametrize("tar_status,zstd_status", [(0, 0), (1, 0), (2, 0), (1, 1)])
+def test_an_original_that_arrives_after_tar_is_not_counted(night, tar_status, zstd_status):
     tar = shutil.which("tar")
     _stub(
         night["tmp"] / "bin",
         "tar",
-        f'"{tar}" "$@" || exit 1\nif [[ "$1" == -C ]]; then touch "$KB_RAW/late.txt"; fi',
+        f'"{tar}" "$@" || exit 2\n'
+        f'if [[ "$1" == -C ]]; then touch "$KB_RAW/late.txt"; exit {tar_status}; fi',
     )
+    if zstd_status:
+        _stub(
+            night["tmp"] / "bin",
+            "zstd",
+            f'"{shutil.which("zstd")}" "$@" || exit 2\n'
+            'if [[ "$1" == -9 && "$*" == *kb-raw-* ]]; then exit 1; fi',
+        )
     proc = _run(BACKUP, night["env"])
+    if tar_status == 2 or zstd_status:
+        assert proc.returncode == (zstd_status or tar_status)
+        return
     assert proc.returncode == 0, proc.stderr
+    assert ("originals changed" in proc.stderr) == (tar_status == 1)
     assert (night["tmp"] / "raw/late.txt").exists()
     (counts,) = night["backups"].glob("kb-raw-*.counts")
     assert counts.read_text() == "raw_files=1\n"

@@ -143,16 +143,22 @@ OUT="${KB_BACKUPS}/kb-${STAMP}.sql.zst"
 # share a UTC date. A suspect that nobody accepted makes the next run a suspect too: the
 # night adds rows, and its higher count would hide the loss.
 settle() {
-  local out="$1" pre suf base="" f key old new why=""
+  local out="$1" pre suf base="" f key old new why="" kept=""
   shift
   pre="${out%"${STAMP}"*}"; suf="${out##*"${STAMP}"}"
   for f in "${pre}"????-??-??"${suf}.counts"; do # in date order; a date in the future is skipped
     [[ "${f}" > "${out}.counts" ]] || ! grep -q "^$1=[0-9]" "${f}" 2>/dev/null || base="${f}"
   done
+  if [[ "$1" == items ]]; then
+    count_dump "${base}"
+  fi
   if [[ -n "${base}" ]]; then
     for key in "$@"; do
       old="$(sed -n "s/^${key}=//p" "${base}")"; new="$(sed -n "s/^${key}=//p" "${out}.counts.tmp")"
       (( new >= old )) || why+="${why:+, }${key} ${old} -> ${new}"
+      if [[ "${key}" == items && -n "${kept}" ]] && (( kept < old && kept < new )); then
+        why+="${why:+, }$((old - kept)) earlier items missing"
+      fi
     done
     for f in "${pre}"????-??-??"${suf}.suspect"; do
       [[ -n "${why}" || ! "${f}" -nt "${base}" ]] || why="${f##*/} was never accepted"
@@ -197,12 +203,20 @@ fi
 # carries (items/chunks/relations + chunks with a NULL embedding, which proves
 # the vector column round-trips), and restore_test.sh exact-matches against
 # THIS file. Counting the artifact cannot race anything.
-if ! zstd -dc "${OUT}.tmp" | awk -f "${REPO_DIR}/scripts/dump_counts.awk" > "${OUT}.counts.tmp"; then
-  echo "backup.sh: FAILED — could not derive the count sidecar from ${OUT}.tmp" >&2
-  exit 1
-fi
-chmod 600 "${OUT}.counts.tmp"
-echo "backup.sh: sidecar $(tr '\n' ' ' < "${OUT}.counts.tmp")"
+count_dump() {
+  local limit="" counts
+  [[ -z "$1" ]] || limit="$(sed -n 's/^items_max=//p' "$1")"
+  if ! counts="$(zstd -dc "${OUT}.tmp" |
+    awk -f "${REPO_DIR}/scripts/dump_counts.awk" -v limit="${limit}")"; then
+    echo "backup.sh: FAILED — could not derive the count sidecar from ${OUT}.tmp" >&2
+    exit 1
+  fi
+  # Only settle needs the count up to the last dump's highest id.
+  kept="$(sed -n 's/^items_kept=//p' <<< "${counts}")"
+  sed '/^items_kept=/d' <<< "${counts}" > "${OUT}.counts.tmp"
+  chmod 600 "${OUT}.counts.tmp"
+  echo "backup.sh: sidecar $(tr '\n' ' ' < "${OUT}.counts.tmp")"
+}
 settle "${OUT}" items chunks relations
 [[ -n "${SUSPECT}" ]] || SIDECAR_OK=true
 
@@ -218,7 +232,11 @@ KB_RAW="${KB_RAW/#\~/${HOME}}"
 RAW_OUT="${KB_BACKUPS}/kb-raw-${STAMP}.tar.zst"
 if [[ -d "${KB_RAW}" ]]; then
   # -C so paths are relative to KB_RAW (portable restore); zstd via tar's filter.
-  tar -C "${KB_RAW}" -cf - . | zstd -9 -q -o "${RAW_OUT}.tmp" -f
+  tar -C "${KB_RAW}" -cf - . | zstd -9 -q -o "${RAW_OUT}.tmp" -f || {
+    status=$? codes=("${PIPESTATUS[@]}")
+    (( codes[0] == 1 && codes[1] == 0 )) || exit "${status}"
+    echo "backup.sh: originals changed while tar read them. The next backup takes them." >&2
+  }
   chmod 600 "${RAW_OUT}.tmp"
   # Count during the integrity check. The live folder may already hold new originals.
   if ! raw_files="$(zstd -dc "${RAW_OUT}.tmp" |

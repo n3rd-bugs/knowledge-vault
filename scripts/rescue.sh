@@ -43,7 +43,8 @@ STEPS="${WORK}/steps"
 for tool in docker make uv zstd tar awk age flock; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "${tool} is missing (docs/INSTALL.md, 9.2)"
 done
-docker compose version >/dev/null 2>&1 || refuse "docker compose does not answer"
+docker compose -f docker-compose.yml version >/dev/null 2>&1 ||
+  refuse "docker compose does not answer"
 [[ -x .venv/bin/python ]] || refuse "there is no Python environment: uv sync"
 [[ "${HOME}/kb/repo" -ef "${REPO_DIR}" ]] || refuse "${HOME}/kb/repo does not lead to ${REPO_DIR}"
 
@@ -99,11 +100,14 @@ if ! did opened; then
   bash scripts/open_copies.sh "${OPEN}" "${SEALED[@]}" || exit
   echo opened >> "${STEPS}"
 fi
-if ! did looked; then
+if ! did looked || [[ ! -f "${WORK}/versions" ]]; then
   say "reading the dump once: is it whole, and what does it hold?"
   : > "${WORK}/paths"
+  : > "${WORK}/versions"
   zstd -dcq < "${DUMP}" | # by its name zstd reads no link, and these can lie on another disk
-    awk -v "paths=${WORK}/paths" -f scripts/dump_counts.awk -f scripts/dump_paths.awk > "${WORK}/counts" ||
+    awk -v "paths=${WORK}/paths" -v "versions=${WORK}/versions" \
+      -f scripts/dump_counts.awk -f scripts/dump_paths.awk |
+    sed '/^items_max=/d' > "${WORK}/counts" ||
     fail "the dump is not whole"
   # The database holds full paths, and the containers see the originals only below this home folder.
   other="$(awk -v "home=${HOME}/" 'index($0, home) != 1 { n++; path = $0 }
@@ -112,22 +116,24 @@ if ! did looked; then
 rescue: This machine needs a user whose home folder has the same path as before"
   echo looked >> "${STEPS}"
 fi
+while IFS= read -r version; do
+  case "${version}" in 028_project_guide|029_said_passages) continue ;; esac
+  [[ "${version}" != */* && -f "migrations/${version}.sql" ]] ||
+    refuse "the copy was made by a newer program. This checkout lacks migration ${version}.
+If you trust the copy and it holds master.bundle, these commands bring the checkout up to date.
+git fetch $(printf '%q' "${OPEN}/settings/master.bundle") master
+git merge --ff-only FETCH_HEAD"
+done < "${WORK}/versions"
 
 # --- the settings, without anything that reaches out ------------------------------------------------
 if ! did settings; then
   from="${OPEN}/settings"
-  [[ -f "${from}/.env" ]] || refuse "the settings copy holds no .env"
+  [[ -f "${from}/.env" && ! -L "${from}/.env" ]] || refuse "the settings copy holds no .env"
   url="$(sed -n 's/^KB_DB_URL=//p' "${from}/.env" | tail -n 1)"
   [[ -z "${url}" || "${url}" =~ @(127\.0\.0\.1|localhost):5433/kb([\"\'?]|$) ]] ||
     refuse "KB_DB_URL in ${from}/.env names another database than the one that comes back here"
   say "putting the settings back"
-  while IFS= read -r -d '' file; do
-    if [[ ! -e "${file}" ]]; then
-      install -D -m 600 -- "${from}/${file}" "${file}"
-    elif ! cmp -s -- "${from}/${file}" "${file}"; then
-      say "NOTE: ${file#./} was here before and stays as it is"
-    fi
-  done < <(cd "${from}" && find . -type f ! -path ./.env ! -path './user.db*' ! -path './fastmcp/*' -print0)
+  .venv/bin/python scripts/rescue_settings.py "${from}"
   quiet='^(COMPOSE_PROFILES|KB_NOTIFY_URL|KB_OFFSITE_ENABLED)='
   { grep -E "${quiet}" "${from}/.env" || true; } > go-live.env
   {
@@ -140,7 +146,7 @@ fi
 
 # --- the database -----------------------------------------------------------------------------------
 mkdir -p -- "${HOME}"/kb/{raw,inbox,backups,state,webconf,cache,hook-releases} # or docker makes them for root
-docker compose up -d --wait db || fail "the database does not start"
+docker compose -f docker-compose.yml up -d --wait db || fail "the database does not start"
 sql() { docker exec kb-db psql -U kb -d kb -v ON_ERROR_STOP=1 -At -c "$1"; }
 load() { # what is cut off on the way comes to no COMMIT, and leaves an empty database
   { echo 'BEGIN;' && zstd -dcq < "${DUMP}" && echo 'COMMIT;'; } |
@@ -186,7 +192,7 @@ if ! did originals; then
 fi
 
 # --- does it answer? --------------------------------------------------------------------------------
-make up || fail "the services do not start"
+COMPOSE_FILE=docker-compose.yml make up || fail "the services do not start"
 code=0; minutes=-
 KB_PORT=8321 KB_REST_PORT=8322 KB_WEB_PORT=8323 .venv/bin/python scripts/trial_checks.py > "${WORK}/results" || code=$?
 echo

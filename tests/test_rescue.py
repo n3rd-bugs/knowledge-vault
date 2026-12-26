@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_install_guide import BLOCKS, CHAPTER, GUIDE
-from tests.test_offsite_proof import FILES, NIGHT, Drive, _new_key, needs_age
+from tests.test_offsite_proof import FILES, NIGHT, Drive, _new_key, _tar, needs_age
 from tests.trial_rig import COUNTS, DUMP, REPO
 
 pytestmark = needs_age
@@ -31,10 +31,10 @@ sql=(exec kb-db psql -U kb -d kb -v ON_ERROR_STOP=1 -At -c)
 printf '%s\n' "docker $*" >> "$STUB_DIR/calls"
 cd "$STUB_DIR"
 case "$*" in
-  "compose version") ;;
+  "compose -f docker-compose.yml version") ;;
   "container inspect kb-db") [ -f container ] ;;
   "volume ls -q") [ -z "${STUB_DOCKER_DOWN-}" ] && cat volumes ;;
-  "compose up -d --wait db")
+  "compose -f docker-compose.yml up -d --wait db")
     [ -f first.env ] || cp -p "$OLDPWD/.env" first.env
     env | sort > shell
     touch container; echo data-server_kbdata > volumes ;;
@@ -88,13 +88,18 @@ class Machine(Drive):
         self.env = {name: value for name, value in self.env.items() if name[:3] != "KB_"}
         self.pack()
 
-    def pack(self, *lines: str, home: str = "", without: str = "") -> None:
+    def pack(
+        self, *lines: str, home: str = "", without: str = "", versions: tuple[str, ...] = ()
+    ) -> None:
         """The copies of a server whose settings end in ``lines`` and whose home was ``home``."""
         self.write_settings("KB_UID=4711", *GO_LIVE, *lines)
         self.push(NIGHT, without=without)
         raw = f"{home or self.home}/kb/raw/acme"
         rows = f"1\t{raw}/one.txt\ta\n2\t\\N\tb\n3\t{raw}/two.txt\tc\n"
         table = f"COPY public.sources (id, raw_path, title) FROM stdin;\n{rows}\\.\n"
+        if versions:
+            table += "COPY public.schema_migrations (version, applied_at) FROM stdin;\n"
+            table += "".join(f"{v}\t2026-12-24\n" for v in versions) + "\\.\n"
         end = "\n--\n-- PostgreSQL database dump complete"
         self.dumped = DUMP.replace(end, table + end)
         self.seal(f"kb-{NIGHT}.sql.zst", self.write_dump(NIGHT, self.dumped).read_bytes())
@@ -102,6 +107,11 @@ class Machine(Drive):
         self.backups.mkdir()
         for name in FILES:
             shutil.copy(self.remote / name, self.copies / name)
+
+    def settings_copy(self, files: dict[str, str]) -> None:
+        files = {".env": (self.settings / ".env").read_text(), **files}
+        self.seal(f"kb-secrets-{NIGHT}.tar", _tar(files))
+        shutil.copy(self.remote / FILES[2], self.copies / FILES[2])
 
     def rescue(self, key: str | None = None, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -117,7 +127,8 @@ class Machine(Drive):
         """What was done to the machine, one word each: the questions before it are left out."""
         path = self.stub / "calls"
         words = {
-            "compose up": "database", "PGOPTIONS": "load", "concat_ws": "count", "setval": "ids",
+            "compose -f docker-compose.yml up": "database", "PGOPTIONS": "load",
+            "concat_ws": "count", "setval": "ids",
             "ANALYZE": "analyze", "make ": "make", "asked": "ask",
         }  # fmt: skip
         out = []
@@ -285,6 +296,26 @@ def test_a_dump_that_is_cut_is_noticed_before_anything_is_put_back(machine):
     assert machine.calls() == [] and not (machine.tree / ".env").exists()
 
 
+def test_a_newer_dump_needs_its_program_before_anything_is_put_back(machine):
+    machine.pack(versions=("001_init", "028_project_guide", "029_said_passages", "999_acme"))
+    machine.settings_copy({"master.bundle": "the program"})
+    migrations = machine.tree / "migrations"
+    migrations.mkdir()
+    (migrations / "001_init.sql").touch()
+    done = machine.rescue()
+    assert done.returncode == 2 and "999_acme" in done.stderr and "newer" in done.stderr
+    bundle = machine.copies / "rescue/open/settings/master.bundle"
+    assert f"git fetch {bundle} master" in done.stderr
+    assert "git merge --ff-only FETCH_HEAD" in done.stderr
+    assert machine.calls() == [] and not (machine.tree / ".env").exists()
+    (migrations / "999_acme.sql").touch()
+    assert machine.rescue("", STUB_MAKE_FAILS="migrate").returncode == 1
+    assert bundle.is_file() and not (machine.tree / bundle.name).exists()
+    (migrations / "001_init.sql").unlink()
+    again = machine.rescue("")
+    assert again.returncode == 2 and "001_init" in again.stderr and machine.calls() == ALL[:5]
+
+
 def test_other_numbers_than_in_the_dump_stop_it_before_the_services(machine):
     (machine.stub / "counts").write_text(COUNTS.replace("items=3", "items=2"))
     done = machine.rescue()
@@ -418,6 +449,49 @@ def test_a_file_that_is_there_already_is_kept(machine):
     assert (machine.tree / "hook-release.key").read_text() == "another one"
 
 
+@pytest.mark.parametrize("signer", [True, False])
+def test_the_public_line_comes_back_and_a_missing_signing_key_is_said(machine, signer):
+    machine.write_settings("KB_HOOK_RELEASES=~/kb/releases")
+    machine.settings_copy({"signer": "public line"} if signer else {})
+    done = machine.rescue()
+    assert done.returncode == 0, done.stderr
+    assert "no signing key" in done.stderr and "no computer" in done.stderr
+    assert "docs/INSTALL.md" in done.stderr
+    if signer:
+        assert (machine.home / "kb/releases/signer").read_text() == "public line"
+    assert not (machine.tree / "signer").exists()
+
+
+def test_only_named_settings_and_no_program_files_come_back(machine):
+    programs = [
+        "docker-compose.override.yml",
+        "Makefile",
+        "run.sh",
+        "run.py",
+        "config.toml",
+        "scripts/tool",
+        "src/sitecustomize.py",
+        ".git/config",
+        "systemd/kb.service",
+    ]
+    (machine.tree / "link").symlink_to(machine.home)
+    machine.write_settings(
+        f'KB_SETTINGS_BACKUP_PATHS="custom/value.txt link/out.txt {" ".join(programs)}"',
+        "KB_HOOK_SIGNING_KEY=keys/agent.key",
+    )
+    good = ["oauth.env", "eval/golden.yaml", "custom/value.txt", "keys/agent.key"]
+    bad = ["extra.txt", "link/out.txt", *programs]
+    machine.settings_copy(dict.fromkeys([*good, *bad], "invented"))
+    done = machine.rescue()
+    assert done.returncode == 0 and "no signing key" not in done.stderr, done.stderr
+    assert "compose -f docker-compose.yml up" in (machine.stub / "calls").read_text()
+    for name in good:
+        assert (machine.tree / name).read_text() == "invented"
+    for name in bad:
+        assert name in done.stdout and (machine.copies / "rescue/open/settings" / name).is_file()
+        assert not (machine.tree / name).exists() or (machine.tree / name).read_text() != "invented"
+
+
 # --- what stands in the script and in the guide ---------------------------------------------------
 def test_the_guide_brings_the_real_lines_back(machine):
     assert machine.rescue().returncode == 0
@@ -464,8 +538,8 @@ def test_the_paths_of_the_originals_are_read_from_the_dump(tmp_path):
         )  # fmt: skip
         return done.returncode, done.stdout, out.read_text()
 
-    assert look(text) == (0, COUNTS, "/a b/kb/raw/x\n/a b/kb/raw/y\n")
-    assert look(DUMP) == (0, COUNTS, "")
+    assert look(text) == (0, COUNTS + "items_max=3\n", "/a b/kb/raw/x\n/a b/kb/raw/y\n")
+    assert look(DUMP) == (0, COUNTS + "items_max=3\n", "")
     last = "-- PostgreSQL database dump complete\n"
     assert look(text[: text.index(last)])[0] == 3
     # A note that quotes the last line of a dump does not count for it.

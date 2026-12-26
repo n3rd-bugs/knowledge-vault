@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.trial_rig import git
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/settings_bundle.py"
 
@@ -25,7 +27,7 @@ def run_bundle(tmp_path: Path, paths: str, docker_ok: bool = True, **more: str):
     docker.chmod(0o755)
     (root / "store").write_text("invented\n")
     env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", FAKE_ROOT=str(root))
-    env.update(more, KB_SETTINGS_BACKUP_PATHS=paths)
+    env.update(more, KB_SETTINGS_BACKUP_PATHS=paths, HOME=str(tmp_path))
     sidecar = tmp_path / "bundle.members"
     result = subprocess.run(
         ["python3", str(SCRIPT), str(root), str(sidecar)], env=env, capture_output=True
@@ -50,8 +52,37 @@ def test_the_key_that_signs_the_hooks_is_always_in_it(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
     (root / "hook-release.key").write_text("invented\n")
-    result, sidecar = run_bundle(tmp_path, "absent.txt")
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    (releases / "signer").write_text("public line\n")
+    result, sidecar = run_bundle(tmp_path, "absent.txt", KB_HOOK_RELEASES=str(releases))
     assert result.returncode == 0 and "hook-release.key" in sidecar.read_text()
+    assert "\tsigner\n" in sidecar.read_text()
+    with tarfile.open(fileobj=io.BytesIO(result.stdout), ignore_zeros=True) as archive:
+        assert archive.extractfile("signer").read() == b"public line\n"
+
+
+def test_the_settings_hold_master_including_commits_that_were_never_pushed(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-b", "master")
+    git(root, "commit", "--allow-empty", "-m", "acme")
+    result, sidecar = run_bundle(tmp_path, "store")
+    assert result.returncode == 0 and "\tmaster.bundle\n" in sidecar.read_text()
+    assert {p.name for p in tmp_path.iterdir()} == {"bin", "repo", sidecar.name}
+    bundle = tmp_path / "master.bundle"
+    with tarfile.open(fileobj=io.BytesIO(result.stdout), ignore_zeros=True) as archive:
+        bundle.write_bytes(archive.extractfile(bundle.name).read())
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    git(checkout, "init", "-b", "master")
+    git(checkout, "fetch", str(bundle), "master")
+    git(checkout, "merge", "--ff-only", "FETCH_HEAD")
+    assert git(checkout, "rev-parse", "HEAD") == git(root, "rev-parse", "master")
+    git(root, "branch", "-m", "other")
+    result, sidecar = run_bundle(tmp_path, "store")
+    assert result.returncode == 0 and b"WARNING" in result.stderr
+    assert "\tstore\n" in sidecar.read_text() and "master.bundle" not in sidecar.read_text()
 
 
 @pytest.mark.parametrize("key", ["keys/agent.key", "../outside.key", "absolute", "link.key"])
@@ -114,7 +145,7 @@ def test_the_guides_command_restores_every_part_of_the_bundle(tmp_path):
         "esac\nexit 9\n"
     )
     docker.chmod(0o755)
-    env = dict(os.environ, PATH=f"{docker.parent}:{os.environ['PATH']}")
+    env = dict(os.environ, PATH=f"{docker.parent}:{os.environ['PATH']}", HOME=str(tmp_path))
     env["KB_SETTINGS_BACKUP_PATHS"] = ".env oauth.env eval/golden.yaml absent.env"
     made = subprocess.run(
         ["python3", str(SCRIPT), str(tmp_path / "repo"), str(tmp_path / "members")],

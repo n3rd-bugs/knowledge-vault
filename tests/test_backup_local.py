@@ -120,7 +120,7 @@ def test_local_only_skips_the_push_even_when_the_env_file_enables_it(tmp_path):
     assert proc.returncode == 0, proc.stderr
     (dump,) = _dumps(backups)
     sidecar = Path(f"{dump}.counts").read_text()
-    assert sidecar == "items=3\nchunks=2\nrelations=1\nchunks_null_embedding=1\n"
+    assert sidecar == "items=3\nchunks=2\nrelations=1\nchunks_null_embedding=1\nitems_max=3\n"
     assert list(backups.glob("kb-raw-*.tar.zst")), "the raw archive is part of the local leg"
     assert "offsite push skipped" in proc.stdout
     assert "OFFSITE" not in proc.stderr and "offsite push OK" not in proc.stdout

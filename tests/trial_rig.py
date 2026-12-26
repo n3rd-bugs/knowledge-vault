@@ -77,8 +77,9 @@ case "$*" in
 esac
 """
 
-# "date -d TIME" asks when the real nightly pass begins; everything else is the real clock.
+# "date -d TIME" asks when a timer fires.
 _DATE = r"""#!/usr/bin/env bash
+[ "$1 ${2:-}" != "-d 00:30" ] || exec /usr/bin/date -d "${STUB_BACKUP_IN-12 hours}" +%s
 [ "$1" != -d ] || exec /usr/bin/date -d "${STUB_NIGHT_IN-12 hours}" +%s
 exec /usr/bin/date "$@"
 """
@@ -158,10 +159,20 @@ class Rig:
             folder.mkdir(parents=True)
         for name, text in (("docker", _DOCKER), ("systemctl", _SYSTEMCTL), ("date", _DATE)):
             self.stand_in(name, text)
+        self.stand_in(
+            "power",
+            '#!/bin/sh\n[ "$*" = "-m kbworker.powerguard" ] || exit 9\n'
+            'echo "${STUB_POWER-unknown}"\n[ "${STUB_POWER-}" = grid ]\n',
+        )
+        (self.stub / "uptime").write_text("900.00 1200.00\n")
+        (self.stub / "live.env").touch()
         self.env = {
             "PATH": f"{self.bin}:/usr/local/bin:/usr/bin:/bin",
             "HOME": str(self.home),
             "STUB_DIR": str(self.stub),
+            "KB_ENV_FILE": str(self.stub / "live.env"),
+            "KB_TRIAL_UPTIME": str(self.stub / "uptime"),
+            "PYTHON_BIN": str(self.bin / "power"),
         }
         (self.stub / "counts").write_text(COUNTS)
         self.write_settings()

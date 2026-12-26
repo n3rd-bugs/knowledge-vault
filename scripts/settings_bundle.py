@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path, PurePosixPath
 
 DEFAULT = (
@@ -14,6 +15,8 @@ DEFAULT = (
 # Always in it, also with a list from .env that is older than this file: every machine knows the
 # key that signs the hooks, and takes updates from no other.
 ALWAYS = "hook-release.key"
+SIGNER = "signer"
+PROGRAM = "master.bundle"
 
 
 def paths(root: Path = Path(".")) -> list[str]:
@@ -44,6 +47,24 @@ def runs(profile: str) -> bool:
     missing; without the setting, as in a run by hand, it is expected."""
     on = os.environ.get("COMPOSE_PROFILES", "*").split(",")
     return not {"*", profile}.isdisjoint(name.strip() for name in on)
+
+
+def add_program(root: Path, folder: Path, members: list[tuple[str, int]]) -> None:
+    # Git needs to finish before tar can give the size. Keep the file on the backup disk.
+    with tempfile.TemporaryFile(dir=folder) as bundle:
+        subprocess.run(
+            ["git", "-C", str(root), "--git-dir=.git", "bundle", "create", "-", "master"],
+            stdout=bundle,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        info = tarfile.TarInfo(PROGRAM)
+        info.size = bundle.tell()
+        info.mode = 0o600
+        bundle.seek(0)
+        with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+            archive.addfile(info, bundle)
+        members.append((info.name, info.size))
 
 
 def main() -> int:
@@ -77,6 +98,9 @@ def main() -> int:
                 "host settings",
             )
         )
+    releases = root / Path(os.environ.get("KB_HOOK_RELEASES") or "~/kb/hook-releases").expanduser()
+    if (releases / SIGNER).is_file():
+        commands.append((["tar", "-C", str(releases), "-cf", "-", SIGNER], False, SIGNER))
     for container, path, optional in (
         ("kb-ntfy", "/var/lib/ntfy/user.db", not runs("ntfy")),
         ("kb-ntfy", "/var/lib/ntfy/user.db-wal", True),
@@ -115,6 +139,10 @@ def main() -> int:
             if not optional:
                 partial = True
                 print(f"settings backup: WARNING — could not read {label}", file=sys.stderr)
+    try:
+        add_program(root, sidecar.parent, members)
+    except (OSError, subprocess.CalledProcessError):
+        print("settings backup: WARNING — could not pack master", file=sys.stderr)
     listed = {name for name, _ in members}
     for name in present:
         if str(PurePosixPath(name)) not in listed:

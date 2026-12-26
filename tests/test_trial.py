@@ -226,7 +226,7 @@ def test_the_card_stays_with_the_night_while_a_backup_runs(rig):
 @sealed
 def test_the_counts_of_the_backup_are_used_when_they_belong_to_the_file(rig):
     beside = Path(f"{rig.dump}.counts")
-    counted = "items=9\nchunks=2\nrelations=0\nchunks_null_embedding=1\n"
+    counted = "items=9\nchunks=2\nrelations=0\nchunks_null_embedding=1\nitems_max=20\n"
     beside.write_text(counted)
     originals = rig.backups / "kb-raw-2026-12-24.tar.zst.counts"
     originals.write_text("raw_files=9\n")
@@ -499,6 +499,9 @@ def test_a_short_night_waits_for_the_real_one(rig):
         _refused(rig, "--night takes 10 to 240 minutes", "--night", minutes)
     _refused(rig, "--night needs the card", "--night", "10", "--no-card")
     _refused(
+        rig, "--night 20 could still run at 00:30", "--night", "20", STUB_BACKUP_IN="10 minutes"
+    )
+    _refused(
         rig, "--night 10 could still run at 00:45", "--night", "10", STUB_NIGHT_IN="39 minutes"
     )
     for unit in ("kb-consolidate", "kb-consolidate-boot", "kb-backup", "kb-backup-local"):
@@ -506,6 +509,26 @@ def test_a_short_night_waits_for_the_real_one(rig):
         _refused(rig, f"--night has to wait: {unit} is activating", "--night", "10")
         (rig.stub / f"{unit}.state").unlink()
     assert not (rig.trial / "run").exists()
+
+
+def test_a_short_night_checks_the_power_and_start_of_the_live_machine(rig):
+    args = ("--night", "10", "--dump", "absent")
+    live = rig.stub / "live.env"
+    live.write_text("KB_STATE_DIR=~/state\nKB_POWER_DB=power.db\n")
+    marker = rig.home / "state/battery-pause.json"
+    marker.parent.mkdir()
+    marker.touch()
+    _refused(rig, "waiting for the grid", *args, STUB_POWER="grid")
+    marker.unlink()
+    _refused(rig, "on battery", *args, STUB_POWER="battery")
+    _refused(rig, "power is unknown", *args)
+    _refused(rig, "there is no dump", *args, STUB_POWER="grid")
+    live.write_text("KB_POWER_DB=\n")
+    rig.write_settings("KB_POWER_DB=other.db")
+    _refused(rig, "there is no dump", *args)
+    (rig.stub / "uptime").write_text("899.99 1200.00\n")
+    _refused(rig, "15 minutes", *args)
+    _refused(rig, "there is no dump", "--no-card", "--dump", "absent", STUB_POWER="battery")
 
 
 # --- what stands in the scripts -------------------------------------------------------------------
@@ -549,7 +572,9 @@ def test_a_dump_is_counted_as_the_backup_counted_it_before(rig):
         return done.stdout
 
     now = counted("-f", str(REPO / "scripts" / "dump_counts.awk"))
-    assert now == counted(_BEFORE) == (rig.stub / "counts").read_text()
+    before = counted(_BEFORE)
+    assert before == (rig.stub / "counts").read_text()
+    assert now == before + "items_max=3\n"
     assert (
         'awk -f "${REPO_DIR}/scripts/dump_counts.awk"'
         in (REPO / "scripts" / "backup.sh").read_text()

@@ -354,7 +354,8 @@ The settings copy is several archives, one behind the other. Without `-i`, tar s
 What a new machine gets from these files, and what not:
 
 - **In the settings copy:** `.env`, `oauth.env`, `cloudflared.env`, `ntfy.env`, the private search test (`eval/`), the
-  key that signs the hooks, the phone users of ntfy, and the sign-ins of the connector.
+  key that signs the hooks and its public half, the phone users of ntfy, and the sign-ins of the connector.
+  The settings copy also holds `master.bundle`, with the commits on `master` that were never pushed.
 - **In no copy:** the models and the reranker (9.2), the server's access to Drive, `~/.claude/notify.env` (both 9.11),
   the repositories that `KB_GIT_REPOS` names, and the signed releases of the hooks. `uv run kb hooks release` makes a
   new one with the old key.

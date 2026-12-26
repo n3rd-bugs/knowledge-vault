@@ -319,6 +319,8 @@ request (§10). **Kill switch:** `docker compose stop kb-cloudflared`. The data 
 ### 6d. Encrypted copies elsewhere (optional)
 
 `scripts/offsite.sh` encrypts a finished backup with `age` and sends only the encrypted file with `rclone`.
+The upload and the offsite restore drill keep their temporary files in private folders in `KB_BACKUPS`.
+They remove them on exit and clear any such folder older than a day on the next run.
 Drive keeps the newest `KB_OFFSITE_KEEP` of each kind. The dump, originals and settings of the newest night
 that has all three stay even when they fall outside that count.
 `scripts/archive.sh` keeps a longer series on a second disk. The private key never lies beside the encrypted
@@ -802,16 +804,20 @@ The nightly backup also keeps the settings, encrypted (`kb-secrets-<date>.tar.ag
 the backups folder, the archive disk and the offsite copy. It holds the files that `KB_SETTINGS_BACKUP_PATHS` lists
 (by default `.env`, the other `*.env` files and the private eval files), the ntfy user database and the MCP sign-in store.
 It also holds `hook-release.key` and the key named by `KB_HOOK_SIGNING_KEY` if its path is relative and stays inside
-the repository. A `.members` file beside the copy lists names and sizes only. The encryption key is
-`KB_SECRETS_RECIPIENT` in `.env` itself, never the one the web UI may write; without it the copy is skipped with a
-warning. No plain copy is written, and the private key is not on the server. Step 9 of `docs/INSTALL.md` says how to
-restore.
+the repository. It keeps the public line from `KB_HOOK_RELEASES/signer` too, and a Git bundle of `master`
+(`master.bundle`). If Git cannot make it, the backup warns and goes on. A `.members` file beside the copy
+lists names and sizes only. The encryption key is `KB_SECRETS_RECIPIENT` in `.env` itself, never the one the
+web UI may write. Without it the copy is skipped with a warning. No plain copy of the settings is written, and
+the private key is not on the server. Step 9 of `docs/INSTALL.md` says how to restore.
 
 The count beside the originals comes from the finished archive, leaving out `.uploads` and `.session-locks`.
+If an original changes while `tar` reads it (exit 1), the backup logs it and goes on.
 Nothing deletes items, chunks, relations or stored originals, so a backup that holds fewer of them than the newest
-earlier one is a loss. It is kept as `*.suspect`, the run fails, and nothing is pruned, archived or pushed; the status
-file and the morning push say what fell. The night adds rows and could hide a loss, so every later backup is a suspect
-too, the one after the pass included, until the owner runs `scripts/backup.sh --accept-fewer` once.
+earlier one is a loss. Where that copy gives the highest item id (`items_max`), the new dump must hold at least
+as many items up to that id, however many new ones the night added. A backup with a loss is kept as `*.suspect`,
+the run fails, and nothing is pruned, archived or pushed. The status file and the morning push say what fell.
+Every later backup is a suspect too, the one after the pass included, until the owner runs
+`scripts/backup.sh --accept-fewer` once.
 
 Each backup and each restore drill writes what it did into the state directory (`backup-last.json`,
 `restore-drill.json`), and the morning push shows it in one line, in local time. It raises an ALERT for what a failed
@@ -885,8 +891,10 @@ container of its own that has no network; REST, MCP and the web page run in the 
 Settings are taken over, apart from names that end in `TOKEN`, `PASSWORD`, `SECRET`, `KEY`, `URL` or `DIR`.
 The trial compares the counts with the backup, asks the copy, holds the search test
 against the newest nightly report inside it, and adds a line to `~/kb/trial/log.txt`: commit, backup, minutes until
-the first search was answered, verdict. While the pass or a backup runs, the copy gets no model server, and a short
-pass in it (`--night`) is refused; so it is when the real one could begin before it ends.
+the first search was answered, verdict. While the pass or a backup runs, the copy gets no model server.
+Before a short pass (`--night`) the host checks that it can finish before the 00:30 backup and the 00:45 pass.
+It refuses in the first 15 minutes after boot, while the real pass waits for the grid, on battery and when
+`KB_POWER_DB` is set but the power check cannot tell whether the grid is up.
 
 `scripts/offsite_proof.sh` does this with the copies on Drive, which only the owner's recovery key opens. The key comes
 over ssh or is asked for in the terminal. The script fetches the three copies of the newest night that has them all,
@@ -901,7 +909,11 @@ above 0, the push of the weekly day asks for the key when the last proof is olde
 
 `make rescue DIR=…` brings the vault back on an empty machine, from the three copies of one night. It refuses, before it
 changes anything, where there is a container `kb-db`, its volume, an `.env` or a file in `~/kb/raw`, and where the
-originals of the dump lay below another home folder, because the database holds full paths. The settings come back
+originals of the dump lay below another home folder, because the database holds full paths. It also stops if the
+dump names a migration this checkout lacks, apart from retired names, and gives the commands to take the code
+from `master.bundle`. Only known settings and named files inside the repository come back, never program files.
+The container stores and the bundle stay in the opened folder. Rescue puts the public line back beside the hook
+releases and warns if the signing key is missing. It uses only `docker-compose.yml`. The settings come back
 without tunnel, notices and copies to Drive; those lines wait in `go-live.env`. The dump goes into an empty database in
 one transaction, which a dump that breaks off never commits. Then the counts are compared, every id counter is raised,
 the migrations run, the originals are unpacked, the services start, and it asks them what a trial asks its copy. A run

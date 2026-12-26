@@ -216,8 +216,10 @@ def test_a_question_that_speaks_of_agents_is_announced(pc, ollama, phone):
     assert phone.push() == (WAITS, 'Is "agent_id" in the event?')
 
 
-@pytest.mark.parametrize("why", ["switched off", "KB away", "KB silent"])
+@pytest.mark.parametrize("why", ["switched off", "hooks stopped", "KB away", "KB silent"])
 def test_without_the_kb_it_says_only_that_there_is_a_question(pc, ollama, phone, why, monkeypatch):
+    if why == "hooks stopped":
+        (pc.claude / "kb-flush.env").unlink()
     if why == "KB away":
         pc.kb_is("http://127.0.0.1:9")
     if why == "KB silent":

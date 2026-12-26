@@ -23,12 +23,12 @@ for tool in jq python3; do
   mkdir -p "$HOME/.claude"
   : >"$SETTINGS"
   install_hooks >/dev/null 2>&1
-  assert_eq "0|5" "$?|$(registered)" "an empty file: five events registered"
+  assert_eq "0|6" "$?|$(registered)" "an empty file: every event is registered"
   new_home "$tool mark"
   mkdir -p "$HOME/.claude"
   printf '\xef\xbb\xbf{"permissions": {"allow": ["Bash(ls:*)"]}}\r\n' >"$SETTINGS"
   install_hooks >/dev/null 2>&1
-  assert_eq "0|5" "$?|$(registered)" "a byte-order mark: five events registered"
+  assert_eq "0|6" "$?|$(registered)" "a byte-order mark: every event is registered"
   assert_eq "Bash(ls:*)" "$("$RIG_JQ" -r '.permissions.allow[0]' "$SETTINGS")" "and the permissions are still there"
 
   step "$tool: not one JSON object"
@@ -58,7 +58,7 @@ for tool in jq python3; do
   chmod 600 "$HOME/dot files/settings.json"
   ln -s "../dot files/settings.json" "$SETTINGS"
   install_hooks >"$HOME/out.txt" 2>&1
-  assert_eq "0|5" "$?|$(registered)" "five events registered"
+  assert_eq "0|6" "$?|$(registered)" "every event is registered"
   if [ -L "$SETTINGS" ]; then pass "it is still a link"; else fail "the link became a file"; fi
   assert_eq "600" "$(stat -c %a "$HOME/dot files/settings.json")" "and still private"
   assert_eq '{"env": {"SECRET": "x"}}' "$(cat "$SETTINGS.kb-bak")" "the copy is the file as it was"

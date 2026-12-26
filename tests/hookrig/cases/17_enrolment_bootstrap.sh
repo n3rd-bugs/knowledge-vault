@@ -90,7 +90,7 @@ assert_not_contains "$OUT" "$RIG_TOKEN" "install.sh did not echo the credential"
   || pass "no hook log yet"
 
 step "the hooks are registered for all the events, ONE dispatcher entry each"
-for ev in PreCompact SessionEnd SessionStart Stop UserPromptSubmit; do
+for ev in PreCompact PreToolUse SessionEnd SessionStart Stop UserPromptSubmit; do
   N=$("$RIG_JQ" -r --arg e "$ev" '[.hooks[$e][]?.hooks[]?] | length' "$SETTINGS")
   # ONE entry per event since the dispatcher (KB 14508): turn-start + brief now
   # ride behind a single UserPromptSubmit hook, because Claude Code on Windows

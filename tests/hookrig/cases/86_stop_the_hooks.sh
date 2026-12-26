@@ -2,7 +2,7 @@
 # CASE: whoever follows the one line that every guide has for stopping the hooks gets silence.
 # PINS: the command is taken out of SKILL.md and run as it stands there. The other guides say the
 #   same words (tests/test_tools_setup.py). After it:
-#   * none of the five events, no run of the sweep's timer and no update reaches the KB, and
+#   * none of the six events, no run of the sweep's timer and no update reaches the KB, and
 #     nothing comes into a session;
 #   * the unit of the timer ends with 0: a stopped machine is no failed unit every half hour;
 #   * once the file is back, the sweep sends the session from in between, as the text says, but
@@ -34,9 +34,9 @@ timer_fires() { # as systemd runs the unit: nothing of this shell but HOME
   env -i HOME="$HOME" PATH="$HOME/bin:$RIG_BASEPATH" bash -c "$EXEC" >/dev/null 2>&1
   assert_eq "0" "$?" "the unit of the timer ends with 0"
 }
-five_events() { # <sid> -> OUT_ALL, what came into the session
+every_event() { # <sid> -> OUT_ALL, what came into the session
   OUT_ALL=""
-  for ev in SessionStart UserPromptSubmit Stop PreCompact SessionEnd; do
+  for ev in SessionStart UserPromptSubmit PreToolUse Stop PreCompact SessionEnd; do
     case "$ev" in
       SessionStart) E=$(start_event startup "$WORK") ;;
       UserPromptSubmit) E=$(prompt_event "why does the gateway return 504 after the deploy" "$WORK") ;;
@@ -49,7 +49,7 @@ ingested() { stub_count ".path==\"/api/ingest-session\" and .session_uri==\"sess
 
 step "before: the events and the timer reach the KB"
 session with-hooks
-five_events with-hooks
+every_event with-hooks
 wait_stub 3
 settle
 assert_ge "$(ingested with-hooks)" 1 "a session was sent"
@@ -70,7 +70,7 @@ stub_reset
 
 step "after: silence"
 session in-between
-five_events in-between
+every_event in-between
 timer_fires
 bash "$HOOKS/update.sh" --auto >/dev/null 2>&1
 assert_eq "0" "$?" "an update by itself ends quietly"

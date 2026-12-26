@@ -95,7 +95,7 @@ block "$(code c)"
 assert_eq "3" "$RC" "exit 3"
 assert_contains "$(printf '%s\n' "$ERR" | tail -2)" "NOT used: the KB refused this code: enrolment code is not valid" "why, in the last lines"
 assert_eq "$TBEFORE" "$(sha256sum <"$TOKENS")" "the tokens are as they were"
-assert_eq "5" "$(jq -r '[.hooks[][].hooks[]] | length' "$SETTINGS")" "the hooks are registered all the same"
+assert_eq "6" "$(jq -r '[.hooks[][].hooks[]] | length' "$SETTINGS")" "the hooks are registered all the same"
 
 step "the KB cannot be reached: exit 3 and a reason, on a new machine too"
 sed -i "s#^KB_REST_URL=.*#KB_REST_URL=http://127.0.0.1:9#" "$CFG"

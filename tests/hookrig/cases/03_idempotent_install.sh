@@ -35,7 +35,7 @@ install_hooks >/dev/null
 step "third install (paranoia -- duplication is usually visible only at N>2)"
 install_hooks >/dev/null
 
-for ev in PreCompact SessionEnd SessionStart Stop UserPromptSubmit; do
+for ev in PreCompact PreToolUse SessionEnd SessionStart Stop UserPromptSubmit; do
   N=$(jq -r --arg e "$ev" --arg c "$DISPATCH $ev" \
     '[.hooks[$e][] | select(.hooks[0].command==$c)] | length' "$SETTINGS")
   assert_eq "1" "$N" "$ev holds exactly one KB dispatcher entry after 3 installs"

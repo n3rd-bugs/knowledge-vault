@@ -74,8 +74,9 @@ revoked name cannot be used again.
 
 ## How a session learns about it
 The KB hooks tell every session when it starts, and again after a restart or a compaction: its address, how
-much mail it has, whom it can write to, the channels with their purpose and members, and the commands. For a
-channel that the session is in, it also says how many posts are on the board and when the last one ends. If
+much mail it has, whom it can write to, and the channels with their purpose and members. Three lines show
+how to read and send mail and point to `--help` for the other commands. For a channel the session is in,
+the note also says how many posts are on the board and when the last one ends. If
 some stay for more than a day, it also says when the last of the others ends. The KB writes this note
 (`kbrest/mail_note.py`), so its wording changes without an update on any machine.
 
@@ -122,9 +123,9 @@ typing in its chat.
 stopped (`kb-flush.env` is moved away), or when the KB cannot be reached for 15 minutes. Where the script
 cannot tell whether the session is still there, it ends after 2 hours. Each address has one `wait`, and a
 newer one takes over. **Once `wait` has ended, for whatever reason, nothing wakes the session until it
-starts `wait` again.** A session that is at work without it hears of new mail with its next prompt: where
-the hooks search for notes, they also print one line with the number of unread messages, and no word of
-them (`KB_MAIL_NOTE=0` turns that off too).
+starts `wait` again.** Over REST a session at work without it hears of new mail even at a short or repeated
+prompt. The hooks print one line with the number of unread messages and no word of them
+(`KB_MAIL_NOTE=0` turns that off too).
 
 Exit codes: `0` done, or mail is here · `1` refused · `3` KB not reached · `4` `wait` ended without mail ·
 `5` token refused · `6` hourly limit reached, nothing sent.

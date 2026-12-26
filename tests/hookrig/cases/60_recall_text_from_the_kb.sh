@@ -3,15 +3,14 @@
 # PINS: kb-session-brief.sh asks POST /api/recall (src/kbrest/recall.py) once for a prompt and
 #       once for a session start:
 #         * it sends the event, the session, its project and the text: the prompt word for word,
-#           of a long one the first 2,999 characters and the last 1,000, or at a start the last
+#           shortened inside a leading selection or in the middle, or at a start the last
 #           commit subjects; and it no longer searches by itself;
 #         * it prints the answer without its last line, byte for byte: a note may hold anything
 #           that a shell or a printf would act on;
 #         * neither the prompt nor the token is on a command line, which every user of the
 #           machine can read;
 #         * an answer without a text prints nothing, logs nothing and trips no breaker;
-#         * the same prompt within ten minutes asks nothing, and another one behind the same
-#           marked lines is another question.
+#         * a repeated prompt can bring mail too.
 #       What the KB answers is in tests/test_recall.py.
 . /rig/lib.sh
 
@@ -78,11 +77,15 @@ assert_eq "2" "$(stub_count '.path=="/api/recall"')" "a prompt that brought noth
 assert_eq "0" "$(log_count 'RECALL UNAVAILABLE')" "nothing is logged"
 assert_file_missing "$HOOKS/state/.recall-breaker.stamp" "no breaker"
 
-step "D. the same prompt within ten minutes asks nothing"
+step "D. the same prompt within ten minutes can bring mail"
 stub_reset
+printf 'KB_TOKEN_RECALLREPO=%s\n' "$RIG_TOKEN" >"$HOME/.claude/kb-tokens.env"
+stub_recall '{"body": "[KB mail] 2 new messages.\n@kb-recall\n"}'
 fire "$BRIEF" "$(prompt_event "$Q" "$WORK" | "$RIG_JQ" -c '.session_id = "sess-60"')"
-assert_empty_file "$OUT_FILE" "prints nothing"
-assert_eq "0" "$(stub_total)" "no request"
+assert_eq "[KB mail] 2 new messages." "$OUT" "the notice arrives"
+assert_eq "-" "$(asked .mailbox)" "the session names its mailbox"
+assert_eq "$Q" "$(asked .text)" "the same prompt"
+rm "$HOME/.claude/kb-tokens.env"
 
 step "E. a very long prompt: its beginning and its end are sent"
 stub_reset
@@ -104,7 +107,7 @@ done
 stub_reset
 fire "$BRIEF" "$(prompt_event "$MARKED
 $q" "$WORK")"
-assert_eq "0" "$(stub_total)" "the same one again asks nothing"
+assert_eq "1" "$(stub_count '.path=="/api/recall"')" "the same one asks again"
 
 step "F. a session start"
 stub_reset

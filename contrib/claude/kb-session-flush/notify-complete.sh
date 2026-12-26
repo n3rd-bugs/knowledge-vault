@@ -69,30 +69,37 @@ kb_push() { # <title> <message>
   # internet must run auth-default-access=deny-all, or the topic name alone lets
   # anyone read your notifications — and this payload carries the working
   # directory, i.e. a client project name.
-  # FOREGROUND, deliberately. This used to be backgrounded with `&` so a slow
-  # push could not delay the session — but the hook then hit `exit 0` while curl
-  # was still in flight, and Claude Code reaps the hook's process group on exit,
-  # so the push was killed mid-request. Delivery became a race that mostly lost:
-  # notifications stopped arriving while the hook still reported success.
-  # The wait is bounded, so a dead push still cannot hold up the session for long.
-  # --max-time starts anew with each retry, so the WHOLE chain counts: 3.5 + 1 + 3.5 s,
-  # and up to a second for the second half (kb_push_with_note), inside the 11 s that
-  # kb-hook-dispatch.sh gives this script. Longer, and it is killed before it can
-  # write the line below. --retry-max-time: a busy server may name a pause of its own
-  # (Retry-After), and curl would keep to it however long it is. Now it gives the push
-  # up instead, but ends with 0 as if the push had arrived: hence the status.
-  # -4: the AAAA record resolves first here and IPv6 egress fails, so happy-eyeballs
-  # wastes part of the budget on a doomed attempt. --retry 1 covers a transient
-  # tunnel blip. The exit code is LOGGED: `|| true` alone made every failure
-  # invisible, which is why a broken push looked identical to a working one for
-  # two rounds of debugging.
-  # data-raw: the others would send the FILE that a text beginning with "@" names.
-  ERR=$({ ntfy_auth_config; kb_curl_text header "Title: $1"; kb_curl_text data-raw "$2"; kb_curl_text url "${BASE%/}/$NTFY_TOPIC"; } |
-    curl -fsS -4 -K - --max-time 3.5 --retry 1 --retry-delay 1 --retry-max-time 5 \
-      -H "Priority: default" -o /dev/null -w 'http=%{http_code}' 2>&1)
-  RC=$?
-  case "$RC $ERR" in "0 "*http=[45]??) RC=22 ;; esac
-  { printf '%s push rc=%s %s\n' "$(date +%H:%M:%S)" "$RC" "${ERR//$NL/ }" >> "$LOG"; } 2>/dev/null || true
+  local opts=(-H "Priority: default")
+  case "$BASE" in
+    http://* | https://localhost | https://localhost[:/]* | \
+    https://127.0.0.1 | https://127.0.0.1[:/]*) opts+=(--noproxy '*') ;;
+  esac
+  # One more try only if nothing arrived for sure: when only the reply was lost, a
+  # second push would announce the turn twice. Two tries and the pause fit the 11 s slot.
+  # -4: IPv6 fails on some machines. data-raw: a leading @ must not name a file.
+  for attempt in 1 2; do
+    HTTP=$({
+      ntfy_auth_config
+      kb_curl_text header "Title: $1"
+      kb_curl_text data-raw "$2"
+      kb_curl_text url "${BASE%/}/$NTFY_TOPIC"
+    } | curl -q -fs -4 -K - --max-time 3.5 "${opts[@]}" -o /dev/null \
+      -w 'http=%{http_code} sent=%{size_upload}' 2>/dev/null)
+    RC=$?
+    SENT=${HTTP#* }
+    HTTP=${HTTP%% *}
+    case "$HTTP" in http=[0-9][0-9][0-9]) ;; *) HTTP=http=000 ;; esac
+    case "$RC $HTTP" in "0 http="[45]??) RC=22 ;; esac
+    case "$attempt $RC $HTTP $SENT" in # 28 without a byte sent: it never got through to the server
+      "1 6 "* | "1 7 "* | "1 28 "*" sent=0" | "1 22 http=50"[0234]*) sleep 1 ;;
+      *) break ;;
+    esac
+  done
+  { printf '%s push rc=%s %s\n' "$(date +%H:%M:%S)" "$RC" "$HTTP" >> "$LOG"; } 2>/dev/null || true
+  # A whole new run of failures can come before the next session starts.
+  if [ "$RC" = 0 ] && [ -d "$HOME/.claude/hooks/state/.push-told" ]; then
+    rmdir "$HOME/.claude/hooks/state/.push-told" 2>/dev/null || true
+  fi
 }
 
 # --------------------------------------------------------------- what stands in it
@@ -126,7 +133,8 @@ kb_push_turn() { # <what came out and "Asks: ...", a line each, or nothing>; WHO
 NOTES="$HOME/.claude/hooks/state/turn-note"
 if [ "${1:-}" = --with-note ]; then
   trap : HUP INT TERM # whoever ends this ends the question to the KB, not the push
-  unset KB_MAIL_URL KB_REST_URL # kb-flush.env says where the key of the project goes, see CFG above
+  # Only the pin or the folder can name the project.
+  unset KB_MAIL_URL KB_REST_URL KB_MAIL_PROJECT KB_MAIL_LABEL
   mv "$KB_NOTE_EVENT" "$KB_NOTE_EVENT.taken" 2>/dev/null || exit 0
   cd "$KB_NOTE_DIR" 2>/dev/null || true # its name is the project's, if none is known yet
   NOTE=$(bash "$HOME/.claude/hooks/kb-mail.sh" ${KB_NOTE_PROJECT:+--project "$KB_NOTE_PROJECT"} \
@@ -175,12 +183,21 @@ kb_push_with_note() { # 0 = the second half has it, 1 = nobody has pushed yet
   KB_NOTE_EVENT="$_nev" KB_NOTE_PROJECT="$_npr" KB_NOTE_DIR="$(kb_posixpath "$CWD")" \
     KB_NOTE_WHO="$WHO" KB_NOTE_DETAIL="$DETAIL" \
     "${_nrun[@]}" bash "$0" --with-note </dev/null >/dev/null 2>&1 &
+  _npid=$!
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     [ -e "$_nev" ] || return 0
     sleep 0.05
   done
-  mv "$_nev" "$_nev.back" 2>/dev/null || [ -e "$_nev" ] || return 0
-  rm -f "$_nev.back" "$_nev"
+  if mv "$_nev" "$_nev.back" 2>/dev/null; then
+    rm -f "$_nev.back"
+  else
+    [ -e "$_nev" ] || return 0
+    # A late worker can still take the event until it has stopped.
+    kill "$_npid" 2>/dev/null
+    wait "$_npid" 2>/dev/null
+    [ -e "$_nev" ] || return 0
+    rm -f "$_nev"
+  fi
   return 1
 }
 

@@ -430,9 +430,11 @@ empty by default, and then nothing is read.
 the note, or why there is none; it changes nothing and works with the empty setting too. `kb archive $(kb answers
 --ids) --reason "..."` takes all these notes out of use.
 
-**What comes back.** The same hooks ask for knowledge at the start of a session and at every prompt that has something
-to search for. Over REST they send `POST /api/recall` and print the answer as it is, so the choice of notes and the
-wording change without an update on any machine (`recall.py`, `recall_text.py`):
+**What comes back.** Over REST the hooks ask the KB at the start of a session and at every prompt, even a repeated
+"yes". They skip slash commands, task notices and reminders alone. Of a long prompt they send up to 4,000 characters,
+cutting inside a leading editor selection so its end and the question after it stay together. They send
+`POST /api/recall` and print the answer as it is, so the choice of notes and the wording change without an update on
+any machine (`recall.py`, `recall_text.py`):
 
 - Up to five notes at a start and three for a prompt, found by the first 240 characters of the text. Notes of the
   session's own project are preferred (`boost_project`), and no other is hidden. Topic summaries stay out.
@@ -451,17 +453,20 @@ wording change without an update on any machine (`recall.py`, `recall_text.py`):
 - Only what is printed is logged as read and counts as shown. An answer that comes after the hook has given up (20 s at
   a start, 26 s at a prompt) does neither. `KB_RECALL_MIN_RELEVANCE` (off by default) leaves out notes that the reranker
   finds less relevant than that; then up to eight hits are looked at.
-- One line of numbers tells a session about its unread mail, unless its `wait` is running.
+- One line of numbers tells a session about its unread mail at a prompt, unless its `wait` is running. At a start
+  the mail note gives the address, counts, peers and channels, how to read and write mail and where to find help.
 - After a compaction a session of a project in `KB_SAVE_REQUEST_PROJECTS` is asked to save up to three things that
   will last, at most once in six hours (`save_request.py`). The request is the last paragraph of the start text. The
-  hook asks for that text without naming the session, but reports the compaction at the same moment and with the
-  same token; if the report comes second, this request is lost. So it takes hooks that use REST, the machine's own
-  token for the project, and neither `KB_PROMPT_RECALL=0` nor `KB_MAIL_NOTE=0` there. The server keeps all of this in
-  memory only, and `kb tools` counts the requests as `save_request:<project>`. The setting is empty by default: nobody
-  is asked.
+  hook names the session and the reason for the start. Only that session gets the request after a compaction,
+  within 15 seconds of its report. For hooks that name no session the token and project suffice. If the report
+  comes second, this request is lost. So it takes hooks that use REST, the machine's own token for the project,
+  and neither `KB_PROMPT_RECALL=0` nor `KB_MAIL_NOTE=0` there. The server keeps all of this in memory only,
+  and `kb tools` counts the requests as `save_request:<project>`. The setting is empty by default and nobody is asked.
 
 With a KB from before that route the hooks search over `GET /api/search`, which leaves topic summaries out for a caller
-that names a `boost_project`; every other search finds them. Over MCP, and on the server itself, they search too.
+that names a `boost_project`; every other search finds them. Over MCP, through the connector and on the server
+itself they search too. For these searches a prompt needs at least 12 characters and two words outside the
+hook's stop list. The hook skips the same query in the same session and project for ten minutes.
 
 **Which notes last.** Many machine notes tell the state of a past day: a finished step, an old to-do list. No word in
 them says so reliably, but their stored vectors do, a little. A straight line through the vectors, learned from notes
@@ -507,8 +512,13 @@ says in one line what came out, and in a second one what Claude asks, if it asks
 - The session does not wait: the push goes on without it. A turn is announced once, whatever becomes of its note, and a
   KB that was not reached is not asked again for five minutes. A run without a person (`claude -p`) gets no note.
   `KB_TURN_NOTE=0` in `notify.env` switches the notes off for one machine.
-- Only a machine's own token for the project gets a note. The KB neither stores nor logs the message or the note;
+- Only a machine's own token for the project gets a note. The pin names the project, or the folder if there is
+  no pin. The push and mail scripts ignore curl's settings file and use no proxy for HTTP or a local address.
+  The KB neither stores nor logs the message or the note.
   `kb tools` counts them as `turn_note`, those without a model as errors. The push server keeps a push for twelve hours.
+- A push that surely did not arrive (no lookup, no connection, HTTP 500, 502, 503 or 504) gets one more try. After a
+  timeout with the text sent the hook stops, because the push may have arrived.
+- After five failed pushes in a row the next attended session says so once, until a push gets through.
 
 Readers marked the notes on 115 real messages without knowing where they came from. Those of `gemma4:12b` named the right
 thing in 106, something vague in 6 and something wrong in 3: work told as done that was still to come. They were right

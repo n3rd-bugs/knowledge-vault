@@ -8,11 +8,10 @@
 #                       question is grounded in prior KB knowledge. Over REST the KB
 #                       writes the whole text (kb_recall_ask below), so its wording
 #                       and the choice of notes change without an update here. Gated by
-#                       KB_PROMPT_RECALL (default on); trivial prompts skipped;
+#                       KB_PROMPT_RECALL (default on);
 #                       CONNECTOR mode skipped unless KB_PROMPT_RECALL_CONNECTOR=1
 #                       (a headless claude -p per prompt costs tokens + latency).
-#                       Harness envelopes (<task-notification>, <system-reminder>)
-#                       are dropped before any gate: machine text, not a question.
+#                       A task notice or a reminder alone asks nothing.
 # Config: ~/.claude/kb-flush.env (shared with the flush hook). Fails SILENTLY
 # (exit 0, no output) — recall must never break a prompt. TWO exceptions, both
 # LOGGED rather than printed, because a hook that cannot work must not be the
@@ -537,7 +536,13 @@ kb_recall_ask() { # <prompt|start|reset> <seconds> [text] -> the answer, its sta
     _kra_box="${_kra_box:--}"
   fi
   _kra_text="${3:-}"
-  # Of a long text also the end: a question stands behind the lines that are marked in the editor.
+  # An open selection would hide even a question that survived the cut.
+  if [ "${#_kra_text}" -gt 4000 ]; then
+    case "$_kra_text" in
+      '<ide_selection>'*'</ide_selection>'*)
+        _kra_text="<ide_selection></ide_selection>${_kra_text#*</ide_selection>}" ;;
+    esac
+  fi
   [ "${#_kra_text}" -le 4000 ] || _kra_text="${_kra_text:0:2999}"$'\n'"${_kra_text: -1000}"
   _kra_text=$(printf '%s' "$_kra_text" | base64 | tr -d '\r\n')
   {
@@ -558,19 +563,12 @@ kb_recall_ask() { # <prompt|start|reset> <seconds> [text] -> the answer, its sta
 # reachability already proven in THIS run, so the REST probe is skipped. Set
 # here, after both config files were sourced, so neither can preset it.
 _kb_reached=0
-if [ "$EV" = "UserPromptSubmit" ]; then
-  [ "${KB_PROMPT_RECALL:-1}" = "0" ] && exit 0
-  PROMPT=$(printf '%s' "$INPUT" | kb_json_get prompt)
-  # Skip trivial prompts (continuations, acknowledgements, slash commands) — no
-  # point searching, and no context noise.
-  case "$PROMPT" in /*) exit 0 ;; esac
-  # MACHINE-SHAPED "prompts" are harness envelopes, not questions (review #8 H11):
-  # Claude Code feeds sub-agent completions and injected reminders through
-  # UserPromptSubmit, and 60-75% of a week's thin search misses were exactly
-  # these. Nothing in them is searchable; every hit would be noise in context.
-  # The REAL prefix has NO backslash -- the '<\task-notification>' seen in the
-  # lenses is a JSON-escape artefact, and a pattern written with the backslash
-  # never matches anything. Sits BEFORE the length gate so it never searches.
+_rest=0
+[ -z "${KB_DIR:-}" ] && [ -z "${KB_MCP_URL:-}" ] &&
+  [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ] && _rest=1
+
+# Plain search has no topic filter and no memory of the notes it showed.
+kb_plain_prompt() {
   case "$PROMPT" in '<task-notification>'* | '<system-reminder>'*) exit 0 ;; esac
   [ "${#PROMPT}" -ge 12 ] || exit 0
   # CONTENT-WORD GATE: a prompt made only of acknowledgements/stopwords/generic
@@ -585,6 +583,26 @@ if [ "$EV" = "UserPromptSubmit" ]; then
     esac
   done
   [ "$COUNT" -ge 2 ] || exit 0
+  if [ -f "$RFILE" ]; then
+    read -r LH LT <"$RFILE" 2>/dev/null || LH=""
+    case "${LT:-}" in '' | *[!0-9]*) LT=0 ;; esac # torn/garbage read -> don't suppress
+    [ "$LH" = "$QH" ] && [ $((NOW - LT)) -lt 600 ] && exit 0
+  fi
+}
+
+if [ "$EV" = "UserPromptSubmit" ]; then
+  [ "${KB_PROMPT_RECALL:-1}" = "0" ] && exit 0
+  PROMPT=$(printf '%s' "$INPUT" | kb_json_get prompt)
+  # A person may have written something after the reminders. Send the whole prompt
+  # so the KB can decide what to search for, even when only mail comes back.
+  _typed="$PROMPT"
+  while [[ "$_typed" == '<system-reminder>'*'</system-reminder>'* ]]; do
+    _typed="${_typed#*</system-reminder>}"
+    _typed="${_typed#"${_typed%%[![:space:]]*}"}"
+  done
+  case "$_typed" in
+    '' | /* | '<task-notification>'* | '<system-reminder>'*) exit 0 ;;
+  esac
   QUERY=$(printf '%s' "$PROMPT" | tr '\n' ' ' | cut -c1-240)
   # DUPLICATE SUPPRESSION: the same (normalized) query within 10 min already has
   # its hits in context — re-injecting is pure noise. State is keyed PER SESSION
@@ -601,11 +619,7 @@ if [ "$EV" = "UserPromptSubmit" ]; then
   [ -z "${KB_REST_URL:-}" ] || SAME="$PROMPT"
   QH=$(printf '%s|%s' "$PROJECT" "$SAME" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cksum | cut -d" " -f1)
   NOW=$(date +%s)
-  if [ -f "$RFILE" ]; then
-    read -r LH LT <"$RFILE" 2>/dev/null || LH=""
-    case "${LT:-}" in '' | *[!0-9]*) LT=0 ;; esac # torn/garbage read -> don't suppress
-    [ "$LH" = "$QH" ] && [ $((NOW - LT)) -lt 600 ] && exit 0
-  fi
+  [ "$_rest" = 1 ] || kb_plain_prompt
   K=3
   # A CEILING, not a cost. Steady-state recall is ~1.4s, so raising this does
   # not slow a healthy KB — it only matters when the KB is reachable but slow,
@@ -649,6 +663,22 @@ else
       ;;
   esac
 
+  # A turn may be skipped on purpose. Only a push with a result counts.
+  if [ "$_attended" != 0 ] && [ -r "$HOME/.claude/hooks/notify.log" ]; then
+    _push_code=$(awk '
+      $2 == "push" && $3 ~ /^rc=[0-9]+$/ {
+        failed = ($3 == "rc=0" ? 0 : failed + 1)
+        code = ($NF ~ /^http=[0-9][0-9][0-9]$/ ? substr($NF, 6) : "000")
+      }
+      END { if (failed >= 5) print code }
+    ' "$HOME/.claude/hooks/notify.log" 2>/dev/null)
+    if [ -n "$_push_code" ] && mkdir -p "$BRK_DIR" 2>/dev/null &&
+      mkdir "$BRK_DIR/.push-told" 2>/dev/null; then
+      printf '[KB push] Tell your user the last five pushes failed (HTTP %s). %s\n\n' \
+        "$_push_code" 'Check ~/.claude/notify.env.'
+    fi
+  fi
+
   # SESSION MAIL (docs/SESSION_MAIL.md). A session cannot use what it has never heard of,
   # so it is told at its start, and again when a resume or a compaction may have dropped
   # that: its address, its new mail, who it can write to, the channels. The KB writes the
@@ -667,6 +697,7 @@ else
   if [ "$BRK_HOT" = 0 ] && { [ "$_mail_at" -lt 0 ] || [ "$_mail_at" -ge 300 ]; }; then _worth_asking=1; fi
   kb_mail_ask() { # the note, and whether the KB answered. Not inside <(...): bash 3.2 has no case there
     CLAUDE_CODE_SESSION_ID="${SID:-${CLAUDE_CODE_SESSION_ID:-}}" \
+      KB_NOTE_SESSION="${SID:+$SIDK}" KB_NOTE_SOURCE="$SRC" \
       kb_timeout 8 bash "$HOOKDIR/kb-mail.sh" --project "$PROJECT" note </dev/null 2>/dev/null
     case $? in # 3: not reached, 124: kb_timeout ended it
       3 | 124) mkdir -p "$BRK_DIR" && _kb_now >"$_mail_down" ;;
@@ -688,7 +719,7 @@ else
   # It runs beside the note, bounded, and a failure costs nothing but a note that stays away.
   _reset=""
   if [ "$SRC" = compact ] && [ "$_worth_asking" = 1 ] && [ "${KB_PROMPT_RECALL:-1}" != 0 ] &&
-    [ -z "${KB_DIR:-}" ] && [ -z "${KB_MCP_URL:-}" ] && [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
+    [ "$_rest" = 1 ]; then
     kb_recall_ask reset 6 >/dev/null 2>&1 &
     _reset=$!
   fi
@@ -1011,6 +1042,7 @@ elif [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_TOKEN:-}" ]; then
     case "$STATUS" in 400 | 404 | 405 | 422)
       # A KB from before that endpoint, or one that takes it differently: search, and
       # write the lines here.
+      [ "$ASK" != prompt ] || kb_plain_prompt
       WHERE=/api/search
       ENC=$(printf '%s' "$QUERY" | kb_urlencode)
       # Float this project's own knowledge without hiding the rest, exactly as the

@@ -9,9 +9,7 @@
 #         * UserPromptSubmit: the probe carries the bearer (stdin config, never
 #           argv): ONE GET / with the credential, THEN POST /api/recall; nothing
 #           bearer-less reaches the server;
-#         * a GATED prompt (slash command, <12 chars, stopword-only, the same
-#           query inside the 600 s window) makes NO request at all: every gate
-#           sits before the probe;
+#         * a slash command, a task notice or a reminder alone makes no request;
 #         * SessionStart: the bearer-authenticated manifest fetch already proved
 #           this base reachable, so there is NO probe (manifest, then the
 #           recall); with KB_VERSION_CHECK=0 (no manifest) the authenticated
@@ -72,9 +70,8 @@ gated() { # prompt label
   assert_eq "0" "$(stub_total)" "$2: no request, not even the probe"
 }
 gated "/compact squeeze the context please" "slash command"
-gated "hi there" "short prompt (<12)"
-gated "Yes please review and update" "stopword-only prompt"
-gated "$Q" "the same query inside the 600 s window"
+gated "<task-notification>the build has ended</task-notification>" "task notice"
+gated "<system-reminder>the plan has changed</system-reminder>" "reminder alone"
 
 step "C. SessionStart: the authenticated manifest proved the base reachable -> no probe"
 stub_reset

@@ -33,22 +33,15 @@ handed an empty event anyway, so residual hits stay countable.
   again for five minutes. `KB_MAIL_NOTE=0` turns it off.
   `~/.claude/hooks/kb-mail.sh` itself is no hook: sessions run it
   (`kb-mail.sh --help`).
-- **Per-prompt recall** (`UserPromptSubmit`): on every substantive prompt, a KB
-  search seeded by THE PROMPT ITSELF is injected before Claude answers — so each
-  question is grounded in prior knowledge, not just the session opener. Noise
-  controls: slash commands and <12-char prompts skip; a CONTENT-WORD GATE skips
-  prompts made only of acknowledgements/stopwords/generic imperatives ("Yes
-  please review and update") — hybrid search would return k-best noise for
-  those; and a repeat of the same query within 10 min IN THE SAME SESSION is
-  suppressed (its hits are already in context). The suppression gate is keyed
-  per session (`session_id`) + project + query, in per-session state files, so a
-  different session, a different project, or `/clear` (a fresh session id) never
-  falsely suppresses recall. Disable with `KB_PROMPT_RECALL=0`.
-  Over REST the KB writes the whole text (`POST /api/recall`) and the hook prints
-  it as it is: one line a note, each note once in a session, and a line about
-  unread session mail. After a compaction the hook tells the KB that the session
-  has lost its notes (`reset`). With a KB that does not know the route it searches
-  by itself, as it does in the other modes.
+- **Per-prompt recall** (`UserPromptSubmit`): over REST the hook sends every prompt
+  to `POST /api/recall` except slash commands, task notices and reminders alone.
+  The KB writes the whole text, one line a note, each note once in a session.
+  Even a short or repeated prompt can bring a line about unread session mail.
+  After a compaction the hook tells the KB that the session has lost its notes
+  (`reset`). With a KB that does not know the route it searches by itself, as it
+  does in the other modes. For those searches it wants at least 12 characters
+  and two words outside its stop list, and skips the same query in the same
+  session and project for ten minutes. Disable with `KB_PROMPT_RECALL=0`.
   CONNECTOR mode is skipped here by default (a headless `claude -p` per prompt
   costs tokens + latency) — opt in with `KB_PROMPT_RECALL_CONNECTOR=1`. Both
   pre-brief and recall are the same script (`kb-session-brief.sh`), branching on
@@ -74,6 +67,7 @@ the message goes to the KB. That takes seconds, so the script starts itself agai
 seconds and at the latest about 30 s later (a minute where `KB_MAIL_URL` names a second address and
 neither answers): without those lines if the KB is not reached, and then the KB is not asked again
 for five minutes (`state/turn-note/down`). `~/.claude/hooks/notify.log` has a line for each push.
+After five failures in a row the next attended session says so once, until a push gets through.
 
 ## The four ways to send
 

@@ -22,6 +22,7 @@ The tests are therefore of three kinds:
 
 from __future__ import annotations
 
+import base64
 import fnmatch
 import hashlib
 import json
@@ -1100,6 +1101,98 @@ def _run_notify(home: Path, binp: Path, rec_dir: Path, event: dict):
     )
 
 
+@pytest.mark.parametrize("base", ["http://127.0.0.1:9", "https://localhost", "https://example.com"])
+def test_the_push_and_turn_note_ignore_curl_settings(tmp_path, base):
+    home, rec, binp = _notify_home(tmp_path)
+    claude = home / ".claude"
+    (claude / "notify.env").write_text(f"NTFY_URL={base}\nNTFY_TOPIC=test\nNTFY_MACHINE=box\n")
+    (claude / "kb-flush.env").write_text(f"KB_REST_URL={base}\n")
+    (claude / "kb-tokens.env").write_text(f"KB_TOKEN_ACME={FAKE_PROJECT_TOKEN}\n")
+    env = _recall_env(binp, rec, CURL_HOME=str(home), http_proxy="http://proxy.example.com")
+    event = {"hook_event_name": "Stop", "cwd": str(home)}
+    _run_hook(NOTIFY, event, home, env)
+    _run_hook(CONTRIB / "kb-mail.sh", event, home, env, ("--project", "acme", "turn"))
+    push, turn = _recorded(rec, "argv")
+    for command in (push, turn):
+        assert command.startswith("-q ") and "-K -" in command
+        assert ("--noproxy *" in command) == (base != "https://example.com")
+
+
+@pytest.mark.parametrize(
+    ("rc", "says", "attempts"),
+    [
+        (6, "http=000 sent=0", 2),
+        (7, "http=000 sent=0", 2),
+        (28, "http=000 sent=0", 2),
+        (28, "http=000 sent=83", 1),
+        (28, "", 1),
+    ],
+)
+def test_the_push_is_tried_again_only_if_it_did_not_arrive(tmp_path, rc, says, attempts):
+    """After a timeout the reply alone may be lost, and a second push would be one too many. A
+    server that was never reached has got nothing."""
+    home, rec, binp = _notify_home(tmp_path)
+    (binp / "curl").write_text(_RECORDING_CURL.replace("exit 0", f"printf '{says}'; exit {rc}"))
+    _run_notify(home, binp, rec, {"hook_event_name": "Stop", "cwd": str(home)})
+    calls = _recorded(rec, "argv")
+    assert len(calls) == attempts and all("--retry" not in call for call in calls)
+    assert f"push rc={rc} " in (home / ".claude/hooks/notify.log").read_text()
+
+
+def test_five_failed_pushes_warn_one_attended_session_until_a_push_gets_through(tmp_path):
+    home, rec, binp = _notify_home(tmp_path)
+    (home / ".claude/kb-flush.env").write_text("")
+    log = home / ".claude/hooks/notify.log"
+    event = _start(home) | {"source": "resume"}
+    failed = "09:00:00 push rc=22 http=403\n09:00:01 fired sid=other proj=acme\n"
+    for _ in range(2):
+        with log.open("a") as out:
+            out.write(failed * 4)
+        assert not _run_hook(BRIEF, event, home).stdout
+        with log.open("a") as out:
+            out.write(failed)
+        assert not _run_hook(BRIEF, event, home, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}).stdout
+        said = _run_hook(BRIEF, event, home).stdout
+        assert "403" in said and "~/.claude/notify.env" in said
+        assert not _run_hook(BRIEF, event, home).stdout
+        _run_notify(home, binp, rec, {"hook_event_name": "Stop", "cwd": str(home)})
+
+
+def test_one_push_when_the_worker_takes_the_event_as_the_parent_gives_up(tmp_path):
+    home, rec, binp = _notify_home(tmp_path)
+    claude = home / ".claude"
+    (claude / "kb-flush.env").touch()
+    (claude / "kb-tokens.env").touch()
+    (claude / "hooks/kb-mail.sh").write_text('echo "The build passed."\n')
+    # Let the late worker claim the event at the parent's first attempt to stop
+    # it or remove the file. Only the move back fails.
+    stubs = {
+        "mv": 'case "$2" in *.back) exit 1 ;; esac\ncommand -p mv "$@"',
+        "setsid": """
+trap 'exec "$@"' TERM
+while [ ! -e "$HOME/take" ] && [ "$SECONDS" -lt 5 ]; do sleep 0.02; done
+exec "$@"
+""",
+        "rm": """
+case "$*" in
+  */event.??????)
+    touch "$HOME/take"
+    while [ ! -s "$CURL_REC/.n" ] && [ "$SECONDS" -lt 5 ]; do sleep 0.02; done ;;
+esac
+command -p rm "$@"
+""",
+    }
+    for name, body in stubs.items():
+        stub = binp / name
+        stub.write_text(f"#!/usr/bin/env bash\n{body}\n")
+        stub.chmod(0o755)
+    event = {"hook_event_name": "Stop", "cwd": str(home), "last_assistant_message": "Done"}
+    result = _run_notify(home, binp, rec, event)
+    assert result.returncode == 0 and not result.stderr
+    (push,) = _recorded(rec, "stdin")
+    assert "The build passed." in push
+
+
 def _notify_message(rec_dir: Path) -> str:
     """The exact notification body, lifted back out of the configuration that curl was fed."""
     configs = _recorded(rec_dir, "stdin")
@@ -1831,6 +1924,34 @@ def _recall_env(binp: Path, rec_dir: Path, **kw: str) -> dict:
     env = {"PATH": f"{binp}:{os.environ.get('PATH', '')}", "CURL_REC": str(rec_dir)}
     env.update(kw)
     return env
+
+
+def test_rest_recall_asks_for_mail_even_at_a_short_or_repeated_prompt(tmp_path):
+    home, work = _recall_home(tmp_path)
+    (home / ".claude" / "kb-tokens.env").write_text(f"KB_TOKEN_RECALLPROJ={FAKE_PROJECT_TOKEN}\n")
+    rec = tmp_path / "rec"
+    mail = "[KB mail] 2 new messages.\n"
+    env = _recall_env(
+        _recall_curl(home, rec),
+        rec,
+        CURL_SEARCH_BODY=mail + "@kb-recall\n",
+        GIT_CEILING_DIRECTORIES=str(tmp_path),
+    )
+    for prompt in (
+        "how do we deploy",
+        "what is RRF?",
+        "پمپ کی حالت کیا ہے",
+        "پمپ کہاں ہے",
+        "<system-reminder>Read the plan.</system-reminder>\nwhy does it crash",
+        "continue",
+        "yes",
+        "yes",
+    ):
+        result = _run_hook(BRIEF, _prompt(prompt, work), home, env)
+        assert result.stdout == mail, prompt
+        sent = _recorded(rec, "stdin")[-1]
+        assert 'mailbox=-"' in sent
+        assert f'text_b64={base64.b64encode(prompt.encode()).decode()}"' in sent
 
 
 def _assert_ascii(text: str, what: str) -> None:
@@ -3491,12 +3612,11 @@ def test_the_finished_push_gives_up_inside_its_own_slot():
     Before it the hook may have waited in vain for the half that asks for a note."""
     text = NOTIFY.read_text()
     (push,) = [c for c in _executed_curl_commands(text) if " -K - " in c]
-    seconds, retries, pause, last_start = (
-        float(re.search(rf"--{flag} ([\d.]+)", push).group(1))
-        for flag in ("max-time", "retry", "retry-delay", "retry-max-time")
-    )
-    chain = seconds * (retries + 1) + pause * retries
-    assert seconds + pause < last_start, "a push that got no answer is tried again"
+    assert "--retry" not in push
+    seconds = float(re.search(r"--max-time ([\d.]+)", push).group(1))
+    attempts = re.search(r"for attempt in ([\d ]+); do", text).group(1).split()
+    pause = float(re.search(r"\) sleep ([\d.]+) ;;", text).group(1))
+    chain = seconds * len(attempts) + pause * (len(attempts) - 1)
     rounds, step = re.search(r"for _ in ([\d ]+); do\n.*\n\s+sleep ([\d.]+)", text).groups()
     chain += len(rounds.split()) * float(step)
     slot = _dispatcher_budgets()["Stop"]["notify-complete.sh"]

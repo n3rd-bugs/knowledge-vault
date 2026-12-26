@@ -5,6 +5,7 @@ database; the words are invented, only the sentences of the program are real.
 
 from __future__ import annotations
 
+import base64
 import re
 import time
 from pathlib import Path
@@ -13,6 +14,16 @@ import pytest
 
 from kbcore import program_text, recall_topic
 from kbcore.program_text import about, asked, inner
+from tests.test_capture_funnel import (
+    _NO_NOTE,
+    BRIEF,
+    _prompt,
+    _recall_curl,
+    _recall_env,
+    _recall_home,
+    _recorded,
+    _run_hook,
+)
 
 ROW = "Row 7 is missing in the pump table."
 MARKER = "<artifact-content-authored-by-others/>"
@@ -308,14 +319,28 @@ def test_a_note_about_anything_else_is_not(title, body):
     assert about(title, body) is None
 
 
-@pytest.mark.parametrize("marked", [300, 3_700, 4_100, 20_000])
-def test_a_question_behind_many_marked_lines_is_found_as_the_hook_sends_it(marked):
-    """Of a prompt of more than 4,000 characters it sends the beginning and the end."""
+@pytest.mark.parametrize(
+    ("marked", "after"),
+    [
+        (300, ""),
+        (3_700, ""),
+        (4_100, ""),
+        (20_000, ""),
+        pytest.param(4_000, _reminder("a" * 1100) + "\n", id="long reminder"),
+    ],
+)
+def test_a_question_behind_many_marked_lines_is_found_as_the_hook_sends_it(tmp_path, marked, after):
+    home, work = _recall_home(tmp_path)
+    rec = tmp_path / "rec"
+    env = _recall_env(_recall_curl(home, rec), rec, CURL_SEARCH_BODY=_NO_NOTE)
     code = ("flow = float(row)\n" * 2_000)[:marked]
     where = "<ide_selection>The user selected the lines 1 to 9 from /work/pumps.py:\n"
     may = "\n\nThis may or may not be related to the current task.</ide_selection>\n"
-    prompt = f"{where}{code}{may}{ROW}"
-    sent = prompt if len(prompt) <= 4_000 else f"{prompt[:2_999]}\n{prompt[-1_000:]}"
+    prompt = f"{where}{code}{may}{after}{ROW}"
+    _run_hook(BRIEF, _prompt(prompt, work), home, env)
+    field = re.search(r'text_b64=([^"]+)', _recorded(rec, "stdin")[-1])
+    sent = base64.b64decode(field[1]).decode()
+    assert len(sent) <= 4_000 and sent.endswith(f"</ide_selection>\n{after}{ROW}")
     assert program_text.asked(sent) == ROW
 
 
@@ -334,7 +359,7 @@ def test_a_question_behind_many_marked_lines_is_found_as_the_hook_sends_it(marke
         "continue with step 2.5",
         "start with phase 12",
         "pause at a stable checkpoint",
-        "fix it please",  # behind marked lines the hook lets it pass: it counts their words too
+        "fix it please",
         "explain this",
         "can you test and simplify that?",
         "fix it and deploy",
@@ -383,8 +408,7 @@ def test_one_word_that_names_a_thing_is_enough(prompt):
 
 
 def test_the_list_of_the_hook_is_in_the_list_of_the_server():
-    """The hook asks for no notes when a prompt has fewer than two words outside its list. The
-    server has a copy of that list, and a word that is added there belongs here too."""
+    """Plain search needs two words outside the hook's list. The server knows those words too."""
     hook = Path(__file__).parents[1] / "contrib/claude/kb-session-flush/kb-session-brief.sh"
     listed = re.search(r"case \"\$W\" in\s*'' \|(.*?)\) ;;", hook.read_text(), re.DOTALL)
     words = set(re.findall(r"\w+", listed[1]))

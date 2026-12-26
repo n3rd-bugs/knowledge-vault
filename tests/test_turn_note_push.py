@@ -210,7 +210,7 @@ def test_the_project_is_the_one_that_the_session_belongs_to(pc, ollama, phone):
     elsewhere = pc.home / "somewhere-else"
     elsewhere.mkdir()
     (pc.state / "s1.project").write_text("trader\tcwd\n")
-    pc.ends(where=elsewhere)
+    pc.ends(where=elsewhere, KB_MAIL_PROJECT="other", KB_MAIL_LABEL="other")
     assert phone.push()[1].startswith(NOTE)
 
 
@@ -343,7 +343,7 @@ def test_without_a_key_of_its_project_a_session_is_announced(pc, ollama, phone):
     """And the next turn of a project that has one gets its note."""
     other = pc.home / "other-work"
     other.mkdir()
-    pc.ends(where=other)
+    pc.ends(where=other, KB_MAIL_PROJECT="trader", KB_MAIL_LABEL="other")
     assert phone.push()[0] == "Claude finished - other-work @ box"
     assert not ollama.asked
     pc.ends()
@@ -460,7 +460,7 @@ def test_a_push_that_arrives_at_the_second_attempt_is_no_failure(pc, ollama, pho
     pc.ends(KB_TURN_NOTE="0")
     assert _plain(phone.push())
     (_, said) = (pc.hooks / "notify.log").read_text().splitlines()
-    assert "push rc=0 " in said and "error: 502 http=200" in said
+    assert said.endswith("push rc=0 http=200")
 
 
 def test_a_failing_push_is_written_down(pc, ollama, phone):

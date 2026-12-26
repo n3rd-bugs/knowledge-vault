@@ -194,19 +194,25 @@ def test_it_is_the_last_paragraph_of_the_start_text_and_comes_without_mail_too(a
         answer = client.post("/api/recall", data=fields)
         assert (answer.status_code, answer.text) == (200, "\n@kb-recall\n")
 
-    def start_text() -> str:
-        answer = client.get("/api/mail/note", params={"project": "trader"})
+    def start_text(**fields: str) -> str:
+        answer = client.get("/api/mail/note", params={"project": "trader", **fields})
         assert answer.status_code == 200
         return answer.text.removesuffix("\n@kb-mail\n")
 
     about_mail = start_text()
     assert about_mail.startswith("[KB mail]")
+    assert start_text(session="s-1", source="compact") == about_mail
     compacted("s-1")
-    assert start_text() == f"{about_mail}\n\n{ASKED}"
-    assert start_text() == about_mail
+    assert start_text(session="s-2", source="startup") == about_mail
+    assert start_text(session="s-2", source="compact") == about_mail
+    assert start_text(session="s-1", source="resume") == about_mail
+    assert _counted() == {}
+    assert start_text(session="s-1", source="compact") == f"{about_mail}\n\n{ASKED}"
+    assert start_text(session="s-1", source="compact") == about_mail
+    assert _counted() == {"save_request:trader": (1, 0)}
     monkeypatch.setattr(settings, "kb_mail_hourly_limit", 0)  # mail is switched off
     compacted("s-2")
-    assert start_text() == ASKED
+    assert start_text() == ASKED, "a hook without a session id"
     assert start_text() == ""
 
 
@@ -225,10 +231,12 @@ def test_the_hook_brings_it_after_a_compaction_and_at_no_other_start(pc, srv, mo
         until = time.monotonic() + 7
         while not reported and time.monotonic() < until:
             time.sleep(0.01)
-        return save_request.lines(project)
+        return ""
 
+    assert _start(pc, "compact", "other", CLAUDE_CODE_SESSION_ATTENDED="0") == ""
     for source in ("startup", "clear", "resume", "fork"):
         assert "just compacted" not in _start(pc, source)
+    reported.clear()
     with monkeypatch.context() as patient:
         patient.setattr(mail_note, "MORE", (in_the_end,))
         for box, session in ((pc, "s-1"), (srv, "s-1"), (pc, "s-2")):

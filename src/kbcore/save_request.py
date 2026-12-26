@@ -4,10 +4,8 @@ Right after it a session still knows the best of what it found out, and soon it 
 owner names the projects in ``KB_SAVE_REQUEST_PROJECTS``; as long as that is empty, nothing here
 does anything.
 
-The start text (:mod:`kbrest.mail_note`) is asked for without a session and without a reason. But
-after a compaction the start hook also reports the session (:func:`kbcore.recall.recall`), with
-the same token and at the same moment. So the start text that such a token asks for within a few
-seconds is the one of that session. If the report comes second, this one request is lost.
+The start hook reports the compaction and asks for the start text at the same time. If the
+report comes second, this request is lost.
 
 All of it is in memory only: after a restart of the server a session may be asked once more.
 """
@@ -21,7 +19,7 @@ from collections import OrderedDict
 from kbcore import scope, tool_calls
 from kbcore.config import settings
 
-#: So long after its report a session is taken for the one that asks for the start text.
+#: The two calls of one start arrive close together.
 SOON_SECONDS = 15
 #: A long session is compacted again and again.
 AGAIN_SECONDS = 6 * 3600
@@ -55,12 +53,14 @@ class _Sessions:
                 self._compacted.move_to_end(who)
                 _forget(self._compacted, SOON_SECONDS)
 
-    def ask(self, caller: tuple[str, str]) -> bool:
-        """Whether a session with this token and project is to be asked now. It says so once."""
+    def ask(self, caller: tuple[str, str], session: str | None) -> bool:
         with self._lock:
             _forget(self._compacted, SOON_SECONDS)
-            who = next((one for one in self._compacted if one[:2] == caller), None)
-            if who is None:
+            if session is None:  # Older hooks name only the project.
+                who = next((one for one in self._compacted if one[:2] == caller), None)
+            else:
+                who = (*caller, session)
+            if who is None or who not in self._compacted:
                 return False
             self._asked[who] = self._compacted.pop(who)
             _forget(self._asked, AGAIN_SECONDS)
@@ -85,9 +85,11 @@ def compacted(project: str, session: str) -> None:
         _sessions.compacted((who.name, name, session))
 
 
-def lines(project: str) -> str:
+def lines(project: str, session: str | None = None, source: str = "") -> str:
     """The request, if the start text is for a session that was compacted just now."""
-    if not _sessions.ask((scope.current().name, project.lower())):
+    if session is not None and source != "compact":
+        return ""
+    if not _sessions.ask((scope.current().name, project.lower()), session):
         return ""
     tool_calls.note(f"{COUNTED}{project.lower()}", failed=False)
     return _LINES

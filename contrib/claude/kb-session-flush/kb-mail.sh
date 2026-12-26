@@ -207,7 +207,10 @@ call_one() {
   local base=$1 method=$2 path=$3 out opts=(-sS)
   shift 3
   [ "$method" = GET ] && opts+=(-G)
-  case "$base" in http://*) opts+=(--noproxy '*') ;; esac # never hand the token to a proxy
+  case "$base" in
+    http://* | https://localhost | https://localhost[:/]* | \
+    https://127.0.0.1 | https://127.0.0.1[:/]*) opts+=(--noproxy '*') ;;
+  esac
   out=$(
     {
       # IPv4, like the KB session hooks: some networks offer IPv6 that leads nowhere.
@@ -217,7 +220,7 @@ call_one() {
         printf 'data-urlencode = "%s=%s"\n' "$1" "${v//\"/\\\"}"
         shift 2
       done
-    } | curl -K - "${opts[@]}" --max-time "$LIMIT" \
+    } | curl -q -K - "${opts[@]}" --max-time "$LIMIT" \
       -w '\n%{http_code}' "$base/api/mail$path" 2>/dev/null
   ) || out=$'\n000' # any curl failure, a cut answer included, is no answer
   HTTP=${out##*$'\n'}
@@ -334,6 +337,9 @@ warn_shared() {
 case "$CMD" in
   whoami | peers | sent) call GET "/$CMD" "${me[@]}"; finish ;;
   note)
+    if [ -n "${KB_NOTE_SOURCE+x}" ]; then
+      me+=(session "${KB_NOTE_SESSION:-}" source "$KB_NOTE_SOURCE")
+    fi
     call GET /note "${me[@]}"
     [ "$CODE" = 200 ] || fail
     [ -n "$RESP" ] || exit 0

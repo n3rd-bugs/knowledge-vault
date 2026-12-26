@@ -550,7 +550,9 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    Before each project both scans ask whether the run must stop; what they do not reach comes on the next night.
    What the owner answered in a dialog (§7.2) is in neither scan.
 3. Review queue: close what no longer applies, suggest keep or reject, apply rejections after a waiting time,
-   let old rows expire. All of it can be undone. Neither side of an open contradiction is retired this way, nor
+   let old rows expire. All of it can be undone. Quiet expiry reopens a row if its note is still active and
+   unverified and took a place in a result or prompt after the close. The report counts both sweeps separately,
+   each with the same cap. Neither side of an open contradiction is retired this way, nor
    the copy that one of them was folded into. The suggestions go first to items that the second judge found
    unsupported (at most half of a batch), then to items that a session was shown, the latest first, then to the
    oldest. The model is told about the judge's doubt; nothing is hidden or rejected because of it.
@@ -620,29 +622,40 @@ in the last 30 days, so what the sessions see most waits for the owner. When the
 triage" to Claude Code or Codex, whose instructions are the skills `contrib/claude/kb-triage` and
 `contrib/codex/kb-triage`; the KB calls no such model itself. The model that judges can do little else, because a note
 could talk it into something: in Claude Code it is an agent that reads files and writes nothing but the answer, in Codex
-a second Codex without a shell, if one can be started. `kb review batch` writes up to `KB_REVIEW_BATCH_MAX` (200)
+a second Codex without a shell. If that fails, the session stops and says so. It asks the owner after every batch,
+stops after three and says what share of the places they freed. It goes on only if the owner asks.
+`kb review batch` writes up to `KB_REVIEW_BATCH_MAX` (200)
 machine notes into a private text, the most shown first, each with its quote and at most two close notes of its
 project that are confirmed or older. Left out are the sides of an open contradiction, what the night takes out itself,
 and notes that quote a question of the search test. One row in ten is settled already and has a known answer, which
 nothing in the text shows: the note is of the last 90 days, and a person, an earlier batch or the local model decided.
 Claude may see every project, Codex only those in `KB_REVIEW_CODEX_PROJECTS` (default none, `*` = all).
-A batch changes no note, and keeps its rows for a day. One that was left without an answer is handed out again; when
-the command or the owner (`--refuse`) refuses an answer, the notes are free again after that day.
+A batch gets a code that no row carries yet. It changes no note and keeps its rows for a day. In that time the
+night neither rejects nor expires a row that still waits for a verdict. A batch left without an answer is handed
+out again. When the command or the owner (`--refuse`) refuses an answer, the notes are free again after that day.
 
 `kb review verdicts` takes the answer (`review_verdicts.py`): without `--apply` it only says what would go, how often
-that was shown, and how the known answers came out. *keep* closes the row, and the note stays unverified. *noise*,
+that was shown, and how the known answers came out. It prints a check word for the batch code, the model and the
+checked verdicts in row order. Use `--apply --check WORD` to carry it out, with the same word after a cut.
+*keep* closes the row, and the note stays unverified. *noise*,
 *wrong* and *old* archive the note, *dup* folds it into the close one, with the word and the reason kept on the row.
 *confirm*, at most five times, leaves the row open until the owner settles it (`kb review list --show confirm`). No
-word confirms a note. An answer is refused as a whole when it throws out 70 % of the known notes that a person or an
-earlier batch had kept, and at least three of them, or when more than one line in ten says nothing usable. Where fewer
-than three such notes stand in a batch, as in the first one, nothing refuses a bad reader. The command says so, and also
-when half of them or more are thrown out: a reader that reads nothing gets through in one of four batches.
+word confirms a note. The command refuses the whole answer if two rows of the batch have the same number, a number
+has more than nine digits or more than one line in ten says nothing usable. Every line with a repeated number counts
+as unusable. It also refuses an answer that throws out 70 % of the known notes that a person or an earlier batch
+had kept, and at least three of them. It warns when there are fewer than three such notes or the reader throws out
+at least three and at least half. It also warns when the reader keeps at least 80 % of six or more notes that
+a person or an earlier batch turned down.
 `kb review undo-auto --batch CODE` takes a batch back, and `kb review batches` lists them all with what each one
-freed. A batch may be carried out while the nightly pass runs: the two do not want the same rows, and each row is
+freed. Both the result and the list count the notes still waiting that were shown in the last 30 days and give their
+share of all places in those days. A batch may be carried out while the nightly pass runs, and each row is
 checked again when it is changed.
 
 `kb_review_batch` and `kb_review_verdicts` do the same over MCP, for the owner only (`tools_batches.py`): the chat reads
-the text itself, at most 100 notes at a time. A client whose name is not Claude's gets no more than Codex may see.
+the text itself, at most 100 notes at a time. After the owner's yes it sends the same answer with `apply=true` and
+the preview word in `check`. The triage prompt allows promotion only for notes the owner names one by one for that
+purpose in the chat. A yes to a batch never confirms a note.
+A client whose name is not Claude's gets no more than Codex may see.
 The containers do not have the questions of the search test, so the project `kb-system` is left out there.
 
 ### 7.5 Repository documents (`reposcan.py`)

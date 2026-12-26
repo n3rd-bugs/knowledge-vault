@@ -189,6 +189,9 @@ def test_triage_review_prompt_walks_resolutions():
     text = _prompt("triage-review", {})
     assert "kb_review_list" in text and "kb_review_resolve" in text
     assert "promote" in text and "reject" in text and "supersede" in text
+    assert "only for notes the owner names one by one for promotion in this chat" in text
+    assert "promote" not in text.split("\n3. ")[1].split("\n4. ")[0]
+    assert "Approving a batch never approves promotion" in text
 
 
 # --- TASK 4: MCP resources ----------------------------------------------------

@@ -114,7 +114,7 @@ def test_a_stored_verdict_names_the_model_that_gave_it():
 
 
 def test_a_line_that_cannot_be_used_leaves_only_its_own_row_open():
-    for n in range(45):
+    for n in range(50):
         note(f"n{n}")
     code = _batch()
     qids = {stamp["n"]: stamp["qid"] for stamp in stamps(code).values()}
@@ -170,7 +170,7 @@ def test_an_answer_for_something_else_or_without_sense_changes_nothing():
         ("1 keep", 'no line "batch CODE"'),
         (good.replace(code, "000000"), "there is no batch 000000"),
         (f"{good}\n10 keep", f"number 10, but batch {code} has the numbers 1 to 9"),
-        (f"{good}\n{'9' * 5000} keep", "the number 999999999, but"),
+        (f"{good}\n{'9' * 5000} keep", "more than nine digits"),
         (f"batch {code}\n```", "no verdicts"),
         (good.replace("\n1 keep", "\n1 perhaps"), "1 of the 9 lines .* for example '1 perhaps'"),
         (f"{good}\nthat is all\nreally", "2 of the 11 lines .* for example 'that is all'"),
@@ -181,6 +181,29 @@ def test_an_answer_for_something_else_or_without_sense_changes_nothing():
         review_verdicts.check(good, "aaaaaa")
     review_verdicts.check(f"{good}\nthat is all")  # one line in ten may say nothing
     assert everything() == before
+
+
+@pytest.mark.parametrize(
+    ("number", "why"), [("0000000010", "more than nine digits"), ("1", "10 of the 11 lines")]
+)
+def test_repeated_lines_cannot_hide_a_bad_number(number, why):
+    note("one")
+    note("two")
+    code = _batch()
+    before = everything()
+    with pytest.raises(InvalidOperation, match=why):
+        carried_out(f"batch {code}\n" + "2 keep\n" * 10 + f"{number} noise: empty")
+    assert everything() == before
+
+
+def test_two_rows_with_the_same_number_refuse_the_answer():
+    _item, first = note("first")
+    _item, second = note("second")
+    code = _batch()
+    with db.transaction() as conn:
+        review_batch.stamp_rows(conn, code, {first: {"n": 1}, second: {"n": 1}})
+    with pytest.raises(InvalidOperation, match="same number"):
+        review_verdicts.check(f"batch {code}\n1 noise: empty")
 
 
 def test_a_batch_takes_one_answer_and_for_a_week():
@@ -268,6 +291,28 @@ def test_a_reader_that_throws_out_most_of_what_a_person_kept_is_refused(
         qid = stamps(code)[item]["qid"]
         assert set(row(qid)[1]) == {"rejected_count", "promoted", "batches"} and row(qid)[0]
     assert all(row(stamps(code)[item]["qid"])[0] for item in opened)
+
+
+@pytest.mark.parametrize("kept", [4, 5, 6])
+def test_a_reader_that_keeps_most_known_rejects_gets_a_warning(kept, monkeypatch):
+    monkeypatch.setattr(review_batch, "KNOWN_ONE_IN", 2)
+    gone = [note(f"earlier {n}")[0] for n in range(3)]
+    carried_out(answer(_batch(), others="noise: empty"))
+    for n in range(3):
+        item, qid = note(f"rejected {n}")
+        review.reject(qid)
+        gone.append(item)
+    for n in range(14):
+        review.promote(note(f"confirmed {n}")[1])
+    for n in range(20):
+        note(f"open {n}")
+    code = _batch()
+    words = dict.fromkeys(gone[kept:], "noise: empty")
+    todo = review_verdicts.plan(review_verdicts.check(answer(code, words)), "sonnet")
+    warning = f"It kept {kept} of 6 notes"
+    assert (warning in review_batch_report.preview(todo)) == (kept >= 5)
+    assert review_verdicts.apply(todo) == 0
+    assert (warning in review_batch_report.result(code)) == (kept >= 5)
 
 
 @pytest.mark.parametrize("size", [50, USUAL])
@@ -661,6 +706,30 @@ def test_the_night_asks_the_local_model_nothing_about_a_judged_note():
     assert asked == {qid for _item, qid in notes.values()}
     carried_out(text)
     assert triage_rest.pending_triage(100) == []
+
+
+def test_the_night_waits_for_a_batch_for_one_day():
+    item, reject = note("reject")
+    _other, quiet = note("quiet")
+    code = _batch()
+    verdict(reject, "reject_noise")
+    verdict(quiet, "keep")
+    with db.transaction() as conn:
+        conn.execute("UPDATE review_queue SET created_at = now() - interval '31 days'")
+    handed_out(code, hours_ago=23)
+    assert review_apply.auto_apply_rejects(dry_run=True)["applied_noise"] == 0
+    assert review_expire.expire_quiet_rows(30, dry_run=True)["expired"] == 0
+
+    # Even if the night picked both rows before the batch reserved them.
+    assert review_apply._claim(reject, {}) is None
+    with db.transaction() as conn:
+        values = {"ids": [quiet], "days": 30, "at": datetime.now(UTC).isoformat()}
+        assert not conn.execute(review_expire._CLOSE_SQL, values).fetchall()
+    assert status(item)[0] == "active" and not row(quiet)[0]
+
+    handed_out(code, hours_ago=25)
+    assert review_apply.auto_apply_rejects()["applied_noise"] == 1
+    assert review_expire.expire_quiet_rows(30)["expired"] == 1
 
 
 def test_a_note_worth_a_yes_does_not_expire():

@@ -6,8 +6,8 @@ description: Work through the review queue of the Knowledge Vault (KB) in batche
 # Do the triage
 
 Every night a small local model takes notes from the user's sessions. The ones that sessions are shown most often
-wait for the user, because the nightly pass leaves alone what somebody read lately. Here you judge them, up to 200 at
-a time. You can keep a note or take it out. You never confirm one, and nothing is deleted.
+wait for the user, because the nightly pass leaves alone what somebody read lately. A second Codex judges them, up to
+200 at a time. It can keep a note or take it out. It never confirms one, and nothing is deleted.
 
 This runs on the KB's own server. Every command starts with `uv run --directory ~/kb/repo`, for example
 `uv run --directory ~/kb/repo kb review batch --for codex`. If `~/kb/repo` is not there, say so and stop. The commands
@@ -23,37 +23,29 @@ of them, and stop. Never change that file yourself, and never use `--for claude`
    path for its `answer:`, and a command after `judge:`. It changes no note. If a batch was left on another day, it
    goes on with that one by itself; if it says "it is judged", go to step 3.
 2. **Run the command after `judge:`** as it was printed, also outside of the sandbox. A second Codex reads the text
-   there, without a shell and with no right to change anything, and its answer goes into the file. If that does not
-   work, judge the notes yourself: read the text in parts (`sed -n '1,250p' TEXT`, then `'251,500p'`, and so on) to the
-   last number that its beginning names, and hand in the answer on stdin. The beginning says how to judge, and what the
-   answer looks like:
-
-   ```bash
-   uv run --directory ~/kb/repo kb review verdicts - --by codex <<'END'
-   batch 7f3a12
-   1 keep
-   2 noise: says nothing
-   END
-   ```
-
+   there, without a shell and with no right to change anything, and its answer goes into the file. If the second
+   Codex fails, stop and tell the user that the separate judge failed. Never read the text or write verdicts in
+   this session.
 3. **`kb review verdicts CODE --by codex`** says what the answer would do, and changes nothing. Show the user these
-   lines and ask what to do. Ask it for every batch, also after a yes to the one before, because each costs tokens:
-   - carry it out and go on: the same command with `--apply`, then step 1 for the next batch;
-   - carry it out and stop: the same command with `--apply`;
-   - do not carry it out: the same command with `--refuse`. Nothing is changed then, and this batch does not come
-     back. Ask whether to go on with the next one.
+   lines and ask whether to carry it out. Ask for every batch, also after a yes to the one before. For the first
+   two batches, ask at the same time whether to go on to step 1 for the next one or stop.
+   - To carry it out, run the same command with `--apply --check WORD` using the word from the preview.
+   - If the user says no, run it with `--refuse`. Nothing is changed then, and this batch does not come back.
 
-**Refused** means that nothing was changed. Judge the same text once more, with more care. If that is refused as well,
-stop and tell the user what the line says. Its notes come back in another batch after a day.
+If the check word does not match, show a fresh preview and ask again.
 
-**Stop** when the user says so, when `kb review batch --for codex` has nothing to judge, or when the notes that a batch
-turned down took less than 1 % of the places: then it is enough for this week.
+**Refused** means that nothing was changed. Repeat step 2 once. If that answer is refused as well, stop and tell the user
+what the line says. Its notes come back in another batch after a day.
+
+**Stop** after three batches, or sooner if the user says so or `kb review batch --for codex` has nothing to judge.
+Go on after three only if the user asks.
 
 ## At the end, in plain words
 
 Add up the batches of this session and say, in the user's language and in about three lines:
 
-1. How many notes were read, kept and turned down, and how many are left.
+1. How many notes were read, kept and turned down, and what share of the places the batches freed. Add the
+   shares of the batches carried out in this session.
 2. How many notes are worth a yes, and that `kb review list --show confirm` lists them. Do not run it yourself: it
    shows notes of every project.
 3. How to take it back: `kb review undo-auto --batch CODE`, with the code of each batch.

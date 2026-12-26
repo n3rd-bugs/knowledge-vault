@@ -511,5 +511,5 @@ def test_mcp_dismiss_itemless_row_and_bulk_apply_triage(kb):
 def test_toolset_version_bumped_for_new_tool():
     from kbmcp import KB_TOOLSET_VERSION
 
-    # kb_review_batch and kb_review_verdicts are new
-    assert KB_TOOLSET_VERSION == "2026-12-30"
+    # kb_review_verdicts takes the check word from the preview.
+    assert KB_TOOLSET_VERSION == "2026-12-31"

@@ -124,12 +124,13 @@ def sql_closed_by_hand(detail: str = "rq.detail") -> str:
     """For a RESOLVED row: "no automation closed it".
 
     An ``auto_resolution`` stamp names what closed the row, with two exceptions: one that was
-    undone, and one that only marks an open row (a verdict sent back for a new one, or one
+    reopened, and one that only marks an open row (a verdict sent back for a new one, or one
     that nothing can resolve). A person who then rejects the row leaves such a stamp as it is.
     The moot sweep keeps ``undone_at`` in its own stamp; there it is the sweep that closed it."""
     kind = f"{detail}->'auto_resolution'->>'kind'"
     return (
         f"({kind} IS NULL OR {kind} IN ('triage_invalidated', 'triage_unresolvable') "
+        f"OR {detail}->'auto_resolution'->>'shown_again' IS NOT NULL "
         f"OR ({kind} <> 'item_retired' AND {detail}->'auto_resolution'->>'undone_at' IS NOT NULL))"
     )
 
@@ -149,3 +150,11 @@ def sql_worth_a_yes(detail: str = "rq.detail") -> str:
     """Null-safe "a strong model would confirm the note": such a row waits for the owner
     (:mod:`kbcore.review_verdicts` sets the mark)."""
     return f"COALESCE({detail} ? 'confirm', false)"
+
+
+def sql_batch_reserved(*, unanswered: bool = False) -> str:
+    """Other batches wait a day. The night waits only while the reader owes a verdict."""
+    pending = "AND NOT (b.value ? 'verdict' OR b.value ? 'done')" if unanswered else ""
+    return f"""EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
+                       WHERE (b.value->>'at')::timestamptz > now() - interval '24 hours'
+                       {pending})"""

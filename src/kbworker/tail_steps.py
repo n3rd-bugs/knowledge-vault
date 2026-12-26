@@ -108,6 +108,7 @@ def quiet_expire_step(counts: dict[str, Any], stop: StopCheck | None = None) -> 
         return 0
     result = review_expire.expire_quiet_rows(settings.kb_review_expire_days)
     counts["quiet_expiry_counts"] = {k: v for k, v in result.items() if k != "sample"}
+    counts["review_reopened"] = review_expire.reopen_shown_rows()
     expired = int(result.get("expired", 0))
     if expired or result.get("eligible_remaining"):
         logger.info("quiet expiry: %d row(s) closed (%s)", expired, counts["quiet_expiry_counts"])

@@ -23,13 +23,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from typer.testing import CliRunner
 
-from kbcore import db, review_auto, review_expire, review_triage
+from kbcore import db, review, review_auto, review_batch, review_expire, review_triage
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.items import log_access
 from kbcore.review import queue_review
-from kbworker import tail_steps
+from kbworker import digest, tail_steps
+from tests.review_batch_notes import shown
 
 runner = CliRunner()
 
@@ -196,6 +197,43 @@ def test_a_recalled_item_still_protects_its_row(kb):
     assert review_expire.expire_quiet_rows(30)["expired"] == 1
     assert _open(used), "an item that was recalled must be reviewed by a human"
     assert not _open(quiet)
+
+
+def test_the_night_reopens_quiet_rows_shown_after_expiry_once(kb, monkeypatch):
+    since = datetime.now(UTC) - timedelta(minutes=1)
+    undone, q_undone = _aged_triaged("undone", 100)
+    review_expire.expire_quiet_rows(30)
+    assert review_expire.undo_quiet_expiry(since) == [q_undone]
+    review.resolve_review(q_undone)
+    log_access(undone, "rest.search")
+
+    first, q_first = _aged_triaged("first", 90)
+    next_item, q_next = _aged_triaged("next", 80)
+    other, q_other = _aged_triaged("other", 70)
+    assert review_expire.expire_quiet_rows(30)["expired"] == 3
+    before = _row(q_first)[1]
+    shown(first, times=10, days_ago=0)
+    log_access(next_item, "mcp.kb_search")
+    log_access(other, "mcp.kb_get")
+    shown(other, days_ago=1)
+
+    monkeypatch.setattr(settings, "kb_review_expire_cap", 1)
+    assert review_expire.reopen_shown_rows(dry_run=True) == 1
+    assert _row(q_first) == (True, before)
+    counts = {}
+    assert tail_steps.quiet_expire_step(counts) == 0
+    assert "rows reopened after a note was shown: 1" in digest.digest_lines(counts)
+    resolved, detail = _row(q_first)
+    assert not resolved and not _open(q_next)
+    assert detail["auto_resolution"].pop("shown_again")
+    assert detail == before
+    assert [(r.qid, r.shown) for r in review_batch.waiting()] == [(q_first, 10)]
+    assert review_expire.expire_quiet_rows(30)["expired"] == 0
+    review.resolve_review(q_first)
+    assert review_expire.reopen_shown_rows() == 1 and _open(q_next)
+    assert review_expire.reopen_shown_rows() == 0
+    assert not any(_open(q) for q in (q_first, q_other, q_undone))
+    assert review_expire.undo_quiet_expiry(since, dry_run=True) == [q_other]
 
 
 def test_the_item_is_never_touched(kb):

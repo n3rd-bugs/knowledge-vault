@@ -51,6 +51,16 @@ def _opened(*argv: str) -> tuple[str, Path, Path]:
     return re.match(r"batch ([0-9a-f]{6})", out).group(1), file_in(out), file_in(out, "answer")
 
 
+def _check(preview: str) -> str:
+    return re.search(r"--check ([0-9a-f]{8})$", preview).group(1)
+
+
+def _apply(code: str, by: str, *, exit_code: int = 0) -> str:
+    args = ("verdicts", code, "--by", by)
+    word = _check(kb_review(*args))
+    return kb_review(*args, "--apply", "--check", word, exit_code=exit_code)
+
+
 def _five_notes() -> dict[str, tuple[int, int]]:
     """An empty note that was shown most, a note and its copy, one worth a yes, and one that a
     person confirmed long ago."""
@@ -82,7 +92,9 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
     code, text, reply = _opened("--n", "10")
     reply.write_text(answer(code, _words(notes)))
     before = everything()
-    assert kb_review("verdicts", code, "--by", "Sonnet").splitlines() == [
+    preview = kb_review("verdicts", code, "--by", "Sonnet")
+    word = _check(preview)
+    assert preview.splitlines() == [
         f"batch {code}, judged by sonnet: 4 notes. Dry run, nothing is changed.",
         "2 would go (noise 1, copies 1). They took 4 of the 14 places in the last 30 days (28.6%).",
         '  3x acme "note empty" noise: says nothing',
@@ -90,11 +102,12 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
         "1 would be kept. Worth your yes: 1.",
         "Known answers: a person's 1 of 1 kept",
         TOO_FEW,
-        f"carry it out with: kb review verdicts {code} --by sonnet --apply",
+        f"carry it out with: kb review verdicts {code} --by sonnet --apply --check {word}",
     ]
     assert everything() == before and text.is_file() and reply.is_file()
 
-    assert kb_review("verdicts", code, "--by", "sonnet", "--apply").splitlines() == [
+    done = kb_review("verdicts", code, "--by", "sonnet", "--apply", "--check", word)
+    assert done.splitlines() == [
         f"take this batch back with: kb review undo-auto --batch {code}",
         f"batch {code} is done: sonnet read 4 notes.",
         "kept 1, turned down 2 (noise 1, copies 1), worth your yes 1.",
@@ -102,7 +115,7 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
         "The notes turned down took 4 of the 14 places in the last 30 days (28.6%).",
         "Known answers: a person's 1 of 1 kept",
         TOO_FEW,
-        "Left to judge: 0 notes, 0 of them shown in the last 30 days.",
+        "Shown notes waiting: 0. They took 0 of the 14 places in the last 30 days (0.0%).",
         f"Take it back with: kb review undo-auto --batch {code}",
     ]
     assert status(notes["empty"][0])[0] == "archived" and not text.exists() and not reply.exists()
@@ -110,6 +123,24 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
 
     kb_review("undo-auto", "--batch", code)
     assert status(notes["empty"][0])[0] == "active" and not row(notes["useful"][1])[0]
+
+
+def test_only_the_answer_in_the_preview_can_be_carried_out():
+    note("one")
+    note("two")
+    code, _text, reply = _opened()
+    reply.write_text(answer(code))
+    args = ("verdicts", code, "--by", "sonnet")
+    word = _check(kb_review(*args))
+    before = everything()
+    assert "Look at the preview first" in kb_review(*args, "--apply", exit_code=1)
+    reply.write_text(f"batch {code}\n2 keep\n1 keep")
+    assert _check(kb_review(*args)) == word
+    assert _check(kb_review("verdicts", code, "--by", "opus")) != word
+    reply.write_text(f"batch {code}\n1 noise: empty\n2 keep")
+    out = kb_review(*args, "--apply", "--check", word, exit_code=1)
+    assert "Look at the preview first" in out and reply.is_file()
+    assert everything() == before
 
 
 def test_the_dry_run_names_the_twenty_that_were_shown_most():
@@ -142,14 +173,14 @@ def test_an_answer_may_come_from_a_file_or_from_the_command_before_it(tmp_path):
     assert f"kb review verdicts {code} --by codex --apply" in out, "nothing to send again"
     assert reply.read_text().startswith(f"batch {code}\n")
     assert reply.stat().st_mode & 0o777 == 0o600
-    kb_review("verdicts", code, "--by", "codex", "--apply")
+    kb_review("verdicts", code, "--by", "codex", "--apply", "--check", _check(out))
     assert status(item)[0] == "archived" and not reply.exists()
 
     other, _qid = note("two")
     code, _text, reply = _opened()
     elsewhere = tmp_path / "said.txt"
     elsewhere.write_text(answer(code, {other: "wrong: q says no"}))
-    kb_review("verdicts", str(elsewhere), "--by", "opus", "--apply")
+    _apply(str(elsewhere), "opus")
     assert status(other)[0] == "archived" and elsewhere.is_file() and not reply.exists()
     assert "cannot be read" in kb_review(
         "verdicts", str(tmp_path / "none.txt"), "--by", "opus", exit_code=1
@@ -167,7 +198,7 @@ def test_the_text_of_a_batch_in_the_place_of_its_answer_costs_no_answer(on_stdin
     out = kb_review("verdicts", source, "--by", "sonnet", stdin=stdin, exit_code=1)
     assert f"that is the text of batch {code}" in out and str(reply) in out
     assert reply.read_text() == said and not reply.with_name(f"{code}.refused.txt").exists()
-    kb_review("verdicts", code, "--by", "sonnet", "--apply")
+    _apply(code, "sonnet")
     assert status(item)[0] == "archived"
 
 
@@ -188,7 +219,7 @@ def test_a_refused_answer_makes_room_for_another_one():
     reply.write_text(answer(code, {item: "noise: empty"}))
     assert "judge's name" in kb_review("verdicts", code, "--by", "a judge", exit_code=1)
     assert reply.is_file(), "the answer is not at fault"
-    kb_review("verdicts", code, "--by", "opus", "--apply")
+    _apply(code, "opus")
     assert stamps(code)[item]["by"] == "opus"
     assert "there is no batch aaaaaa" in kb_review("verdicts", "aaaaaa", "--by", "x", exit_code=1)
 
@@ -205,7 +236,7 @@ def test_a_refused_batch_does_not_come_back_by_itself():
     assert set(stamps(_opened()[0])) == {item}, "its notes are in the next one"
     reply.write_text(answer(code))  # a second judge did better, and then the day was over
     assert kb_review("batch").startswith(f"batch {code}: it is judged")
-    kb_review("verdicts", code, "--by", "opus", "--apply")
+    _apply(code, "opus")
     assert not list(reply.parent.glob(f"{code}*"))
 
 
@@ -234,7 +265,7 @@ def test_another_day_goes_on_with_an_answer_that_waits():
     assert out.startswith(f"batch {code}: it is judged, but the answer was not carried out")
     assert file_in(out, "answer") == reply and "text:" not in out
     assert f"then: kb review verdicts {code} --by MODEL" in out
-    kb_review("verdicts", code, "--by", "sonnet", "--apply")
+    _apply(code, "sonnet")
     assert not text.exists() and f"batch {code}" not in kb_review("batch")
 
 
@@ -245,16 +276,19 @@ def test_a_cut_run_is_finished_on_another_day(monkeypatch):
     code, _text, reply = _opened()
     reply.write_text(answer(code, {item: "noise: empty"}))
 
+    args = ("verdicts", code, "--by", "sonnet")
+    word = _check(kb_review(*args))
+
     def power_cut(*_args, **_kwargs):
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
         patch.setattr(review_verdicts, "carry_out", power_cut)
-        kb_review("verdicts", code, "--by", "sonnet", "--apply", exit_code=130)
+        kb_review(*args, "--apply", "--check", word, exit_code=130)
     assert not row(qid)[0] and stamps(code)[item]["verdict"] == "noise"
     handed_out(code, hours_ago=2)
     assert "it is judged" in kb_review("batch")
-    kb_review("verdicts", code, "--by", "sonnet", "--apply")
+    kb_review(*args, "--apply", "--check", word)
     assert status(item)[0] == "archived" and row(qid)[0]
 
 
@@ -271,7 +305,7 @@ def test_a_cut_run_that_was_taken_back_is_not_offered_again(monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(review_verdicts, "close_kept", power_cut)
-        kb_review("verdicts", code, "--by", "sonnet", "--apply", exit_code=130)
+        _apply(code, "sonnet", exit_code=130)
     kb_review("undo-auto", "--batch", code)
     handed_out(code, hours_ago=2)
     assert status(gone)[0] == "active" and reply.is_file()
@@ -291,7 +325,7 @@ def test_a_batch_is_carried_out_while_the_nightly_pass_runs():
     reply.write_text(answer(code, {item: "noise: empty"}))
     with db.advisory_lock(ADVISORY_KEY) as held:
         assert held
-        kb_review("verdicts", code, "--by", "sonnet", "--apply")
+        _apply(code, "sonnet")
         bulk = kb_review("bulk", "--suggested-rejects", "--apply", stdin="y\n", exit_code=1)
     assert status(item)[0] == "archived" and "nothing written" in bulk
     assert status(other)[0] == "active"
@@ -301,7 +335,7 @@ def test_zero_switches_the_commands_off_but_not_the_table_and_the_undo(monkeypat
     item, _qid = note("one")
     code, _text, reply = _opened()
     reply.write_text(answer(code, {item: "noise: empty"}))
-    kb_review("verdicts", code, "--by", "sonnet", "--apply")
+    _apply(code, "sonnet")
     late, _qid = note("late")
     code_late, _text, reply = _opened()
     reply.write_text(answer(code_late, {late: "noise: empty"}))
@@ -324,11 +358,14 @@ def _day(code: str) -> str:
 
 
 def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
-    assert kb_review("batches") == "no batch yet\n"
+    assert kb_review("batches").splitlines() == [
+        "no batch yet",
+        "Shown notes waiting: 0. They took 0 of the 0 places in the last 30 days.",
+    ]
     notes = _five_notes()
     first, _text, reply = _opened("--n", "10")
     reply.write_text(answer(first, {**_words(notes), notes["confirmed"][0]: "noise: no"}))
-    kb_review("verdicts", first, "--by", "sonnet", "--apply")
+    _apply(first, "sonnet")
     review.promote(notes["best"][1])  # the owner said yes
 
     second_item, _qid = note("second")
@@ -338,7 +375,7 @@ def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
     reply.write_text(answer(second, {second_item: "wrong: q says no", late: "perhaps"}, "keep"))
     # two lines of which one cannot be used: refused, so the owner leaves out the line
     reply.write_text("\n".join(r for r in reply.read_text().splitlines() if "perhaps" not in r))
-    kb_review("verdicts", second, "--by", "haiku", "--apply")
+    _apply(second, "haiku")
     note("third")
     third = _opened()[0]
 
@@ -349,6 +386,7 @@ def test_the_table_says_what_the_batches_freed_and_which_were_taken_back():
         "36.4% of the places freed; known answers: none in this batch",
         f"{third}  {_day(third)}  1 notes, no answer yet",
         "together: 5 notes read, 3 turned down, 64.9% of the places freed",
+        "Shown notes waiting: 0. They took 0 of the 22 places in the last 30 days (0.0%).",
         "take one back with: kb review undo-auto --batch CODE",
     ]
     assert not row(q_late)[0]
@@ -381,12 +419,18 @@ def test_codex_is_not_told_what_a_batch_for_claude_would_do(monkeypatch):
 def test_what_is_left_counts_only_what_the_reader_may_see(monkeypatch):
     monkeypatch.setattr(settings, "kb_review_codex_projects", "acme")
     note("one")
-    note("closed", project="globex")
+    shown(note("closed", project="globex")[0], times=3)
     code, _text, reply = _opened("--for", "codex")
-    note("two")
+    shown(note("unseen lately")[0], days_ago=31)
+    two, _qid = note("two")
+    review.queue_review(two, "unverified_extraction")
+    shown(two, times=2)
     reply.write_text(answer(code))
-    assert "Left to judge: 1 notes, 0 of them" in kb_review(
-        "verdicts", code, "--by", "codex", "--apply"
+    assert "Shown notes waiting: 1. They took 2 of the 5 places in the last 30 days (40.0%)." in (
+        _apply(code, "codex")
+    )
+    assert "Shown notes waiting: 2. They took 5 of the 5 places in the last 30 days (100.0%)." in (
+        kb_review("batches")
     )
 
 
@@ -402,7 +446,7 @@ def test_the_list_of_notes_that_are_worth_a_yes():
     best, q_best = note("best")
     code, _text, reply = _opened()
     reply.write_text(f"batch {code}\n{stamps(code)[best]['n']} confirm: nothing else says it")
-    kb_review("verdicts", code, "--by", "sonnet", "--apply")
+    _apply(code, "sonnet")
     found = review_list.page("confirm")
     assert [e.queue_id for e in found.entries] == [q_best] and found.open["confirm"] == 1
     out = kb_review("list", "--show", "confirm")

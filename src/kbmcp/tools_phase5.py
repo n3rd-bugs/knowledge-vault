@@ -122,7 +122,8 @@ def register(mcp) -> None:
         'reject' (archive the item), 'supersede' (retire the flagged item with
         new_item_id — for contradictions), or 'dismiss' (close the row, item
         untouched — the only action that also works on item-less rows such as
-        the search-regression sentinel)."""
+        the search-regression sentinel). Promote only notes the owner names one by one
+        for promotion in this chat, even after they approve a batch."""
         try:
             scope.require_owner("kb_review_resolve")  # owner-only (v1), see kb_review_list
             if action == "promote":

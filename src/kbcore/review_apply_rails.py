@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from kbcore import retired, review_apply_dups
 from kbcore.db import connect
-from kbcore.triage_sql import sql_triage_field, sql_triage_prior_field
+from kbcore.triage_sql import sql_batch_reserved, sql_triage_field, sql_triage_prior_field
 
 # Only these two. 'keep' is excluded BY CONSTRUCTION, not by a filter someone
 # could widen later: it is absent from this tuple, and the tuple is what the
@@ -151,6 +151,7 @@ def candidates() -> list[Row]:
               AND {sql_triage_field("action")} = ANY(%(actions)s)
               AND rq.detail->'auto_resolution'->>'undone_at' IS NULL
               AND rq.detail->'auto_resolution'->>'prior_undone_at' IS NULL
+              AND NOT {sql_batch_reserved(unanswered=True)}
             ORDER BY rq.id
             """,  # noqa: S608 — constant triage-SQL fragments; values ride parameters
             {"win": ACCESS_WINDOW_DAYS, "actions": list(AUTO_APPLY_ACTIONS)},

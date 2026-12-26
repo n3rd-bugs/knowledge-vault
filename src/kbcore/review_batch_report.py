@@ -8,6 +8,7 @@ weeks later.
 from __future__ import annotations
 
 from collections import Counter
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from kbcore import review_batch, scope
@@ -15,7 +16,7 @@ from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.render import one_line
 from kbcore.review_apply_rails import STAMP_KIND
-from kbcore.review_verdicts import DOUBT_SHARE, GATE_MIN, Plan, kept_before
+from kbcore.review_verdicts import DOUBT_SHARE, GATE_MIN, Plan, agreement
 
 #: Notes that the dry run names, the most shown first.
 PREVIEW = 20
@@ -104,11 +105,17 @@ def result(code: str, raced: int = 0) -> str:
     lines.append(f"The notes turned down {_took(done.freed, done.places)}")
     lines += _measured(done.known)
     may_see = None if done.reader == review_batch.CLAUDE else settings.review_codex_projects
-    waiting = review_batch.waiting(may_see)
-    seen = sum(row.shown > 0 for row in waiting)
-    lines.append(f"Left to judge: {len(waiting)} notes, {seen} of them shown in the last 30 days.")
+    lines.append(_waiting(may_see))
     lines.append(f"Take it back with: {undo(code)}")
     return "\n".join(lines)
+
+
+def _waiting(projects: list[str] | None = None) -> str:
+    until = datetime.now(UTC)
+    rows = review_batch.waiting(projects, until=until)
+    shown = {row.item_id: row.shown for row in rows if row.shown}
+    took = _took(sum(shown.values()), review_batch.places(until))
+    return f"Shown notes waiting: {len(shown)}. They {took}"
 
 
 def undo(code: str) -> str:
@@ -120,7 +127,7 @@ def table() -> str:
     scope.require_owner("a review batch")
     batches = _read()
     if not batches:
-        return "no batch yet"
+        return f"no batch yet\n{_waiting()}"
     lines = []
     for done in batches:
         head = f"{done.code}  {done.at[:10]}  "
@@ -137,7 +144,7 @@ def table() -> str:
         f"together: {sum(d.read for d in judged)} notes read, "
         f"{sum(d.out.total() for d in judged)} turned down, {share:.1%} of the places freed"
     )
-    return "\n".join([*lines, f"take one back with: {undo('CODE')}"])
+    return "\n".join([*lines, _waiting(), f"take one back with: {undo('CODE')}"])
 
 
 def _read(code: str | None = None) -> list[Done]:
@@ -224,7 +231,7 @@ def _took(freed: int, places: int) -> str:
 
 def _measured(known: review_batch.Known) -> list[str]:
     lines = [f"Known answers: {_known(known)}"]
-    kept, of = kept_before(known)
+    kept, of = agreement(known, "keep")
     if of < GATE_MIN:
         lines.append(
             "Too few notes that were kept before, so nothing refuses a bad reader here: "
@@ -234,6 +241,12 @@ def _measured(known: review_batch.Known) -> list[str]:
         lines.append(
             f"It threw out {of - kept} of {of} notes that were kept before, more than a good "
             "reader does: look at some of these notes."
+        )
+    gone, of = agreement(known, "gone")
+    if of >= 6 and (of - gone) / of >= 0.8:
+        lines.append(
+            f"It kept {of - gone} of {of} notes that a person or an earlier batch turned down. "
+            "It may have skipped some of the text. Look at a few examples."
         )
     return lines
 

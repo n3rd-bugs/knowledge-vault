@@ -136,11 +136,12 @@ def review_verdicts_cmd(
     ),
     by: str = typer.Option(..., "--by", help="the model that judged, for example sonnet"),
     apply: bool = typer.Option(False, "--apply", help="carry it out (default: a dry run)"),
+    check: str | None = typer.Option(None, "--check", help="the word from the preview"),
     refuse: bool = typer.Option(
         False, "--refuse", help="set the answer aside: the notes come in another batch"
     ),
 ) -> None:
-    """Show what the verdicts on a batch would do, and with --apply do it.
+    """Show what the verdicts on a batch would do, and with --apply --check WORD do it.
 
     keep closes the row; noise, wrong and old archive the note; dup folds it into its copy;
     confirm leaves it to you (`kb review list --show confirm`). No verdict confirms a note, and
@@ -160,8 +161,13 @@ def review_verdicts_cmd(
         todo = _plan(folder, code, by)
         if not apply:
             typer.echo(review_batch_report.preview(todo))
-            typer.echo(f"carry it out with: kb review verdicts {code} --by {by} --apply")
+            typer.echo(
+                f"carry it out with: kb review verdicts {code} --by {by} "
+                f"--apply --check {todo.check}"
+            )
             return
+        if check != todo.check:
+            raise InvalidOperation(review_verdicts.CHECK_FIRST)
         # Before the first change, so that it is on the screen if the run is cut off.
         typer.echo(f"take this batch back with: {review_batch_report.undo(code)}")
         raced = review_verdicts.apply(todo)

@@ -14,7 +14,7 @@ from kbcore import session_board
 # server instructions, and kb_stats output, so a long-lived session can notice its
 # tools predate the server and reconnect. BUMP whenever a tool SCHEMA changes
 # (tool added/removed, or a param added/removed/retyped). Date form stays sortable.
-_TOOLS_OF = "2026-12-30"
+_TOOLS_OF = "2026-12-31"
 
 
 def _version() -> str:

@@ -36,6 +36,7 @@ from kbcore.review_apply_rails import contested_items, plan_run
 from kbcore.review_batch_text import Questions
 from kbcore.review_triage import APPLIED_NOTE
 from kbcore.triage_sql import (
+    sql_batch_reserved,
     sql_judge_doubted,
     sql_triage_field,
     sql_verdict_applied,
@@ -49,8 +50,6 @@ READERS = CLAUDE, CODEX = "claude", "codex"
 #: opened by its number, a copy that search folded away, and what a guest wrote.
 PLACES = ("mcp.kb_search", "rest.search", "rest.recall", "web.search", "cli.search", "deepsearch")
 WINDOW = timedelta(days=30)
-#: So long a batch keeps its rows to itself, counted from the last time that it was handed out.
-RESERVED = timedelta(hours=24)
 #: A batch without an answer is handed out again, but not while another session may read it.
 AT_WORK = timedelta(hours=1)
 #: So old may a batch be when its answer comes; the command line keeps the text as long.
@@ -99,7 +98,7 @@ def _window(until: datetime) -> dict[str, Any]:
     return {"since": until - WINDOW, "until": until, "places": list(PLACES)}
 
 
-def _places(until: datetime) -> int:
+def places(until: datetime) -> int:
     """How many places notes took in results and prompts in the 30 days before ``until``."""
     with connect() as conn:
         return conn.execute(
@@ -142,9 +141,14 @@ def open_batch(
         here = {row.project for row in picked}
         for qid, item_id, stamp in _known(known, projects, here, questions):
             rows[qid], stamps[qid] = item_id, stamp
-        code, now = secrets.token_hex(3), datetime.now(UTC)
+        code = secrets.token_hex(3)
+        while conn.execute(
+            "SELECT 1 FROM review_queue WHERE detail->'batches' ? %s LIMIT 1", (code,)
+        ).fetchone():
+            code = secrets.token_hex(3)
+        now = datetime.now(UTC)
         text, shown = text_of.write(code, rows, questions)
-        common = {"at": now.isoformat(), "reader": reader, "places": _places(now)}
+        common = {"at": now.isoformat(), "reader": reader, "places": places(now)}
         stamp_rows(conn, code, {qid: {**stamps[qid], **shown[qid], **common} for qid in rows})
     return Batch(code, text, len(rows), sum(row.shown for row in picked), common["places"])
 
@@ -180,14 +184,16 @@ def visible(projects: list[str] | None) -> tuple[str, dict[str, Any]]:
 # --- which rows ----------------------------------------------------------------
 
 
-def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Waiting]:
+def waiting(
+    projects: list[str] | None = None, order: str = "shown", *, until: datetime | None = None
+) -> list[Waiting]:
     """The open rows that a batch may take, in ``order``. Left out are the sides of an open
     contradiction (two texts do not settle it), rows that the nightly automation closes by
     itself, those that wait for the owner's yes, and the rows of every batch that was handed out
     in the last 24 hours."""
     if order not in ORDERS:
         raise InvalidOperation(f"the order is one of {', '.join(ORDERS)}, not {order!r}")
-    now = datetime.now(UTC)
+    now = until or datetime.now(UTC)
     allowed, values = visible(projects)
     with connect() as conn:
         rows = conn.execute(
@@ -200,11 +206,10 @@ def waiting(projects: list[str] | None = None, order: str = "shown") -> list[Wai
             WHERE rq.resolved = false AND rq.reason = 'unverified_extraction'
               AND i.status = 'active' AND COALESCE(s.trust, 'verified') = 'unverified'
               AND {allowed} AND NOT {sql_worth_a_yes()}
-              AND NOT EXISTS (SELECT 1 FROM jsonb_each(rq.detail->'batches') b
-                              WHERE (b.value->>'at')::timestamptz > %(reserved)s)
+              AND NOT {sql_batch_reserved()}
             ORDER BY {ORDERS[order]}
             """,  # noqa: S608 — constant fragments; every value is bound
-            {**_window(now), **values, "reserved": now - RESERVED},
+            {**_window(now), **values},
         ).fetchall()
     at_night, contested = _closed_at_night(), contested_items()
     found = (Waiting(*row) for row in rows)

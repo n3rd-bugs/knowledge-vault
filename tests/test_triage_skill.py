@@ -88,6 +88,15 @@ def test_the_skill_is_found_by_the_words_of_the_owner(path):
     assert '"it is judged"' in text and "nothing to judge" in text
 
 
+@pytest.mark.parametrize("path", [CLAUDE, CODEX], ids=["claude", "codex"])
+def test_three_batches_then_stop_unless_asked(path):
+    text = path.read_text("utf-8")
+    assert "Ask for every batch" in text and "--apply --check WORD" in text
+    assert "**Stop** after three batches" in text and "1 %" not in text
+    assert "Go on after three only if the user asks" in text
+    assert "what share of the places the batches freed" in text
+
+
 def test_the_judge_may_read_and_write_and_no_more():
     head = _front_matter(JUDGE)
     assert head["tools"] == "Read, Write" and head["model"] == "sonnet"
@@ -122,6 +131,13 @@ def test_codex_is_told_to_ask_for_its_own_projects_only():
     text = CODEX.read_text("utf-8")
     batches = re.findall(r"kb review batch(?![a-z])([^`\n]*)", text)
     assert batches and all(rest.startswith(" --for codex") for rest in batches)
+
+
+def test_codex_stops_when_the_separate_judge_fails():
+    text = CODEX.read_text("utf-8")
+    assert "stop and tell the user that the separate judge failed" in text
+    assert "Never read the text" in text and "judge the notes yourself" not in text
+    assert "kb review verdicts -" not in text
 
 
 def test_the_install_step_links_what_is_there():

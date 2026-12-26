@@ -64,21 +64,26 @@ def register(mcp: FastMCP) -> None:
         return batch.text if batch else review_batch_report.nothing(project, _reader(client))
 
     @mcp.tool(annotations=ANNOTATIONS_WRITE)
-    def kb_review_verdicts(ctx: Context, answer: str, by: str, apply: bool = False) -> str:
+    def kb_review_verdicts(
+        ctx: Context, answer: str, by: str, apply: bool = False, check: str | None = None
+    ) -> str:
         """Hand in the verdicts on a batch of kb_review_batch: the line with its code, then one
         line for every number. by is the name of the model that judged, for example 'sonnet'.
 
         Without apply nothing changes, and the reply says what would happen. Show the user that,
-        and after their yes send the same answer with apply=true. A note is kept or taken out;
-        only the user confirms one. The reply names the command that takes the batch back."""
+        and after their yes send the same answer and model name with apply=true and check
+        set to the word from the preview. Only the user confirms a note. The reply names
+        the command that takes the batch back."""
         client = _client(ctx)
         try:
             scope.require_owner("kb_review_verdicts")
             said = review_verdicts.check(answer, reader=_reader(client))
             todo = review_verdicts.plan(said, by)
             if not apply:
-                again = "To carry it out, send the same answer with apply=true."
+                again = f"Send the same answer with apply=true, check='{todo.check}'."
                 return f"{review_batch_report.preview(todo)}\n{again}"
+            if check != todo.check:
+                raise ToolError(review_verdicts.CHECK_FIRST)
             return review_batch_report.result(todo.code, review_verdicts.apply(todo))
         except KBError as e:
             raise _refusal("kb_review_verdicts", client, e) from e

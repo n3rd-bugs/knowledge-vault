@@ -199,6 +199,8 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
             lines.append(f"expired: {expired} (cap; {remaining} still eligible)")
         else:
             lines.append(f"expired: {expired}")
+    if reopened := counts.get("review_reopened"):
+        lines.append(f"rows reopened after a note was shown: {reopened}")
     if never_triaged := counts.get("never_triaged_open"):
         lines.append(f"never-triaged open: {never_triaged}")
     lines += first_pass_lines(counts)  # E2: a case green again after a red streak (notice)

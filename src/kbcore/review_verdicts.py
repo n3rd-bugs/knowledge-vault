@@ -24,6 +24,8 @@ each row is asked again in the statement that claims it.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
@@ -53,11 +55,12 @@ GATE_SHARE, GATE_MIN = 0.70, 3
 DOUBT_SHARE = 0.50
 #: ... or when more than one line in ten says nothing usable.
 UNUSABLE_ONE_IN = 10
+CHECK_FIRST = "Look at the preview first."
 
 _FIRST = re.compile(r"batch:?\s+([0-9a-f]{6})[.:]?", re.IGNORECASE)
 #: "12. keep" and "12 old - over" are read as well: a refused answer costs a whole batch of tokens.
 _LINE = re.compile(
-    r"\d+[.:)]?\s+(keep|noise|wrong|old|confirm|dup [ab])(?:(?:\s*:|\s+[-\u2013\u2014])\s*(.*))?",
+    r"[.:)]?\s+(keep|noise|wrong|old|confirm|dup [ab])(?:(?:\s*:|\s+[-\u2013\u2014])\s*(.*))?",
     re.IGNORECASE,
 )
 _JUDGE = re.compile(r"[a-z0-9._-]{1,40}")
@@ -93,6 +96,7 @@ class Answer(NamedTuple):
 class Plan(NamedTuple):
     code: str
     by: str  # the model that judged
+    check: str
     said: dict[int, Said]  # by queue id, the rows with a known answer included
     go: BulkPlan
     keep: list[int]
@@ -146,6 +150,8 @@ def rows_of(code: str, reader: str = review_batch.CLAUDE) -> dict[int, Asked]:
         whom = "this server does not show" if projects is None else "Codex may not see"
         raise InvalidOperation(f"batch {code} has notes of projects that {whom}")
     rows = {asked.stamp["n"]: asked for asked in (Asked(*row[1:]) for row in found)}
+    if len(rows) != len(found):
+        raise InvalidOperation(f"two rows of batch {code} have the same number")
     if any("done" in asked.stamp for asked in rows.values()):
         raise InvalidOperation(f"batch {code} is finished already")
     if any(a.closed_by.get("batch") == code and "undone_at" in a.closed_by for a in rows.values()):
@@ -171,29 +177,35 @@ def check(text: str, code: str | None = None, reader: str = review_batch.CLAUDE)
     said: dict[int, list[Said | str]] = defaultdict(list)
     bad = []
     for line in lines[start + 1 :]:
-        number = re.match(r"\d{1,9}", line)
-        if number and int(number.group()) not in rows:
+        number = re.match(r"\d+", line)
+        if not number:
+            bad.append(line)
+            continue
+        if len(number.group()) > 9:
+            raise InvalidOperation("a row number has more than nine digits")
+        n = int(number.group())
+        if n not in rows:
             raise InvalidOperation(
                 f"the answer names the number {number.group()}, "
                 f"but batch {code} has the numbers 1 to {len(rows)}"
             )
-        verdict = _read(line, rows[int(number.group())]) if number else "no number"
+        verdict = _read(line[number.end() :], rows[n])
         if isinstance(verdict, str):
             bad.append(line)
-        if number:
-            said[int(number.group())].append(verdict)
+        said[n].append(verdict)
     total = len(lines) - start - 1
     if not total:
         raise InvalidOperation("the answer has no verdicts")
     unusable = {n: v[0] for n, v in said.items() if len(v) == 1 and isinstance(v[0], str)}
     twice = {n: "answered twice" for n, v in said.items() if len(v) > 1}
-    if (len(bad) + len(twice)) * UNUSABLE_ONE_IN > total:
+    usable = {n: v[0] for n, v in said.items() if len(v) == 1 and isinstance(v[0], Said)}
+    lost = total - len(usable)
+    if lost * UNUSABLE_ONE_IN > total:
         example = f", for example {scrub(bad[0])[0][:60]!r}" if bad else ""
         raise InvalidOperation(
-            f"{len(bad) + len(twice)} of the {total} lines cannot be used{example}: "
+            f"{lost} of the {total} lines cannot be used{example}: "
             "each needs its number once, one of the words, and a reason unless it is keep"
         )
-    usable = {n: v[0] for n, v in said.items() if len(v) == 1 and isinstance(v[0], Said)}
     return Answer(code, rows, usable, unusable | twice)
 
 
@@ -219,6 +231,8 @@ def plan(answer: Answer, by: str) -> Plan:
     """What the answer of the model ``by`` would do, read-only. Refuses it when the reader threw
     out too much of what was kept before: then the rest is not worth more."""
     by, known = judge(by), _known(answer)
+    # A retry after a cut has fewer rows to change but the same checked answer.
+    checked = json.dumps([answer.code, by, sorted(answer.said.items())])
     said: dict[int, Said] = {}
     go: list[Row] = []
     keep: list[int] = []
@@ -255,6 +269,7 @@ def plan(answer: Answer, by: str) -> Plan:
     return Plan(
         code=answer.code,
         by=by,
+        check=hashlib.sha256(checked.encode()).hexdigest()[:8],
         said=said,
         go=todo._replace(titles=read_mask.hidden(titles)),
         keep=keep,
@@ -275,7 +290,7 @@ def _known(answer: Answer) -> review_batch.Known:
             gone, expect = answer.said[n].word not in ("keep", "confirm"), asked.stamp["expect"]
             agree[asked.stamp["judge"], expect].append(gone == (expect == "gone"))
     known = {key: (sum(answers), len(answers)) for key, answers in agree.items()}
-    kept, of = kept_before(known)
+    kept, of = agreement(known, "keep")
     thrown = of - kept
     if thrown >= GATE_MIN and thrown / of >= GATE_SHARE:
         why = "A stronger model may do better"
@@ -288,14 +303,12 @@ def _known(answer: Answer) -> review_batch.Known:
     return known
 
 
-def kept_before(known: review_batch.Known) -> tuple[int, int]:
-    """Of the notes that a person or an earlier batch had kept: how many the reader kept too, of
-    how many. Only these can refuse an answer. The local model's verdicts are no truth, and to
-    agree on what was thrown out is no art for a reader that throws out everything."""
+def agreement(known: review_batch.Known, expect: str) -> tuple[int, int]:
+    """How often the reader agreed with a person or an earlier batch, of how many."""
     sure = [
-        known.get((judge, "keep"), (0, 0)) for judge in (review_batch.PERSON, review_batch.BATCH)
+        known.get((judge, expect), (0, 0)) for judge in (review_batch.PERSON, review_batch.BATCH)
     ]
-    return sum(kept for kept, _of in sure), sum(of for _kept, of in sure)
+    return sum(same for same, _of in sure), sum(of for _same, of in sure)
 
 
 def _stands(asked: Asked) -> bool:

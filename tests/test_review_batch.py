@@ -168,6 +168,19 @@ def test_a_batch_keeps_its_notes_for_a_day():
     assert set(_picked()) == {first, second}
 
 
+def test_even_a_finished_batch_keeps_its_code(monkeypatch):
+    _first, old = note("first")
+    _second, new = note("second")
+    codes = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(review_batch.secrets, "token_hex", lambda n: next(codes))
+    assert review_batch.open_batch(1, order="oldest").code == "aaaaaa"
+    carried_out(answer("aaaaaa"))
+    assert review_batch.open_batch(1).code == "bbbbbb"
+    carried_out(answer("bbbbbb"))
+    assert review_apply.undo_auto_applied(batch="bbbbbb") == [new]
+    assert row(old)[0] and not row(new)[0]
+
+
 def test_two_sessions_that_ask_at_the_same_moment_get_different_notes(monkeypatch):
     notes = {note(f"n{n}")[0] for n in range(4)}
     write = review_batch_text.write

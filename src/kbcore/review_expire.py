@@ -42,7 +42,8 @@ from kbcore import llm
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
-from kbcore.triage_sql import sql_has_triage, sql_triage_field, sql_worth_a_yes
+from kbcore.review_batch import PLACES
+from kbcore.triage_sql import sql_batch_reserved, sql_has_triage, sql_triage_field, sql_worth_a_yes
 
 logger = logging.getLogger("kbcore.review_expire")
 
@@ -65,6 +66,7 @@ QUIET_ELIGIBLE = f"""
               rq.resolved = false
               AND rq.reason = 'unverified_extraction'
               AND i.status = 'active'
+              AND NOT {sql_batch_reserved(unanswered=True)}
               -- HARD DEADLINE FIX: a row carrying a reject_* triage suggestion is
               -- a KNOWN-BAD item waiting on a human to apply it. Expiring it
               -- closes the evidence and leaves the item live, unverified and
@@ -111,18 +113,19 @@ _SCAN_SQL = f"""
     LIMIT %(cap)s
 """  # noqa: S608 — both fragments are constant SQL text; every value is bound
 
-_CLOSE_SQL = """
+_CLOSE_SQL = f"""
     UPDATE review_queue rq
     SET resolved = true,
-        detail = COALESCE(rq.detail, '{}'::jsonb) || jsonb_build_object(
+        detail = COALESCE(rq.detail, '{{}}'::jsonb) || jsonb_build_object(
             'auto_resolution', jsonb_build_object(
                 'kind', 'quiet_expiry',
                 'age_days', %(days)s::int,
                 'at', %(at)s::text))
     WHERE rq.id = ANY(%(ids)s)
       AND rq.resolved = false
+      AND NOT {sql_batch_reserved(unanswered=True)}
     RETURNING rq.id
-"""
+"""  # noqa: S608 — constant SQL fragment
 
 
 def _scan(conn: Any, older_than_days: int, cap: int | None) -> tuple[list[dict[str, Any]], int]:
@@ -197,6 +200,39 @@ def expire_quiet_rows(
     return out
 
 
+def reopen_shown_rows(*, dry_run: bool = False, cap: int | None = None) -> int:
+    """A quiet expiry stands only until the note takes a place in a prompt or result."""
+    if settings.kb_review_expire_days <= 0:
+        return 0
+    limit = settings.kb_review_expire_cap if cap is None else cap
+    shown = """
+        SELECT rq.id FROM review_queue rq
+        JOIN items i ON i.id = rq.item_id
+        JOIN sources s ON s.id = i.source_id
+        JOIN (SELECT item_id, max(ts) AS last_shown FROM access_log
+              WHERE tool = ANY(%(places)s) GROUP BY item_id) seen ON seen.item_id = i.id
+        WHERE rq.resolved AND rq.reason = 'unverified_extraction'
+          AND rq.detail->'auto_resolution'->>'kind' = %(kind)s
+          AND NOT (rq.detail->'auto_resolution' ?| ARRAY['undone_at', 'shown_again'])
+          AND i.status = 'active' AND s.trust = 'unverified'
+          AND seen.last_shown > (rq.detail->'auto_resolution'->>'at')::timestamptz
+        ORDER BY rq.created_at, rq.id LIMIT %(cap)s
+    """
+    values = {"places": list(PLACES), "kind": STAMP_KIND, "cap": limit if limit > 0 else None}
+    if dry_run:
+        with connect() as conn:
+            return conn.execute(shown, values).rowcount
+    with transaction() as conn:
+        return conn.execute(
+            f"""
+            UPDATE review_queue SET resolved = false,
+                detail = jsonb_set(detail, '{{auto_resolution,shown_again}}', to_jsonb(now()))
+            WHERE id IN ({shown} FOR UPDATE OF rq)
+            """,  # noqa: S608 — constant SQL fragment
+            values,
+        ).rowcount
+
+
 def undo_quiet_expiry(since: datetime, *, dry_run: bool = False) -> list[int]:
     """Reopen rows quiet-expired at/after ``since``. Owner CLI only, NEVER scheduled.
 
@@ -224,6 +260,7 @@ def undo_quiet_expiry(since: datetime, *, dry_run: bool = False) -> list[int]:
             WHERE rq.resolved = true
               AND rq.detail->'auto_resolution'->>'kind' = %(kind)s
               AND rq.detail->'auto_resolution'->>'undone_at' IS NULL
+              AND rq.detail->'auto_resolution'->>'shown_again' IS NULL
               AND (rq.detail->'auto_resolution'->>'at')::timestamptz >= %(since)s
             ORDER BY rq.id
             """,

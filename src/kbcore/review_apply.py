@@ -50,6 +50,7 @@ from kbcore.review_apply_rows import (
     mark_triage_unresolvable,
 )
 from kbcore.review_undo import UNDOABLE_KINDS, undo_auto_applied  # noqa: F401 — public face
+from kbcore.triage_sql import sql_batch_reserved
 
 logger = logging.getLogger("kbcore.review_apply")
 
@@ -72,7 +73,7 @@ def _claim(qid: int, stamp: dict[str, Any]) -> dict[str, Any] | None:
     """
     with transaction() as conn:
         row = conn.execute(
-            """
+            f"""
             WITH before AS (
               SELECT rq.id, rq.detail->'auto_resolution' AS stamp
               FROM review_queue rq
@@ -82,17 +83,18 @@ def _claim(qid: int, stamp: dict[str, Any]) -> dict[str, Any] | None:
                 AND rq.resolved = false
                 AND i.status = 'active'
                 AND COALESCE(s.trust, 'verified') = 'unverified'
+                AND (%(manual)s OR NOT {sql_batch_reserved(unanswered=True)})
               FOR UPDATE OF rq
             )
             UPDATE review_queue rq
-            SET detail = COALESCE(rq.detail, '{}'::jsonb) || jsonb_build_object(
+            SET detail = COALESCE(rq.detail, '{{}}'::jsonb) || jsonb_build_object(
               'auto_resolution', %(stamp)s::jsonb || CASE WHEN before.stamp ? 'undone_at'
                 THEN jsonb_build_object('prior_undone_at', before.stamp->'undone_at')
-                ELSE '{}'::jsonb END)
+                ELSE '{{}}'::jsonb END)
             FROM before WHERE rq.id = before.id
             RETURNING before.stamp
-            """,
-            {"stamp": Jsonb(stamp), "qid": qid},
+            """,  # noqa: S608 — constant SQL fragment
+            {"stamp": Jsonb(stamp), "qid": qid, "manual": "by" in stamp},
         ).fetchone()
     return None if row is None else (row[0] or {})
 

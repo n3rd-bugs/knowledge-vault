@@ -52,10 +52,13 @@ def test_a_chat_judges_a_batch():
     before = everything()
     dry = _call("kb_review_verdicts", answer=said, by="opus-4.6")
     assert dry.startswith(f"batch {code}, judged by opus-4.6: 3 notes. Dry run, nothing is changed")
-    assert dry.endswith("To carry it out, send the same answer with apply=true.")
+    word = re.search(r"apply=true, check='([0-9a-f]{8})'\.$", dry).group(1)
+    for text, check in ((said, None), (answer(code), word)):
+        with pytest.raises(ToolError, match="Look at the preview first"):
+            _call("kb_review_verdicts", answer=text, by="opus-4.6", apply=True, check=check)
     assert everything() == before, "apply is false unless the chat says otherwise"
 
-    done = _call("kb_review_verdicts", answer=said, by="opus-4.6", apply=True)
+    done = _call("kb_review_verdicts", answer=said, by="opus-4.6", apply=True, check=word)
     assert "opus-4.6 read 3 notes." in done and "worth your yes 1" in done
     assert f"kb review undo-auto --batch {code}" in done
     assert status(empty)[0] == "archived" and row(q_kept)[0] and not row(q_best)[0]

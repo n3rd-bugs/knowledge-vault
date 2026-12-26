@@ -237,7 +237,7 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
         else:
             from kbworker.digest_short import short_lines, short_title
 
-            _note_previous_fleet(counts)
+            _note_last_report(counts)
             how["title"] = short_title(counts)
             lines = short_lines(counts)
             try:
@@ -252,18 +252,18 @@ def push_run_digest(counts: Mapping[str, Any]) -> bool:
     return pushed
 
 
-def _note_previous_fleet(counts: Mapping[str, Any]) -> None:
+def _note_last_report(counts: Mapping[str, Any]) -> None:
     if not isinstance(counts, dict) or not (report_id := counts.get("report_item_id")):
         return
-    if not (counts.get("fleet_silent") or counts.get("fleet_stale_hooks")):
+    if not any(counts.get(k) for k in ("fleet_silent", "fleet_stale_hooks", "eval_epoch_reset")):
         return
     try:
         from kbcore import fleet_stale
 
-        counts["previous_fleet"] = fleet_stale.previous_fleet(report_id)
+        counts["last_report"] = fleet_stale.last_report(report_id)
     except Exception:
-        counts.pop("previous_fleet", None)
-        logger.warning("previous fleet unavailable", exc_info=True)
+        counts.pop("last_report", None)
+        logger.warning("last report unavailable", exc_info=True)
 
 
 def _note_search_misses(counts: Mapping[str, Any]) -> None:

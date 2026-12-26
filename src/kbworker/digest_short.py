@@ -147,7 +147,7 @@ def _silent(counts: Counts) -> dict[str, Any]:
 
 
 def _machines(counts: Counts) -> list[str]:
-    previous = _mapping(counts.get("previous_fleet"))
+    previous = _mapping(counts.get("last_report"))
     old, silent = _old_hooks(previous), _silent(previous)
     lines = []
     for host, status in _old_hooks(counts).items():
@@ -164,6 +164,12 @@ def _machines(counts: Counts) -> list[str]:
                 since = f" for {duration}"
             lines.append(f"nothing came from {_safe(host)}{since}. Is it on?")
     return lines
+
+
+def _floors_set_again(counts: Counts) -> bool:
+    before = _mapping(counts.get("last_report"))
+    floors = ("eval_floor_hit_at_5", "eval_floor_mrr")
+    return any(before.get(key) not in (None, counts.get(key)) for key in floors)
 
 
 def short_lines(counts: Counts) -> list[str]:
@@ -186,7 +192,7 @@ def short_lines(counts: Counts) -> list[str]:
         needs.append(f"the server is short of memory ({swap:.0f}% of swap used).")
     if counts.get("eval_regression") or counts.get("eval_regression_open"):
         needs.append("the search test is still red, see /review.")
-    if eval_epoch_line(counts):
+    if eval_epoch_line(counts) and not _floors_set_again(counts):
         needs.append("new search test set. Set the floors again (eval/EPOCHS.md).")
     if fleet.unsigned_hooks_line(counts.get("fleet_stale_hooks")):
         needs.append("the new session hooks are not signed, so no machine gets them: make deploy")

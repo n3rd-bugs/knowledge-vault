@@ -199,11 +199,11 @@ def _capacity(counts: dict[str, Any]) -> None:
     # a window, and with it the backlog, look cheap.
     read = counts.get("cohort_jobs_read", counts.get("cohort_jobs", 0))
     counted = None
-    if not battery_paused(counts):
-        try:
-            counted = backlog.count_windows()
-        except Exception:
-            logger.exception("could not count the waiting windows")
+    seconds = backlog.ON_BATTERY if battery_paused(counts) else backlog.COUNT_SECONDS
+    try:
+        counted = backlog.count_windows(seconds)
+    except Exception:
+        logger.exception("could not count the waiting windows")
     flow.update(queue_flow.capacity_metrics(flow, work, read, counted))
     try:
         flow["drain_deficit_7d_h"] = queue_flow.drain_deficit(flow)

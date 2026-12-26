@@ -189,16 +189,21 @@ def fleet_silent(hours: int | None = None) -> list[dict[str, Any]]:
     return out
 
 
-def previous_fleet(report_id: int) -> dict[str, Any]:
-    """Only the last night's lists can tell whether a machine is news."""
+#: What only a look at the last nightly report shows: whether a machine is news, and whether
+#: the floors of the search test were set again.
+_BEFORE = ("fleet_stale_hooks", "fleet_silent", "eval_floor_hit_at_5", "eval_floor_mrr")
+
+
+def last_report(report_id: int) -> dict[str, Any]:
+    """:data:`_BEFORE` of the nightly report before ``report_id``."""
     with connect() as conn:
         row = conn.execute(
-            "SELECT meta->'fleet_stale_hooks', meta->'fleet_silent' FROM items "
+            "SELECT meta FROM items "
             "WHERE project = 'kb-system' AND type = 'report' AND meta->>'consolidation' = 'true' "
             "AND id < %s ORDER BY created_at DESC, id DESC LIMIT 1",
             (report_id,),
         ).fetchone()
-    return {"fleet_stale_hooks": row[0], "fleet_silent": row[1]} if row else {}
+    return {key: row[0].get(key) for key in _BEFORE} if row else {}
 
 
 def _had_what_was_due(g: FleetGroup) -> bool:

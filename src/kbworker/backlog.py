@@ -8,6 +8,7 @@ from kbcore.config import settings
 from kbworker import prep
 
 COUNT_SECONDS = 180
+ON_BATTERY = 60
 
 
 def _unread(uri: str, rows: list[dict[str, Any]]) -> int:
@@ -18,9 +19,9 @@ def _unread(uri: str, rows: list[dict[str, Any]]) -> int:
     return len(windows)
 
 
-def count_windows() -> int | None:
+def count_windows(seconds: float = COUNT_SECONDS) -> int | None:
     """A partial count would make the queue look shorter than it is."""
-    deadline = monotonic() + COUNT_SECONDS
+    deadline = monotonic() + seconds
     total = 0
     for group in queue_flow.waiting_texts():
         if monotonic() >= deadline:

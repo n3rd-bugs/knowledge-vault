@@ -265,12 +265,12 @@ def test_only_hosts_new_to_their_list():
         "fleet_stale_hooks": {"boxes": {"other@dev10": OLD}},
         "fleet_silent": [{"host": "rm1"}],
     }
-    assert short_lines(FLEET | {"previous_fleet": before}) == []
+    assert short_lines(FLEET | {"last_report": before}) == []
     before = {
         "fleet_stale_hooks": {"boxes": {"other@rm1": OLD}},
         "fleet_silent": [{"host": "dev10"}],
     }
-    assert short_lines(FLEET | {"previous_fleet": before}) == [HOOKS, SILENT]
+    assert short_lines(FLEET | {"last_report": before}) == [HOOKS, SILENT]
 
 
 def test_only_the_nightly_report_before_this_one_counts(kb, sent):
@@ -294,12 +294,37 @@ def test_only_the_nightly_report_before_this_one_counts(kb, sent):
     assert sent[0][0] == [HOOKS]
 
 
+@pytest.mark.parametrize(
+    ("before", "asks"),
+    [({}, True), ({"eval_floor_mrr": 0.9}, True), ({"eval_floor_mrr": 0.86}, False)],
+    ids=["unknown", "as before", "set again"],
+)
+def test_the_floors_are_asked_for_until_they_are_set_again(kb, sent, before, asks):
+    """They were changed together with the test set, and the push asked for it all the same."""
+    ids = [
+        ingest(
+            "kb-system",
+            "report",
+            f"Report {n}",
+            f"Run {n}",
+            kind="chat",
+            uri=f"report:test-{n}",
+            meta={"consolidation": True} | floors,
+        )
+        for n, floors in enumerate((before, {"eval_floor_mrr": 0.9}))
+    ]
+    counts = {"eval_epoch_reset": {"queries": 79}, "eval_floor_mrr": 0.9, "cohort_jobs_read": 1}
+    assert digest.push_run_digest(counts | {"report_item_id": ids[1]})
+    line = "Needs you: new search test set. Set the floors again (eval/EPOCHS.md)."
+    assert sent[0][0] == ["1 piece read."] + [line] * asks
+
+
 def test_the_machines_are_news_when_the_read_fails(monkeypatch, sent):
     def down(report_id):
         raise RuntimeError("no report")
 
-    monkeypatch.setattr(fleet_stale, "previous_fleet", down)
-    assert digest.push_run_digest(FLEET | {"report_item_id": 10, "previous_fleet": FLEET})
+    monkeypatch.setattr(fleet_stale, "last_report", down)
+    assert digest.push_run_digest(FLEET | {"report_item_id": 10, "last_report": FLEET})
     assert sent[0][0] == [HOOKS, SILENT]
 
 
@@ -318,7 +343,7 @@ def test_an_alarm_keeps_the_full_digest(monkeypatch, sent, alarm):
         FLEET
         | alarm
         | {
-            "previous_fleet": FLEET,
+            "last_report": FLEET,
             "queued_drained": 2,
             "queued_items_saved": 4,
             "eval_regression_open": {"review": 2},
@@ -353,7 +378,7 @@ def test_an_odd_count_cannot_cost_the_message(odd):
             "attempts_cap_names",
             "fleet_stale_hooks",
             "fleet_silent",
-            "previous_fleet",
+            "last_report",
             "resend_summary",
             "run_secs",
             "backup",

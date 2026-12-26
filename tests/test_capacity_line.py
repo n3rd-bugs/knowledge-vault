@@ -331,7 +331,7 @@ def test_the_backlog_uses_the_count_unless_it_ran_out_of_time(monkeypatch, count
     flow = {"pending_bytes": 1_000_000, "pending_mb": 1, "banked_windows": 1}
     monkeypatch.setattr(queue_flow, "queue_flow", lambda since: dict(flow))
     monkeypatch.setattr(queue_flow, "drain_deficit", lambda flow: None)
-    monkeypatch.setattr(backlog, "count_windows", lambda: counted)
+    monkeypatch.setattr(backlog, "count_windows", lambda seconds: counted)
     llm_meter.set_step("queued_drained")
     llm_meter.record("a", _reply(1800), "extractor")
     work = {"sample_bytes": 1_000_000, "sample_windows": 7}
@@ -346,18 +346,20 @@ def test_the_backlog_uses_the_count_unless_it_ran_out_of_time(monkeypatch, count
     assert "backlog_counted" not in report_meta.body_scalars(counts)
 
 
-def test_the_battery_keeps_the_estimate_without_reading_the_queue(monkeypatch):
+def test_on_battery_the_count_has_only_a_minute(monkeypatch):
+    """On 26 December 2026 the estimate said 400 after a power cut, and 677 were waiting."""
+    asked = []
     monkeypatch.setattr(queue_flow, "queue_flow", lambda since: {"pending_bytes": 100})
     monkeypatch.setattr(queue_flow, "drain_deficit", lambda flow: None)
-    monkeypatch.setattr(backlog, "count_windows", lambda: pytest.fail("reading on battery"))
+    monkeypatch.setattr(backlog, "count_windows", lambda seconds: asked.append(seconds) or 9)
     counts = {
-        "stopped": {"summaries_written": {"reason": "battery"}},
         "cohort_jobs_read": 1,
         "capacity_work": {"sample_bytes": 50, "sample_windows": 3},
     }
-    run_report._capacity(counts)
-    assert counts["capacity"]["backlog_counted"] is False
-    assert counts["capacity"]["backlog_windows"] == 6
+    run_report._capacity(dict(counts))
+    run_report._capacity(paused := counts | {"stopped": {"drain": {"reason": "battery"}}})
+    assert asked == [180, 60]
+    assert paused["capacity"]["backlog_counted"] and paused["capacity"]["backlog_windows"] == 9
 
 
 def test_the_count_skips_bad_text_and_discards_a_partial_count(monkeypatch, caplog):

@@ -206,8 +206,8 @@ If no report is written for 48 hours (a day more over a weekend), `kb-worker` se
 days until it is empty, MB read tonight) and Ollama's own timing of every reply, per step and
 model (`kbcore.llm_meter`; meta `capacity` and `llm_time`). The drain's model seconds per MB
 read is the number to compare before and after a change to the pass. The backlog counts the same
-windows the drain would read, skipping those already done. After a battery pause or a three-minute
-timeout it uses the estimate from bytes. The seven-day drain deficit stays empty until the reports
+windows the drain would read, skipping those already done. If that takes over three minutes, or over one
+on battery, it uses the estimate from bytes. The seven-day drain deficit stays empty until the reports
 reach six days back.
 
 **Guards**: hard noon deadline on weekdays; a weekend is one long read that stops 10 hours before

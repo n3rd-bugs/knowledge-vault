@@ -655,8 +655,8 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    is empty), and how long Ollama worked per step and model, by its own timing of every reply. It books the
    drain's model time per window, per thousand tokens and per MB; a group's bytes count in step with the windows
    read, so a run that reads half of a group books half of its bytes. It cuts the waiting text into the same
-   windows as the drain and counts those still to read, including retries due tomorrow. After a battery pause
-   or if the count takes over three minutes it estimates them from bytes and the night's windows per MB.
+   windows as the drain and counts those still to read, including retries due tomorrow. If the count takes
+   over three minutes, or over one on battery, it estimates them from bytes and the night's windows per MB.
    `capacity.backlog_counted` says which it used. Hours of reading use the night's model seconds per window,
    or the last night that measured them. The estimate of whether the last seven days of drain kept up with
    what came in uses windows per MB and stays empty until the reports reach six days back.
@@ -774,7 +774,7 @@ drop: an ALERT on the night it happens, then a line in the ordinary push until t
 dismisses the review row. Below a floor (`KB_EVAL_MIN_HIT5`, `KB_EVAL_MIN_MRR`) it alerts every night. A night on
 which the reranker left out a question opens no review row and is not compared with others, but below a floor it
 alerts too. Figures are compared to four decimals. The floors are shares, so a longer set lets more questions go.
-The first push after a change of the set asks to set the floors again (`eval/EPOCHS.md`).
+The first push after a change of the set asks to set the floors again (`eval/EPOCHS.md`), unless they changed with it.
 
 The hook that searches for each prompt reads three hits, not five. So the report and the weekly push also give hit@3
 and MRR@3, from the same replay. With `KB_EVAL_GROUP_VARIANT` (off by default) the questions are asked once more the

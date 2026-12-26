@@ -99,5 +99,15 @@ def test_the_image_does_not_depend_on_the_checkouts_file_modes():
     """A clone under umask 077 stopped all four services: they do not run as root."""
     steps = [ln for ln in (ROOT / "Dockerfile").read_text().splitlines() if ln.strip()]
     copied = max(i for i, ln in enumerate(steps) if ln.startswith("COPY "))
-    readable = [i for i, ln in enumerate(steps) if ln.startswith("RUN chmod -R a+rX src")]
+    readable = [i for i, ln in enumerate(steps) if ln.startswith("RUN chmod -R a+rX src vendor ")]
     assert readable and readable[0] > copied
+
+
+def test_the_image_brings_the_vocabulary_along():
+    """A download of 1.7 MB in every build took two minutes on a busy line, 26 December 2026. And
+    a change of the file alone has to make a new image."""
+    steps = (ROOT / "Dockerfile").read_text().splitlines()
+    assert "COPY vendor ./vendor" in steps
+    assert 'RUN --network=none python -c "import kbcore.chunk"' in steps
+    assert "TIKTOKEN_CACHE_DIR" not in "".join(steps), "the default of kbcore.chunk is that folder"
+    assert "BUILD_INPUTS=(src vendor " in (ROOT / "scripts" / "deploy.sh").read_text()

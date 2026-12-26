@@ -21,21 +21,22 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Install deps first (layer-cached), then the source. --no-dev: no pytest/ruff in the image.
+# The cache mount keeps what uv has downloaded, the build backend too, for the next build.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 
+# vendor has the vocabulary that kbcore.chunk loads at import. It was downloaded here in every
+# build until 2026-12-26, when that took two minutes on a busy line.
 COPY src ./src
+COPY vendor ./vendor
 COPY PLAN.md ./
 # The services run as KB_UID, not as root. COPY keeps the checkout's modes, so a repository
 # cloned under a strict umask gave an image whose code they could not read (2026-12-21).
-RUN chmod -R a+rX src PLAN.md pyproject.toml uv.lock
-RUN uv sync --frozen --no-dev
+RUN chmod -R a+rX src vendor PLAN.md pyproject.toml uv.lock
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
-# Pre-fetch the tiktoken vocab at build time (has network); runtime containers
-# have no external DNS, and kbcore.chunk loads cl100k_base at import.
-ENV TIKTOKEN_CACHE_DIR=/app/.tiktoken_cache
-RUN mkdir -p "$TIKTOKEN_CACHE_DIR" \
-    && python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+# The running containers have no external DNS, so the vocabulary has to load without a network.
+RUN --network=none python -c "import kbcore.chunk"
 
 # Container-private bind is deliberate and safe (only the tunnel on kbnet + published
 # loopback ports reach it); gate it behind the explicit override so the default

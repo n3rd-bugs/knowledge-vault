@@ -75,7 +75,7 @@ SETTLE_S="${KB_DEPLOY_SETTLE:-8}"
 LOCK_FILE="${KB_DEPLOY_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/kb-deploy.lock}"
 APP_SERVICES=(kb-mcp kb-mcp-public kb-rest kb-web)
 SERVICES=() # the ones of them that this server has (app_services)
-BUILD_INPUTS=(src migrations pyproject.toml uv.lock PLAN.md Dockerfile docker-compose.yml)
+BUILD_INPUTS=(src vendor migrations pyproject.toml uv.lock PLAN.md Dockerfile docker-compose.yml)
 NIGHTLY_UNITS=(kb-consolidate.service kb-consolidate-boot.service kb-backup.service kb-backup-local.service)
 WORKER=kb-worker.service
 # Well-formed, held by no store: it forces the DB-backed token lookup (a constant, not a secret).

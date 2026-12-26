@@ -133,11 +133,11 @@ def test_nothing_read():
         ({"auto_apply_counts": {"triage_unresolvable": 2}}, "2 notes that only you can settle."),
         (
             {"auto_resolve_held": 1, "auto_resolve_held_open": 9},
-            "1 new pair of conflicting notes (9 in all).",
+            "1 new pair of conflicting notes (9 in all), see /review.",
         ),
         (
             {"auto_resolve_held": 1, "auto_resolve_verified_held": 2, "auto_resolve_held_open": 9},
-            "3 new pairs of conflicting notes (11 in all).",
+            "3 new pairs of conflicting notes (11 in all), see /review.",
         ),
         (
             {"unverified_replacements": [[99, 101], [203, 205]]},

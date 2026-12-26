@@ -106,7 +106,8 @@ def _review(counts: Counts) -> list[str]:
     keys = ("auto_resolve_held", "auto_resolve_verified_held")
     if new := sum(_count(counts, k) for k in keys):
         total = sum(max(_count(counts, k), _count(counts, k + "_open")) for k in keys)
-        lines.append(f"{_many(new, 'new pair')} of conflicting notes ({total:,} in all).")
+        pairs_of = f"{_many(new, 'new pair')} of conflicting notes"
+        lines.append(f"{pairs_of} ({total:,} in all), see /review.")
     if pairs := _pairs(counts.get("unverified_replacements")):
         verb = (
             "was replaced by an unconfirmed one"

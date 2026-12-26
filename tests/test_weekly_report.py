@@ -7,16 +7,18 @@ Ollama is the deterministic conftest stub (CLAUDE.md).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from kbcore import review, search_misses
 from kbcore.config import settings
-from kbcore.db import connect
+from kbcore.db import connect, transaction
 from kbcore.ingest import ingest
+from kbcore.items import get_item
 from kbworker import digest as digest_mod
 from kbworker import weekly, weekly_day
+from kbworker.digest_lines import night_of
 from tests.conftest import DB_SKIP_REASON, DB_UP
 
 pytestmark = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
@@ -82,6 +84,50 @@ def test_two_runs_belong_to_one_weekly_only_if_the_same_sunday_lies_behind_them(
     assert late == weekly_day.latest(datetime(2026, 8, 16, 1, 30)) == A_SUNDAY.date()
     assert weekly_day.latest(datetime(2026, 8, 23, 1, 30)) != late, "the next Sunday"
     assert weekly_day.latest(datetime(2026, 8, 22, 23, 0)) == late, "Saturday still belongs to it"
+
+
+def test_a_missed_sunday_is_made_up_by_the_next_pass_with_every_night(kb, weekly_on, monkeypatch):
+    """The server was off on the day of the report. The nights before it were in no report, for
+    the next one looked back eight days only."""
+    today = night_of(datetime.now(UTC))
+    names = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+    monkeypatch.setattr(settings, "kb_weekly_day", names[(today - timedelta(days=9)).weekday()])
+    monkeypatch.setattr(weekly.notify, "push_digest", lambda lines, **kw: True)
+    prior = ingest(
+        "kb-system",
+        "report",
+        "KB weekly report",
+        "KB weekly trend report",
+        kind="chat",
+        uri="weekly-report:before",
+        trust="verified",
+        meta={"weekly_report": True, "nights_through": (today - timedelta(days=10)).isoformat()},
+    )
+    aged = {prior: 9} | {_nightly_report(f"n{n}", queued_drained=n): n for n in (9, 8, 3)}
+    with transaction() as conn:
+        for item, days in aged.items():
+            at = datetime(today.year, today.month, today.day, 13).astimezone()  # noqa: DTZ001
+            conn.execute(
+                "UPDATE items SET created_at = %s WHERE id = %s", (at - timedelta(days=days), item)
+            )
+    counts = {"run_started_at": datetime.now(UTC).isoformat()}
+    assert weekly.maybe_weekly(counts) is True
+    report = get_item(counts["weekly_report_item_id"])
+    assert (report.meta["nights"], report.meta["nights_through"]) == (
+        3,
+        (today - timedelta(days=1)).isoformat(),
+    )
+    assert "window: 9 nights" in report.body
+    assert weekly.maybe_weekly({"run_started_at": counts["run_started_at"]}) is False, "once"
+
+
+def test_only_a_day_after_the_last_report_counts_as_missed(monkeypatch):
+    monkeypatch.setattr(settings, "kb_weekly_day", "sun")
+    assert not weekly_day.missed(A_SUNDAY, A_MONDAY), "yesterday's was written"
+    assert not weekly_day.missed(datetime(2026, 8, 17, 2, 54), datetime(2026, 8, 22, 23, 0))
+    assert weekly_day.missed(datetime(2026, 8, 9, 23, 0), A_MONDAY), "Sunday had none"
+    monkeypatch.setattr(settings, "kb_weekly_day", "sundae")
+    assert not weekly_day.missed(datetime(2026, 8, 9, 23, 0), A_MONDAY)
 
 
 def test_a_malformed_day_fails_toward_off(kb, weekly_on, monkeypatch, caplog):

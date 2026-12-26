@@ -20,8 +20,9 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 
 import pytest
+from psycopg.types.json import Jsonb
 
-from kbcore import ingest_queue, queue_guard, session_copies
+from kbcore import ingest_queue, queue_checkpoint, queue_guard, session_copies
 from kbcore.chunk import count_tokens
 from kbcore.config import settings
 from kbcore.db import transaction
@@ -397,6 +398,35 @@ def test_a_night_that_ends_keeps_what_was_read_in_a_turn(three_sessions, monkeyp
     monkeypatch.setattr(consolidate, "should_stop", lambda: None)
     consolidate._drain_ingest_queue()
     assert [read.count(name) for name in ids] == windows, "nothing twice, nothing left out"
+
+
+def test_the_next_night_begins_with_who_had_no_turn(three_sessions, monkeypatch):
+    """In the order of arrival the long ones took every night, and the small one waited on."""
+    ids, read = three_sessions
+    _live_cohorts_of_two(monkeypatch)
+    monkeypatch.setattr(
+        consolidate, "should_stop", lambda: "deadline" if "second" in read else None
+    )
+    consolidate._drain_ingest_queue()
+    assert read == ["long"] * 2 + ["second"] * 2
+
+    read.clear()
+    monkeypatch.setattr(consolidate, "should_stop", lambda: "deadline" if len(read) > 3 else None)
+    consolidate._drain_ingest_queue()
+    assert read == ["small"] + ["long"] * 2 + ["second"] * 2
+    assert _status(ids["small"])[0] == "extracted"
+
+
+@pytest.mark.parametrize("at", [None, "", "yesterday or so", 7, {"day": 1}])
+def test_a_turn_without_a_readable_time_counts_as_none(three_sessions, at):
+    ids, _ = three_sessions
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE ingest_queue SET meta = meta || %s WHERE id = %s",
+            (Jsonb({queue_checkpoint.CHECKPOINT_KEY: {"at": at}}), ids["long"]),
+        )
+    order = [g["source_uri"].removeprefix("session:") for g in ingest_queue.pending_groups()]
+    assert order == ["long", "second", "small"], "by arrival, and no error"
 
 
 def test_a_session_that_fails_in_its_turn_gets_no_other(three_sessions, monkeypatch):

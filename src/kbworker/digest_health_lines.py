@@ -60,6 +60,8 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(again)
     if lost := eval_lost_reason(counts):
         lines.append(f"ALERT: {eval_lost_words(counts)} ({lost})")
+    if below := _below_floor_line(counts):
+        lines.append(below)
     return lines
 
 
@@ -98,6 +100,21 @@ def recall_lines(counts: Mapping[str, Any]) -> list[str]:
         return []
     note, share = top.get("id"), f"{lines / total:.0%} of {total} lines in 7 days"
     return [f"RECALL: note {note} took {share} (kb get {note})"]
+
+
+def _below_floor_line(counts: Mapping[str, Any]) -> str | None:
+    """The search test ended below a floor while the reranker left questions unanswered. Such a
+    night opens no review row and is nobody's baseline (:mod:`kbworker.eval_regression`), but the
+    searches of the day have the same trouble."""
+    found = counts.get("eval_regression_measurement")
+    if not isinstance(found, Mapping) or not found.get("below_floor"):
+        return None
+    floors = counts.get("eval_floor_hit_at_5"), counts.get("eval_floor_mrr")
+    return (
+        f"ALERT: search test below its floor: hit@5 {found.get('hit_at_5')} (floor {floors[0]}), "
+        f"MRR {found.get('mrr')} (floor {floors[1]}); "
+        f"no reranker for {found.get('rerank_fallback')} question(s)"
+    )
 
 
 def _models_line(counts: Mapping[str, Any]) -> str | None:

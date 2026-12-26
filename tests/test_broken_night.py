@@ -610,6 +610,36 @@ def test_a_search_test_that_raises_is_named_by_its_class_only(kb, monkeypatch, p
         assert FAKE_QUESTION not in text
 
 
+@pytest.mark.parametrize("below", [True, False])
+def test_a_search_test_below_its_floor_alerts_also_without_the_reranker(pushes, below):
+    """No review row comes of such a night, so the push is the only place that says it."""
+    counts = {
+        "eval_status": "ok",
+        "eval_hit_at_5": 0.41,
+        "eval_mrr": 0.35,
+        "eval_floor_hit_at_5": 0.75,
+        "eval_floor_mrr": 0.5,
+        "eval_rerank_tally": {"active": 60, "fallback": 1, "off": 0},
+        "eval_regression": False,
+        "eval_regression_measurement": {
+            "rerank_fallback": 1,
+            "hit_at_5": 0.41,
+            "mrr": 0.35,
+            "below_floor": below,
+            "dropped": True,
+            "cause": ["drop_hit_at_5"],
+        },
+    }
+    line = (
+        "ALERT: search test below its floor: hit@5 0.41 (floor 0.75), MRR 0.35 (floor 0.5); "
+        "no reranker for 1 question(s)"
+    )
+    digest.push_run_digest(counts)
+    ((lines, title, _priority),) = pushes
+    assert (lines[0] == line, title) == ((True, "KB ALERT") if below else (False, "KB nightly"))
+    assert lines.count(line) == below
+
+
 def test_a_missing_test_file_is_news_only_where_the_test_ran_lately(kb, monkeypatch):
     monkeypatch.setattr(settings, "kb_eval_in_consolidation", True)
     monkeypatch.setattr(eval_harness, "load_golden", lambda golden_path=None: [])

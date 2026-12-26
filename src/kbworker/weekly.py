@@ -41,7 +41,7 @@ from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.ingest import ingest
 from kbworker import weekly_day
-from kbworker.digest_lines import window_bounds
+from kbworker.digest_lines import night_of, window_bounds
 from kbworker.weekly_instruments import nights, typed_edge_diff, window_reports
 
 # Review #8 H9 instrument reads (typed-edge totals, calibration percentiles):
@@ -77,7 +77,8 @@ logger = logging.getLogger("kbworker.weekly")
 
 
 def maybe_weekly(counts: dict[str, Any], now: datetime | None = None) -> bool:
-    """Run the weekly report iff the configured day lies in this run. Never raises.
+    """Run the weekly report iff the configured day lies in this run, or went by without a
+    report since the last one. Never raises.
 
     Day/knob-gated INSIDE (the topup pattern): most nights this returns False
     having touched nothing and added NO counts key (positive-only, like the
@@ -86,9 +87,13 @@ def maybe_weekly(counts: dict[str, Any], now: datetime | None = None) -> bool:
     which still leaves the report ITEM in the KB. A same-week rerun (boot
     catch-up) skips without recording anything.
     """
-    if not settings.kb_weekly_report or not weekly_day.in_run(counts.get("run_started_at"), now):
+    if not settings.kb_weekly_report:
         return False
     try:
+        if not weekly_day.in_run(counts.get("run_started_at"), now):
+            prior = _prior_weekly()
+            if prior is None or not weekly_day.missed(prior[0].astimezone(), now):
+                return False
         pushed = _run(counts)
     except Exception:  # noqa: BLE001 — the weekly may never fail the nightly that carries it
         logger.exception("weekly report failed; the nightly run is unaffected")
@@ -124,9 +129,9 @@ def _run(counts: dict[str, Any]) -> bool | None:
     # COMPLETED local nights, tiling exactly after last week's nights_through —
     # so no run is ever lost or double-counted across consecutive weeklies.
     start_after = _nights_through(prior)  # exact tiling after last week (INS-6 fix)
-    reports = window_reports(
-        _nightly_reports(WINDOW_DAYS + 1), now, nights_back=WINDOW_DAYS, start_after=start_after
-    )
+    behind = (night_of(now) - start_after).days if start_after else 0  # more after a missed day
+    fetched = _nightly_reports(max(WINDOW_DAYS, behind) + 1)
+    reports = window_reports(fetched, now, nights_back=WINDOW_DAYS, start_after=start_after)
     miss_stats = search_misses.stats(days=WINDOW_DAYS)
     top = search_misses.top_misses(days=WINDOW_DAYS, limit=TOP_MISSES)
     candidates = review_promote.count_promote_candidates()

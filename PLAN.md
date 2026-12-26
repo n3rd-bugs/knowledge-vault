@@ -592,11 +592,12 @@ older than 8.1, is updated by hand; then the KB's own digests are the only check
 One run at a time (advisory lock). A step that fails does not stop the others; the report names it in
 `steps_failed`, and the push leaves its count out and raises an ALERT (§9). In this order:
 
-1. Read the queue, the session that has waited longest first. A session is read in windows filled to the token
-   limit, at most 30 before every other one had its turn. One that is cut off part way keeps its finished windows, by
-   a hash of their text: the next night reads only the others, also when the session grew. After a failed window the
-   session's later windows wait too. After three such nights with no window read in between the session is given up,
-   and the push names it near the top, also when only part of it was given up.
+1. Read the queue. The session that has waited longest comes first, counted from its last turn, or from its arrival
+   if it had none. A session is read in windows filled to the token limit, at most 30 before every other one had its
+   turn. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads only
+   the others, also when the session grew. After a failed window the session's later windows wait too. After three
+   such nights with no window read in between the session is given up, and the push names it near the top, also when
+   only part of it was given up.
    When the model server takes requests and answers none, not even one for a single word, reading ends for the night.
    When only an extra model does so, the queue is read without it, and the push names it. A server that is away is
    waited for, ten minutes in all; then reading ends too (`llm_silence.py`).
@@ -656,11 +657,13 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    duplicates are not counted as rejections.
 
 On weekdays it starts nothing new after noon. At the weekend it reads until the queue is empty, at the latest until
-`KB_DRAIN_WEEKEND_TAIL_HOURS` (10) before Monday, then does everything else once, so that the report is written and
-Monday's pass can start. A pass that begins after that hour is Monday's pass, early. Topic summaries get at most
-`KB_SUMMARY_MINUTES` (120) of a pass, those that somebody read first. It pauses on battery: while the house is cut off
-from the grid, also when the sun charges the battery meanwhile (`power_rules.py`). When deciding whether to pause
-or resume, it ignores readings more than two minutes ahead of the clock.
+`KB_DRAIN_WEEKEND_TAIL_HOURS` (10) before Monday begins, which is Sunday 14:00, then does everything else once, so
+that the report is written and Monday's pass can start. A pass that begins after that hour is Monday's pass, early. The weekly report comes with the
+pass that touches `KB_WEEKLY_DAY`. If the server was off on that day, the next pass writes it, with every night since
+the last one. Topic summaries get at most `KB_SUMMARY_MINUTES` (120) of a pass, those that somebody read first. It
+pauses on battery: while the house is cut off from the grid, also when the sun charges the battery meanwhile
+(`power_rules.py`). When deciding whether to pause or resume, it ignores readings more than two minutes ahead of the
+clock.
 The report says why a step stopped early and how much it left, triage included (time limit, battery, its share of
 the tail, a model that does not answer, no usable replies). Limits, models and measurements:
 [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
@@ -756,14 +759,16 @@ that the test does not know is only counted in the report.
 
 The nightly pass replays it, compares hit@5 and MRR with earlier nights on the same set and embedder, and reports a
 drop: an ALERT on the night it happens, then a line in the ordinary push until the figures are back or the owner
-dismisses the review row. Below a floor (`KB_EVAL_MIN_HIT5`, `KB_EVAL_MIN_MRR`) it alerts every night. Figures are
-compared as the push shows them, with four decimals. The floors are shares, so a longer set lets more questions go;
-the first push after a change of the set says how many, and asks to set them again.
+dismisses the review row. Below a floor (`KB_EVAL_MIN_HIT5`, `KB_EVAL_MIN_MRR`) it alerts every night. A night on
+which the reranker left out a question opens no review row and is not compared with others, but below a floor it
+alerts too. Figures are compared as the push shows them, with four decimals. The floors are shares, so a longer set
+lets more questions go; the first push after a change of the set says how many, and asks to set them again.
 
 The hook that searches for each prompt reads three hits, not five. So the report and the weekly push also give hit@3
 and MRR@3, from the same replay. With `KB_EVAL_GROUP_VARIANT` (off by default) the questions are asked once more the
 way that hook asks them from the answer's project, with the reads of its group (`eval_group.py`). No alarm hangs on
-either.
+either. Both measure the search and not what a prompt shows: topic summaries count here, and the hook's floor, its
+share of short-lived notes and what the session has seen already do not (§7.2).
 
 Changes to search, models or prompts are measured on it first. `make eval` prints the figures and every case by its
 number; `make eval EVAL_FLAGS=--compare` lists the cases whose rank or verdict changed since the newest clean nightly

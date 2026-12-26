@@ -20,6 +20,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from kbcore.db import connect
+from kbcore.queue_checkpoint import CHECKPOINT_KEY
 
 logger = logging.getLogger("kbcore.ingest_queue")
 
@@ -60,6 +61,10 @@ _DEGENERATE_URI_SQL = """
     btrim(coalesce(meta->>'source_uri', '')) = ''
  OR btrim(coalesce(meta->>'source_uri', '')) ~ '^[^:]*:[/[:space:]]*$'
 """
+
+
+#: When a window of the group was read last, as text. Only its first row has it.
+_LAST_TURN_SQL = f"meta->'{CHECKPOINT_KEY}'->>'at'"
 
 
 def normalise_source_uri(value: str | None) -> str | None:
@@ -124,14 +129,10 @@ def pending_groups(
     assembled text. Row order WITHIN a group is the hook's byte order, because it
     submits sequential offsets.
 
-    OLDEST-FIRST ACROSS GROUPS (2026-08-01). Groups used to come back in
-    whatever order the group query produced — effectively (project, uri), i.e.
-    ALPHABETICAL. With a bounded nightly budget that is a starvation bug, not a
-    cosmetic one: on a busy night the drain never reached the tail of the
-    alphabet, so a submission from ``zeta-project`` could sit pending for as long
-    as ``alpha-project`` kept submitting. Groups are now ordered by the age of
-    their OLDEST row (``min(created_at)`` ascending), so waiting is what earns a
-    group its turn and nothing can be starved by a lexically-luckier URI.
+    WHO HAS WAITED LONGEST COMES FIRST. A group waits since its last turn (the time in its
+    checkpoint, :func:`kbcore.queue_checkpoint.save_window_checkpoint`), and one that had none
+    since its oldest row arrived. By arrival alone six long sessions took the turns of four
+    weekday nights, and a short one behind them came on the fifth.
 
     THE CAPS ARE APPLIED IN SQL, and they are per CALL:
 
@@ -187,6 +188,8 @@ def pending_groups(
                 -- selecting the payload would materialise the whole backlog to
                 -- hand back one cohort of it (the unbounded-fetch finding).
                 SELECT id, project, created_at,
+                       CASE WHEN pg_input_is_valid({_LAST_TURN_SQL}, 'timestamptz')
+                            THEN ({_LAST_TURN_SQL})::timestamptz END AS turn,
                        CASE WHEN {_DEGENERATE_URI_SQL}
                             THEN NULL
                             ELSE btrim(meta->>'source_uri') END AS suri,
@@ -204,7 +207,8 @@ def pending_groups(
                 -- as it was before coalescing existed. The oldest row's age
                 -- BOUNDS the wait (KB 57972); 'overdue' marks a group that only
                 -- that bound let through.
-                SELECT project, uri, min(created_at) AS oldest, count(*) AS n,
+                SELECT project, uri, count(*) AS n,
+                       coalesce(max(turn), min(created_at)) AS since,
                        count(*) > 1 AND max(created_at)
                            >= now() - make_interval(mins => %(quiet)s) AS overdue
                   FROM d GROUP BY project, uri
@@ -213,11 +217,11 @@ def pending_groups(
                      OR min(created_at) < now() - make_interval(hours => %(wait)s)
             ),
             elig AS (
-                -- Oldest-first, with a running row total so the ROW cap can be
-                -- applied to a PREFIX of that order instead of to whatever the
-                -- planner happened to emit first.
-                SELECT project, uri, oldest, n, overdue,
-                       sum(n) OVER (ORDER BY oldest, project, uri
+                -- In the order of their turns, with a running row total so the ROW
+                -- cap can be applied to a PREFIX of that order instead of to whatever
+                -- the planner happened to emit first.
+                SELECT project, uri, since, n, overdue,
+                       sum(n) OVER (ORDER BY since, project, uri
                                     ROWS UNBOUNDED PRECEDING) AS cum
                   FROM g
                  WHERE NOT EXISTS (
@@ -230,9 +234,9 @@ def pending_groups(
                 -- cum = n is the FIRST group in the order: it is taken even when
                 -- it alone exceeds the row cap, because skipping it would return
                 -- nothing and one oversized session would wedge the queue.
-                SELECT project, uri, oldest, overdue FROM elig
+                SELECT project, uri, since, overdue FROM elig
                  WHERE cum <= %(rows)s OR cum = n
-                 ORDER BY oldest, project, uri
+                 ORDER BY since, project, uri
                  LIMIT %(groups)s::bigint  -- NULL = no group cap
             )
             SELECT q.id, q.project, q.kind, q.content, q.meta, d.uri, d.suri, c.overdue,
@@ -240,8 +244,8 @@ def pending_groups(
               FROM chosen c
               JOIN d ON d.project = c.project AND d.uri = c.uri
               JOIN ingest_queue q ON q.id = d.id
-             ORDER BY c.oldest, c.project, c.uri, q.id
-            """,  # noqa: S608 — _DRAINABLE/_DEGENERATE_URI_SQL are constant fragments
+             ORDER BY c.since, c.project, c.uri, q.id
+            """,  # noqa: S608 — the fragments are constants of this module
             {
                 "maxa": MAX_ATTEMPTS,
                 "day0": drain_day_start(),
@@ -255,7 +259,7 @@ def pending_groups(
         ).fetchall()
 
     # Keyed by the TUPLE, so no delimiter convention can ever merge two projects.
-    # Insertion order is the SQL order, so the groups come back oldest-first.
+    # Insertion order is the SQL order, so who has waited longest stays first.
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     source_uris: dict[tuple[str, str], str | None] = {}
     overdue: dict[tuple[str, str], bool] = {}

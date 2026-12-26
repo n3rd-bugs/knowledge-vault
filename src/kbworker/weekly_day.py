@@ -36,6 +36,13 @@ def in_run(started_at: object, now: datetime | None = None) -> bool:
     return began <= last
 
 
+def missed(prior: datetime, now: datetime | None = None) -> bool:
+    """Whether the day went by without a report since the one of ``prior`` (local times): the
+    server was off, or the pass did not get that far. Then the next pass that ends writes it."""
+    last = latest(now or datetime.now())
+    return last is not None and latest(prior) < last
+
+
 def latest(now: datetime) -> date | None:
     """The last ``kb_weekly_day`` on or before ``now`` (a local time); None if the knob is
     malformed. Two runs with the same answer belong to the same weekly report: counting six

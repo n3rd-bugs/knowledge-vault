@@ -18,7 +18,7 @@ flowchart TB
   end
 
   subgraph NIGHTLY["3 · Nightly (00:45, backup 00:30 first)"]
-    D["DRAIN — refill loop, oldest-first<br/>cohort 30 · token-fitted windows<br/>ensemble extract → quote gate →<br/>cluster → corroborate/judge → ingest"]
+    D["DRAIN — refill loop, longest-waiting first<br/>cohort 30 · token-fitted windows<br/>ensemble extract → quote gate →<br/>cluster → corroborate/judge → ingest"]
     T["TAIL (3 h reserved)<br/>triage · auto-apply rejects ·<br/>contradictions · summaries · evidence ·<br/>dedupe · doc-refresh · expiry · re-embed ·<br/>eval + digest → ntfy"]
   end
 
@@ -162,7 +162,8 @@ sentences. A piece that held nothing else is closed unread. A session that was h
 setting changed is read to its end in the form in which it was begun, because its finished windows
 are known by their text.
 
-**Drain** (GPU-heavy, first): refills cohort-by-cohort, oldest first. A long session gets
+**Drain** (GPU-heavy, first): refills cohort-by-cohort. First comes who has waited
+longest since the last turn, or since the arrival. A long session gets
 30 windows, then every other one has its turn, then it goes on. Each session is split into token-fitted windows (at most 6,233 tokens by `cl100k`; a prompt past
 `num_ctx-1` is cut to ~`num_ctx/2`, system prompt first — so windows are *measured*). A window is
 filled line by line up to that limit, because each one costs a full round of models; only a

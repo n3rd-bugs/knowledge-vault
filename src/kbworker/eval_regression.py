@@ -182,7 +182,8 @@ def _detect_regression(counts: dict[str, Any], hit_at_5: float, mrr: float) -> N
     if cause and fallbacks:
         # A trip on a fallback night is a MEASUREMENT (module docstring): say so,
         # record it, and leave the queue alone — the next fallback-free night
-        # re-measures against the same clean baseline; the floor still backstops.
+        # re-measures against the same clean baseline. Below a floor the push says so
+        # every night all the same (digest_health_lines).
         counts["eval_regression_measurement"] = {
             "rerank_fallback": fallbacks,
             "hit_at_5": round(hit_at_5, 4),

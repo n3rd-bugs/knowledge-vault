@@ -176,6 +176,18 @@ def test_every_answer_carries_the_browser_rules(web):
         assert answer.headers["strict-transport-security"] == "max-age=31536000"
 
 
+def test_no_cache_on_the_way_keeps_what_only_a_signed_in_person_may_see(web):
+    """Cloudflare goes by the ending of the address: it keeps .csv and .css unless forbidden."""
+    paths = ["/export.csv?q=x&zz=1", "/export.json", "/tags/zz.css", "/", "/nothing.js"]
+    before = [web.get(path) for path in paths]
+    assert {a.status_code for a in before} == {302}
+    web.post("/login", data={"token": MASTER})
+    for answer in before + [web.get(path) for path in paths]:
+        assert answer.headers["cache-control"] == "private, no-store"
+    assert "no-store" not in web.get("/static/app.js").headers.get("cache-control", "")
+    assert web.get("/static/code.css").headers["cache-control"] == "max-age=86400"
+
+
 def test_without_a_rest_address_the_page_talks_only_to_itself(web, monkeypatch):
     monkeypatch.setattr(settings, "kb_public_rest_url", "")
     assert _policy(web.get("/login"))["connect-src"] == "'self'"

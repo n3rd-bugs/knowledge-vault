@@ -40,8 +40,13 @@ def policy() -> str:
     )
 
 
-def add(response: Response) -> None:
+def add(response: Response, path: str) -> None:
     response.headers.setdefault("Strict-Transport-Security", _HSTS)
     response.headers.setdefault("Content-Security-Policy", policy())
     # Without this a script tag could still run an export or another answer as a script.
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    # A cache in front of the page goes by the ending of the address and not by the cookie:
+    # Cloudflare keeps /export.csv?q=... and /tags/x.css for two hours when an answer does not
+    # forbid it, and gives it to whoever asks next, signed in or not (panel of 2026-12-26).
+    if not path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "private, no-store")

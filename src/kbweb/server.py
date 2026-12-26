@@ -169,7 +169,7 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
         response = await self._dispatch(request, call_next)
-        browser_rules.add(response)
+        browser_rules.add(response, request.url.path)
         return response
 
     async def _dispatch(self, request, call_next):

@@ -175,8 +175,8 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   The lists start with what only you can settle; `--show all` lists the rest, which the nightly pass works through.
   Promote and reject refuse an item that was replaced meanwhile and name its successor. If the item that a
   web proposal corrects was replaced, `kb review promote <id> --replaces <item>` applies the proposal to
-  another one. Each promotion records when and by which sign-in it was made, and the morning push counts
-  the new ones.
+  another one. Each promotion records when and by which sign-in it was made. The morning push counts
+  new confirmations by sign-in.
 - When you have tokens left, say "do the triage" to Claude Code or Codex on the server
   ([INSTALL.md](docs/INSTALL.md) step 5 links the skill). It works through the machine notes in batches, those first
   that your sessions see most, and keeps a note or takes it out; confirming one is left to you. The commands behind
@@ -248,8 +248,8 @@ with a bearer in `~/.claude.json`) → **CONNECTOR** (any `claude` binary) → *
   what will last. Nobody is asked by default.
 - **Session mail:** every start brings a short note with the session's address, its new mail, and whom it can
   write to ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)). `KB_MAIL_NOTE=0` turns it off.
-- **Updates.** Hooks from before signed updates never update themselves. Look for `STALE HOOKS` in the morning
-  message and check that machine for `~/.claude/kb-trust/allowed_signers`. If the old hooks have no key, run
+- **Updates.** Hooks from before signed updates never update themselves. When the morning message names a
+  machine with old hooks, check it for `~/.claude/kb-trust/allowed_signers`. If the old hooks have no key, run
   `bash ~/.claude/hooks/update.sh` there once by hand. Look for `updates:  by themselves`.
   After that the machine checks the signature and tries the scripts in an empty home folder before installing
   a week-old release. The same command by hand skips the week. The next attended session reports any failure.
@@ -295,9 +295,9 @@ Light and dark theme.
 - **Projects**, **tags**, `/timeline` with date filters, and `/trace` for how knowledge developed.
 - **Statistics** (`/stats`): tiles and bar charts by type, project, status and trust.
 - **Review** (`/review`): what only you can settle, with the text of both notes, the evidence and the suggested
-  resolution; tabs lead to the rest of the queue. A tap on the morning push opens this page.
+  resolution; tabs lead to the rest of the queue.
 - **Status** (`/status`, for the owner): where every Claude session stands, those that wait for you on top. Made
-  for a phone; off until `KB_STATUS_DAYS` is set.
+  for a phone; off until `KB_STATUS_DAYS` is set. With `KB_WEB_PUBLIC_URL` set, a tap on the morning push opens it.
 - **Session mail** (`/mail`): mailboxes, pools and channels ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)).
 - **Setup** (`/setup`): how to connect a client or a machine.
 
@@ -379,10 +379,10 @@ failure never aborts the rest:
    are asked before its repeats). Counts accumulate night over night as new corroboration lands.
 7. **Auto-resolve (bounded)** — when one side's evidence is decisively lopsided **and holds for two
    consecutive nights**, the losing item is auto-superseded and the row closed. It is fully audited and
-   reversible: the morning push names the pairs, and `kb review restore <retired id> --apply` takes one
-   back (without `--apply` it only shows what it would do). Some pairs wait for you instead, and the push
-   counts them: a **verified item never loses to an unverified one** (confirm the other one, and the pair
-   is judged again), and no item loses to a clearly older one. Everything below that bar stays in the
+   reversible: the morning push names up to five pairs, and `kb review restore <retired id> --apply` takes one
+   back (without `--apply` it only shows what it would do). When new pairs wait for you, the short push
+   counts them and gives the total. A **verified item never loses to an unverified one**. Confirm the other
+   one and the pair is judged again. No item loses to a clearly older one. Everything below that bar stays in the
    queue with its evidence counts and a **suggested resolution** you can apply anytime with
    `kb review apply <id>` (or `--all`, which leaves out the pairs that wait). While a contradiction is
    open, no reject suggestion is applied to either side automatically.
@@ -394,7 +394,7 @@ The golden set is versioned in **eval epochs**: every report carries the golden 
 the week-over-week baseline resets whenever `eval/golden.yaml` changes, so a night is only ever
 compared with runs of the same case set. Change it in batches rather than case by case, and
 set the hit@5/MRR floors in `.env` again afterwards: they are shares, so 0.97 lets one question of
-61 go, but two of 71. The first push after the change says how many.
+61 go, but two of 71. The first push after the change reminds you to set the floors again.
 
 Both auto-resolution tiers have kill-switch flags in `.env`
 (`KB_AUTO_SUPERSEDE_DOC_REFRESH`, `KB_AUTO_RESOLVE_EVIDENCE`); with them off the KB reverts to

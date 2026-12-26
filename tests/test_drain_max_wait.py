@@ -19,7 +19,7 @@ from kbcore import ingest_queue, queue_groups
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
-from kbworker import consolidate, prep, sessions
+from kbworker import backlog, consolidate, prep, sessions
 
 URI = "session:always-on"
 W = queue_groups.COALESCE_MAX_WAIT_HOURS
@@ -172,6 +172,7 @@ def test_an_interrupted_overdue_group_resumes_although_the_session_grew(kb, monk
     monkeypatch.setattr(sessions, "extract_and_ingest", extract)
     assert consolidate._drain_ingest_queue()[0] == 0
     late = _row_aged("always-on", "User: the next sweep\nAssistant: z\n", 1)
+    assert backlog.count_windows() == 6, "two left from the first turn and four in the new row"
     night[0], seen[:] = 2, []
 
     assert consolidate._drain_ingest_queue()[0] == len(ids)

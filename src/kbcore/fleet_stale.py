@@ -189,6 +189,18 @@ def fleet_silent(hours: int | None = None) -> list[dict[str, Any]]:
     return out
 
 
+def previous_fleet(report_id: int) -> dict[str, Any]:
+    """Only the last night's lists can tell whether a machine is news."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT meta->'fleet_stale_hooks', meta->'fleet_silent' FROM items "
+            "WHERE project = 'kb-system' AND type = 'report' AND meta->>'consolidation' = 'true' "
+            "AND id < %s ORDER BY created_at DESC, id DESC LIMIT 1",
+            (report_id,),
+        ).fetchone()
+    return {"fleet_stale_hooks": row[0], "fleet_silent": row[1]} if row else {}
+
+
 def _had_what_was_due(g: FleetGroup) -> bool:
     """Whether the group was up to date when it last sent something."""
     return g.hook_version in hook_release.current_versions(g.last_seen.timestamp(), days=0)

@@ -333,8 +333,8 @@ def test_a_tap_on_the_morning_push_opens_status(monkeypatch):
     answer = httpx.Response(200, request=httpx.Request("POST", "https://ntfy.example"))
     monkeypatch.setattr(httpx, "post", lambda url, **kw: sent.append(kw["headers"]) or answer)
     monkeypatch.setattr(settings, "kb_web_public_url", "https://kb.example/")
-    assert digest.push_run_digest({"queued_drained": 1})
+    assert digest.push_run_digest({"cohort_jobs_read": 1})
     assert sent[-1]["Click"] == "https://kb.example/status"
     assert notify.push_digest(["drained: 1"]) and "Click" not in sent[-1]
     monkeypatch.setattr(settings, "kb_web_public_url", "")
-    assert digest.push_run_digest({"queued_drained": 1}) and "Click" not in sent[-1]
+    assert digest.push_run_digest({"cohort_jobs_read": 1}) and "Click" not in sent[-1]

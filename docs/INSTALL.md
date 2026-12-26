@@ -182,16 +182,16 @@ ln -sfn ~/kb/repo/contrib/codex/kb-triage ~/.codex/skills/kb-triage
 
 Backups are in `~/kb/backups`, on the same disk. For a copy elsewhere, see `KB_OFFSITE_ENABLED` and
 `KB_ARCHIVE_DIR` in `.env.example`; for an encrypted copy of the settings files and sign-in stores, set
-`KB_SECRETS_RECIPIENT` there to the public half of an age key kept off this box. Without that copy every morning push
-is an alert. Step 9 says how to restore.
+`KB_SECRETS_RECIPIENT` there to the public half of an age key kept off this box. A skipped or incomplete settings
+copy raises a `KB ALERT` in the morning. Step 9 says how to restore.
 
 Nothing deletes knowledge, so a backup with fewer rows or originals than the last one is not trusted. It is kept as
 `*.suspect`, the good copies stay, and the unit fails. So does every later backup, until you know the reason and run
 `bash scripts/backup.sh --accept-fewer` once.
 
 A backup is proven only when it has been restored. `make restore-test` does that in a throwaway container. To run it
-every month: `systemctl --user enable --now kb-restore-test.timer`. Until it has run, the morning push says
-`drill: no record`, and once a week it raises an alert.
+every month: `systemctl --user enable --now kb-restore-test.timer`. Until it has run, the morning push raises
+an alert once a week.
 
 That proves the copies on this disk. The ones on Drive open only with your recovery key, so prove them yourself, with
 the packages of step 8. In PowerShell on the computer that has the key, or without the first half in a terminal on the
@@ -208,9 +208,9 @@ chats go into the vault. If the settings copy has a key of its own, send both. `
 you.
 
 When all of this works, run `make deploy` once. It also signs the scripts of the session hooks, so that every machine
-can update itself (step 8). Until then the morning push says `HOOKS NOT SIGNED`. Hooks from before signed updates
-never update themselves. Look under `STALE HOOKS` in the morning push for machines to check. On each with old hooks
-and no `~/.claude/kb-trust/allowed_signers`, run `bash ~/.claude/hooks/update.sh` once by hand. Look for
+can update itself (step 8). Until then the morning push says that they are not signed. Hooks from before signed updates
+never update themselves. The morning push names each such machine once, the nightly report every day. On each with
+old hooks and no `~/.claude/kb-trust/allowed_signers`, run `bash ~/.claude/hooks/update.sh` once by hand. Look for
 `updates:  by themselves`.
 
 ## 6. A public address (optional)

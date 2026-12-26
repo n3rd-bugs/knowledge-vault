@@ -103,6 +103,10 @@ def _stopped_line(stopped: Any) -> str | None:
     return f"{label} ({'/'.join(reasons)}): {', '.join(parts or names)}"
 
 
+def battery_paused(counts: Mapping[str, Any]) -> bool:
+    return (_stopped_line(counts.get("stopped")) or "").startswith("paused")
+
+
 def _rerank_tally_line(tally: Any) -> str | None:
     """``rerank: active N / fallback N / off N`` — the per-case tally VERBATIM.
 

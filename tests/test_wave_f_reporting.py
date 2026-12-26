@@ -61,9 +61,8 @@ def test_red_night_push_escalates_title_and_priority(monkeypatch):
     assert digest_mod.push_run_digest({"eval_regression": True, "eval_hit_at_5": 0.9}) is True
     assert calls[-1][1] == {"title": "KB ALERT", "priority": "high", "page": "/status"}
     assert any(line.startswith("EVAL RED") for line in calls[-1][0])
-    # A green night keeps the default title and priority.
-    assert digest_mod.push_run_digest({"queued_drained": 2}) is True
-    assert calls[-1][1] == {"page": "/status"}
+    assert digest_mod.push_run_digest({"cohort_jobs_read": 2}) is True
+    assert calls[-1][1] == {"page": "/status", "title": "KB: the night was good"}
 
 
 # --- cross-package digest lines (wave_f_rules contracts) ----------------------

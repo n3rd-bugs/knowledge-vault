@@ -204,7 +204,8 @@ def test_a_drop_stays_in_the_digest_until_it_has_recovered(kb, monkeypatch):
         _stub_eval(monkeypatch, hit, mrr)
         counts = consolidate.main()
         lines, priority = pushed[-1]
-        return counts, [line for line in lines if line.startswith("EVAL RED")], priority
+        red = [ln for ln in lines if ln.startswith(("EVAL RED", "Needs you: the search test"))]
+        return counts, red, priority
 
     # Only the search test may make a night loud here, not a missing backup.
     monkeypatch.setattr(digest, "backup_alert_lines", lambda *_a, **_k: [])
@@ -217,10 +218,8 @@ def test_a_drop_stays_in_the_digest_until_it_has_recovered(kb, monkeypatch):
     for _ in range(2):
         counts, red, priority = night(1.0, 0.8)
         assert counts["eval_regression"] is False and priority == "default", "one alert, not 34"
-        assert red == [
-            f"EVAL RED: hit@5 1.0 (floor 0.75), MRR 0.8 (floor 0.5) - review row {row} still open, "
-            "closes on a clean night at hit@5 1.0, MRR 0.904"
-        ]
+        assert red == ["Needs you: the search test is still red, see /review."]
+        assert counts["eval_regression_open"]["review"] == row
     assert night(1.0, healthy)[1:] == ([], "default"), "recovered: the figures of the first night"
     assert _open_regression_rows() == []
 

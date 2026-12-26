@@ -281,6 +281,7 @@ def _drain_step(counts: dict[str, Any], stop: StopCheck | None) -> int:
         # the previous run's cohort telemetry standing would report work this
         # run never did.
         _COHORT_STATS.clear()
+        _COHORT_STATS["cohort_jobs_read"] = 0
         # H6: a pre-first-cohort stand-down defers the WHOLE backlog. Record it
         # under the same contract key the mid-run stops write (rows that existed
         # at run start only) and hand the stop log the same number.

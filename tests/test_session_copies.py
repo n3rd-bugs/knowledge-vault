@@ -13,7 +13,7 @@ import pytest
 from kbcore import db, fleet_flush, ingest_queue, queue_guard, session_copies
 from kbcore.config import settings
 from kbcore.session_records import SILENT_MAX_CHARS
-from kbworker import digest_fleet_lines, digest_health_lines, drainstats, prep
+from kbworker import backlog, digest_fleet_lines, digest_health_lines, drainstats, prep
 
 START = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
 ROOT, FORK, SECOND = "root-1", "fork-1", "fork-2"
@@ -149,6 +149,15 @@ def test_a_copy_in_another_project_is_one_too(original):
 
 
 # ------------------------------------------------------------------ at night
+
+
+def test_only_the_forks_own_words_count_towards_the_backlog(kb, monkeypatch):
+    monkeypatch.setattr(settings, "kb_llm_num_ctx", 4096)
+    records = [said("A long conversation. " * 1000, 1)]
+    root = arrives(records, ROOT, 3)
+    ingest_queue.mark_extracted(root.id, 1, 0)
+    assert arrives([*fork(records, FORK), said("One new word.", 11, FORK)], FORK, 12).id
+    assert backlog.count_windows() == len(prep._assemble_jobs(ingest_queue.pending_groups())) == 1
 
 
 def test_the_night_reads_only_what_the_fork_said_itself(original):

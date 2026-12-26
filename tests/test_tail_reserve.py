@@ -586,9 +586,9 @@ def test_push_digest_is_best_effort_and_NEVER_raises(monkeypatch):
     import kbcore
 
     monkeypatch.setattr(kbcore, "notify", fake, raising=False)
-    assert tail_steps.push_run_digest({"queued_drained": 1}) is True
-    assert sent == [["drained: 1"]]
+    assert tail_steps.push_run_digest({"cohort_jobs_read": 1, "queued_items_saved": 2}) is True
+    assert sent == [["1 piece read, 2 new notes."]]
 
     fake.push_until_sent = lambda lines, **how: (_ for _ in ()).throw(RuntimeError("down"))
-    assert tail_steps.push_run_digest({"queued_drained": 1}) is False, "a dead ntfy failed the run"
+    assert tail_steps.push_run_digest({"cohort_jobs_read": 1}) is False, "ntfy is down"
     assert tail_steps.push_run_digest({}) is False, "nothing to say, nothing to send"

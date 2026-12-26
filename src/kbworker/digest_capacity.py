@@ -59,10 +59,14 @@ def _queue_line(cap: Mapping[str, Any]) -> str | None:
     text = f"queue: {_mb(pending)} waiting" if waiting else "queue: empty"
     if waiting and (hours := cap.get("oldest_pending_h")) is not None:
         text += f", oldest {hours / 24:.1f} d"
+    hours = cap.get("backlog_drain_h")
     if (windows := cap.get("backlog_windows")) is not None and (
-        hours := cap.get("backlog_drain_h")
-    ) is not None:
-        text += f"; backlog ~{windows} windows ~{hours:g} h"
+        hours is not None or cap.get("backlog_counted")
+    ):
+        mark = "" if cap.get("backlog_counted") else "~"
+        text += f"; backlog {mark}{windows} windows"
+        if hours is not None:
+            text += f" ~{hours:g} h"
     rate_in, rate_out = cap.get("in_mb_per_day"), cap.get("read_mb_per_day")
     if rate_in is None or rate_out is None:
         return text

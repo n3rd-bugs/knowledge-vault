@@ -103,7 +103,7 @@ a night, and rows that land meanwhile wait for the next.
 
 When `KB_INGEST_MAX_PENDING` rows wait (20,000), the next one is refused with 429. Nothing is lost by
 that: the text stays on the machine that sent it, and its hooks try again. The morning push warns
-from 80 % on, and the page `/status` says that the queue is full.
+from 80 % on. A full queue raises a `KB ALERT` and shows on `/status`.
 
 A fork begins with a copy of everything that was said before, each record written anew with
 `forkedFrom` (the session and the message it was copied from), so no hash sees the copy. For copies
@@ -197,16 +197,18 @@ reached; stable suggestions auto-resolve at streak 2 (one session
 one is held for the owner); summaries (what somebody read, or what changed a lot; verified ones stay), evidence, dedupe, doc-refresh
 supersede, 30-day quiet expiry (capped at 500/night by default, `KB_REVIEW_EXPIRE_CAP`, oldest first; untriaged and
 reject-suggested rows never expire, nor those worth the owner's yes, and the batch is undoable), re-embed, then the eval sentinel
-and a short **ntfy digest** to the owner. A failed step, models that did not answer, a session
-that was read twice, a search test that did not run or a backup problem that no failed unit has paged make it a high-priority `KB ALERT`;
-if no report is written for 48 hours, `kb-worker` sends the alert instead.
+and a report with all the counts. The **ntfy digest** to the owner is short after a good night.
+A full queue, a failed step, models that did not answer, signs of a session read twice, a search
+alarm or a backup problem that no failed unit has paged send the full, high-priority `KB ALERT`.
+If no report is written for 48 hours (a day more over a weekend), `kb-worker` sends an alert.
 
-**Capacity** (in the report and two digest lines): the queue's text in and out (7-day rates,
+**Capacity** in the report includes the queue's text in and out (7-day rates,
 days until it is empty, MB read tonight) and Ollama's own timing of every reply, per step and
 model (`kbcore.llm_meter`; meta `capacity` and `llm_time`). The drain's model seconds per MB
-read is the number to compare before and after a change to the pass. The backlog estimate leaves
-out the windows of half-read sessions that are done; the seven-day drain deficit stays empty until
-the reports reach six days back.
+read is the number to compare before and after a change to the pass. The backlog counts the same
+windows the drain would read, skipping those already done. After a battery pause or a three-minute
+timeout it uses the estimate from bytes. The seven-day drain deficit stays empty until the reports
+reach six days back.
 
 **Guards**: hard noon deadline on weekdays; a weekend is one long read that stops 10 hours before
 Monday (`KB_DRAIN_WEEKEND_TAIL_HOURS`), so that the steps after it end before Monday's pass; battery

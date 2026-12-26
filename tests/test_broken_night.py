@@ -127,9 +127,10 @@ def test_a_night_without_a_failure_stays_an_ordinary_push(kb, pushes):
 
     assert "steps_failed" not in counts
     ((lines, title, priority),) = pushes
-    assert "triaged: 0" in lines
+    assert "Nothing new to read." in lines
+    assert "triaged: 0" not in lines and _report_meta(counts)["review_triaged"] == 0
     assert not [ln for ln in lines if "ALERT" in ln]
-    assert (title, priority) == ("KB nightly", "default")
+    assert (title, priority) == ("KB: the night was good", "default")
 
 
 def test_a_report_without_vectors_reaches_the_phone_and_is_embedded_later(kb, monkeypatch, pushes):
@@ -206,9 +207,14 @@ def test_only_a_full_queue_leads_and_raises_the_push(monkeypatch, pushes, limit,
     }
     assert digest.push_run_digest(counts)
     ((lines, title, priority),) = pushes
-    assert (title, priority) == (("KB ALERT", "high") if alarm else ("KB nightly", "default"))
-    assert lines[0].startswith("QUEUE DEPTH:") == alarm
-    assert sum(line.startswith("QUEUE DEPTH:") for line in lines) == int(limit > 0)
+    if not alarm:
+        assert (title, priority) == ("KB: the night was good", "default")
+        assert sum("new text is refused" in line for line in lines) == int(limit > 0)
+        assert lines[0] == "Needs you: 1 note that only you can settle."
+        return
+    assert (title, priority) == ("KB ALERT", "high")
+    assert lines[0].startswith("QUEUE DEPTH:")
+    assert sum(line.startswith("QUEUE DEPTH:") for line in lines) == 1
     assert lines.index("triage stuck (needs owner): 1") < lines.index(
         "ALERT: disk 97% full - free space before writes fail"
     )
@@ -242,9 +248,9 @@ def _disks(monkeypatch, tmp_path, raw: int, backups: int | None) -> None:
     ("raw", "backups", "line"),
     [
         (79, None, None),
-        (80, None, "ALERT: disk 80% full"),
-        (60, 91, "ALERT: backups disk 91% full"),
-        (85, 91, "ALERT: disk 85% full, backups disk 91% full"),
+        (80, None, "Needs you: disk 80% full"),
+        (60, 91, "Needs you: backups disk 91% full"),
+        (85, 91, "Needs you: disk 85% full, backups disk 91% full"),
     ],
 )
 def test_a_disk_that_fills_is_one_alert_line(kb, monkeypatch, tmp_path, pushes, raw, backups, line):
@@ -259,7 +265,7 @@ def test_a_disk_that_fills_is_one_alert_line(kb, monkeypatch, tmp_path, pushes, 
     assert [ln for ln in lines if "disk" in ln] == (
         [line + " - free space before writes fail"] if line else []
     )
-    assert title == "KB nightly", "it comes back every morning, so it does not raise the push"
+    assert title == "KB: the night was good"
     report = items.get_item(counts["report_item_id"])
     assert report.meta["disk_pct"] == raw
     assert report.meta.get("backups_disk") == (None if backups is None else {"pct": backups})
@@ -614,6 +620,7 @@ def test_a_search_test_that_raises_is_named_by_its_class_only(kb, monkeypatch, p
 def test_a_search_test_below_its_floor_alerts_also_without_the_reranker(pushes, below):
     """No review row comes of such a night, so the push is the only place that says it."""
     counts = {
+        "cohort_jobs_read": 0,
         "eval_status": "ok",
         "eval_hit_at_5": 0.41,
         "eval_mrr": 0.35,
@@ -636,7 +643,9 @@ def test_a_search_test_below_its_floor_alerts_also_without_the_reranker(pushes, 
     )
     digest.push_run_digest(counts)
     ((lines, title, _priority),) = pushes
-    assert (lines[0] == line, title) == ((True, "KB ALERT") if below else (False, "KB nightly"))
+    assert (lines[0] == line, title) == (
+        (True, "KB ALERT") if below else (False, "KB: the night was good")
+    )
     assert lines.count(line) == below
 
 

@@ -60,7 +60,8 @@ OWN_REPORT_SQL = (
 # added: the embed identity (eval_embed_*), the floors (eval_floor_hit_at_5 /
 # eval_floor_mrr / eval_floors_at_defaults), the echo-skip count, the epoch-close
 # keys, the two error statuses and the run's start stamp — and, for the same reason,
-# the figures for the first three hits and for the group variant. No earlier key matches.
+# the figures for the first three hits and for the group variant, and the searches of the last
+# day that found little. No earlier key matches.
 BODY_EXCLUDED_PREFIXES = (
     "eval_embed_",
     "eval_floor",
@@ -71,6 +72,9 @@ BODY_EXCLUDED_PREFIXES = (
     "eval_hit_at_3",
     "eval_mrr_at_3",
     "eval_group_",
+    "search_misses_24h",
+    "search_misses_thin_24h",
+    "recall_top",  # None in a week without recall
     "run_started_at",
 )
 

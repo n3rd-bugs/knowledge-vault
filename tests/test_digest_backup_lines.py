@@ -217,11 +217,16 @@ def test_a_backup_alert_makes_the_push_a_kb_alert_unless_a_unit_has_paged(
     calls: list[tuple[list[str], dict]] = []
     monkeypatch.setattr("kbworker.digest_backup_lines.datetime", Morning)
     monkeypatch.setattr(notify, "push_digest", lambda ls, **kw: calls.append((ls, kw)) or True)
-    assert digest.push_run_digest({"queued_drained": 1, **counts}) is True
+    assert digest.push_run_digest({"cohort_jobs_read": 1, **counts}) is True
     ((sent, how),) = calls
-    assert sent[: len(found)] == found, "the line stands first either way"
+    if alarm:
+        assert sent[: len(found)] == found
+    else:
+        assert sent == ["1 piece read.", *(ln.replace("ALERT: ", "Needs you: ") for ln in found)]
     assert how.pop("page") == "/status"
-    assert how == ({"title": "KB ALERT", "priority": "high"} if alarm else {})
+    assert how == (
+        {"title": "KB ALERT", "priority": "high"} if alarm else {"title": "KB: the night was good"}
+    )
 
 
 def test_a_failed_drill_has_paged_already():

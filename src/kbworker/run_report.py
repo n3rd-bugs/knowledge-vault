@@ -32,11 +32,12 @@ from kbcore.config import settings
 from kbcore.db import check_lock, lock_retaken
 from kbcore.errors import EmbedderUnavailable
 from kbcore.ingest import ingest
-from kbworker import ensemble_yield
+from kbworker import backlog, digest, ensemble_yield
 from kbworker.digest_backup_lines import backup_alert_lines
 from kbworker.digest_drive_lines import drive_alert_lines
 from kbworker.digest_health_lines import disk_lines, health_alert_lines
-from kbworker.digest_lines import _eval_red_line
+from kbworker.digest_lines import _eval_red_line, battery_paused
+from kbworker.digest_resend_alert import resend_alert_lines
 
 logger = logging.getLogger("kbworker.consolidate")
 
@@ -180,7 +181,7 @@ def _capacity(counts: dict[str, Any]) -> None:
     """The capacity figures (PLAN.md §7.3), into ``counts`` for the report and the digest:
     ``llm_time`` (kbcore.llm_meter, one row per step, kind and model) and ``capacity``
     (kbcore.queue_flow plus the drain's model time per window, per thousand tokens and per
-    MB of the windows that landed, and the backlog estimate). Both are nested,
+    MB of the windows that landed, and the backlog). Both are nested,
     so meta only. Fail-open: a report without them is still written."""
     work = counts.pop("capacity_work", {})
     if timing := llm_meter.take():
@@ -197,9 +198,18 @@ def _capacity(counts: dict[str, Any]) -> None:
     # Not cohort_jobs: windows that no model answered cost nothing, and an outage would make
     # a window, and with it the backlog, look cheap.
     read = counts.get("cohort_jobs_read", counts.get("cohort_jobs", 0))
-    flow.update(queue_flow.capacity_metrics(flow, work, read))
+    counted = None
+    if not battery_paused(counts):
+        try:
+            counted = backlog.count_windows()
+        except Exception:
+            logger.exception("could not count the waiting windows")
+    flow.update(queue_flow.capacity_metrics(flow, work, read, counted))
     try:
         flow["drain_deficit_7d_h"] = queue_flow.drain_deficit(flow)
+        if flow["drain_s_per_window"] is None and flow["backlog_windows"]:
+            if (seconds := queue_flow.last_window_seconds()) is not None:
+                flow["backlog_drain_h"] = round(flow["backlog_windows"] * seconds / 3600, 1)
     except Exception:  # noqa: BLE001 — historical telemetry is optional
         logger.exception("capacity history failed")
         flow["drain_deficit_7d_h"] = None
@@ -231,6 +241,10 @@ def _write_report(counts: dict[str, Any]) -> int:
     if unjudged := evidence.take_counts():  # KB 68380: judge replies that named no side
         counts["evidence_no_verdict"] = unjudged
     counts["ensemble_yield"] = ensemble_yield.snapshot()
+    digest._note_search_misses(counts)
+    digest._note_top_recall(counts)
+    if repairs := resend_alert_lines(counts.get("resend_summary")):
+        counts["resend_repairs"] = repairs
     _capacity(counts)
     for key, filename in (("backup", "backup-last.json"), ("restore_drill", "restore-drill.json")):
         try:

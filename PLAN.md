@@ -361,9 +361,9 @@ something was sent. What the KB refuses stays in the hook's log in the KB's own 
 with the call to make when a token is missing or refused. A machine without `~/.claude/kb-flush.env` sends nothing and
 asks for nothing, so moving that file away stops all of it: a transfer that is running then ends with the piece that
 it sends, a session that waits for mail stops waiting, and an update writes no new file. The text is scrubbed and
-queued at once, without the graphics card. When `KB_INGEST_MAX_PENDING` pieces wait (20,000; 0 = no limit), new ones are
-refused with 429 and stay on the machines, whose hooks try again. The morning push warns from 80 % on. A full queue
-comes first and raises the push to a high-priority `KB ALERT`.
+queued at once, without the graphics card. When `KB_INGEST_MAX_PENDING` rows wait (20,000; 0 = no limit), new ones are
+refused with 429 and stay on the machines, whose hooks try again. From 80 % on the morning push warns that a full
+queue refuses new text. A full queue comes first and raises the push to a high-priority `KB ALERT`.
 At night language models extract items with a word-for-word quote. A quote too short to point at one passage is
 refused, and so is a repaired one that differs from the source in a number or a negation. One that ends inside a
 word gets the rest of that word; if it cuts a number, or leaves out a negation just before it, at every place where
@@ -582,9 +582,10 @@ session, and `update.sh`:
   step counts as untested if the tools are missing or there is no result in 20 seconds.
 - keeps the old copies until it has saved the highest signed release number and puts them back if the installation
   fails or is cut off. An interrupted release can be tried again. Under the lock it clears work folders older than a day.
-- leaves the reason behind when something went wrong. The next attended session tells it once, and the morning push
-  names the machine (§9). A release that failed in the empty home folder is tried once more the next day, because the disk
-  may just have been full. After that, or after a failed installation, this machine does not try it again.
+- leaves the reason behind when something went wrong. The next attended session tells it once. The morning push
+  names a machine new to the list (§9). A release that failed in the empty home folder is tried once more the next
+  day, because the disk may just have been full. After that, or after a failed installation, this machine does not
+  try it again.
 
 So whoever controls the tunnel, a container or the network can keep a machine on its old scripts, or bring it to any
 later release that was signed once, a withdrawn one too, and no more. The block that `kb_setup` prints for one more
@@ -604,7 +605,7 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    if it had none. A session is read in windows filled to the token limit, at most 30 before every other one had its
    turn. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads only
    the others, also when the session grew. After a failed window the session's later windows wait too. After three
-   such nights with no window read in between the session is given up, and the push names it near the top, also when
+   such nights with no window read in between the session is given up, and the push names it, also when
    only part of it was given up.
    When the model server takes requests and answers none, not even one for a single word, reading ends for the night.
    When only an extra model does so, the queue is read without it, and the push names it. A server that is away is
@@ -637,13 +638,13 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    name the items to ask in turn. One session has one vote per side, and its repeats are asked after all others.
    A contradiction is only resolved without the owner when the evidence is clearly one-sided on two nights in a row.
    A pair that would retire a verified item for an unverified one, or an item for a clearly older one, is held for the
-   owner and not judged again, unless the owner confirms the item to keep. The push counts the held pairs and names
-   the resolved ones, also those of a pass that was cut before its push. The scan for contradictions starts with the
+   owner and not judged again, unless the owner confirms the item to keep. The push counts newly held pairs and
+   gives the total with them. It names up to five pairs settled since the last report. The scan starts with the
    project after the last one it reached, so that each project gets its turn.
 6. Archive notes that have gone `KB_ARCHIVE_AFTER_DAYS` (180) without a change or a read, confirmed ones too.
    Summaries and reports stay, as do both sides of an open contradiction, the copies they were folded into and
-   notes that wait for the owner's yes. When the archive takes any, the push says how many and how to find them
-   (`kb search --include-archived WORDS`) and bring them back (`kb archive --undo ID`).
+   notes that wait for the owner's yes. When the archive takes any, the push says how many and how to bring one
+   back (`kb archive --undo ID`). Find them with `kb search --include-archived WORDS`.
    On days without a time limit also re-embed after a model change and use the remaining time for the review
    queue. Once all is embedded anew, `kb lasting learn --apply` is due (§7.2).
 7. Test search against the golden set (§8), write the report, push a short summary to the owner. If the embedder
@@ -653,11 +654,14 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    The report measures how much text came into the queue and how much was read (7-day rates, days until the queue
    is empty), and how long Ollama worked per step and model, by its own timing of every reply. It books the
    drain's model time per window, per thousand tokens and per MB; a group's bytes count in step with the windows
-   read, so a run that reads half of a group books half of its bytes. From the windows per MB of the groups it
-   read, it estimates the backlog in windows and hours, without the windows of half-read groups that are done,
-   and whether the last seven days of drain kept up with what came in; that figure stays empty until the
-   reports reach six days back. Both estimates move with the mix of groups. It also gives the share of extracted
-   notes that were refused in the last seven days. For each extractor it counts what the model
+   read, so a run that reads half of a group books half of its bytes. It cuts the waiting text into the same
+   windows as the drain and counts those still to read, including retries due tomorrow. After a battery pause
+   or if the count takes over three minutes it estimates them from bytes and the night's windows per MB.
+   `capacity.backlog_counted` says which it used. Hours of reading use the night's model seconds per window,
+   or the last night that measured them. The estimate of whether the last seven days of drain kept up with
+   what came in uses windows per MB and stays empty until the reports reach six days back.
+   The report also gives the share of extracted notes that were refused in the last seven days.
+   For each extractor it counts what the model
    added: items only it found that survived, and the primary's single finds it confirmed, which saves a judge
    call. Finds that a judge rejected, doubted or gave no verdict on in two tries are counted apart.
    `kb bench extractor-yield` asks the same of older items, from their review verdicts: what people
@@ -689,9 +693,9 @@ each of them first, and one command takes the run back. The MCP
 review tools and the web page offer parts of it. Promoting and rejecting refuse an item that was replaced or folded
 meanwhile and name its successor. A promoted web proposal is applied whole or not at all; if the item it corrects was
 replaced, `kb review promote <id> --replaces <item>` names another one. A promotion is stamped with its time and the
-sign-in (`google`, `token`, or `local` for the command line), and the morning push counts the new ones. No message asks
-for a promotion: `kb review promote-candidates` and `promote-runs` list what is worth one, and the reports of the night
-and the week have the number in their meta.
+sign-in (`google`, `token`, or `local` for the command line). The morning push counts new confirmations by sign-in.
+No message asks for a promotion. `kb review promote-candidates` and `promote-runs` list what is worth one.
+The reports of the night and the week have the number in their meta.
 
 **Batches for a strong model** (`review_batch.py`). The nightly automation leaves alone every note that somebody read
 in the last 30 days, so what the sessions see most waits for the owner. When they have tokens left, they say "do the
@@ -769,8 +773,8 @@ The nightly pass replays it, compares hit@5 and MRR with earlier nights on the s
 drop: an ALERT on the night it happens, then a line in the ordinary push until the figures are back or the owner
 dismisses the review row. Below a floor (`KB_EVAL_MIN_HIT5`, `KB_EVAL_MIN_MRR`) it alerts every night. A night on
 which the reranker left out a question opens no review row and is not compared with others, but below a floor it
-alerts too. Figures are compared as the push shows them, with four decimals. The floors are shares, so a longer set
-lets more questions go; the first push after a change of the set says how many, and asks to set them again.
+alerts too. Figures are compared to four decimals. The floors are shares, so a longer set lets more questions go.
+The first push after a change of the set asks to set the floors again (`eval/EPOCHS.md`).
 
 The hook that searches for each prompt reads three hits, not five. So the report and the weekly push also give hit@3
 and MRR@3, from the same replay. With `KB_EVAL_GROUP_VARIANT` (off by default) the questions are asked once more the
@@ -833,7 +837,7 @@ Every later backup is a suspect too, the one after the pass included, until the 
 `scripts/backup.sh --accept-fewer` once.
 
 Each backup and each restore drill writes what it did into the state directory (`backup-last.json`,
-`restore-drill.json`), and the morning push shows it in one line, in local time. It raises an ALERT for what a failed
+`restore-drill.json`). The nightly report keeps both records. The morning push raises an ALERT for what a failed
 unit does not show: no dump in 30 hours, a settings copy that was skipped or incomplete, no offsite copy in 3 days,
 a change of where offsite copies go or which key encrypts them (for three days, so that one lost push does not hide
 it), and, from the pass that touches the day of the weekly report, no restore drill in 35 days or none on record. Such
@@ -845,17 +849,17 @@ result in the file, and one that fails before it comes to a copy keeps that copy
 with the next 00:30 backup. The web page reads a small status file instead of the backups folder, which is no longer
 mounted into it.
 
-One ALERT line also names a disk that is `KB_DISK_ALERT_PCT` percent full (80; 0 = never): the one of `KB_RAW`, and the
+One line also names a disk that is `KB_DISK_ALERT_PCT` percent full (80; 0 = never): the one of `KB_RAW`, and the
 one of `KB_BACKUPS` where that is another filesystem. It asks to free space before writes fail. It comes back
 every morning, so it does not raise the push.
-With `KB_PROGRAM_TEXT` (§7.2) a RECALL line names a note that took more than 5 % of the lines, from 200 lines on, that
+With `KB_PROGRAM_TEXT` (§7.2) one line names a note that took more than 5 % of the lines, from 200 lines on, that
 sessions were shown unasked in the last 7 days (`recall_count.py`), by its number and never by its title. It is a hint
 to open that note and raises nothing either.
 
 With `KB_DRIVE_ALERT_WEEKS` above 0 the nightly backup also reads, after its uploads, how much room the offsite account
 has left (`scripts/offsite.sh space`), and works out for how many weeks it lasts. The growth is the larger of two daily
 figures, each a median over 15 days: what the account took, and what the dumps grew, times the nights that Drive holds
-(`KB_OFFSITE_KEEP` and 30 days of trash). The weekly push shows it in one line. The morning push gets one ALERT line,
+(`KB_OFFSITE_KEEP` and 30 days of trash). The weekly push shows it in one line. The morning push gets one line,
 without raising the push, when the room lasts fewer weeks than the setting, or when three more nights do not fit. A
 reading that fails changes nothing about the backup; the last one stays, with its date.
 
@@ -868,12 +872,20 @@ counts only if the test ran in the last 30 days. Triage counts as failed when at
 error and no other row got an answer. The steps that gather evidence and replace old document revisions count
 as failed when they tried at least one pair and every pair failed. The weekly push says beside its trend when
 the newest night has no completed search test.
-The morning push puts failures and losses first, then what only the owner can settle, including stuck triage,
-then warnings about levels. Searches with few or no results come with the ordinary counts. The push names the
-steps that were stopped early and the first night of a changed test set before the optional counts. It stops
-at 20 lines and is tried three times. If the newest
-nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never), `kb-worker`
-sends one push of its own per missing report, because a pass that hangs or never starts sends none.
+The alarm puts failures and losses first, then what only the owner can settle, then warnings and counts.
+It stops at 20 lines.
+
+After a good night the morning push has up to five lines of news. It says how many pieces the models read
+and how many new notes they saved, how many pieces wait and about how many hours of reading that takes.
+A piece is one window of text. Then come notes confirmed or archived and contradictions the KB settled.
+A run of 20 hours or more counts as a weekend. A pause on battery comes first and says when the pass resumes.
+Each `Needs you:` line asks for the owner's help. After eight it gives the number left and points to the
+nightly report. The report keeps all the counts, including searches with few or no results. When a machine
+sent the same text twice, the repair command is in the report's meta (`resend_repairs`). The full lines go
+to the log. Both pushes get up to three tries.
+
+If the newest nightly report is older than `KB_SILENCE_ALERT_HOURS` (48, and a day more over a weekend; 0 = never),
+`kb-worker` sends one push of its own per missing report, because a pass that hangs or never starts sends none.
 It also asks Docker every five minutes how often it started each container again. Three times within an hour send
 one push. After an hour without a new crash, those seen at the next check count towards a new push.
 A container that is stopped raises no alarm.
@@ -881,14 +893,14 @@ The REST service pushes one line when it refused 20 sign-ins within ten minutes 
 push an hour): requests with a key that it does not know, and requests without a key for an address that it has. A scan
 for file names such as `/.env` stands only in the log.
 
-The push also names machines whose hooks are out of date: older than the release that every machine has had two days to
-install, or with an update that failed or was refused, until the machine says something better. It says which
-machines update themselves, which need an update by hand, where updates are off and where this is unknown.
+The nightly report names machines with old hooks or an update that failed or was refused. It also lists machines
+that have gone silent. After a good night the push names a host once if it is new to that list since the last
+report. For old hooks it leaves out machines that update themselves. An alarm still carries both lists.
 A machine up to date when it last sent something is left out, because it looks for a release when a session starts.
 So is a project that has sent nothing since its machine first sent with current hooks, because a finished project
 never sends again.
-`HOOKS NOT SIGNED` means that the newest release does not hold the scripts of this checkout, or that there is none yet:
-`make deploy` signs what is live then.
+A line about hooks that are not signed means that the newest release does not hold the scripts of this checkout, or
+that there is none yet: `make deploy` signs what is live then.
 
 `scripts/install_systemd.sh` installs them. `make deploy` rolls out a commit from a clean `master` and refuses while
 the nightly pass runs. It updates the app services that `COMPOSE_PROFILES` switches on, and any other that runs, and
@@ -911,8 +923,8 @@ It refuses in the first 15 minutes after boot, while the real pass waits for the
 
 `scripts/offsite_proof.sh` does this with the copies on Drive, which only the owner's recovery key opens. The key comes
 over ssh or is asked for in the terminal. The script fetches the three copies of the newest night that has them all,
-opens them, makes a trial from nothing else, and writes the result into `restore-drill.json`, where the morning push
-finds it. The trial asks the model servers of this server, whatever the settings copy names. A copy that does not open
+opens them, makes a trial from nothing else, and writes the result into `restore-drill.json` for the nightly report.
+The trial asks the model servers of this server, whatever the settings copy names. A copy that does not open
 or lacks a file, and a vault that does not answer, are a failed drill; another key changes nothing. The key goes through
 pipes only. It is in no file, argument, child process environment, output or swap. Without a systemd scope that keeps
 off the swap, the script stops before it reads the key. What it opened lies in `~/kb/trial/proof` only while it runs;

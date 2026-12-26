@@ -20,7 +20,7 @@ from kbcore import (
 )
 from kbcore.db import transaction
 from kbcore.ingest import ingest
-from kbworker import capacity_stats, digest, run_report
+from kbworker import backlog, capacity_stats, digest, drainstats, prep, run_report
 from kbworker.digest_capacity import capacity_lines
 
 S = 1_000_000_000  # Ollama reports durations in nanoseconds
@@ -274,6 +274,11 @@ def test_a_run_without_the_figures_renders_no_capacity_line():
     assert lines[i + 1].startswith("queue: ") and lines[i + 2].startswith("models: ")
 
 
+def test_a_count_without_a_rate_still_names_the_waiting_windows():
+    cap = {"pending_mb": 2, "backlog_windows": 10, "backlog_counted": True}
+    assert capacity_lines({"capacity": cap}) == ["queue: 2.0 MB waiting; backlog 10 windows"]
+
+
 def test_the_eval_sentinel_books_its_own_model_time(monkeypatch):
     """It runs outside _run_step (it fills counts itself), so it names its step itself."""
     from kbcore.config import settings
@@ -319,6 +324,95 @@ def test_capacity_without_windows_has_no_rates():
     assert result["drain_s_per_ktok"] is None
     assert result["drain_s_per_mb"] is None
     assert result["backlog_windows"] is None
+
+
+@pytest.mark.parametrize("counted", [0, 2, None])
+def test_the_backlog_uses_the_count_unless_it_ran_out_of_time(monkeypatch, counted):
+    flow = {"pending_bytes": 1_000_000, "pending_mb": 1, "banked_windows": 1}
+    monkeypatch.setattr(queue_flow, "queue_flow", lambda since: dict(flow))
+    monkeypatch.setattr(queue_flow, "drain_deficit", lambda flow: None)
+    monkeypatch.setattr(backlog, "count_windows", lambda: counted)
+    llm_meter.set_step("queued_drained")
+    llm_meter.record("a", _reply(1800), "extractor")
+    work = {"sample_bytes": 1_000_000, "sample_windows": 7}
+    counts = {"cohort_jobs_read": 1, "capacity_work": work}
+    run_report._capacity(counts)
+    cap = counts["capacity"]
+    windows = 6 if counted is None else counted
+    assert cap["backlog_counted"] is (counted is not None)
+    assert (cap["backlog_windows"], cap["backlog_drain_h"]) == (windows, windows / 2)
+    mark = "~" if counted is None else ""
+    assert f"backlog {mark}{windows} windows" in capacity_lines(counts)[0]
+    assert "backlog_counted" not in report_meta.body_scalars(counts)
+
+
+def test_the_battery_keeps_the_estimate_without_reading_the_queue(monkeypatch):
+    monkeypatch.setattr(queue_flow, "queue_flow", lambda since: {"pending_bytes": 100})
+    monkeypatch.setattr(queue_flow, "drain_deficit", lambda flow: None)
+    monkeypatch.setattr(backlog, "count_windows", lambda: pytest.fail("reading on battery"))
+    counts = {
+        "stopped": {"summaries_written": {"reason": "battery"}},
+        "cohort_jobs_read": 1,
+        "capacity_work": {"sample_bytes": 50, "sample_windows": 3},
+    }
+    run_report._capacity(counts)
+    assert counts["capacity"]["backlog_counted"] is False
+    assert counts["capacity"]["backlog_windows"] == 6
+
+
+def test_the_count_skips_bad_text_and_discards_a_partial_count(monkeypatch, caplog):
+    row = {"kind": "session", "content": "The pump stopped.", "meta": {}}
+    groups = [
+        {"group_uri": "session:bad", "rows": [{}]},
+        {"group_uri": "session:good", "rows": [row]},
+    ]
+    monkeypatch.setattr(queue_flow, "waiting_texts", lambda: iter(groups))
+    assert backlog.count_windows() == 1
+    assert not caplog.records
+    clock = iter([0, 10, 11, 179, 181])
+    monkeypatch.setattr(backlog, "monotonic", lambda: next(clock))
+    assert backlog.count_windows() is None
+
+
+def test_the_count_and_the_drain_make_the_same_cut(monkeypatch, caplog):
+    text = "".join(f"Line {i} of the pump log.\n" for i in range(3000))
+    windows = prep._fit_windows(text.strip())
+    done = [ingest_queue.window_hash(windows[0])]
+    meta = {"extract_checkpoint": {"v": 2, "done": done}}
+    row = {"id": 1, "kind": "session", "content": text, "meta": meta, "project": "acme"}
+    uri = "session:pump"
+    groups = [{"uri": uri, "group_uri": uri, "rows": [row]}]
+    monkeypatch.setattr(queue_flow, "waiting_texts", lambda: groups)
+    monkeypatch.setattr(prep, "_COHORT_STATS", {})
+    monkeypatch.setattr(drainstats, "_COHORT_STATS", prep._COHORT_STATS)
+    assert backlog.count_windows() == len(windows) - 1 > 0
+    assert prep._COHORT_STATS == {} and not caplog.records
+    jobs = prep._assemble_jobs(groups)
+    assert [j["text"] for j in jobs] == windows[1:]
+    assert prep._COHORT_STATS["cohort_windows_resumed"] == 1
+
+
+def test_the_count_includes_todays_failure_and_groups_only_within_a_project(kb):
+    uri = "session:acme"
+    first = ingest_queue.enqueue("acme", "The pump", source_uri=uri).id
+    other = ingest_queue.enqueue("other", "A different pump.", source_uri=uri).id
+    second = ingest_queue.enqueue("acme", " stopped.", source_uri=uri).id
+    assert not ingest_queue.mark_failed(other, "try again")
+    alone = [ingest_queue.enqueue("acme", text).id for text in ("A.", "B.")]
+    with transaction() as conn:
+        for ids, value in ((alone, "session://"), ([first], f" {uri} ")):
+            conn.execute(
+                "UPDATE ingest_queue SET meta = %s WHERE id = ANY(%s)",
+                (Jsonb({"source_uri": value}), ids),
+            )
+        _row(conn, 10, "failed", timedelta(days=1), attempts=ingest_queue.MAX_ATTEMPTS)
+    assert queue_flow.waiting_groups() == [
+        (uri, [first, second], False),
+        (uri, [other], False),
+        *((f"queue:session:{i}", [i], False) for i in alone),
+    ]
+    assert backlog.count_windows() == 4
+    assert ingest_queue.enqueue("acme", "A.").id is None
 
 
 def test_a_half_read_session_counts_only_its_unread_windows(kb):
@@ -381,6 +475,19 @@ def _report(days_ago: float, cap: object, run_h: float | None = None) -> None:
     )
     with transaction() as conn:
         conn.execute("UPDATE items SET created_at = %s WHERE id = %s", (written, item_id))
+
+
+def test_a_night_without_reading_uses_the_last_rate_only_for_the_wait(kb):
+    _report(3, {"drain_s_per_window": 600})
+    _report(2, {"drain_s_per_window": 1800})
+    _report(1, {"drain_s_per_window": None})
+    ingest_queue.enqueue("acme", "The pump stopped.")
+    counts = {"cohort_jobs_read": 0}
+    run_report._capacity(counts)
+    cap = counts["capacity"]
+    assert cap["backlog_counted"] and cap["backlog_windows"] == 1
+    assert cap["backlog_drain_h"] == 0.5
+    assert cap["drain_s_per_window"] is cap["drain_deficit_7d_h"] is None
 
 
 def test_the_seven_day_deficit_reads_the_reports_of_the_week(kb):

@@ -99,6 +99,38 @@ def _without_program_text(meta: dict[str, Any]) -> bool:
     return settings.kb_program_text if begun is None else begun.get("cut") is True
 
 
+def group_windows(
+    rows: list[dict[str, Any]], uri: str, *, for_drain: bool
+) -> tuple[list[str], list[str], bool]:
+    """The backlog needs the same cut as the drain, without dates or statistics."""
+    row = rows[0]
+    raw = "".join(r["content"] for r in rows)
+    transcript, copied = uri.startswith("session:"), 0
+    times = WindowTimes(rows) if for_drain else None
+    if transcript:
+        own = session_copies.own_text(raw, uri, kept=times.lines if times else None)
+        raw, copied = own, len(raw) - len(own)
+    cut = _without_program_text(row["meta"] or {})
+    text = whole = sessions.assemble_text(
+        raw, row["kind"], transcript=transcript, cut=cut, times=times
+    )
+    if for_drain:
+        if cut and len(text) < len(raw) * FEW_WORDS:
+            # Is it silent, or were nearly all of its words the program's own sentences?
+            whole = sessions.assemble_text(raw, row["kind"], transcript=transcript, cut=False)
+        if transcript:
+            note_transcript(len(raw), len(text), len(rows), len(whole), copied_chars=copied)
+    if not text.strip():
+        if for_drain and len(raw) > SILENT_MAX_CHARS and not whole.strip():
+            size = len(raw) / 1e6
+            raise InvalidOperation(
+                f"no words in {size:.1f} MB of transcript: has its format changed?"
+            )
+        return [], [], cut
+    windows = _fit_windows(text)
+    return windows, times.for_windows(text, windows) if times else [], cut
+
+
 def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One JOB per CONTEXT-SIZED WINDOW of each coalesced group's assembled text.
 
@@ -151,33 +183,12 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
             # group_uri, never raw meta: the SQL guards degenerates and btrims —
             # 'session:' is truthy, so `or` missed it (review #5 pipe-5).
             uri = group.get("group_uri") or f"queue:{row['kind']}:{row['id']}"
-            raw = "".join(r["content"] for r in rows)
-            transcript, copied = uri.startswith("session:"), 0
-            times = WindowTimes(rows)
-            if transcript:
-                own = session_copies.own_text(raw, uri, kept=times.lines)
-                raw, copied = own, len(raw) - len(own)
-            cut = _without_program_text(meta)
-            text = whole = sessions.assemble_text(
-                raw, row["kind"], transcript=transcript, cut=cut, times=times
-            )
-            if cut and len(text) < len(raw) * FEW_WORDS:
-                # Is it silent, or were nearly all of its words the program's own sentences?
-                whole = sessions.assemble_text(raw, row["kind"], transcript=transcript, cut=False)
-            if transcript:
-                note_transcript(len(raw), len(text), len(ids), len(whole), copied_chars=copied)
-            if not text.strip():
-                if len(raw) > SILENT_MAX_CHARS and not whole.strip():
-                    size = len(raw) / 1e6
-                    raise InvalidOperation(
-                        f"no words in {size:.1f} MB of transcript: has its format changed?"
-                    )
+            windows, said_at, cut = group_windows(rows, uri, for_drain=True)
+            if not windows:
                 # Nobody said anything in this piece, so there is nothing to read. No job for
                 # it: the reply to an empty text would pass for a model that is alive.
                 ingest_queue.mark_group_extracted(ids, 0, 0, unread=True)
                 continue
-            windows = _fit_windows(text)
-            said_at = times.for_windows(text, windows)
             resumed, saved, rejected = _resume_windows(row, windows)
             # ONE state per group, shared by its window jobs: the queue flip and
             # the failure taxonomy are group-wide, the extraction calls are not.

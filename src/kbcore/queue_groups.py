@@ -61,6 +61,8 @@ _DEGENERATE_URI_SQL = """
     btrim(coalesce(meta->>'source_uri', '')) = ''
  OR btrim(coalesce(meta->>'source_uri', '')) ~ '^[^:]*:[/[:space:]]*$'
 """
+GROUP_URI_SQL = f"""CASE WHEN {_DEGENERATE_URI_SQL}
+    THEN 'queue:' || kind || ':' || id::text ELSE btrim(meta->>'source_uri') END"""
 
 
 #: When a window of the group was read last, as text. Only its first row has it.
@@ -193,9 +195,7 @@ def pending_groups(
                        CASE WHEN {_DEGENERATE_URI_SQL}
                             THEN NULL
                             ELSE btrim(meta->>'source_uri') END AS suri,
-                       CASE WHEN {_DEGENERATE_URI_SQL}
-                            THEN 'queue:' || kind || ':' || id::text
-                            ELSE btrim(meta->>'source_uri') END AS uri
+                       {GROUP_URI_SQL} AS uri
                   FROM ingest_queue
                  WHERE {_DRAINABLE}
             ),

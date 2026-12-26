@@ -132,7 +132,10 @@ def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
 
 def _capped_names(counts: Mapping[str, Any], count: str) -> str:
     """``: name, name`` of the groups behind a count of the attempts cap, the first three."""
-    names = (counts.get("attempts_cap_names") or {}).get(count) or []
+    by_count = counts.get("attempts_cap_names")
+    names = by_count.get(count) if isinstance(by_count, Mapping) else None
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        return ""
     more = ", ..." if len(names) > 3 else ""
     return ": " + ", ".join(_safe(name) for name in names[:3]) + more if names else ""
 
@@ -216,35 +219,51 @@ def _fact_lines(counts: Mapping[str, Any]) -> list[str]:
 
 
 def push_run_digest(counts: Mapping[str, Any]) -> bool:
-    """Best-effort push of :func:`digest_lines`. Never raises, never fails a run.
-
-    The digest is the only part of the pass an owner sees without going looking,
-    so it must never break the pass that produced it. The credential stays inside
-    ``kbcore.notify`` — that is where "never log the token" lives. Two riders,
-    each fully guarded: the day's zero-hit count is stashed before the lines are
-    built, and the WEEKLY report step runs after the nightly push (day-gated
-    inside kbworker.weekly — no new timer; review #4, KB 21332).
-    """
-    _note_search_misses(counts)
-    _note_top_recall(counts)
-    lines = digest_lines(counts)
+    """Neither push may fail the pass that produced it."""
+    if "search_misses_24h" not in counts:
+        _note_search_misses(counts)
+    if "recall_top" not in counts:
+        _note_top_recall(counts)
     pushed = False
-    if lines:
-        try:
-            from kbcore import notify
+    try:
+        from kbcore import notify
 
-            how = {"page": "/status"}
-            broken = health_alert_lines(counts) or backup_alert_lines(counts, unpaged=True)
-            full = digest_fleet_lines.queue_full(counts.get("ingest_queue_pending"))
-            if full or escalates(counts) or broken:
-                # A red eval night (review #5 ops-1) or a broken one: no unit failed, so
-                # OnFailure never fires. Green nights keep the defaults.
-                how |= {"title": "KB ALERT", "priority": "high"}
+        how = {"page": "/status"}
+        broken = health_alert_lines(counts) or backup_alert_lines(counts, unpaged=True)
+        full = digest_fleet_lines.queue_full(counts.get("ingest_queue_pending"))
+        if full or escalates(counts) or broken:
+            how |= {"title": "KB ALERT", "priority": "high"}
+            lines = digest_lines(counts)
+        else:
+            from kbworker.digest_short import short_lines, short_title
+
+            _note_previous_fleet(counts)
+            how["title"] = short_title(counts)
+            lines = short_lines(counts)
+            try:
+                logger.info("lines not pushed: %s", digest_lines(counts))
+            except Exception:  # A malformed old count must not cost the short message.
+                logger.warning("full digest unavailable", exc_info=True)
+        if lines:
             pushed = bool(notify.push_until_sent(lines, **how))
-        except Exception:  # noqa: BLE001 — a digest can never fail the run that made it
-            logger.warning("nightly digest push unavailable", exc_info=True)
+    except Exception:
+        logger.warning("nightly digest push unavailable", exc_info=True)
     _maybe_weekly(counts)
     return pushed
+
+
+def _note_previous_fleet(counts: Mapping[str, Any]) -> None:
+    if not isinstance(counts, dict) or not (report_id := counts.get("report_item_id")):
+        return
+    if not (counts.get("fleet_silent") or counts.get("fleet_stale_hooks")):
+        return
+    try:
+        from kbcore import fleet_stale
+
+        counts["previous_fleet"] = fleet_stale.previous_fleet(report_id)
+    except Exception:
+        counts.pop("previous_fleet", None)
+        logger.warning("previous fleet unavailable", exc_info=True)
 
 
 def _note_search_misses(counts: Mapping[str, Any]) -> None:

@@ -31,6 +31,7 @@ behaviour exactly; the deferral counter still climbs; completion and
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -39,7 +40,7 @@ from kbcore import ingest_queue
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
-from kbworker import consolidate, prep, sessions
+from kbworker import backlog, consolidate, prep, sessions
 from tests.test_program_text import _message
 
 # Four windows, deterministic and independent of num_ctx: the SPLIT is pinned by
@@ -342,6 +343,38 @@ def _with_program_text(turns: range) -> str:
         json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
         for text in said
     )
+
+
+@pytest.mark.parametrize("checkpoints", [True, False])
+def test_counting_a_half_read_session_changes_no_row_or_statistic(
+    kb, monkeypatch, checkpoints, caplog
+):
+    monkeypatch.setattr(settings, "kb_drain_window_checkpoint", checkpoints)
+    monkeypatch.setattr(settings, "kb_program_text", False)
+    monkeypatch.setattr(settings, "kb_llm_num_ctx", 4096)
+    monkeypatch.setattr(prep, "_fit_windows", _REAL_FIT)
+    text = _with_program_text(range(600))
+    qid = _enqueue("acme", text, "session:half")
+    windows = _REAL_FIT(sessions.assemble_text(text, transcript=True, cut=True))
+    assert len(windows) > 2
+    ingest_queue.save_window_checkpoint(
+        qid, done=_hashes(windows[:2]), saved=3, rejected=1, cut=True
+    )
+    _enqueue("acme", '{"type":"file-history-snapshot"}', "session:empty")
+
+    def rows():
+        with connect() as conn:
+            return conn.execute("SELECT * FROM ingest_queue ORDER BY id").fetchall()
+
+    before, stats = rows(), deepcopy(consolidate._COHORT_STATS)
+    caplog.clear()
+    waiting = backlog.count_windows()
+    assert rows() == before and consolidate._COHORT_STATS == stats
+    assert not caplog.records
+    jobs = prep._assemble_jobs(ingest_queue.pending_groups())
+    assert waiting == len(jobs)
+    if checkpoints:
+        assert waiting == len(windows) - 2
 
 
 @pytest.mark.parametrize("before", [True, False])

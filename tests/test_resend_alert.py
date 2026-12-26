@@ -16,10 +16,10 @@ from datetime import UTC, datetime
 import pytest
 from psycopg.types.json import Jsonb
 
-from kbcore import db, fleet_flush, fleet_overlap, ingest_queue, scope
+from kbcore import db, fleet_flush, fleet_overlap, ingest_queue, items, scope
 from kbcore.config import settings
 from kbcore.models import FlushStamp
-from kbworker import digest, digest_resend_alert
+from kbworker import digest, digest_resend_alert, run_report
 
 pytestmark = pytest.mark.usefixtures("kb")
 
@@ -113,6 +113,9 @@ def test_above_the_mb_threshold_alerts_first_ascii_with_the_repair_command():
     )
     assert lines[1:] == ["drained: 4", "resend guard: overlap rows 2"], "the fact stays"
     assert all(ln.isascii() for ln in lines)
+    report = items.get_item(run_report._write_report({"resend_summary": s}))
+    assert report.meta["resend_repairs"] == lines[:1]
+    assert "repair resend-dups" not in report.body
 
 
 def test_the_rows_threshold_trips_alone_through_the_real_stamp_path(monkeypatch):

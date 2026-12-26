@@ -96,6 +96,8 @@ def recall_lines(counts: Mapping[str, Any]) -> list[str]:
     if not isinstance(top, Mapping):
         return []
     lines, total = top.get("lines") or 0, top.get("total") or 0
+    if not all(isinstance(n, int | float) for n in (lines, total)):
+        return []
     if total < _RECALL_MIN_LINES or lines <= total * _RECALL_SHARE:
         return []
     note, share = top.get("id"), f"{lines / total:.0%} of {total} lines in 7 days"

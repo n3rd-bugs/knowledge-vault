@@ -16,12 +16,16 @@ attributed to landed windows, independently of when their rows leave the queue.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from psycopg.rows import dict_row
 
 from kbcore.db import connect
 from kbcore.ingest_queue import MAX_ATTEMPTS
 from kbcore.queue_checkpoint import CHECKPOINT_KEY, CHECKPOINT_VERSION
+from kbcore.queue_groups import COALESCE_MAX_WAIT_HOURS, COALESCE_QUIET_MINUTES, GROUP_URI_SQL
 
 WINDOW_DAYS = 7
 MIN_HISTORY_DAYS = 6  # with the current run, a nightly service then covers the week
@@ -63,6 +67,39 @@ def waiting() -> tuple[int, int, datetime | None]:
         ).fetchone()
 
 
+def waiting_groups() -> list[tuple[str, list[int], bool]]:
+    """Include sessions still being written and those that can only be retried tomorrow."""
+    with connect() as conn:
+        return conn.execute(
+            f"SELECT {GROUP_URI_SQL} AS uri, array_agg(id ORDER BY id), "
+            "min(created_at) < now() - make_interval(hours => %(wait)s) AND "
+            "max(created_at) >= now() - make_interval(mins => %(quiet)s) AS overdue "
+            f"FROM ingest_queue WHERE {_WAITING} GROUP BY project, uri ORDER BY min(id)",
+            {
+                "maxa": MAX_ATTEMPTS,
+                "wait": COALESCE_MAX_WAIT_HOURS,
+                "quiet": COALESCE_QUIET_MINUTES,
+            },
+        ).fetchall()
+
+
+def waiting_texts() -> Iterator[dict[str, Any]]:
+    """Fetch just one group's text at a time, without a transaction across the count."""
+    groups = waiting_groups()
+    if not groups:
+        return
+    with connect() as conn:
+        conn.autocommit = True
+        with conn.cursor(row_factory=dict_row) as cur:
+            for uri, ids, overdue in groups:
+                cur.execute(
+                    "SELECT id, kind, content, meta FROM ingest_queue "
+                    "WHERE id = ANY(%s) ORDER BY id",
+                    (ids,),
+                )
+                yield {"group_uri": uri, "rows": cur.fetchall(), "overdue": overdue}
+
+
 def queue_flow(since: datetime) -> dict[str, Any]:
     """The queue's figures: what waits now, what was read since ``since`` (the run's
     start), the daily rates in and out, and the days until the queue is empty at those
@@ -95,7 +132,9 @@ def queue_flow(since: datetime) -> dict[str, Any]:
     }
 
 
-def capacity_metrics(flow: dict[str, Any], work: dict[str, Any], jobs: int) -> dict[str, Any]:
+def capacity_metrics(
+    flow: dict[str, Any], work: dict[str, Any], jobs: int, counted: int | None = None
+) -> dict[str, Any]:
     """Rates from landed windows; raw-byte samples are weighted by group size. The backlog
     is what waits minus the windows of it that are already read."""
     seconds = flow["drain_model_s"]
@@ -104,8 +143,8 @@ def capacity_metrics(flow: dict[str, Any], work: dict[str, Any], jobs: int) -> d
     sample_bytes = work.get("sample_bytes", 0)
     density = work.get("sample_windows", 0) * _MB / sample_bytes if sample_bytes else None
     per_window = seconds / jobs if jobs else None
-    backlog = None
-    if density is not None:
+    backlog = counted
+    if backlog is None and density is not None:
         waiting = flow["pending_bytes"] * density / _MB
         backlog = max(0.0, waiting - flow.get("banked_windows", 0))
     return {
@@ -116,6 +155,7 @@ def capacity_metrics(flow: dict[str, Any], work: dict[str, Any], jobs: int) -> d
         "drain_s_per_mb": round(seconds * _MB / attributed, 1) if attributed else None,
         "windows_per_raw_mb": round(density, 3) if density is not None else None,
         "windows_per_raw_mb_groups": work.get("groups", 0),
+        "backlog_counted": counted is not None,
         "backlog_windows": round(backlog) if backlog is not None else None,
         "backlog_drain_h": round(backlog * per_window / 3600, 1)
         if backlog is not None and per_window is not None
@@ -130,6 +170,19 @@ def _run_start(started: str | None, written: datetime) -> datetime:
     except ValueError:
         return written
     return at if at.tzinfo else written
+
+
+def last_window_seconds() -> float | None:
+    """A night that read nothing has no rate of its own for the waiting windows."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT meta->'capacity'->'drain_s_per_window' FROM items "
+            "WHERE project = %s AND type = %s AND meta->>'consolidation' = 'true' "
+            "AND jsonb_typeof(meta->'capacity'->'drain_s_per_window') = 'number' "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            ("kb-system", "report"),
+        ).fetchone()
+    return row[0] if row else None
 
 
 def drain_deficit(flow: dict[str, Any]) -> float | None:

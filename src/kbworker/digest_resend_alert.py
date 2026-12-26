@@ -45,12 +45,17 @@ def _num(v: Any) -> float | None:
     return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
 
 
-def _line(entry: Mapping[str, Any]) -> str | None:
+def _line(entry: Mapping[str, Any], *, short: bool = False) -> str | None:
     sid = _safe(entry.get("sid8") or "", 8)
     mb, rows = _num(entry.get("mb")), _num(entry.get("rows"))
     if not sid or mb is None or rows is None:
         return None
     principal = _safe(entry.get("principal") or "(unknown)")
+    if short:
+        return (
+            f"{principal} (session {sid}) sent {mb:.1f} MB a second time. "
+            "The nightly report has the repair."
+        )
     since = _safe(entry.get("since") or entry.get("first_at") or _SINCE_PLACEHOLDER, 40)
     return (
         f"RESEND ALERT: {principal} session {sid} re-sent {mb:.1f} MB already covered "
@@ -62,18 +67,18 @@ def _line(entry: Mapping[str, Any]) -> str | None:
     )
 
 
-def resend_alert_lines(summary: Any) -> list[str]:
+def resend_alert_lines(summary: Any, *, short: bool = False) -> list[str]:
     """One ``RESEND ALERT`` line per session in ``resend_summary.overlap_alerts``
     (largest first, as kbcore orders them), at most :data:`RESEND_ALERT_LINES`,
-    then ``RESEND ALERT: +N more ...`` when more crossed the threshold."""
+    then ``RESEND ALERT: +N more ...`` in the full digest when more crossed the threshold."""
     if not isinstance(summary, Mapping):
         return []
     raw = summary.get("overlap_alerts")
     if not isinstance(raw, list):
         return []
-    lines = [ln for e in raw if isinstance(e, Mapping) and (ln := _line(e))]
+    lines = [ln for e in raw if isinstance(e, Mapping) and (ln := _line(e, short=short))]
     shown = lines[:RESEND_ALERT_LINES]
-    if len(lines) > len(shown):
+    if not short and len(lines) > len(shown):
         shown.append(
             f"RESEND ALERT: +{len(lines) - len(shown)} more session(s) over the threshold "
             "-- see resend_summary.overlap_alerts in the run report"

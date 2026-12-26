@@ -291,8 +291,8 @@ def test_retention_rides_the_weekly_pass(kb, weekly_on, monkeypatch):
 def test_push_run_digest_carries_the_weekly_rider(monkeypatch):
     called: list[dict] = []
     monkeypatch.setattr("kbworker.weekly.maybe_weekly", lambda counts: called.append(counts))
-    assert digest_mod.push_run_digest({"queued_drained": 1}) is False  # channel blanked
-    assert called and called[0]["queued_drained"] == 1
+    assert digest_mod.push_run_digest({"cohort_jobs_read": 1}) is False  # channel blanked
+    assert called and called[0]["cohort_jobs_read"] == 1
 
 
 def test_a_broken_weekly_never_fails_the_digest(monkeypatch, caplog):
@@ -300,7 +300,7 @@ def test_a_broken_weekly_never_fails_the_digest(monkeypatch, caplog):
         raise RuntimeError("weekly exploded")
 
     monkeypatch.setattr("kbworker.weekly.maybe_weekly", boom)
-    assert digest_mod.push_run_digest({"queued_drained": 1}) is False
+    assert digest_mod.push_run_digest({"cohort_jobs_read": 1}) is False
     assert "weekly report step failed" in caplog.text
 
 

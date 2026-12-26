@@ -71,6 +71,7 @@ def test_a_pre_first_cohort_stand_down_counts_only_rows_that_existed_at_run_star
 
     counts: dict = {}
     assert consolidate._drain_step(counts, stop) == 0
+    assert consolidate._COHORT_STATS["cohort_jobs_read"] == 0
     assert consolidate._COHORT_STATS["drained_deferred"] == 1, "the late row is not deferred work"
     assert consolidate._STOP_LOG["queued_drained"] == {"reason": "deadline", "deferred": 1}
     assert ingest_queue.queue_depth() == 2, "...but it IS still pending for the next run"

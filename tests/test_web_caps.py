@@ -201,9 +201,11 @@ READ_ALLOWLIST = {
     # The words of past conversations, for the owner alone (kbweb.views_said): two reads, each
     # with require_owner of its own, and the wording around them.
     "said.search",
+    "said.waiting",  # how many pieces are not indexed yet: a count behind the same owner wall
     "said.around",
     "render_said.WARNING",
     "render_said.facts",
+    "render_said.notice",
     # A11-3: capability constants naming the confined write / review zones in the
     # ROUTE_CAPS wall + the in-view layer-2 backstops — constants, not surfaces.
     "scope.CAP_REVIEW_READ",

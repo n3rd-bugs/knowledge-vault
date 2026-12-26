@@ -38,7 +38,9 @@ def review_bulk(
     action: str | None = typer.Option(None, "--action", help="promote | reject | dismiss"),
     ids: str = typer.Option("", "--ids", help='comma-separated queue ids, e.g. "1,2,3"'),
     project: str | None = typer.Option(
-        None, "--project", help="drain this project's open rows / filter the backlog"
+        None,
+        "--project",
+        help="every open row of this project (asks first); with --ids: only those of them",
     ),
     suggested_rejects: bool = typer.Option(
         False,
@@ -65,8 +67,9 @@ def review_bulk(
 ) -> None:
     """Batch-drain open review rows (owner tool).
 
-    Three modes. ``--action`` + ``--ids``/``--project`` applies one action
-    immediately (WP-1 behavior, unchanged). ``--suggested-rejects`` selects the
+    Three modes. ``--action`` + ``--ids`` applies one action immediately, and
+    ``--action`` + ``--project`` to every open row of the project after a question: neither
+    has a way back. ``--suggested-rejects`` selects the
     open rows whose stored triage verdict is reject_*: noise is archived, a
     duplicate is folded into the copy that stays, and one copy always stays.
     ``--program-text`` selects the unverified notes that only repeat how Claude Code wants
@@ -100,6 +103,8 @@ def review_bulk(
         queue_ids = [int(x) for x in ids.split(",") if x.strip()] or None
     except ValueError:
         _fail(KBError(f"--ids must be comma-separated integers, got {ids!r}"))
+    if project and not queue_ids:
+        typer.confirm(f"{action} every open row of {project}? There is no undo", abort=True)
     try:
         results = review_auto.bulk_resolve(action, queue_ids=queue_ids, project=project)
     except KBError as e:

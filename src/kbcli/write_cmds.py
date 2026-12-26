@@ -141,9 +141,15 @@ def supersede_cmd(
 
 def archive_cmd(
     item_ids: list[int] = typer.Argument(..., help="item id(s) to archive"),
-    reason: str = typer.Option(..., "--reason", help="why (recorded in meta for audit)"),
+    reason: str = typer.Option("", "--reason", help="why (recorded in meta for audit)"),
+    undo: bool = typer.Option(False, "--undo", help="bring archived item(s) back"),
 ) -> None:
-    """Owner maintenance: archive item(s) (status flip, reversible — never a delete)."""
+    """Owner maintenance: archive item(s), or bring them back with --undo. Nothing is deleted."""
+    if undo:
+        _unarchive(item_ids)
+        return
+    if not reason:
+        fail(KBError("say why with --reason (or --undo to bring item(s) back)"))
     archived = skipped = 0
     for item_id in item_ids:
         try:
@@ -156,6 +162,19 @@ def archive_cmd(
         except KBError as e:
             typer.echo(f"item {item_id}: {e}")
     typer.echo(f"archive: {archived} archived, {skipped} skipped, {len(item_ids)} requested")
+
+
+def _unarchive(item_ids: list[int]) -> None:
+    back = 0
+    for item_id in item_ids:
+        try:
+            done = items.unarchive_item(item_id)
+        except KBError as e:
+            typer.echo(f"item {item_id}: {e}")
+            continue
+        typer.echo(f"item {item_id} {'is back' if done else 'is not archived - skipped'}")
+        back += done
+    typer.echo(f"archive --undo: {back} of {len(item_ids)} brought back")
 
 
 def link_cmd(

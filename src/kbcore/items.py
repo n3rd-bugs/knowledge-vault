@@ -257,6 +257,32 @@ def archive_item(item_id: int, *, reason: str | None = None) -> bool:
     return True
 
 
+def unarchive_item(item_id: int) -> bool:
+    """The way back from :func:`archive_item`, from the nightly archive and from a rejection: the
+    note is found again. False for one that is not archived; one that was replaced or folded into
+    another comes back through ``kb review restore``. Owner only."""
+    scope.require_owner("bringing an archived note back")
+    with transaction() as conn:
+        row = conn.execute(
+            "SELECT status FROM items WHERE id = %s FOR UPDATE", (item_id,)
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"item {item_id} does not exist")
+        if row[0] != "archived":
+            return False
+        conn.execute(
+            """
+            UPDATE items
+            SET status = 'active', updated_at = now(),
+                meta = (COALESCE(meta, '{}'::jsonb) - 'archived') || jsonb_build_object(
+                    'unarchived', jsonb_build_object('at', %s::text, 'was', meta->'archived'))
+            WHERE id = %s
+            """,
+            (datetime.now(UTC).isoformat(), item_id),
+        )
+    return True
+
+
 def find_by_title(title: str) -> int | None:
     """Oldest item id with exactly this title, or None (seed relation wiring)."""
     with connect() as conn:

@@ -150,7 +150,8 @@ def register(mcp) -> None:
     ) -> str:
         """Batch-resolve review-queue rows (owner only). action='promote'|'reject'|
         'dismiss' drains the selected OPEN rows through the single-row primitives
-        (pass queue_ids and/or project — it never blankets the whole queue);
+        (queue_ids, or project for every open row of it; with both, only the named
+        rows of that project — it never blankets the whole queue);
         action='apply_triage' applies the stored nightly LLM triage suggestions
         (owner decision 2026-07-18: the LLM only suggests — applying is this
         explicit human action; every apply is a status flip, never a delete).

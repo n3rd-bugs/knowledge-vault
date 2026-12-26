@@ -168,10 +168,32 @@ def test_bulk_resolve_project_selector_and_refusals(kb):
     assert out == [(q_other, "dismissed")]
     assert _row(q_other)[0] is True and _row(q_p)[0] is False  # only 'other' swept
 
+    # Both together name rows OF the project; they do not add the whole project to the rows.
+    _x, q_x = _unverified("other", "the next one")
+    out = review_auto.bulk_resolve("reject", queue_ids=[q_x, q_p], project="other")
+    assert out == [
+        (q_p, f"error: review queue row {q_p} is not of project other"),
+        (q_x, f"rejected item {_x} (archived)"),
+    ]
+    _y, q_y = _unverified("other", "one more")
+    assert review_auto.bulk_resolve("reject", queue_ids=[q_p], project="other") != []
+    assert _row(q_y)[0] is False and _row(q_p)[0] is False
+
     with pytest.raises(InvalidOperation):
         review_auto.bulk_resolve("dismiss")  # no selector: never blanket the queue
     with pytest.raises(InvalidOperation):
         review_auto.bulk_resolve("obliterate", queue_ids=[q_p])  # unknown action
+
+
+def test_the_command_asks_before_it_takes_a_whole_project(kb):
+    from kbcli.main import app
+
+    _item, qid = _unverified("p", "p-row")
+    ask = ["review", "bulk", "--action", "dismiss", "--project", "p"]
+    assert runner.invoke(app, ask, input="n\n").exit_code == 1
+    assert _row(qid)[0] is False
+    assert runner.invoke(app, ask, input="y\n").exit_code == 0
+    assert _row(qid)[0] is True
 
 
 # --- CLI ---------------------------------------------------------------------

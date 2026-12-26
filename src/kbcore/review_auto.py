@@ -241,8 +241,9 @@ def bulk_resolve(
     """Batch-drain open review rows through the existing single-row primitives.
 
     Owner batch tool (2026-07-18): applies one ``action`` — ``promote``,
-    ``reject``, or ``dismiss`` — to rows selected by explicit ``queue_ids``
-    and/or by the flagged item's ``project``. At least one selector is required
+    ``reject``, or ``dismiss`` — to rows selected by explicit ``queue_ids``,
+    by the flagged item's ``project``, or by both: then to the named rows of that
+    project, as in ``review_triage.apply_triage``. At least one selector is required
     (both ``None`` raises :class:`InvalidOperation` — never blanket the whole
     queue). Each row goes through review.promote / review.reject /
     review.dismiss with PER-ROW isolation: one failure is recorded as
@@ -261,20 +262,27 @@ def bulk_resolve(
     targets: set[int] = set()
     with connect() as conn:
         if queue_ids:
-            found = dict(
-                conn.execute(
-                    "SELECT id, resolved FROM review_queue WHERE id = ANY(%s)",
+            found = {
+                qid: (resolved, of)
+                for qid, resolved, of in conn.execute(
+                    """
+                    SELECT rq.id, rq.resolved, i.project FROM review_queue rq
+                    LEFT JOIN items i ON i.id = rq.item_id
+                    WHERE rq.id = ANY(%s)
+                    """,
                     (list(queue_ids),),
                 ).fetchall()
-            )
+            }
             for qid in dict.fromkeys(queue_ids):
                 if qid not in found:
                     outcomes[qid] = f"error: review queue row {qid} does not exist"
-                elif found[qid]:
+                elif found[qid][0]:
                     outcomes[qid] = f"error: review queue row {qid} is already resolved"
+                elif project and found[qid][1] != project:
+                    outcomes[qid] = f"error: review queue row {qid} is not of project {project}"
                 else:
                     targets.add(qid)
-        if project:
+        else:
             rows = conn.execute(
                 """
                 SELECT rq.id FROM review_queue rq

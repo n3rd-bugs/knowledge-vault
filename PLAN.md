@@ -663,7 +663,8 @@ archived or its text replaced, the next scan looks for another visible one that 
 as its duplicate, so a new text does not give way to an old copy of it. If there is none, the document is shown again.
 A note that somebody saved comes back in the same way when the document it was folded into is gone from git, and so
 does a document that only `kb ingest-repo` reads; what a model read out of a session stays hidden with the document.
-What the owner archived or replaced comes back only when the repository has another text of it.
+What the owner archived or replaced comes back only when the repository has another text of it, or with
+`kb archive --undo ID...`, which brings back any archived note.
 
 ## 8. Search quality
 

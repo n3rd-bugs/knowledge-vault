@@ -8,11 +8,17 @@ date-based nightly archive_stale never reaches.
 
 from __future__ import annotations
 
-import pytest
+from datetime import UTC, datetime, timedelta
 
-from kbcore import db, items
-from kbcore.errors import NotFound
+import pytest
+from typer.testing import CliRunner
+
+from kbcli.main import app
+from kbcore import db, items, review, scope
+from kbcore.consolidation import archive_stale
+from kbcore.errors import KBError, NotFound
 from kbcore.ingest import ingest
+from kbcore.supersede import supersede
 
 pytestmark = pytest.mark.usefixtures("kb")
 
@@ -55,6 +61,53 @@ def test_a_secret_in_the_reason_is_not_stored():
             ([held, plain],),
         ).fetchall()
     assert stored == [("it held the token [REDACTED:github_token]",), (None,)]
+
+
+def test_an_archived_note_comes_back():
+    """Archived by hand, by the night because nobody read it, or rejected: search finds it again."""
+    by_hand, unread = (
+        ingest("proj-x", "note", f"valve {n}", f"the valve {n}", kind="chat", uri=f"arc:b{n}")
+        for n in range(2)
+    )
+    turned_down = ingest("proj-x", "note", "valve 2", "the valve 2", trust="unverified", uri="b2")
+    row = review.queue_review(turned_down, "unverified_extraction", {"rejected_count": 0})
+    items.archive_item(by_hand, reason="wrong list")
+    review.reject(row)
+    assert archive_stale(datetime.now(UTC) + timedelta(days=1)) == 1
+    everything = [by_hand, unread, turned_down]
+    assert {_status(i) for i in everything} == {"archived"}
+
+    asked = CliRunner().invoke(app, ["archive", "--undo", *map(str, everything), "999999"])
+
+    assert asked.exit_code == 0, asked.output
+    assert "3 of 4 brought back" in asked.output and "999999 does not exist" in asked.output
+    assert {_status(i) for i in everything} == {"active"}
+    meta = items.get_item(by_hand).meta
+    assert meta["unarchived"]["was"]["reason"] == "wrong list" and "archived" not in meta
+    assert items.unarchive_item(by_hand) is False, "it is not archived any more"
+
+
+def test_what_was_replaced_does_not_come_back_as_an_archived_note():
+    old = ingest("proj-x", "note", "old", "8 MHz", kind="chat", uri="arc:o")
+    new = ingest("proj-x", "note", "new", "10 MHz", kind="chat", uri="arc:n")
+    supersede(old, new_item_id=new, reason="measured again")
+    assert items.unarchive_item(old) is False and _status(old) == "superseded"
+
+
+def test_only_the_owner_brings_a_note_back():
+    iid = ingest("proj-x", "note", "t", "b", kind="chat", uri="arc:g")
+    items.archive_item(iid)
+    mine = frozenset({"proj-x"})
+    guest = scope.Principal("acme@host-b", kind="token", read_projects=mine, write_projects=mine)
+    with scope.use_principal(guest), pytest.raises(KBError):
+        items.unarchive_item(iid)
+    assert _status(iid) == "archived"
+
+
+def test_the_command_asks_why():
+    iid = ingest("proj-x", "note", "t", "b", kind="chat", uri="arc:w")
+    asked = CliRunner().invoke(app, ["archive", str(iid)])
+    assert asked.exit_code == 1 and "--reason" in asked.output and _status(iid) == "active"
 
 
 def test_archive_missing_id_raises_notfound():

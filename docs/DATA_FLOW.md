@@ -61,6 +61,7 @@ up for it (README §6). They do not wait until a session is over:
 | After a reply, in the background | The same, once 4 MB are new and 5 minutes have passed since the last time, or 64 KB and 30 minutes |
 | Every 30 minutes, the sweep | What was left: sessions that were killed or slept through their end, once the file has been quiet for 5 minutes |
 | After every reply, where `~/.claude/notify.env` names a channel for the phone | Claude's last message, for the line that the phone shows (PLAN.md §7.2). The KB keeps neither. It is sent also while the KB has these lines switched off; `KB_TURN_NOTE=0` in that file stops it |
+| When a dialog has been open for three minutes, in the same place | The dialog: its questions with the choices, or the plan. The KB sends back the line for the phone and keeps neither. The same switch stops it |
 
 REST and MCP send the transcript **with the output of tools**, including file contents that
 Claude read and command output. The nightly models read only what people and agents said, but the

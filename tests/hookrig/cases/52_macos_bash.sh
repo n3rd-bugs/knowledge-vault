@@ -7,7 +7,7 @@
 #       2026-12-18 in kb-session-brief.sh, before it was published.
 #         * every shipped script parses;
 #         * installed and fired by the old bash, through the dispatcher: a start, a resume,
-#           a prompt, a turn's end and a capture do their work, with nothing on stderr;
+#           a prompt, a dialog, a turn's end and a capture do their work, with nothing on stderr;
 #         * so do the sweep's table, kb-mail.sh and update.sh.
 . /rig/lib.sh
 
@@ -37,7 +37,7 @@ chmod 600 "$HOME/.claude/kb-tokens.env"
 install_hooks >"$HOME/install.txt" 2>&1
 assert_eq "0" "$?" "install.sh exits 0"
 assert_not_contains "$(cat "$HOME/install.txt")" "syntax error" "without a syntax error"
-assert_eq "PreCompact SessionEnd SessionStart Stop UserPromptSubmit" "$(jq -r '.hooks | keys | join(" ")' "$SETTINGS")" "every event is registered"
+assert_eq "PreCompact PreToolUse SessionEnd SessionStart Stop UserPromptSubmit" "$(jq -r '.hooks | keys | join(" ")' "$SETTINGS")" "every event is registered"
 
 hook() { # <event> <json>: as Claude Code fires it
   printf '%s' "$2" | "$HOOKS/kb-hook-dispatch.sh" "$1" >"$HOME/out.txt" 2>"$HOME/err.txt"
@@ -86,6 +86,21 @@ assert_eq "Claude asks - deep @ rigbox" "$(stub_field '.transport=="push"' '.tit
 assert_contains "$(stub_field '.transport=="push"' '.text')" 'The copy failed: the disk "old" is full' "and says what came out"
 assert_eq 'Is "this" right?' "$(stub_field '.path=="/api/mail/turn"' '.said')" "of what Claude said"
 assert_eq "old-name" "$(stub_field '.path=="/api/mail/turn"' '.project')" "under the declared name"
+
+step "the push about a dialog that stays open"
+printf 'KB_TURN_NOTE=0\n' >>"$HOME/.claude/notify.env" # without the KB's words for it
+export KB_DIALOG_SECONDS=1
+dialog() { hook PreToolUse "$(flush_event "$T" "$WORK/deep" sess-old PreToolUse | "$RIG_JQ" -c --arg i "$1" '.tool_use_id = $i')"; }
+stub_reset
+dialog toolu_answered
+assert_eq "" "$OUT" "the hook has no word for Claude Code"
+printf '{"tool_use_id":"toolu_answered"}\n' >>"$T"
+sleep 2
+assert_eq "0" "$(stub_count '.transport=="push"')" "an answer in time: no push"
+dialog toolu_open
+for _ in $(seq 1 60); do [ "$(stub_count '.transport=="push"')" = 0 ] || break; sleep 0.1; done
+assert_eq "Claude waits - deep @ rigbox" "$(stub_field '.transport=="push"' '.title')" "no answer: one push"
+unset KB_DIALOG_SECONDS
 rm -f "$HOME/.claude/notify.env"
 
 step "the sweep's table, kb-mail.sh and update.sh"

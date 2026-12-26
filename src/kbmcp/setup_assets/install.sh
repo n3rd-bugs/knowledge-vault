@@ -2,7 +2,8 @@
 # Install the KB session-flush hook on THIS machine: writes the hook script,
 # creates ~/.claude/kb-flush.env (LOCAL if a KB repo is here, else a REMOTE stub),
 # and registers ONE dispatcher hook per event (PreCompact, SessionEnd,
-# SessionStart, UserPromptSubmit, Stop) in ~/.claude/settings.json. Idempotent.
+# SessionStart, UserPromptSubmit, PreToolUse for the two tools that open a dialog,
+# Stop) in ~/.claude/settings.json. Idempotent.
 #
 # NO SUDO REQUIRED. jq is preferred but optional: the installer and the hooks
 # fall back to python3, and jq can be a static binary you drop in ~/.local/bin,
@@ -861,9 +862,10 @@ if [ -n "$KB_JQ_BIN" ]; then
   end_entry=$(kb_entry SessionEnd "" 15)
   start_entry=$(kb_entry SessionStart "startup|clear|resume|compact|fork" 35)
   ups_entry=$(kb_entry UserPromptSubmit "" 40)
+  ask_entry=$(kb_entry PreToolUse "AskUserQuestion|ExitPlanMode" 10)
   stop_entry=$(kb_entry Stop "" 15)
   "$KB_JQ_BIN" -s --argjson pre "$pre_entry" --argjson sessend "$end_entry" --argjson start "$start_entry" \
-    --argjson ups "$ups_entry" --argjson stop "$stop_entry" \
+    --argjson ups "$ups_entry" --argjson ask "$ask_entry" --argjson stop "$stop_entry" \
     --arg d "$DISPATCH" --arg c "$HOOK" --arg bc "$BRIEF" --arg nc "$NOTIFY" --arg tc "$TURNSTART" '
     # A non-array under an event key is malformed, and `// []` would NOT catch
     # it -- jq map()s an object over its VALUES, so the jq branch used to keep
@@ -890,6 +892,7 @@ if [ -n "$KB_JQ_BIN" ]; then
     | .hooks.SessionEnd = ((.hooks.SessionEnd | others) + [$sessend])
     | .hooks.SessionStart = ((.hooks.SessionStart | others) + [$start])
     | .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit | others) + [$ups])
+    | .hooks.PreToolUse = ((.hooks.PreToolUse | others) + [$ask])
     | .hooks.Stop = ((.hooks.Stop | others) + [$stop])
   ' "$SETTINGS" >"$tmp" || SETTINGS_RC=$?
 else
@@ -959,6 +962,8 @@ for ev, matcher, timeout in (
     # 40 = the turn stamp (5) plus the recall budget (35); one process now runs
     # both, because two hooks on one event is what the Windows stdin bug eats.
     ("UserPromptSubmit", "", 40),
+    # Only the tools that open a dialog: a dialog that stays open holds the session up.
+    ("PreToolUse", "AskUserQuestion|ExitPlanMode", 10),
     # Stop fires when Claude finishes responding. This is what tells you a long
     # run is done on a machine you have walked away from — and it was the piece
     # missing from every REMOTE box: the notify hook existed only where it had
@@ -1451,7 +1456,7 @@ echo "brief:    $BRIEF (SessionStart -> pre-brief; UserPromptSubmit -> per-promp
 echo "dispatch: $DISPATCH (the ONLY hook registered per event; it fans stdin out)"
 echo "config:   $CFG  ($MODE)"
 echo "json:     $JSON_MODE"
-echo "settings: $SETTINGS  (PreCompact + SessionEnd + SessionStart + UserPromptSubmit + Stop registered$SETTINGS_NOTE)"
+echo "settings: $SETTINGS  (PreCompact + SessionEnd + SessionStart + UserPromptSubmit + PreToolUse + Stop registered$SETTINGS_NOTE)"
 echo "stamp:    $STAMP  ($STAMP_NOTE)"
 if [ -f "$BACKFILL" ]; then
   echo "backfill: $BACKFILL  (the sweep; NOT registered as a hook -- run by the timer above and by the hooks' piggyback trigger)"

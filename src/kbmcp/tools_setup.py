@@ -108,7 +108,7 @@ cannot reach the KB over HTTP.
     return f"""# Install the KB Claude Code session hooks (on THIS machine)
 
 They connect this machine's Claude Code sessions to the Knowledge Vault. `install.sh` registers one
-script (`kb-hook-dispatch.sh`) for five events, and it calls the others:
+script (`kb-hook-dispatch.sh`) for six events, and it calls the others:
 
 - **Flush out** (`PreCompact`, `SessionEnd`, `Stop`; `flush-session-to-kb.sh`): the new text of a
   session goes to the KB before a compaction and at the end, and during a long session also after a
@@ -119,6 +119,8 @@ script (`kb-hook-dispatch.sh`) for five events, and it calls the others:
   a note about its session mail (`KB_MAIL_NOTE=0` turns that off).
 - **Per-prompt recall** (`UserPromptSubmit`): notes that fit the prompt, as
   `[KB recall · project …]`. `KB_PROMPT_RECALL=0` in `~/.claude/kb-flush.env` turns it off.
+- **On the phone** (`Stop`; `PreToolUse` only for the two tools that open a dialog): that Claude has
+  finished, or waits for an answer, if `~/.claude/notify.env` names a channel.
 - **Updates**: the machine installs new releases of these scripts by itself, a week after they came
   out, if the KB's server has signed them (`KB_HOOK_AUTO_UPDATE=0` turns that off).
 {ways}

@@ -57,8 +57,8 @@ echo selftest >"$WORK/.kbproject"
 
 "$SH" "$DIR/install.sh" >"$T/said" 2>&1 || bad "install.sh"
 HOOKS="$HOME/.claude/hooks"
-[ "$(grep -c 'kb-hook-dispatch.sh' "$HOME/.claude/settings.json")" = 5 ] ||
-  bad "install.sh did not register the five events"
+[ "$(grep -c 'kb-hook-dispatch.sh' "$HOME/.claude/settings.json")" = 6 ] ||
+  bad "install.sh did not register the six events"
 
 SAY="is the relay on the pump board active low"
 TRANSCRIPT="$HOME/.claude/projects/p/selftest.jsonl"

@@ -69,6 +69,23 @@ neither answers): without those lines if the KB is not reached, and then the KB 
 for five minutes (`state/turn-note/down`). `~/.claude/hooks/notify.log` has a line for each push.
 After five failures in a row the next attended session says so once, until a push gets through.
 
+## The push about a dialog that is still open
+
+While a question to click on (`AskUserQuestion`) or a plan to approve (`ExitPlanMode`) is open, the session stands still,
+and `Stop` comes only after the answer. So the same script also runs before these two tools (`PreToolUse`). It starts its
+second half and returns at once; that half sleeps for `NTFY_DIALOG_MINUTES` (3; 0 = never; in `notify.env`), then looks into
+the transcript. With an answer in it, or the word that the user has waved the dialog away, nothing happens. Otherwise one
+push goes out:
+
+```
+Claude waits - acme @ laptop
+Old exports: Shall I delete the 12 files?
+and 1 more question
+```
+
+The lines come from the KB as above, but from the dialog itself, without a model. Without them the push says only that there
+is an open question. A run without a person and a sub-agent send none.
+
 ## The four ways to send
 
 `install.sh` picks the first one that fits, unless a one-time code sets up REMOTE:
@@ -421,6 +438,7 @@ Box-level: `.checkpoints-trusted-since`, `.sweep.lock`, `.sweep.trigger`, `.swee
 `.dispatch-124-<child>-<EV>.stamp` (one epoch per child/event, e.g.
 `.dispatch-124-flush-session-to-kb-Stop.stamp`: the `dispatch … hit its 3s budget
 (rc 124)` line is logged at most once an hour per child/event). `turn-note/` holds the
-event of a turn for the seconds until its push is out. Box-level stamps are
+event of a turn for the seconds until its push is out, and that of a dialog while it
+may still be answered without one. Box-level stamps are
 never per-session files, so the daily state sweep never retires them; `.backfill-done`
 is an inert relic.

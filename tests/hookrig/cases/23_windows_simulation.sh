@@ -16,7 +16,7 @@
 #      gate lands; the OSTYPE=linux-gnu control passes on both.
 #   2. Claude Code on Windows spawns a hook as exe+args, NOT through a shell, so
 #      a bare .sh command never runs. install.sh must register bash.exe as the
-#      command with the dispatcher as args[0] and the event as args[1] -- for ALL FIVE events (KB 14508).
+#      command with the dispatcher as args[0] and the event as args[1] -- for EVERY event (KB 14508).
 #   3. Native event paths (C:\Users\First Last\...) must be converted before
 #      basename/-f: a backslash path yields the whole drive path otherwise. Here
 #      cygpath does it (case 25 pins the no-cygpath fallback).
@@ -50,7 +50,7 @@ install_hooks >/dev/null
 # ------------------------------------- 2. the command must be bash.exe + args[0]
 step "install registers bash.exe with the script as an ARGUMENT (not a bare .sh)"
 BASHEXE='C:\Program Files\Git\usr\bin\bash.exe'
-for ev in PreCompact SessionEnd SessionStart UserPromptSubmit; do
+for ev in PreCompact PreToolUse SessionEnd SessionStart Stop UserPromptSubmit; do
   CMD=$("$RIG_JQ" -r --arg e "$ev" '.hooks[$e][0].hooks[0].command' "$SETTINGS")
   ARG0=$("$RIG_JQ" -r --arg e "$ev" '.hooks[$e][0].hooks[0].args[0]' "$SETTINGS")
   assert_eq "$BASHEXE" "$CMD" "$ev command is the native bash.exe path"
@@ -62,6 +62,7 @@ assert_eq "PreCompact" "$("$RIG_JQ" -r '.hooks.PreCompact[0].hooks[0].args[1]' "
 assert_eq "$HOOKS/kb-hook-dispatch.sh" "$("$RIG_JQ" -r '.hooks.SessionStart[0].hooks[0].args[0]' "$SETTINGS")" "SessionStart -> dispatcher"
 assert_eq "SessionStart" "$("$RIG_JQ" -r '.hooks.SessionStart[0].hooks[0].args[1]' "$SETTINGS")" "…with the event name as args[1]"
 assert_eq "startup|clear|resume|compact|fork" "$("$RIG_JQ" -r '.hooks.SessionStart[0].matcher' "$SETTINGS")" "matcher still names every kind of start"
+assert_eq "AskUserQuestion|ExitPlanMode" "$("$RIG_JQ" -r '.hooks.PreToolUse[0].matcher' "$SETTINGS")" "and the tools with a dialog"
 assert_eq "15" "$("$RIG_JQ" -r '.hooks.PreCompact[0].hooks[0].timeout' "$SETTINGS")" "timeout still declared"
 
 # ------------------------------------------- 3. native paths, with spaces in them

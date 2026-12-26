@@ -5,7 +5,7 @@ description: Set up, check, stop or repair the Claude Code hooks that connect a 
 
 # The KB session hooks
 
-`install.sh` registers one script, `kb-hook-dispatch.sh`, for five events of Claude Code. It calls the others:
+`install.sh` registers one script, `kb-hook-dispatch.sh`, for six events of Claude Code. It calls the others:
 
 | Event | What happens |
 |---|---|
@@ -13,6 +13,7 @@ description: Set up, check, stop or repair the Claude Code hooks that connect a 
 | `SessionStart` | `kb-session-brief.sh` brings notes that fit the repository's latest commits (not after a resume or a compaction: `KB_BRIEF_ON_RESUME=1`), and a note about session mail (off: `KB_MAIL_NOTE=0`). It also starts the updates (off: `KB_HOOK_AUTO_UPDATE=0`) |
 | `UserPromptSubmit` | the same script brings notes that fit the prompt (off: `KB_PROMPT_RECALL=0`) |
 | `Stop` | `notify-complete.sh` says on the phone that Claude has finished, if `~/.claude/notify.env` names a channel. Where the KB writes such notes, also what came out and what Claude asks (off: `KB_TURN_NOTE=0` in that file) |
+| `PreToolUse`, only for a question to click on or a plan to approve | the same script says on the phone that Claude waits, if nobody has answered after three minutes (`NTFY_DIALOG_MINUTES` in that file; 0 = never) |
 
 Every 30 minutes a sweep (`kb-flush-backfill.sh --auto`) sends what killed sessions left behind. The switches
 stand in `~/.claude/kb-flush.env`. The hooks work in the background and never stop a session or a prompt. What

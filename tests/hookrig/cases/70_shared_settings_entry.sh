@@ -11,7 +11,7 @@
 
 new_home "shared entry"
 DISPATCH="$HOOKS/kb-hook-dispatch.sh"
-EVENTS="PreCompact SessionEnd SessionStart UserPromptSubmit Stop"
+EVENTS="PreCompact SessionEnd SessionStart UserPromptSubmit PreToolUse Stop"
 
 seed() {
   rm -rf "$HOME/.claude" # a jq that an earlier run left beside the hooks must not help

@@ -34,7 +34,7 @@ from tests.test_capture_funnel import (
 )
 from tests.test_session_mail_client import app, server  # noqa: F401 — fixtures
 
-EVENTS = ("PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit", "Stop")
+EVENTS = ("PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit", "PreToolUse", "Stop")
 
 both_json_tools = pytest.mark.parametrize("tool", ["jq", "python"])
 
@@ -103,6 +103,7 @@ def _shared_settings(home: Path) -> str:
                 {"matcher": "", "hooks": [cmd(f"{ours} PreCompact")]},
                 {"matcher": "manual", "hooks": []},
             ],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [cmd("ask-first")]}],
             "PostToolUse": [{"matcher": "Bash", "hooks": [cmd("lint")]}],
         },
     }
@@ -125,6 +126,7 @@ def test_an_update_takes_only_our_own_hooks_out_of_a_shared_entry(tmp_path, tool
             "SessionEnd": ["tidy", "backup", f"{ours} SessionEnd"],
             "SessionStart": [f"{ours} SessionStart"],
             "UserPromptSubmit": ["log-prompt", f"{ours} UserPromptSubmit"],
+            "PreToolUse": ["ask-first", f"{ours} PreToolUse"],
             "Stop": ["say done", f"{ours} Stop"],
         }, f"{run} run"
     data = json.loads(settings.read_text())

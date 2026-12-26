@@ -557,6 +557,14 @@ invented none. On the first 55 of these messages the first sentence alone was ri
 of the night `bonsai-2:27b` was right in 49, `qwen3:14b` in 45 and `gemma3:12b` in 42. `granite4.1:8b` was wrong in 5, so
 it is not worth listing.
 
+**And while a dialog is open.** A question to click on (`AskUserQuestion`) or a plan to approve (`ExitPlanMode`) stops a
+session until somebody answers, without the end of a turn. If nobody has after three minutes (`NTFY_DIALOG_MINUTES` in
+`notify.env`; 0 = never), one push says that Claude waits, and what for: the first question, by its last sentence with a
+question mark, and how many more there are, or the first line of the plan. The hook runs before the tool, returns at once,
+and its second half looks for the answer in the transcript when the time is over. The line needs no model
+(`dialog_note.py`); otherwise it goes the same way as the note above, under the same rules for secrets, logins and ASCII,
+with the same two switches. `kb tools` counts these as `dialog_note`.
+
 **How the hooks stay current.** After a rollout `make deploy` signs the hook scripts that went live, if they changed
 (`hook_release.py`, `kb hooks release|list|withdraw`), and checks that kb-rest hands them out. A release is a folder
 under `KB_HOOK_RELEASES` with the scripts and a list of their digests, signed with a key that only this server has

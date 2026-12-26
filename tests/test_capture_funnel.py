@@ -2555,6 +2555,7 @@ _DISPATCH_MAP = {
     "SessionEnd": ["FLUSH"],
     "SessionStart": ["BRIEF"],
     "UserPromptSubmit": ["TURN", "BRIEF"],
+    "PreToolUse": ["NOTIFY"],
     # Wave C (C5): the flush runs FIRST on Stop (its gate is 2 stats + a few cats
     # under a 3 s budget), then notify reads the freshest offset.
     "Stop": ["FLUSH", "NOTIFY"],
@@ -3562,7 +3563,7 @@ def _registered_timeouts() -> dict[str, int]:
     """The per-event hook timeouts install.sh registers, read from the jq branch
     (the python branch is pinned byte-identical to it by rig case 20)."""
     found = dict(re.findall(r'kb_entry (\w+) "[^"]*" (\d+)', INSTALL.read_text()))
-    assert set(found) == {"PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit", "Stop"}
+    assert set(found) == set(_DISPATCH_MAP)
     return {k: int(v) for k, v in found.items()}
 
 

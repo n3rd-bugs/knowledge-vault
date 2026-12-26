@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stop hook: Claude finished responding. Push a short notice if a channel is
-# configured, otherwise do nothing at all.
+# configured, otherwise do nothing at all. PreToolUse hook: Claude opens a dialog.
+# Push one if nobody has answered it after three minutes (see kb_dialog).
 #
 # WHY IT IS A NO-OP BY DEFAULT: a hook that fails, or that writes to a terminal
 # nobody is watching, is worse than no hook — it adds noise to every single
@@ -14,6 +15,7 @@
 #   NTFY_URL     -> a self-hosted ntfy base, if you would rather not use ntfy.sh
 #   otherwise    -> notify-send, which only reaches a desktop session ON THIS BOX
 # With KB_TURN_NOTE=0 there a push never says what came out (see kb_push_with_note).
+# NTFY_DIALOG_MINUTES is the time that a dialog may stay open without one; 0 = never one.
 set -u
 [ -n "${KB_HOOK_GUARD:-}" ] && exit 0 # a claude -p that a KB hook has started: no turn of the user
 CFG="$HOME/.claude/notify.env"
@@ -106,8 +108,8 @@ kb_push() { # <title> <message>
 # The title is all that a locked phone shows for certain, so it says who has finished, and whether
 # Claude waits for an answer. Below it what came out, what Claude asks, and at the end how long
 # the turn took and how much of it the KB has.
-kb_push_turn() { # <what came out and "Asks: ...", a line each, or nothing>; WHO and DETAIL are set
-  _ptitle="Claude finished - $WHO"
+kb_push_turn() { # <what came out and "Asks: ...", a line each, or nothing> [<what Claude does>]; WHO and DETAIL are set
+  _ptitle="${2:-Claude finished} - $WHO"
   case "$NL$1" in *"${NL}Asks: "*) _ptitle="Claude asks - $WHO" ;; esac
   _pbody="$1${1:+${DETAIL:+$NL}}$DETAIL"
   # A push needs a text, and a title is ASCII: a name in other letters goes into the text.
@@ -130,36 +132,65 @@ kb_push_turn() { # <what came out and "Asks: ...", a line each, or nothing>; WHO
 #
 # Without a key for this project, without a KB, or with KB_TURN_NOTE=0 in notify.env the push says
 # who has finished, as it always did.
+#
+# The push about a dialog that is still open goes the same way, only later (kb_dialog).
 NOTES="$HOME/.claude/hooks/state/turn-note"
+kb_can_ask() { # whether the KB may say what stands in a push
+  [ "${KB_TURN_NOTE:-1}" != 0 ] || return 1
+  [ -f "$HOME/.claude/hooks/kb-mail.sh" ] && [ -f "$HOME/.claude/kb-tokens.env" ] || return 1
+  [ -f "$HOME/.claude/kb-flush.env" ] || return 1 # moved away: the KB's hooks are to be quiet
+  _nat=$(cat "$NOTES/down" 2>/dev/null || echo 0)
+  case "$_nat" in '' | *[!0-9]*) _nat=0 ;; esac
+  _nago=$(($(date +%s) - _nat))
+  [ "$_nago" -lt 0 ] || [ "$_nago" -ge "${KB_NOTE_AGAIN:-300}" ]
+}
 if [ "${1:-}" = --with-note ]; then
-  trap : HUP INT TERM # whoever ends this ends the question to the KB, not the push
   # Only the pin or the folder can name the project.
   unset KB_MAIL_URL KB_REST_URL KB_MAIL_PROJECT KB_MAIL_LABEL
   mv "$KB_NOTE_EVENT" "$KB_NOTE_EVENT.taken" 2>/dev/null || exit 0
+  WHO="$KB_NOTE_WHO" DETAIL="$KB_NOTE_DETAIL" NOTE="" DOES=""
+  if [ -n "${KB_NOTE_DIALOG:-}" ]; then
+    DOES="Claude waits"
+    sleep "$KB_NOTE_WAIT"
+    # An answer comes into the transcript under the number of the dialog, and so does the word that
+    # the user has waved it away.
+    if [ ! -r "$KB_NOTE_TRANSCRIPT" ] || tail -c "+$KB_NOTE_FROM" "$KB_NOTE_TRANSCRIPT" 2>/dev/null |
+      LC_ALL=C grep -q "\"tool_use_id\"[[:space:]]*:[[:space:]]*\"$KB_NOTE_DIALOG\""; then
+      rm -f "$KB_NOTE_EVENT.taken"
+      exit 0
+    fi
+  fi
+  trap : HUP INT TERM # whoever ends this now ends the question to the KB, not the push
   cd "$KB_NOTE_DIR" 2>/dev/null || true # its name is the project's, if none is known yet
-  NOTE=$(bash "$HOME/.claude/hooks/kb-mail.sh" ${KB_NOTE_PROJECT:+--project "$KB_NOTE_PROJECT"} \
-    turn <"$KB_NOTE_EVENT.taken" 2>/dev/null)
-  # 3 = the KB was not reached: the next turns do not wait for the same again (KB_NOTE_AGAIN).
-  # A refusal is quick, and another project of this machine may well have its key.
-  case $? in 0) rm -f "$NOTES/down" ;; 3) date +%s >"$NOTES/down" ;; esac 2>/dev/null
+  if kb_can_ask; then
+    NOTE=$(bash "$HOME/.claude/hooks/kb-mail.sh" ${KB_NOTE_PROJECT:+--project "$KB_NOTE_PROJECT"} \
+      turn <"$KB_NOTE_EVENT.taken" 2>/dev/null)
+    # 3 = the KB was not reached: the next turns do not wait for the same again (KB_NOTE_AGAIN).
+    # A refusal is quick, and another project of this machine may well have its key.
+    case $? in 0) rm -f "$NOTES/down" ;; 3) date +%s >"$NOTES/down" ;; esac 2>/dev/null
+  fi
   rm -f "$KB_NOTE_EVENT.taken"
   # The KB sends ASCII already, see WHO below. An old one, or another program, may not.
   NOTE=$(printf '%s\n' "$NOTE" | LC_ALL=C tr -cd '\040-\176\n' | head -n 2 | cut -c1-160)
-  WHO="$KB_NOTE_WHO" DETAIL="$KB_NOTE_DETAIL"
-  kb_push_turn "$NOTE"
+  [ -n "$NOTE" ] || [ -z "$DOES" ] || NOTE="An open question in the session."
+  kb_push_turn "$NOTE" "$DOES"
   exit 0
 fi
-kb_push_with_note() { # 0 = the second half has it, 1 = nobody has pushed yet
-  [ ! -d "$NOTES" ] || find "$NOTES" -type f -name 'event.*' -mmin +60 -delete 2>/dev/null || true # of a crash
-  [ "${KB_TURN_NOTE:-1}" != 0 ] && [ -r "$CFG" ] && [ -n "${NTFY_TOPIC:-}" ] || return 1
-  # A run without a person (claude -p, asked as in kb-session-brief.sh) is over with this turn, and
-  # what started it, a container or a unit of systemd, then ends whatever still runs.
+kb_attended() { # not a run without a person (claude -p, asked as in kb-session-brief.sh)
   _natt="${CLAUDE_CODE_SESSION_ATTENDED:-}"
   [ -n "$_natt" ] || [ "${CLAUDE_CODE_ENTRYPOINT:-}" != sdk-cli ] || _natt=0
-  [ "$_natt" != 0 ] || return 1
-  [ -f "$HOME/.claude/hooks/kb-mail.sh" ] && [ -f "$HOME/.claude/kb-tokens.env" ] || return 1
-  [ -f "$HOME/.claude/kb-flush.env" ] || return 1 # moved away: the KB's hooks are to be quiet
+  [ "$_natt" != 0 ]
+}
+kb_push_with_note() { # 0 = the second half has it, 1 = nobody has pushed yet
+  [ ! -d "$NOTES" ] || find "$NOTES" -type f -name 'event.*' -mmin +60 -delete 2>/dev/null || true # of a crash
+  [ -r "$CFG" ] && [ -n "${NTFY_TOPIC:-}" ] && kb_can_ask || return 1
+  # A run without a person is over with this turn, and what started it, a container or a unit of
+  # systemd, then ends whatever still runs.
+  kb_attended || return 1
   case "$INPUT" in *'"last_assistant_message"'*) ;; *) return 1 ;; esac
+  kb_second_half
+}
+kb_second_half() { # 0 = it has the event, 1 = it has not, and will not get it any more
   # A process group of its own, or no note: with the hook's group the push would end as well. A Mac
   # has no setsid, but perl. Git Bash has none either; there the flush hook's drain outlives its
   # hook with nohup, so this half does too.
@@ -171,10 +202,6 @@ kb_push_with_note() { # 0 = the second half has it, 1 = nobody has pushed yet
       else return 1; fi
       ;;
   esac
-  _nat=$(cat "$NOTES/down" 2>/dev/null || echo 0)
-  case "$_nat" in '' | *[!0-9]*) _nat=0 ;; esac
-  _nago=$(($(date +%s) - _nat))
-  [ "$_nago" -lt 0 ] || [ "$_nago" -ge "${KB_NOTE_AGAIN:-300}" ] || return 1
   (umask 077 && mkdir -p "$NOTES") 2>/dev/null
   _nev=$(umask 077 && mktemp "$NOTES/event.XXXXXX" 2>/dev/null) || return 1
   printf '%s' "$INPUT" >"$_nev" 2>/dev/null || { rm -f "$_nev"; return 1; }
@@ -210,7 +237,8 @@ INPUT=$(cat 2>/dev/null || true)
 # fixes. One line per fire, self-truncating.
 SID_LOG=$(printf '%s' "$INPUT" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
 CWD_LOG=$(printf '%s' "$INPUT" | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
-{ printf '%s fired sid=%.8s proj=%s\n' "$(date +%H:%M:%S)" "${SID_LOG:-none}" "$(basename "${CWD_LOG:-$PWD}")" >> "$LOG"; } 2>/dev/null || true
+case "${1:-}" in PreToolUse) _fired="fired dialog" ;; *) _fired=fired ;; esac
+{ printf '%s %s sid=%.8s proj=%s\n' "$(date +%H:%M:%S)" "$_fired" "${SID_LOG:-none}" "$(basename "${CWD_LOG:-$PWD}")" >> "$LOG"; } 2>/dev/null || true
 [ -f "$LOG" ] && [ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -gt 200 ] && tail -100 "$LOG" > "$LOG.t" && mv "$LOG.t" "$LOG"
 
 CWD=$(printf '%s' "$INPUT" | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
@@ -228,7 +256,7 @@ WHERE=$(basename "${CWD:-$PWD}")
 SID=$(printf '%s' "$INPUT" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
 MARK="$HOME/.claude/hooks/state/turns/${SID:-none}"
 SECS=""
-if [ -n "${SID:-}" ] && [ -r "$MARK" ]; then
+if [ "${1:-}" != PreToolUse ] && [ -n "${SID:-}" ] && [ -r "$MARK" ]; then # a dialog is in the middle of a turn
   START=$(cat "$MARK" 2>/dev/null || echo "")
   rm -f "$MARK" 2>/dev/null || true
   case "$START" in ''|*[!0-9]*) START="" ;; esac
@@ -538,7 +566,8 @@ kb_progress() { # -> "kb <flushed>/<size>[ retry#N]" | "kb <size> synced" | "kb 
 
 # Belt and braces around the whole computation: a stat that errors, an awk that
 # is missing, a $HOME that is not writable — none of it may cost the ping.
-KBPART=$(kb_progress 2>/dev/null || true)
+KBPART=""
+[ "${1:-}" = PreToolUse ] || KBPART=$(kb_progress 2>/dev/null || true)
 # The sweep's health rides on the kb segment (never on its own: a LOCAL box has
 # no sweep to report on) and only when there is something to act on.
 if [ -n "$KBPART" ]; then
@@ -595,6 +624,32 @@ kb_session_label() {
 }
 kb_session_label
 WHO=$(printf '%s @ %s' "$WHERE" "$MACHINE" | LC_ALL=C tr -d '\000-\037\177')
+
+# ------------------------------------------------- a dialog that nobody answers
+# With a question to click on (AskUserQuestion) or a plan to approve (ExitPlanMode) a session stands
+# still, and Stop comes only after the answer. So the second half starts with the dialog, waits, and
+# pushes if the transcript has no answer by then. Without a transcript nobody could tell.
+kb_dialog() {
+  _dmin="${NTFY_DIALOG_MINUTES:-3}"
+  case "$_dmin" in '' | *[!0-9]*) _dmin=3 ;; esac
+  [ "$_dmin" -gt 0 ] && [ -r "$CFG" ] && [ -n "${NTFY_TOPIC:-}" ] && kb_attended || return 0
+  case "$INPUT" in *'"agent_id"'*) return 0 ;; esac # a sub-agent asks Claude, not the user
+  KB_NOTE_DIALOG=$(printf '%s' "$INPUT" | grep -o '"tool_use_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 |
+    sed 's/.*"\([^"]*\)"$/\1/' | LC_ALL=C tr -cd 'A-Za-z0-9_-')
+  KB_NOTE_TRANSCRIPT=$(printf '%s' "$INPUT" | grep -o '"transcript_path"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 |
+    sed 's/.*"\([^"]*\)"$/\1/')
+  KB_NOTE_TRANSCRIPT=$(kb_posixpath "$KB_NOTE_TRANSCRIPT")
+  [ -n "$KB_NOTE_DIALOG" ] && [ -r "$KB_NOTE_TRANSCRIPT" ] || return 0
+  # Only what comes after this moment is looked at: a transcript can be hundreds of megabytes long.
+  KB_NOTE_FROM=$(($(wc -c <"$KB_NOTE_TRANSCRIPT") + 1))
+  KB_NOTE_WAIT="${KB_DIALOG_SECONDS:-$((_dmin * 60))}"
+  export KB_NOTE_DIALOG KB_NOTE_TRANSCRIPT KB_NOTE_FROM KB_NOTE_WAIT
+  kb_second_half || true
+}
+if [ "${1:-}" = PreToolUse ]; then
+  kb_dialog 2>/dev/null
+  exit 0 # and no word on stdout: there it would be an answer to the question whether the tool may run
+fi
 
 kb_push_with_note || kb_push_turn ""
 exit 0   # never block or fail the session

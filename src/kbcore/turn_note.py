@@ -124,7 +124,7 @@ _BULLET = re.compile(r"\A(?:#{1,6}|[-*+]|\d{1,3}[.)])\s+")
 _MARKS = re.compile(
     r"`+|(?<![\w/*])\*++(?=[^\s./])|(?<=[^\s/*])\*++(?!\w)|(?<!\w)_+|(?<!_)_++(?!\w)"
 )
-_END = re.compile(r"(?<=[.!?])\s+(?=[^a-z\s])")
+_END = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][)\]\"'”’]))\s+(?=[^a-z\s])")
 _NUMBER = re.compile(r"\d(?:[\d.,:]*\d)?")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _DATE = re.compile(r"\d{4}-\d\d-\d\d")
@@ -182,8 +182,8 @@ def lines(message: str) -> list[str]:
     written = _written(text)
     tool_calls.note(COUNTED, failed=written is None)
     result, question = written or ("", said[-1] if said[-1].endswith("?") else "")
-    first = _shown(_unmarked(result)) or _shown(_opening(pieces))
-    asks = question and (_shown(question, ASKS) or ASKS + LOOK)
+    first = shown(_unmarked(result)) or shown(_opening(pieces))
+    asks = question and (shown(question, ASKS) or ASKS + LOOK)
     return [line for line in (first, asks) if line]
 
 
@@ -371,8 +371,8 @@ def _alike(copied: str, asked: bool, said: dict[str, str]) -> str:
     return best
 
 
-def _shown(text: str, head: str = "") -> str:
-    """The line with ``text``, or that there is a login in it."""
+def shown(text: str, head: str = "") -> str:
+    """The line with ``text``, or that there is a login in it. Empty where no phone can show it."""
     text = text[:COMPARED]
     if typed_login.without_logins("", "", text) != text:
         return head + LOGIN

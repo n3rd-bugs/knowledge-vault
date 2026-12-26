@@ -13,7 +13,7 @@
 #           its drive form, /c/Program Files/Git/bin/bash.exe here);
 #         * otherwise today's value, unchanged: cygpath -> `...\usr\bin\bash.exe`,
 #           no cygpath + EXEPATH -> `$EXEPATH\usr\bin\bash.exe` (case 25);
-#         * the launcher is registered for ALL FIVE events, the dispatcher stays
+#         * the launcher is registered for EVERY event, the dispatcher stays
 #           args[0], and a Linux box never registers a bash.exe at all.
 # MODEL: the rig's fake_cygpath maps `/` to `C:\Program Files\Git\` and
 #       `/usr/bin/bash` to `C:\Program Files\Git\usr\bin\bash.exe`, and its -u
@@ -32,7 +32,7 @@ LAUNCH_DIR='/c/Program Files/Git/bin'
 LAUNCH_POSIX="$LAUNCH_DIR/bash.exe"
 LAUNCH_WIN='C:\Program Files\Git\bin\bash.exe'
 RAW_WIN='C:\Program Files\Git\usr\bin\bash.exe'
-EVENTS="PreCompact SessionEnd SessionStart UserPromptSubmit Stop"
+EVENTS="PreCompact SessionEnd SessionStart UserPromptSubmit PreToolUse Stop"
 cmd_of() { "$RIG_JQ" -r --arg e "$1" '.hooks[$e][0].hooks[0].command // ""' "$SETTINGS"; }
 arg0_of() { "$RIG_JQ" -r --arg e "$1" '.hooks[$e][0].hooks[0].args[0] // ""' "$SETTINGS"; }
 expect_launcher() { # <label>

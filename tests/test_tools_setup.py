@@ -384,7 +384,7 @@ def test_guide_covers_every_transport_with_its_config_keys():
             assert key in guide, f"{mode} mode is documented without its {key} config key"
 
 
-def test_guide_documents_all_five_registered_events():
+def test_guide_documents_every_registered_event():
     """The guide must describe every event the installer registers.
 
     UserPromptSubmit went undocumented for a long time, so per-prompt recall injected KB
@@ -392,7 +392,7 @@ def test_guide_documents_all_five_registered_events():
     said that text leaves a machine before a compaction and at the end, not after a reply.
     """
     guide = _prose(tools_setup.build_setup_guide())
-    events = ["PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit", "Stop"]
+    events = ["PreCompact", "SessionEnd", "SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"]
     for ev in events:
         assert f'"{ev}"' in INSTALL_SH or f".hooks.{ev}" in INSTALL_SH or f"'{ev}'" in INSTALL_SH, (
             f"{ev} is no longer registered by install.sh — update this guard and the guide"

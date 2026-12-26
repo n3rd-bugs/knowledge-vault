@@ -132,9 +132,10 @@ HOOKDIR="$(cd "$(dirname "$(kb_winpath "$0")")" 2>/dev/null && pwd)"
 #
 # The budgets are set against install.sh's registered per-event timeouts
 # (PreCompact 15 / SessionEnd 15 / SessionStart 35 / UserPromptSubmit 40 /
-# Stop 15) so the dispatcher finishes INSIDE its slot instead of being killed by
-# it: turn-start 5 + brief 34 = 39 < 40; brief 34 < 35; on Stop the flush gate
-# 3 + notify 11 = 14 < 15 (the slot is NOT widened: 15 stays 15 on every box).
+# PreToolUse 10 / Stop 15) so the dispatcher finishes INSIDE its slot instead of
+# being killed by it: turn-start 5 + brief 34 = 39 < 40; brief 34 < 35; on Stop
+# the flush gate 3 + notify 11 = 14 < 15 (the slot is NOT widened: 15 stays 15 on
+# every box); PreToolUse comes with a dialog only, and that waits for its hook.
 # The flush is the deliberate exception on PreCompact/SessionEnd: its hook
 # detaches its real work in well under a second, so 300 is a runaway net for a
 # pathological pre-detach hang (a dead mount, a wedged uv) -- it exceeds the
@@ -151,6 +152,7 @@ case "$EV" in
   PreCompact | SessionEnd) CHILDREN="flush-session-to-kb.sh:300" ;;
   SessionStart) CHILDREN="kb-session-brief.sh:34" ;;
   UserPromptSubmit) CHILDREN="turn-start.sh:5 kb-session-brief.sh:34" ;;
+  PreToolUse) CHILDREN="notify-complete.sh:8" ;;
   Stop) CHILDREN="flush-session-to-kb.sh:3 notify-complete.sh:11" ;;
   *)
     # Unknown (or missing) event: run nothing. Still drain stdin so the writer

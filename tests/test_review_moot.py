@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 from kbcore import consolidation, db, evidence, llm, review, review_moot
 from kbcore.config import settings
 from kbcore.ingest import ingest
+from kbcore.items import archive_item
 from kbcore.resend_repair_items import archive_items
 from kbcore.resend_repair_undo import undo_items
 from kbcore.review import queue_review
@@ -59,13 +60,15 @@ def test_each_retirement_path_makes_a_contradiction_moot(kb):
 
     _retire(sup)
     assert consolidation.mark_duplicate(dup, keeper) is True  # folded into the other side
-    with db.transaction() as conn:  # backdate so ONLY this item goes stale (kb_test-owned)
+    with db.transaction() as conn:  # backdate so ONLY this item could go stale (kb_test-owned)
         conn.execute(
             "UPDATE items SET created_at = now() - interval '400 days', "
             "updated_at = now() - interval '400 days' WHERE id = %s",
             (stale,),
         )
-    assert consolidation.archive_stale(datetime.now(UTC) - timedelta(days=180)) == 1
+    left = consolidation.archive_stale(datetime.now(UTC) - timedelta(days=180))
+    assert left == 0, "the night leaves both sides of an open pair"
+    assert archive_item(stale, reason="test: the owner archives it") is True
 
     # The gap: the evidence step never sees a pair with a retired side.
     assert {r[0] for r in evidence.open_contradiction_rows()} == {q_live}

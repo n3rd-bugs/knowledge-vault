@@ -79,7 +79,7 @@ tokens are long-lived and refresh silently.
 | `kb_review_resolve(queue_id, action, new_item_id?)` | Settle one of them: promote, reject, dismiss, or supersede by `new_item_id` |
 | `kb_review_bulk(action, queue_ids?, project?, actions?)` | The same for many rows, or `action="apply_triage"`: apply the nightly suggestions of the rows you name |
 | `kb_review_batch(n?, project?, order?)` | "Do the triage" in a chat: the next machine notes to judge, those first that sessions see most, with the rules for judging them (see §6) |
-| `kb_review_verdicts(answer, by, apply?)` | Hand in the verdicts: says what they would do, and does it with `apply=true`; each batch can be taken back |
+| `kb_review_verdicts(answer, by, apply?, check?)` | Hand in the verdicts: says what they would do and gives a check word. With `apply=true` and that word as `check` it does it; each batch can be taken back |
 | `kb_ingest_session(project, transcript?, transcript_gz?, kind?, session_uri?, repo?, branch?, commit?)` | **Submit a conversation or memory dump** (see §6), as text or compressed |
 | `kb_consolidate()` | Request an on-demand nightly refine pass (dedupe, summaries, contradictions, archive, re-embed) |
 | `kb_setup(project?, rest_url?, include_scripts?)` | Returns a short setup guide **plus a one-time enrolment code** so a machine credentials itself (see §6). Name the project; without it there is no code. The hook scripts are fetched, not embedded — pass `include_scripts=true` only for a machine with no HTTP access to the KB |

@@ -272,7 +272,7 @@ def test_a_case_as_a_judge_reads_it():
     assert help_pack.case_text("c021", shown) == (
         "## c021 · 2026-12-15 · typed\n"
         "BEFORE: (nothing)\n"
-        "PROMPT: It stops (in the editor: <ide_opened_file>pump.c</ide_opened_file>)\n"
+        "PROMPT: It stops (in the editor: ‹ide_opened_file>pump.c‹/ide_opened_file>)\n"
         f"SHOWN 1 (written 2026-11-03): [gotcha · acme · unverified] {PUMP} — or it ends\n"
         "AFTER says: I look. ## c099 · 2026-01-01 · typed\n"
         "AFTER does: Bash command: ls\n"

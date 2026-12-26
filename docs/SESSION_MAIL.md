@@ -15,6 +15,11 @@ their text), `contrib/claude/kb-session-flush/kb-mail.sh` (the script, which com
   the one named in `KB_MAIL_HUB` (here `phone/claude-ai`). See *A mailbox without a session* below.
 - Sessions of **any project**, in a channel that the owner has let them into. See *Channels* below.
 
+This holds for the KB's mail only. Claude Code has messages of its own (`ListAgents` and `SendMessage`, on by
+default since version 2.1.224): any session of one user on one computer can write to any other there, whatever
+its project. No pool holds them back, and no page of the KB shows them. `crossSessionInbound` in the settings of
+Claude Code decides what arrives: `accept`, `hold` (the user sees each one first) or `refuse`.
+
 ## Addresses
 `project/machine`, for example `trader/usama-home`. If several sessions of one project share a machine,
 each adds a name of its own: `trader/usama-server/orchestrator` (option `--as orchestrator`, on every

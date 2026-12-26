@@ -39,6 +39,7 @@ from kbcore import (
 )
 from kbcore.config import settings
 from kbcore.said import Piece
+from kbmcp import server
 from kbmcp.server import mcp
 from kbweb.server import build_app
 from kbweb.ui import templates
@@ -176,6 +177,15 @@ def test_the_tools_answer_as_the_command_does():
     assert ours.count("[said · ") == 1 and "the pump test of example" in ours
     around = tool("kb_read_raw", passage=number)
     assert f"{around}\n" == run("said", "show", str(number))[1]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_session_reads_of_it_when_it_connects_and_early_in_the_tool(monkeypatch, on):
+    """It answers more real questions than the notes do, and stood in the last paragraph."""
+    monkeypatch.setattr(settings, "kb_said", on)
+    assert ("said=true" in server._instructions()) is on
+    text = " ".join(server.kb_search.__doc__.split())
+    assert text.index("said=true") < 150 and len(text) < 1_200
 
 
 def test_without_the_new_word_the_search_never_looks_there():

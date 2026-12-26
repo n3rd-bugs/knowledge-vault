@@ -122,8 +122,8 @@ bash scripts/install_systemd.sh
 
 This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30 and the nightly pass at 00:45. On
 weekdays `KB_DRAIN_DEADLINE` stops it at noon; at the weekend it reads until the queue is empty, at the latest until
-10 hours before Monday (`KB_DRAIN_WEEKEND_TAIL_HOURS`). The start times are in `systemd/*.timer`. Without a graphics
-card, switch the nightly pass off again:
+Sunday 14:00 (`KB_DRAIN_WEEKEND_TAIL_HOURS`: 10 hours before Monday begins). The start times are in `systemd/*.timer`.
+Without a graphics card, switch the nightly pass off again:
 
 ```bash
 systemctl --user disable --now kb-consolidate.timer kb-consolidate-boot.timer
@@ -270,6 +270,9 @@ make deploy
 install systemd units: when the installed ones differ from the new version, it names them, and
 `bash scripts/install_systemd.sh` installs them. That also switches the nightly pass on again; without a graphics
 card, disable it again as in step 5.
+
+claude.ai does not notice that a version brought new tools: disconnect the connector in its settings and connect it
+again. Claude Code asks for the tools at every start.
 
 To try the new version on a copy of your own data first:
 

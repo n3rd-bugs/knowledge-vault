@@ -94,6 +94,10 @@ On claude.ai there are four more for session mail, `kb_mail_*` ([docs/SESSION_MA
 With `KB_STATUS_DAYS` set there is also `kb_status(project?)`, for the owner alone: ask for "the status of
 everything" and Claude says where every session stands and which one waits for you, the list of the page `/status`.
 
+claude.ai keeps the list of tools from the day it was connected. If it does not know a tool that this server has, or
+`kb_stats` there names a newer `toolset-version` than the tools it shows, disconnect the connector in the settings of
+claude.ai and connect it again.
+
 Item types: `note`, `decision`, `spec`, `snippet`, `bug`, `gotcha`, `pattern`, `runbook`, `qa`,
 `config` (plus machine-generated `summary` / `report`; a search leaves the KB's own nightly and
 weekly reports out unless it asks for `type="report"`). Every search/get result carries a

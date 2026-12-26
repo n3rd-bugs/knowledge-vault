@@ -27,6 +27,7 @@ from kbcore import (
     eval_harness,
     ingest,
     ingest_queue,
+    items,
     llm,
     principals,
     recall,
@@ -42,6 +43,8 @@ from kbweb.server import build_app
 from kbweb.ui import templates
 from kbworker import consolidate
 from tests.test_said import NOON, no_statistics, number_of, talk
+from tests.test_said_build import build, queue, said_at
+from tests.test_session_records import user
 from tests.test_web_caps import GHOST_PATH, assert_ghost_identical
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,10 +130,10 @@ def test_the_command_shows_what_was_said_around_a_passage():
 
 def test_the_command_says_so_when_nothing_is_found():
     talk("s1", "the pump test of example", project="example")
-    assert run("search", "--said", "zorblt") == (0, "no conversation holds these words\n")
+    assert run("search", "--said", "zorblt") == (0, "No match in indexed conversations.\n")
     assert run("search", "--said", "pump test", "-p", "acme") == (
         0,
-        "no conversation of project acme holds these words\n",
+        "No match in indexed conversations of project acme.\n",
     )
     assert run("said", "show", "999") == (1, "error: passage 999 does not exist\n")
 
@@ -259,8 +262,44 @@ def test_ten_passages_at_most_and_only_of_the_chosen_project():
     page = owner.get("/?q=pump+test&said=1&project=example").text
     assert page.count("<pre>") == 1 and "pump test at example" in page
     page = owner.get("/?q=zorblt&said=1").text
-    assert "<p>No conversation holds these words.</p>" in page
+    assert "<p>No match in indexed conversations.</p>" in page
     assert WARNING not in owner.get("/?said=1").text, "nothing was asked yet"
+
+
+def test_the_search_names_only_the_pieces_still_waiting_in_its_projects(monkeypatch):
+    items.set_project("acme", public=True)
+    items.set_project("example", public=False)
+    queue(said_at(0, user("The pump works.")))
+    assert build().rows == 1
+    owner = browser()
+
+    def answers(query: str) -> list[str]:
+        return [
+            run("search", "--said", query, "-p", "acme")[1],
+            tool("kb_search", query=query, project="acme", said=True),
+            owner.get(f"/?q={query}&said=1&project=acme").text,
+        ]
+
+    with db.advisory_lock(consolidate.ADVISORY_KEY) as held:
+        assert held
+        queue(said_at(1, user("Another project.")), project="example", created_at=NOON)
+        queue("A document.", uri="doc://acme/spec.md", created_at=NOON)
+        queue(said_at(2, user("Choose zorblt.")), created_at=NOON + timedelta(minutes=2))
+        queue(said_at(3, user("Go on.")), created_at=NOON + timedelta(minutes=3))
+        assert build().night
+        warning = "2 pieces are not indexed yet. The oldest arrived at 2026-12-12 12:02 UTC."
+        for query, expected in (("pump", "The pump works."), ("zorblt", "No match in indexed")):
+            for answer in answers(query):
+                assert warning in answer and expected in answer
+        assert "3 pieces are not indexed yet" in run("search", "--said", "pump")[1]
+        with monkeypatch.context() as public:
+            public.setattr(settings, "kb_public_only", True)
+            assert warning in run("search", "--said", "pump")[1]
+            assert "not indexed yet" not in run("search", "--said", "pump", "-p", "example")[1]
+
+    assert build().rows == 3
+    for answer in answers("zorblt"):
+        assert "Choose zorblt." in answer and "not indexed yet" not in answer
 
 
 def test_the_page_of_a_passage_shows_what_was_said_around_it():

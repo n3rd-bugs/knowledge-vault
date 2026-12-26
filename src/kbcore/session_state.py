@@ -20,7 +20,7 @@ from typing import Any
 
 import psycopg
 
-from kbcore import queue_guard, scope
+from kbcore import queue_guard, scope, typed_login
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation
@@ -54,6 +54,7 @@ class Piece:
     answer: str
     asks: str
     copied_from: str | None  # the session that this one began as a copy of
+    copied_at: datetime | None
 
 
 @dataclass
@@ -74,7 +75,7 @@ class _Talk:
             if call.get("type") == "tool_use" and call.get("name") in (_QUESTIONS, _PLAN):
                 self.dialogs[str(call.get("id"))] = _asked_in(call)
 
-    def person(self, words: str, blocks: list[dict[str, Any]]) -> bool:
+    def person(self, words: str, blocks: list[dict[str, Any]], at: datetime | None) -> bool:
         """False if the record holds neither words nor the result of a tool. Results come under
         the person's name, and so do the answers of a dialog. A result alone is the work of a
         tool; but a dialog that the person refused leaves nothing else, marked as an error."""
@@ -85,6 +86,9 @@ class _Talk:
         if words or any(result.get("is_error") for result in results):
             self.own = True
         if words:
+            # Tool activity can move last_at before Claude replies.
+            when = f" at {at.astimezone(UTC):%Y-%m-%d %H:%M} UTC" if at else ""
+            self.answer = f"No answer yet to your message{when}."
             self.dialogs.clear()
         for result in results:
             self.dialogs.pop(str(result.get("tool_use_id")), None)
@@ -110,22 +114,24 @@ def read_piece(text: str) -> Piece | None:
     the summary at a compaction (:func:`kbcore.session_records.speaker`), and all that a copy
     (a fork) took over from its original."""
     talk = _Talk()
-    last_at = original = None
+    last_at = original = copied_at = None
     given = made = ""
     for record in records(text.encode("utf-8", "replace")):
         if isinstance(source := record.get("forkedFrom"), dict):
-            original = source.get("sessionId") or original
+            original = source.get("sessionId")
+            copied_at = _time(record.get("timestamp"))
             continue
         given, made = record.get("customTitle") or given, record.get("aiTitle") or made
         who = speaker(record)
         if who not in (CLAUDE, PERSON) or record.get("isMeta"):
             continue
         words, blocks = record_text(record, _TALK, notices=True), _blocks(record)
+        at = _time(record.get("timestamp"))
         if who == CLAUDE:
             talk.claude(words, blocks)
-        elif not talk.person(words, blocks):
+        elif not talk.person(words, blocks, at):
             continue
-        last_at = _time(record.get("timestamp")) or last_at
+        last_at = at or last_at
     if not talk.own:
         return None
     # A question in the words of an answer does not count (owner's decision of 2026-12-25): no
@@ -134,10 +140,11 @@ def read_piece(text: str) -> Piece | None:
     return Piece(
         last_at=last_at,
         title=_short(_safe(given or made), NAME_MAX),
-        first_words=_short(_safe(talk.first), NAME_MAX),
+        first_words=_short(typed_login.prompt(_safe(talk.first)), NAME_MAX),
         answer=_short(_safe(talk.answer), ANSWER_MAX),
         asks=_short(_safe(asks), ASKS_MAX),
         copied_from=original if isinstance(original, str) else None,
+        copied_at=copied_at,
     )
 
 
@@ -200,8 +207,8 @@ def _keep(
     """A piece that is older than the known state changes nothing: it can be sent again, and two
     can arrive in the wrong order. A machine whose clock is fast gets no session ahead of now.
 
-    What a copy says ends the waiting of its original. A copy names that in its own records, or
-    it does not and the hook, which leaves out what both have, says how its id begins."""
+    Only a question open when the copy branched can go with it. The hook's branch_of alone
+    gives no time. A later question can arrive after the copy and must wait in its own right."""
     flush = meta.get("flush") or {}
     sender = str(meta.get("submitted_by") or "")
     row = conn.execute(
@@ -217,6 +224,9 @@ def _keep(
                first_words = coalesce(nullif(known.first_words, ''), EXCLUDED.first_words),
                last_at = EXCLUDED.last_at,
                answer = coalesce(nullif(EXCLUDED.answer, ''), known.answer),
+               went_on_at = CASE WHEN EXCLUDED.asks <> '' AND
+                                 (EXCLUDED.last_at, EXCLUDED.asks) <> (known.last_at, known.asks)
+                                 THEN NULL ELSE known.went_on_at END,
                asks = EXCLUDED.asks
          WHERE known.last_at <= EXCLUDED.last_at
         RETURNING last_at
@@ -233,12 +243,13 @@ def _keep(
             "asks": piece.asks,
         },
     ).fetchone()
-    original = str(piece.copied_from or flush.get("branch_of") or "")
-    if row is not None and len(original) >= 8:  # of a shorter beginning nobody knows whose it is
+    original = piece.copied_from or ""
+    if row is not None and len(original) >= 8:
         conn.execute(
             "UPDATE session_states SET went_on_at = greatest(went_on_at, %s) "
-            "WHERE project = %s AND starts_with(session, %s) AND session <> %s",
-            (row[0], project, f"session:{original}", meta["source_uri"]),
+            "WHERE project = %s AND session = %s AND session <> %s "
+            "AND asks <> '' AND last_at <= %s",
+            (row[0], project, f"session:{original}", meta["source_uri"], piece.copied_at),
         )
 
 

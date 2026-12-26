@@ -384,6 +384,25 @@ def test_a_text_that_is_a_little_long_stays_whole():
 # --------------------------------------------------- what must not be stored, and odd characters
 
 
+def test_a_login_in_a_prompt_is_in_neither_the_passage_nor_the_lead_in():
+    login = "ok and the wifi password is marmalade99"
+    ordinary = "the pass is still running, wait until noon"
+    queue(said_at(0, user(login)))
+    build()
+    assert texts() == ["[REDACTED:answer]"]
+    with db.transaction() as conn:  # an old passage may still hold the login
+        conn.execute("UPDATE said_passages SET text = %s", (login,))
+    queue(said_at(1, user(ordinary), user(login), user("Go on."), assistant(login)))
+    build()
+    assert passages() == [
+        ("s1", "person", "", login),
+        ("s1", "person", "[REDACTED:answer]", ordinary),
+        ("s1", "person", ordinary, "[REDACTED:answer]"),
+        ("s1", "person", "[REDACTED:answer]", "Go on."),
+        ("s1", "claude", "", login),
+    ]
+
+
 def test_a_secret_from_an_old_row_is_never_stored():
     """Also not when it lies across a cut, or has a NUL in it: half a secret has no form that a
     rule knows, and the row is from before the rule."""

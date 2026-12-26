@@ -210,7 +210,8 @@ def kb_search(
     """
     try:
         if said:
-            return render_said.found(said_mod.search(query, project=project), project)
+            waiting = said_mod.waiting(project)
+            return render_said.found(said_mod.search(query, project=project), project, waiting)
         hits = search_mod.search(
             query,
             project=project,

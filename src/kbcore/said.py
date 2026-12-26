@@ -17,11 +17,12 @@ from typing import NamedTuple
 
 import psycopg
 
-from kbcore import read_mask, scope, search_words, tool_calls
+from kbcore import read_mask, scope, search_words, tool_calls, typed_login
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.errors import InvalidOperation, NotFound
 from kbcore.models import SaidPassage
+from kbcore.session_records import PERSON
 
 #: Whose words stand in a row of plain text, where no record says it.
 UNKNOWN = "unknown"
@@ -79,12 +80,23 @@ def require_on() -> None:
         )
 
 
-def _reader_wall() -> tuple[str, dict[str, object]]:
+def _reader_wall(column: str = "s.project") -> tuple[str, dict[str, object]]:
     """Who may read passages, and which: the owner alone, and what the instance may show."""
     scope.require_owner("the search in conversations")
-    wall, values = scope.project_predicate_named("s.project")
+    wall, values = scope.project_predicate_named(column)
     require_on()
     return wall or "TRUE", values
+
+
+def waiting(project: str | None) -> tuple[int, datetime | None]:
+    """Count before the search so a piece cut during it cannot leave a miss without a warning."""
+    wall, values = _reader_wall("q.project")
+    with connect() as conn:
+        return conn.execute(
+            f"SELECT count(*), min(q.created_at){_WAITING} AND {wall} "
+            "AND (%(project)s::text IS NULL OR q.project = %(project)s)",
+            values | {"project": project},
+        ).fetchone()
 
 
 @read_mask.masked
@@ -221,11 +233,15 @@ def last_words(conn: psycopg.Connection, project: str, session_id: str, before: 
     The name of a session counts only within its project, here and everywhere below: a chat may
     choose any name, and the words of one project must not stand in front of another's."""
     row = conn.execute(
-        "SELECT text FROM said_passages WHERE session_id = %s AND project = %s AND said_at <= %s "
+        "SELECT text, speaker FROM said_passages "
+        "WHERE session_id = %s AND project = %s AND said_at <= %s "
         "ORDER BY said_at DESC, id DESC LIMIT 1",
         (session_id, project, before),
     ).fetchone()
-    return row[0] if row else ""
+    if not row:
+        return ""
+    # A stored passage may predate today's login rules.
+    return typed_login.prompt(row[0]) if row[1] == PERSON else row[0]
 
 
 def store_passages(

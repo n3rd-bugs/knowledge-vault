@@ -62,25 +62,30 @@ up for it (README §6). They do not wait until a session is over:
 | Every 30 minutes, the sweep | What was left: sessions that were killed or slept through their end, once the file has been quiet for 5 minutes |
 | After every reply, where `~/.claude/notify.env` names a channel for the phone | Claude's last message, for the line that the phone shows (PLAN.md §7.2). The KB keeps neither. It is sent also while the KB has these lines switched off; `KB_TURN_NOTE=0` in that file stops it |
 
-It is the transcript as Claude Code writes it, **with the output of tools**: file contents that
-Claude read, answers of commands. The nightly models read only what people and agents said, but the
+REST and MCP send the transcript **with the output of tools**, including file contents that
+Claude read and command output. The nightly models read only what people and agents said, but the
 whole text is stored. Before that the server takes out credentials in the forms that its rules know
 (PLAN.md §5.3); one in no such form is stored. A line stays valid JSON. Text from before a rule
 keeps what it held; that is hidden when the text is shown, and `kb scrub-audit` counts it.
 
-A machine that was not set up sends nothing, and neither does one that has no token for the project:
-then the next session is told how to get one. The transcripts of sub-agents are not sent.
+A machine that was not set up sends nothing. Where a token is needed and missing, the next session
+is told how to get one. The transcripts of sub-agents are not sent.
 
 To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`.
 From then on they send nothing and ask for nothing, in open sessions and by the timer too. Once the
 file is back, the text from in between is sent. The KB's tools stay on: switch them off in `/mcp`.
 
-The text goes over **REST**, or over **MCP** where a bearer is taken, in pieces of 700 KB that end at
-a line; a checkpoint per session says how far the KB has it. Two other ways send only before a
-compaction and at the end: **LOCAL**, on the KB's own server, puts the transcript into the queue
-itself, and **CONNECTOR** goes through Claude, which costs a call for every 24 KB. On the
-server itself a new project gets its token by itself; another machine gets each one with a one-time
-`kbe_` code.
+The settings in `kb-flush.env` decide how each machine sends, the KB's own server too.
+With `KB_REST_URL` the text goes over **REST**, as on this server. With `KB_MCP_URL` it goes over
+**MCP** where a bearer is taken. MCP takes precedence when both addresses are set.
+Pieces of 700 KB end at a line and a checkpoint per session says how far the KB has it. With
+either address the owner's machine with the KB checkout (`KB_REPO`) can make a token for a new
+Git project by itself. Another machine gets each one with a one-time `kbe_` code.
+
+Two other ways send only before a compaction and at the end. On the server `KB_DIR` takes precedence
+over both addresses. This is **LOCAL**, which queues plain text from disk without a token. It leaves
+no session state for `/status`, no speaker for the passages and no mark of what a fork copied, so
+the words can be read again. **CONNECTOR** goes through Claude at one call for every 24 KB.
 
 **Other doors.** `kb_save` stores one note. `kb_put_doc` stores a document, which is only read for
 notes with `extract=true`. What somebody writes on the web page waits until the owner approves it.
@@ -99,9 +104,9 @@ When `KB_INGEST_MAX_PENDING` rows wait (20,000), the next one is refused with 42
 that: the text stays on the machine that sent it, and its hooks try again. The morning push warns
 from 80 % on, and the page `/status` says that the queue is full.
 
-A fork of a session begins with a copy of everything that was said before, each record written
-anew with `forkedFrom` (the session and the message it was copied from), so no hash sees the
-copy. The rule instead (`kbcore.session_copies`): a copied record belongs to its original, if a
+A fork begins with a copy of everything that was said before, each record written anew with
+`forkedFrom` (the session and the message it was copied from), so no hash sees the copy. For copies
+that arrive over REST or MCP, `kbcore.session_copies` counts a record with its original if a
 piece of that one arrived after the record was written. A piece that holds nothing but such
 copies is answered like a repeat and not stored, also when the queue is full; from any other
 one the night leaves them out. A fork of a fork passes a record on, until it is read once, where
@@ -109,7 +114,7 @@ it was written. An original that the KB does not know changes nothing: then the 
 On 24 December 2026 this was 8.6 of the 18.8 million characters that waited. The report counts
 it (`copied_rows`, `copied_mb` in `resend_summary`, `copied_chars` in `transcripts`).
 
-With `KB_STATUS_DAYS` set, a piece of a session also leaves the session's last words in
+With `KB_STATUS_DAYS` set, a piece with a session number also leaves the session's last words in
 `session_states`, for the owner's list of all sessions (PLAN.md §7.2). No model reads that table.
 
 The rows of a session flip together, after its last window. A session that was cut off

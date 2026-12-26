@@ -1,4 +1,4 @@
-"""kbcore.typed_login — a login that somebody types into a question dialog is not read.
+"""kbcore.typed_login — hide logins in prompts and answers to question dialogs.
 
 The general filter (:mod:`kbcore.scrub`) knows a credential by its form or by the word right
 before it. In a dialog that word stands in the question, in its header or in an option, and what
@@ -165,23 +165,25 @@ _NO_NAME = (
     r"(?!(?:s|and|or|the|an?|his|her|its|their|your|my|our|new|old|own|name|must|can|may|will|has"
     r"|have|needs?|gets?|with|without|by|via|to|from|no|und|oder|das|sein|ihr|ein|kein|mit|ohne)\b)"
 )
+# In prompts "pass" alone can mean the nightly pass. Keep "pass: ..." and "pass=...".
+_PASS = r"pass(?=\s*[:=])|(?P<bare_pass>pass)"
 #: Forms that need nothing else. The value may be a plain word here.
 _FORMS = (
     # "the password is horsebattery", "pw: acme / horsebattery", but not "the password is not ..."
     find(
-        rf"(?:{SECRET}|{NAMES}|{B}(?:pwd?|passwd|psk|pass|creds?){E})"
+        rf"(?:{SECRET}|{NAMES}|{B}(?:pwd?|passwd|psk|{_PASS}|creds?){E})"
         rf"(?:\s*[:=]\s*|{ABOUT}(?: \w{{1,8}}){{0,2}}? (?:is (?:still )?(?!{_SAID})"
         rf"|(?:ist|lautet) (?:(?:noch|immer noch) )?(?!{_GESAGT})))"
         r"(?!(?:not|never|only|the|an?|in|on|at|of|too|still|always|now|no|ok|fine|right|correct"
         r"|stored|kept|wrong|changed|set|reset|known|gone|random|empty|old|new|enough|optional"
         r"|needed|required|expired|nicht|nur|immer|im|der|die|das|egal|weg|neu|alt|falsch)\b"
         r"|!secret|[<${%])"
-        r"(?:\S{1,40}\s*/\s*)?[^\s/]{5,}"
+        r"(?=\S{0,60}\w)(?:\S{1,40}\s*/\s*)?[^\s/]{5,}"  # not the "=====" below "PASS"
     ),
     find(rf"(?:{SECRET}|{B}pwd?{E})[^.\n]{{0,60}}?\bset (?:it|that) to \S{{5,}}"),
     # "token abc-1!", "key is ...": these words have other meanings, so no plain word counts.
     find(
-        rf"(?:{SECRET}|{NAMES}|{B}(?:pwd?|passwd|psk|pass|creds?|token|{KEY}|login){E})"
+        rf"(?:{SECRET}|{NAMES}|{B}(?:pwd?|passwd|psk|{_PASS}|creds?|token|{KEY}|login){E})"
         r"(?:\s*[:=]\s*|\s+(?:is|ist|lautet)\s+|\s+)(?=\S{0,40}(?:[\d!$%&*#@]|\?\w))"
         rf"(?:\S{{1,40}}\s*/\s*)?{_NO_VALUE}[^\s/]{{5,}}"
     ),
@@ -195,7 +197,7 @@ _FORMS = (
         r"(?:\s*/\s*| (?:with|and|using) )(?!(?:the|an?|your|my|our|ssh|this|that)\b)\S{4,}"
     ),
     find(
-        rf"{B}(?:pass(?:word)?\s+(?!{_ITS_USE})|(?:passwort|kennwort)\s+(?!{_NUTZUNG}))"
+        rf"{B}(?:(?:password|{_PASS})\s+(?!{_ITS_USE})|(?:passwort|kennwort)\s+(?!{_NUTZUNG}))"
         rf"{ABOUT}(?!needed|required|please|anymore)[^\W\d]{{8,}}{_ENDS}"
         rf"|{B}pwd?\s+(?!{_ITS_USE}){ABOUT}[^\W\d]{{5,}}{_ENDS}"
     ),
@@ -216,6 +218,10 @@ _FORMS = (
     find(
         rf"\b(?:code|password|passwort|key)\W{{1,3}}(?:is )?(?:[a-z]{{4}} ){{3}}[a-z]{{4}}{_ENDS}"
     ),
+)
+#: Forms without any word beside them. In a typed prompt these are nearly always a commit, a date or
+#: the id in an address, so there only :data:`_FORMS` count.
+_BARE = (
     # Random: both cases of letters and digits, or 32 hexadecimal digits, or 16 pairs of them. A
     # commit has 40, and the number of a disk has dashes.
     re.compile(
@@ -293,7 +299,12 @@ def speaks_of_a_login(text: str) -> bool:
     return _SPEAKS_OF_ONE.search(text) is not None
 
 
-def without_logins(question: str, around: str, typed: str) -> str:
+def prompt(text: str) -> str:
+    """What somebody typed to Claude, without the sentences that hold a login."""
+    return without_logins("", "", text, prompt=True)
+
+
+def without_logins(question: str, around: str, typed: str, *, prompt: bool = False) -> str:
     """``typed`` with ``[REDACTED:answer]`` for every sentence that holds a login. ``question``
     begins with its header; ``around`` holds what else Claude wrote in the dialog, by lines."""
     said = typed.strip()
@@ -303,7 +314,12 @@ def without_logins(question: str, around: str, typed: str) -> str:
     question = topic(question)
     if said and short and _is_one(question, said):
         return HIDDEN
-    spans = [m.span() for form in _FORMS for m in form.finditer(typed)]
+    spans = [
+        m.span()
+        for form in (_FORMS if prompt else _FORMS + _BARE)
+        for m in form.finditer(typed)
+        if not prompt or m.lastgroup != "bare_pass"
+    ]
     closed = _HAS_CLEAR.search(question) or _HAS_CLOSED.search(question)
     if closed or (short and (_HAS_OFTEN.search(question) or _HAS_CLEAR.search(around))):
         spans += [m.span() for form in (_VALUES, _GROUPS) for m in form.finditer(typed)]

@@ -8,7 +8,7 @@ with the owner as the speaker.
 from __future__ import annotations
 
 import re
-from datetime import UTC
+from datetime import UTC, datetime
 
 from kbcore.models import SaidPassage
 from kbcore.render import one_line
@@ -20,12 +20,32 @@ _SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def found(passages: list[SaidPassage], project: str | None = None) -> str:
-    """The answer of a search, each passage with what was said before it."""
+def notice(
+    passages: list[SaidPassage], project: str | None, waiting: tuple[int, datetime | None]
+) -> str:
+    count, oldest = waiting
+    lines = []
     if not passages:
         where = f" of project {one_line(project)}" if project else ""
-        return f"no conversation{where} holds these words"
-    return _below_warning([_block(p, p.lead_in) for p in passages])
+        lines.append(f"No match in indexed conversations{where}.")
+    if oldest:
+        pieces = "1 piece is" if count == 1 else f"{count:,} pieces are"
+        at = oldest.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        lines.append(f"{pieces} not indexed yet. The oldest arrived at {at}.")
+    return " ".join(lines)
+
+
+def found(
+    passages: list[SaidPassage],
+    project: str | None = None,
+    waiting: tuple[int, datetime | None] = (0, None),
+) -> str:
+    """The answer of a search, each passage with what was said before it."""
+    note = notice(passages, project, waiting)
+    if not passages:
+        return note
+    blocks = [_block(p, p.lead_in) for p in passages]
+    return _below_warning([note, *blocks] if note else blocks)
 
 
 def stretch(passages: list[SaidPassage], asked: int) -> str:

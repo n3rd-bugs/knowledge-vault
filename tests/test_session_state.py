@@ -15,7 +15,7 @@ import pytest
 from pydantic import ValidationError
 from starlette.testclient import TestClient
 
-from kbcore import db, ingest_queue, queue_enqueue, scope, session_state
+from kbcore import db, ingest_queue, queue_enqueue, scope, session_board, session_state
 from kbcore.config import Settings, settings
 from kbcore.errors import InvalidOperation
 from kbcore.models import FlushStamp
@@ -347,18 +347,33 @@ def test_a_copy_that_goes_on_ends_the_waiting_of_its_original(kb):
     assert state(SID)["went_on_at"] == minute(21), "the time never goes back"
 
 
+@pytest.mark.parametrize("first", [5, 15])
+@pytest.mark.parametrize("copy_first", [False, True])
+def test_a_copy_cannot_answer_a_question_asked_after_it_branched(kb, first, copy_first):
+    talk = [typed("Go."), asks("Shall I push it?", n=1)]
+    send(*talk)
+    fork = [*map(copied, talk), typed("Try the other way.", first), says("Done.", 21)]
+    if copy_first:
+        send(*fork, sid=COPY)
+    send(typed("Now deploy.", 8), asks(ASK, n=10))
+    if not copy_first:
+        send(*fork, sid=COPY)
+    assert [(r.session, r.asks) for r in session_board.board().waiting] == [(SID, ASK)]
+
+
 def hook_says_copy(text: str, of: str = SID) -> FlushStamp:
     size = len(text.encode())
     return FlushStamp(offset=900, bytes=size, size=900 + size, branch_of=of[:8])
 
 
-def test_a_copy_that_only_the_hook_knows_does_the_same(kb):
-    """Its records have no mark, and the hook sends no more than its own part (kb_branch_seed)."""
-    send(typed("Go."), says("Shall I push it?"))
+def test_a_copy_without_the_time_of_its_last_copied_record_leaves_the_question_open(kb):
+    send(typed("Go."), asks(ASK))
     send(says("Shall I sell it?"), sid="1" + SID[1:])
     text = piece(typed("Yes, push it.", 20), says("Pushed. Shall I go on?", 21))
     send(text, sid=COPY, flush=hook_says_copy(text))
-    assert state(SID)["went_on_at"] == minute(21)
+    assert state(SID)["went_on_at"] is None
+    send(copied(asks(ASK)), copied(says("No time.", None)), says("Done.", 22), sid=COPY)
+    assert [r.session for r in session_board.board().waiting] == [SID]
     assert state(COPY)["went_on_at"] is None, "though its id begins like that of its original"
     assert state("1" + SID[1:])["went_on_at"] is None
 
@@ -373,8 +388,8 @@ def test_the_beginning_of_an_id_must_be_long_enough_to_name_one_session(kb):
 
 
 def test_a_copy_in_another_project_changes_nothing_there(kb):
-    send(typed("Go."), says("Shall I push it?"))
-    send(copied(says("Shall I push it?")), says("Pushed.", 20), sid=COPY, project="globex")
+    send(typed("Go."), asks(ASK))
+    send(copied(asks(ASK)), says("Pushed.", 20), sid=COPY, project="globex")
     text = piece(says("Pushed as well.", 25))
     send(text, sid=COPY, project="globex", flush=hook_says_copy(text))
     assert state(SID)["went_on_at"] is None
@@ -390,6 +405,20 @@ def test_the_same_session_under_another_project_is_a_row_of_its_own(kb):
 
 
 # ---------------------------------------------------------------- no secrets
+
+
+@pytest.mark.parametrize(
+    ("prompt", "shown"),
+    [
+        ("ok and the wifi password is marmalade99", "[REDACTED:answer]"),
+        ("log in as admin with changeme and check the page", "[REDACTED:answer]"),
+        ("user acme pass horsebattery", "[REDACTED:answer]"),
+        ("PASS AB2C 1B3E 98FG", "[REDACTED:answer]"),
+        ("the pass is still running", "the pass is still running"),
+    ],
+)
+def test_a_login_in_a_prompt_is_not_the_name_of_the_session(prompt, shown):
+    assert read_piece(piece(typed(prompt))).first_words == shown
 
 
 def test_a_secret_is_neither_kept_nor_cut_in_two(kb):

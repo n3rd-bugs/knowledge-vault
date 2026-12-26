@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 import psycopg
 
-from kbcore import program_text, said, session_copies
+from kbcore import program_text, said, session_copies, typed_login
 from kbcore.config import settings
 from kbcore.db import connect, fail_fast, lock_is_held
 from kbcore.queue_groups import normalise_source_uri
@@ -171,6 +171,8 @@ def _said(row: said.Row) -> list[tuple[datetime, str, str]]:
     for record in found:
         text = record_text(record, _ROLES)
         if text and (who := speaker(record)) != PROGRAM and (text := _storable(text)):
+            if who == PERSON:
+                text = typed_login.prompt(text)
             out.append((_time(record.get("timestamp"), row.created_at), who, text))
     return out
 

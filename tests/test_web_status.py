@@ -15,7 +15,7 @@ from kbcore import principals, session_board
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from tests.test_session_board import QUIET, kept, looks, report
-from tests.test_session_state import ACME, FAKE, asks, says, send, typed
+from tests.test_session_state import ACME, FAKE, asks, calls, minute, result, says, send, typed
 from tests.test_web_caps import assert_ghost_identical
 
 TEST_TOKEN = "kbtest-" + "0" * 32
@@ -81,6 +81,26 @@ def test_an_arriving_piece_is_on_the_page(owner):
     text = words(page(owner))
     assert re.search(r"Waits for you \(1\) \d hours? ago", text)
     assert "Move the pump service. asks: Shall I delete the old one?" in text
+
+
+@pytest.mark.parametrize("together", [False, True])
+def test_a_new_message_waits_for_its_own_answer(owner, together):
+    old = says("All tests passed.", -4 * 24 * 60)
+    request = typed("Run the tests again.", 5)
+    if not together:
+        send(old)
+    sender = f"{ACME}@laptop-2"
+    send(*([old, request] if together else [request]), sender=sender)
+    pending = f"No answer yet to your message at {minute(5):%Y-%m-%d %H:%M} UTC."
+    for tool_only in (False, True):
+        if tool_only:
+            send(calls("Bash", 7), result(8), sender=sender)
+        made = session_board.board()
+        assert made.waiting == []
+        for text in (words(page(owner)), session_board.as_text(made)):
+            assert "laptop-2" in text and pending in text and "All tests passed." not in text
+    send(says("One test failed.", 10), sender=sender)
+    assert "One test failed." in words(page(owner))
 
 
 def test_a_quiet_day(owner):

@@ -106,7 +106,7 @@
 {%- if passages is defined %}
 <h3>in conversations</h3>
 <p class="status">{{ said_warning }}</p>
-{% if not passages %}<p>No conversation holds these words.</p>{% endif %}
+{% if said_notice %}<p>{{ said_notice }}</p>{% endif %}
 {% for p in passages %}{% include "partials/_said.html" %}{% endfor %}
 {%- endif %}
 {% endblock %}

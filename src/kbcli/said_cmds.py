@@ -82,7 +82,8 @@ def clear_cmd() -> None:
 def search_said(query: str, project: str | None) -> None:
     """``kb search --said``."""
     try:
+        waiting = said.waiting(project)
         passages = said.search(query, project=project)
     except KBError as e:
         fail(e)
-    typer.echo(render_said.found(passages, project))
+    typer.echo(render_said.found(passages, project, waiting))

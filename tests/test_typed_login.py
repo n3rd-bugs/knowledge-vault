@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from kbcore.typed_login import HIDDEN, asks_for_one, speaks_of_a_login, without_logins
+from kbcore.typed_login import HIDDEN, asks_for_one, prompt, speaks_of_a_login, without_logins
 
 
 def read(question: str, typed: str, header: str = "Choice", around: str = "") -> str:
@@ -398,3 +398,17 @@ def test_no_pattern_reads_a_long_text_once_for_each_place_in_it(question, typed)
     began = time.process_time()
     read(question, typed)
     assert time.process_time() - began < 5  # it takes half a second
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "look at build 0123456789abcdef0123456789abcdef again",
+        "open https://example.com/s?id=aB3dE5fG7hJ9kL1mN3pQ please",
+        "it says 2026-12-12T10:00:00.123456+00:00 there",
+        "PASS\n==========\n12 tests",
+        "the pass is still running, wait until noon",
+    ],
+)
+def test_a_prompt_keeps_what_has_no_word_for_a_login_beside_it(words):
+    assert prompt(words) == words

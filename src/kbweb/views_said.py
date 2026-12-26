@@ -15,7 +15,7 @@ from starlette.routing import Route
 
 from kbcore import said
 from kbcore.config import settings
-from kbcore.render_said import WARNING, facts
+from kbcore.render_said import WARNING, facts, notice
 from kbweb.ui import str_param, templates
 
 SHOWN = 10  # passages below the notes
@@ -27,8 +27,11 @@ def on_search_page(request: Request, query: str) -> dict[str, object]:
     wanted = offered and request.query_params.get("said") == "1"
     context: dict[str, object] = {"offers_said": offered, "f_said": wanted}
     if wanted and query:
-        found = said.search(query, project=str_param(request, "project"), k=SHOWN)
+        project = str_param(request, "project")
+        waiting = said.waiting(project)
+        found = said.search(query, project=project, k=SHOWN)
         context |= _shown(found)
+        context["said_notice"] = notice(found, project, waiting)
     return context
 
 

@@ -30,7 +30,7 @@ from typing import NamedTuple
 from kbcore import eval_echo, eval_golden, eval_harness, eval_mine, items, rerank, said, search
 from kbcore.errors import KBError
 from kbcore.models import SaidPassage, SearchHit
-from kbworker import eval_sentinel
+from kbworker import eval_sentinel, help_pack
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTES, PASSAGES = 8, 3  # what kb_search shows today, and what it shows of conversations
@@ -70,7 +70,7 @@ class Text(NamedTuple):
 
 def draw(out: Path, n: int, days: int, seed: int, golden: Path) -> None:
     out = out.resolve()
-    if any(folder == ROOT or (folder / ".git").exists() for folder in (out, *out.parents)):
+    if ROOT in (out, *out.parents) or help_pack.in_repository(out):
         raise Stop("the sheet holds private words: name a folder outside every repository")
     if any((out / name).exists() for name in ("sheet.md", "key.json", "marks.json")):
         raise Stop(f"{out} holds a drawing already")

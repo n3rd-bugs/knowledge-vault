@@ -46,11 +46,18 @@ _LINE_CHARS = 1_500
 _NOTHING = "(nothing)"
 
 
+def in_repository(folder: Path) -> bool:
+    """Whether git could take a file in this folder along. An empty folder named `.git` makes no
+    repository: the sandbox of another program leaves one in /tmp."""
+    marks = [parent / ".git" for parent in (folder, *folder.parents)]
+    return any(mark.is_file() or (mark / "HEAD").exists() for mark in marks)
+
+
 def check_folder(folder: Path) -> None:
     """Refuses a folder that a commit or the KB could take along, and one that holds something."""
     folder = folder.resolve()
     above = (folder, *folder.parents)
-    if any((parent / ".git").exists() for parent in above):
+    if in_repository(folder):
         raise InvalidOperation("the folder would lie in a git repository; the cases are private")
     if settings.inbox.resolve() in above:
         raise InvalidOperation("the folder would lie in the inbox, and the KB would read the cases")

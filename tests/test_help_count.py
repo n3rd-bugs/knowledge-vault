@@ -338,7 +338,9 @@ def test_a_note_as_a_judge_reads_it():
 
 
 def test_a_folder_that_anything_could_take_along_is_refused(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()  # empty, as a sandbox leaves one in /tmp: no repository
     (tmp_path / "repo" / ".git").mkdir(parents=True)
+    (tmp_path / "repo" / ".git" / "HEAD").write_text("ref: refs/heads/master\n")
     with pytest.raises(InvalidOperation, match="git repository"):
         help_pack.check_folder(tmp_path / "repo" / "deep" / "count1")
     (tmp_path / "worktree").mkdir()

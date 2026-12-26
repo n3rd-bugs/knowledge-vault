@@ -17,7 +17,7 @@ flowchart TB
     Q["ingest_queue<br/>scrubbed · deduped · ≤1 MB rows<br/>coalesced by (project, session)"]
   end
 
-  subgraph NIGHTLY["3 · Nightly (01:30, backup 00:30 first)"]
+  subgraph NIGHTLY["3 · Nightly (00:45, backup 00:30 first)"]
     D["DRAIN — refill loop, oldest-first<br/>cohort 30 · token-fitted windows<br/>ensemble extract → quote gate →<br/>cluster → corroborate/judge → ingest"]
     T["TAIL (3 h reserved)<br/>triage · auto-apply rejects ·<br/>contradictions · summaries · evidence ·<br/>dedupe · doc-refresh · expiry · re-embed ·<br/>eval + digest → ntfy"]
   end

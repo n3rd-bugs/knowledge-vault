@@ -486,7 +486,7 @@ def test_a_short_night_waits_for_the_real_one(rig):
         _refused(rig, "--night takes 10 to 240 minutes", "--night", minutes)
     _refused(rig, "--night needs the card", "--night", "10", "--no-card")
     _refused(
-        rig, "--night 10 could still run at 01:30", "--night", "10", STUB_NIGHT_IN="39 minutes"
+        rig, "--night 10 could still run at 00:45", "--night", "10", STUB_NIGHT_IN="39 minutes"
     )
     for unit in ("kb-consolidate", "kb-consolidate-boot", "kb-backup", "kb-backup-local"):
         (rig.stub / f"{unit}.state").write_text("activating\n")

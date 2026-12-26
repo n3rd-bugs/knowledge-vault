@@ -111,7 +111,7 @@ def _push_lines(
     """The <20-line, pure-ASCII 'KB weekly' push body.
 
     ``now`` is the LOCAL display instant (review #8 H9f — the header date used
-    to be the UTC date, one day early for a 01:30 Sunday run on a UTC+5 box);
+    to be the UTC date, one day early for a 00:45 Sunday run on a UTC+5 box);
     ``tz`` pins the night grouping for hermetic tests (None = the box's zone).
     """
     lines = [

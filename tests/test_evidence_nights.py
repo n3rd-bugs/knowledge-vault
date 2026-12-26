@@ -1,7 +1,7 @@
 """Evidence streaks count NIGHTS, not passes (KB 61594).
 
 2026-11-07: two clean reboots each started a catch-up consolidation pass. The first gave five
-rows the second refresh of their suggestion about 10 hours after the 01:30 nightly gave the
+rows the second refresh of their suggestion about 10 hours after the nightly gave the
 first, so they were auto-resolved the same day, though the owner's rule asks for two nightly
 refreshes. Since then a streak step needs a pass that STARTED ``evidence.STREAK_MIN_GAP``
 (23 h) after the pass that took the step before. Real DB (kb_test); the evidence judge is a
@@ -19,7 +19,7 @@ from kbcore.consolidation import record_contradiction
 from kbcore.ingest import ingest
 from kbworker import consolidate
 
-T0 = datetime(2026, 11, 6, 20, 30, tzinfo=UTC)  # the 01:30 PKT nightly of 2026-11-07
+T0 = datetime(2026, 11, 6, 19, 45, tzinfo=UTC)  # the 00:45 PKT nightly of 2026-11-07
 H = timedelta(hours=1)
 STAMP = evidence.STREAK_STAMP
 
@@ -159,8 +159,7 @@ def _pass(at: datetime) -> tuple[int, int, int]:
 
 
 def test_catch_up_passes_the_same_day_refresh_but_never_resolve(row):
-    """The 2026-11-07 timeline: the 01:30 nightly, catch-ups at 14:51 and 20:32 PKT, and
-    the next 01:30 nightly. Only the last may resolve."""
+    """Only the next nightly may resolve, even with two catch-ups in between."""
     keep, retire, qid = row
     assert _pass(T0) == (1, 0, 0)
     for catch_up in (T0 + 13 * H + timedelta(minutes=21), T0 + 19 * H + timedelta(minutes=2)):

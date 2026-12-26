@@ -4,7 +4,7 @@ The deployed .env carries the qwen3-embedding query prefix as ONE double-quoted 
 its newline spelled as a backslash-n escape, and the readers disagree about that escape.
 python-dotenv (pydantic-settings' env_file reader) and docker compose's env_file decode it
 to a newline: kb-mcp, kb-rest, any shell run that leaves .env to pydantic-settings.
-systemd's EnvironmentFile= keeps both characters (kb-worker, the 01:30 nightly), and so does
+systemd's EnvironmentFile= keeps both characters (kb-worker, the 00:45 nightly), and so does
 a bash ``set -a; . .env`` (scripts/*.sh), as double quotes in a real shell do.
 pydantic-settings lets the process env beat its own .env read, so under systemd the literal
 escape won, and the nightly report's eval_embed_query_prefix_sha read 945a97534ce6 (93 chars)

@@ -367,11 +367,7 @@ def _live_schedules() -> set[str]:
     "rel", ["systemd/kb-consolidate.service", "docs/DATA_FLOW.md", "scripts/backup.sh"]
 )
 def test_files_that_state_the_schedule_name_only_live_times(rel):
-    """kb-consolidate.service said the backup ran 'at 03:00' for two months after
-    it moved to 00:30, and DATA_FLOW.md kept the 01:00 nightly after the 2026-10-11
-    move to 01:30. These files carry no dated history, so every HH:MM in them must
-    be a time a timer really fires at. (A file that narrates dated history is
-    deliberately NOT listed — its old times are correct as history.)"""
+    """These files give only the current schedule, so every HH:MM must match a timer."""
     named = set(re.findall(r"\b(\d{2}:\d{2})\b", (REPO / rel).read_text()))
     assert named <= _live_schedules(), f"{rel} names dead schedules: {named - _live_schedules()}"
 

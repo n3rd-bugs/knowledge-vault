@@ -30,14 +30,14 @@ needs_db = pytest.mark.skipif(not DB_UP, reason=DB_SKIP_REASON)
 PKT = timezone(timedelta(hours=5))  # the deployment's zone, pinned
 A_SUNDAY = datetime(2026, 8, 16, 1, 30)  # local; weekday() == 6 == _DAYS['sun']
 MISS_STATS = {"total": 0, "distinct": 0, "empty": 0, "thin": 0}
-NOW = datetime(2026, 8, 31, 1, 30, tzinfo=PKT)  # the Monday 01:30 weekly; night_of == 08-30
+NOW = datetime(2026, 8, 31, 0, 45, tzinfo=PKT)  # the Monday 00:45 weekly; night_of == 08-30
 
 
 def _run(at: datetime, **meta):
     return (at, meta)
 
 
-# A fragmented Saturday night — the 01:00 nightly (30 min, paused at 01:30
+# A fragmented Saturday night — the 00:45 nightly (30 min, paused at 01:15
 # local), its grid-restore resume at 03:00 local and a Sunday 10:00 local boot
 # catch-up — plus a Sunday-EVENING 20:00 local run: four runs, two LOCAL nights
 # under the start-keyed NOON rule (review #9a INS-1; re-pinned from the 06:00
@@ -45,8 +45,8 @@ def _run(at: datetime, **meta):
 # terms the two Saturday fragments fall on 08-29 while both Sunday runs are 08-30.
 FRAGMENTED = [
     _run(
-        datetime(2026, 8, 29, 20, 30, tzinfo=UTC),
-        run_secs=1800,  # started 20:00Z = 01:00 local: the nightly's start keys the night
+        datetime(2026, 8, 29, 20, 15, tzinfo=UTC),
+        run_secs=1800,  # started 19:45Z = 00:45 local: the nightly's start keys the night
         queued_drained=3,
         queued_items_saved=2,
         review_triaged=100,

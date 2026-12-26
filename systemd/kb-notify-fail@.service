@@ -5,7 +5,7 @@
 # alert says which one died.
 #
 # WHY THIS EXISTS: the unattended work — the backup at 00:30, the consolidation at
-# 01:30, the OnBootSec catch-up, the monthly edge refresh — runs on a box with an
+# 00:45, the OnBootSec catch-up, the monthly edge refresh — runs on a box with an
 # unreliable grid, at hours when nobody is awake to watch a unit go red. A failure
 # used to be silent: no backup existed for 29 or 30 July and nobody knew until
 # someone went looking. Silence is the bug; this is the fix.

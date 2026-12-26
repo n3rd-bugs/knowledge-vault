@@ -162,7 +162,7 @@ def test_a_drill_that_never_ran_is_named_every_day_and_alerts_once_a_week(monkey
 
 @pytest.mark.parametrize(
     ("started", "due"),
-    [("2026-12-19T01:30:00+05:00", True), ("2026-12-21T11:00:00+00:00", False)],
+    [("2026-12-19T00:45:00+05:00", True), ("2026-12-21T11:00:00+00:00", False)],
 )
 def test_a_weekend_pass_that_ends_on_monday_brings_the_weekly_drill_alert(started, due):
     """At the weekend the pass has no time limit. One from Saturday to Monday sends no push on

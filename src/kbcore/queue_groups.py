@@ -35,7 +35,7 @@ COALESCE_QUIET_MINUTES = 30
 # happened to pause. An overdue group drains as it stands; rows that land meanwhile stay
 # pending for the next run, because the flip is by id (ingest_queue.mark_group_extracted).
 # Deliberately SHORTER than a day: those leftovers start landing minutes after a fetch, so
-# at the next 01:30 the oldest is 24 h minus one sweep gap old, and a 24 h bound drained
+# at the next 00:45 the oldest is 24 h minus one sweep gap old, and a 24 h bound drained
 # the session only every OTHER night (~48 h waits, double batches).
 COALESCE_MAX_WAIT_HOURS = 20
 

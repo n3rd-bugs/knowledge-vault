@@ -21,7 +21,7 @@ mkdir -p "${UNIT_DIR}"
 # A calendar timer computes its next elapse from last_trigger, which systemd
 # loads from the Persistent stamp when the timer STARTS, and a daemon-reload does
 # not reset it. Moving a schedule LATER after today's new time has passed (last
-# run 01:00:12, new time 01:30) starts a full nightly the moment the new unit
+# run 00:30:12, new time 00:45) starts a full nightly the moment the new unit
 # loads. So, for every ALREADY-INSTALLED timer whose OnCalendar= lines differ
 # from the repo copy: stop it BEFORE the copy, touch its stamp after it, let the
 # daemon-reload below load the unit, then start it again if it was running (the
@@ -29,7 +29,7 @@ mkdir -p "${UNIT_DIR}"
 # installs and unchanged timers are left exactly as before. Trade-off: a slot
 # that fell between the old last run and now is skipped, not caught up. In
 # particular, moving a schedule EARLIER and installing between the new and the
-# old time (new 00:30, old 01:30, install at 01:00) SKIPS THAT NIGHT: the stamp
+# old time (new 00:45, old 01:00, install at 00:50) SKIPS THAT NIGHT: the stamp
 # says "ran now", so the next elapse is tomorrow's new slot and the old slot
 # still ahead tonight is gone with the old unit. Install such a move before the
 # new time, or start the service by hand afterwards.

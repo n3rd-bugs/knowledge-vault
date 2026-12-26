@@ -281,9 +281,9 @@ def test_night_of_files_pre_noon_runs_under_the_previous_night():
     """Re-pinned by review #9a INS-1: the rollover is NOON and the instant is
     the run's START, so a 10:00 boot catch-up (or a 09:32 grid-restore resume)
     belongs to the night it caught up — decided, not a side effect."""
-    assert digest_lines.night_of(datetime(2026, 8, 29, 20, 30, tzinfo=UTC), PKT) == date(
+    assert digest_lines.night_of(datetime(2026, 8, 29, 19, 45, tzinfo=UTC), PKT) == date(
         2026, 8, 29
-    ), "01:30 local Sunday morning is still Saturday night"
+    ), "00:45 local Sunday morning is still Saturday night"
     assert digest_lines.night_of(datetime(2026, 8, 30, 5, 0, tzinfo=UTC), PKT) == date(
         2026, 8, 29
     ), "a 10:00 local boot catch-up belongs to the night it caught up"

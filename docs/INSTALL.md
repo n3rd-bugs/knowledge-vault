@@ -120,7 +120,7 @@ Claude Code, and [SHARING.md](../SHARING.md) covers the rest.
 bash scripts/install_systemd.sh
 ```
 
-This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30 and the nightly pass at 01:30. On
+This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30 and the nightly pass at 00:45. On
 weekdays `KB_DRAIN_DEADLINE` stops it at noon; at the weekend it reads until the queue is empty, at the latest until
 10 hours before Monday (`KB_DRAIN_WEEKEND_TAIL_HOURS`). The start times are in `systemd/*.timer`. Without a graphics
 card, switch the nightly pass off again:

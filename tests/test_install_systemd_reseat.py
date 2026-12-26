@@ -2,11 +2,8 @@
 
 The incident shape: a calendar timer computes its next elapse from last_trigger,
 which systemd loads from the Persistent stamp when the timer starts, and a
-daemon-reload does not reset it. Moving kb-consolidate.timer from 01:00 to 01:30
-and reloading after 01:30 (last run 01:00:12) would have started a full nightly
-on the spot. The owner installed it by hand with stop -> install -> touch stamp
--> daemon-reload -> start; the installer now applies that sequence itself to an
-ALREADY-INSTALLED timer whose OnCalendar= lines changed, and to nothing else.
+daemon-reload does not reset it. Moving kb-consolidate.timer from 00:30 to 00:45
+and reloading after 00:45 (last run 00:30:12) could start a full nightly on the spot.
 
 These run a COPY of the real script inside a sandbox repo + sandbox HOME, with a
 fake ``systemctl``/``loginctl`` first on PATH that only records argv — the real
@@ -209,12 +206,12 @@ def test_a_changed_inactive_timer_is_stamped_but_not_started(tmp_path):
 
 
 def test_the_nightly_move_under_xdg_data_home(tmp_path):
-    """The real incident: kb-consolidate.timer 01:00 -> 01:30, active. Its own
+    """An active kb-consolidate.timer moves from 00:30 to 00:45. Its own
     `enable --now` line also runs; the extra start is a no-op, never a second
     stop, and -- with no user manager answering show-environment -- the stamp
     lands under this shell's $XDG_DATA_HOME."""
     name = "kb-consolidate.timer"
-    sb = _sandbox(tmp_path, {name: _timer("*-*-* 01:30")}, {name: _timer("*-*-* 01:00")})
+    sb = _sandbox(tmp_path, {name: _timer("*-*-* 00:45")}, {name: _timer("*-*-* 00:30")})
     xdg = tmp_path / "xdg-data"
     stamp = _old_stamp(xdg / "systemd" / "timers", name)
     before = int(time.time())
@@ -229,7 +226,7 @@ def test_the_nightly_move_under_xdg_data_home(tmp_path):
     assert stop < reload_ < _idx(calls, f"CALL --user enable --now {name}")
     assert reload_ < _idx(calls, f"CALL --user start {name}")
     assert sum(c == f"CALL --user stop {name}" for c in calls) == 1
-    assert f"reseat: {name} OnCalendar *-*-* 01:00 -> *-*-* 01:30" in res.stdout
+    assert f"reseat: {name} OnCalendar *-*-* 00:30 -> *-*-* 00:45" in res.stdout
 
 
 def test_a_first_install_is_not_reseated(tmp_path):
@@ -246,11 +243,11 @@ def test_a_first_install_is_not_reseated(tmp_path):
 def test_a_failed_stop_aborts_before_the_new_schedule_is_installed(tmp_path):
     """Copying a changed OnCalendar onto a still-running timer is the incident."""
     name = "kb-consolidate.timer"
-    sb = _sandbox(tmp_path, {name: _timer("*-*-* 01:30")}, {name: _timer("*-*-* 01:00")})
+    sb = _sandbox(tmp_path, {name: _timer("*-*-* 00:45")}, {name: _timer("*-*-* 00:30")})
     res, calls, _ = _run(sb, tmp_path, active=name, FAKE_STOP_FAIL="1")
     assert res.returncode != 0
     assert "refusing" in res.stderr
-    assert "OnCalendar=*-*-* 01:00" in (sb["unit_dir"] / name).read_text()
+    assert "OnCalendar=*-*-* 00:30" in (sb["unit_dir"] / name).read_text()
     assert "CALL --user daemon-reload" not in calls
 
 
@@ -274,7 +271,7 @@ def test_the_stamp_follows_the_user_managers_xdg_data_home(tmp_path):
     """systemd reads the stamp under the MANAGER's XDG_DATA_HOME; this shell's
     may differ (or be unset). The manager's wins; the shell's is untouched."""
     name = "kb-consolidate.timer"
-    sb = _sandbox(tmp_path, {name: _timer("*-*-* 01:30")}, {name: _timer("*-*-* 01:00")})
+    sb = _sandbox(tmp_path, {name: _timer("*-*-* 00:45")}, {name: _timer("*-*-* 00:30")})
     shell_xdg = tmp_path / "shell-xdg"
     manager_xdg = tmp_path / "manager-xdg"
     stamp = _old_stamp(manager_xdg / "systemd" / "timers", name)
@@ -307,7 +304,7 @@ def test_a_dollar_quoted_manager_xdg_data_home_is_decoded(tmp_path):
     """systemd 259 prints XDG_DATA_HOME=$'/path with space' -- the stamp must land
     at the DECODED path, never at a literal "$'..." or the shell's fallback."""
     name = "kb-consolidate.timer"
-    sb = _sandbox(tmp_path, {name: _timer("*-*-* 01:30")}, {name: _timer("*-*-* 01:00")})
+    sb = _sandbox(tmp_path, {name: _timer("*-*-* 00:45")}, {name: _timer("*-*-* 00:30")})
     manager_xdg = tmp_path / "manager data's"
     stamp = _old_stamp(manager_xdg / "systemd" / "timers", name)
     before = int(time.time())
@@ -325,7 +322,7 @@ def test_a_manager_without_xdg_data_home_uses_its_own_home(tmp_path):
     the manager's HOME/.local/share -- not under this shell's XDG_DATA_HOME, and
     the manager's HOME (quoted when it has a space) is the one that counts."""
     name = "kb-consolidate.timer"
-    sb = _sandbox(tmp_path, {name: _timer("*-*-* 01:30")}, {name: _timer("*-*-* 01:00")})
+    sb = _sandbox(tmp_path, {name: _timer("*-*-* 00:45")}, {name: _timer("*-*-* 00:30")})
     shell_xdg = tmp_path / "shell-xdg"
     manager_home = tmp_path / "manager home"
     base = manager_home / ".local" / "share"
@@ -347,7 +344,7 @@ def test_a_failing_show_environment_is_named_and_falls_back_to_the_shell(tmp_pat
     swallowed by `|| true`), one stderr line says so, and the stamp falls back to
     the shell's XDG_DATA_HOME."""
     name = "kb-consolidate.timer"
-    sb = _sandbox(tmp_path, {name: _timer("*-*-* 01:30")}, {name: _timer("*-*-* 01:00")})
+    sb = _sandbox(tmp_path, {name: _timer("*-*-* 00:45")}, {name: _timer("*-*-* 00:30")})
     shell_xdg = tmp_path / "shell-xdg"
     stamp = _old_stamp(shell_xdg / "systemd" / "timers", name)
     before = int(time.time())

@@ -30,7 +30,7 @@ This file says how the system is built and which rules it must keep. All phases 
  browser ───────────┘   kb-web              │ ingest · search · graph │──▶ ~/kb/raw (originals, zstd)
                                             │ review · scope · mail   │
  ~/kb/inbox, repo docs ─▶ kb-worker ───────▶│                         │──▶ Ollama (embedder, language models)
- 01:30 every night ─────▶ kb-consolidate ──▶│                         │──▶ reranker (optional)
+ 00:45 every night ─────▶ kb-consolidate ──▶│                         │──▶ reranker (optional)
                           (systemd)         └─────────────────────────┘
  optional: kb-mcp-public + kb-cloudflared (public address, Google sign-in), kb-ntfy (push)
 ```
@@ -704,7 +704,7 @@ named, replaced, linked or rejected a note or took a word from it.
 | `kb-worker` | always | Inbox, daily document scan, requested jobs, passages of conversations (`KB_SAID`), the alarms for a missing nightly report and for a container that keeps crashing |
 | `kb-ollama-bridge` | always | Lets the containers reach the local Ollama, which stays on loopback |
 | `kb-backup.timer` | 00:30 | Database and originals; keeps 14 days and 8 weeks |
-| `kb-consolidate.timer` | 01:30 | The nightly pass, then a fresh backup on this disk only |
+| `kb-consolidate.timer` | 00:45 | The nightly pass, then a fresh backup on this disk only |
 | `kb-consolidate-boot.timer` | after a start | Catches up when a night was cut off |
 | `kb-ac-restore.timer` | every 5 minutes, enabled by hand | Resumes a night that paused on battery; after the weekday deadline it leaves the rest to the next night |
 | `kb-boot-check`, `kb-notify-fail@` | on an event | Report an unclean shutdown or a failed unit |

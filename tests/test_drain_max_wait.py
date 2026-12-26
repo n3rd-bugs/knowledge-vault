@@ -73,7 +73,7 @@ def _status(ids: list[int]) -> dict[int, str]:
 
 
 def test_the_bound_sits_between_the_quiet_window_and_the_nightly_period():
-    # One drain a day (kb-consolidate.timer, 01:30). Last night's leftovers land up to one
+    # One drain a day (kb-consolidate.timer, 00:45). Last night's leftovers land up to one
     # sweep (1800 s + 120 s jitter + 1 min accuracy) after its fetch: a bound at or above
     # 24 h minus that gap drained an always-on session only every other night.
     assert queue_groups.COALESCE_QUIET_MINUTES < W * 60 < 24 * 60 - 33
@@ -138,7 +138,7 @@ def test_the_drain_takes_the_overdue_group_and_reports_it(kb, monkeypatch):
 
 
 def test_an_always_on_session_drains_on_consecutive_nights(kb, monkeypatch):
-    """Night 1's leftovers start landing minutes after its fetch, so at the next 01:30 the
+    """Night 1's leftovers start landing minutes after its fetch, so at the next 00:45 the
     oldest is just UNDER 24 h old: a 24 h bound skipped every other night (0 == 47)."""
     monkeypatch.setattr(sessions, "extract_and_ingest", lambda text, project, uri, **kw: (1, 0))
     night1 = _always_on(hours=W + 2)

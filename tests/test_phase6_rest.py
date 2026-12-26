@@ -133,15 +133,18 @@ def test_rest_supersede_and_link_and_review(client):
 # --------------------------------------------------------------------------
 
 
-def test_enrol_redeems_a_code_for_the_machines_own_credential(client, monkeypatch):
-    from kbcore import enrolment, scope
+@pytest.mark.parametrize(
+    ("header", "address"), [("192.0.2.5", "192.0.2.5"), ("bad address", "testclient")]
+)
+def test_enrol_redeems_a_code_for_the_machines_own_credential(client, header, address):
+    from kbcore import db, enrolment, scope
 
     with scope.use_principal(scope.OWNER):
         issued = enrolment.create_code(project="myproj")
     r = client.post(
         "/api/enrol",
         json={"machine": "laptop"},
-        headers={"Authorization": f"Bearer {issued.code}"},
+        headers={"Authorization": f"Bearer {issued.code}", "CF-Connecting-IP": header},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -150,6 +153,10 @@ def test_enrol_redeems_a_code_for_the_machines_own_credential(client, monkeypatc
     assert body["is_owner"] is False
     assert body["project"] == "myproj"
     assert body["principal"] == "myproj@laptop"
+    with db.connect() as conn:
+        assert conn.execute(
+            "SELECT redeemed_from, redeemed_note FROM enrolment_codes WHERE redeemed_at IS NOT NULL"
+        ).fetchall() == [(address, "laptop")]
 
 
 def test_the_enrol_answer_says_what_the_installer_has_to_pass_on(client):

@@ -463,6 +463,12 @@ def main(stop: StopCheck | None = None) -> dict[str, Any]:
         # Last, because the next report counts from this one's date on.
         _run_step(counts, "newly_verified", lambda: review_since.promotions(since))
         _run_step(counts, "auto_resolved_pairs", lambda: review_since.resolved_pairs(since))
+        _run_step(
+            counts, "unverified_replacements", lambda: review_since.unverified_replacements(since)
+        )
+        if "unverified_replacements" in counts:
+            # Only the count belongs in the shared report body. The ids stay in the owner's meta.
+            counts["verified_replaced_by_unverified"] = len(counts["unverified_replacements"])
 
         counts["run_secs"] = round(time.monotonic() - run_t0, 1)  # ADDED key (H7)
         report_id = _write_report(counts)

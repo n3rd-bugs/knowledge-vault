@@ -476,16 +476,30 @@ def test_scrubbed_quote_of_a_new_line_is_kept():
     assert p.projects["h-qemu"].keep_new_content == 3
 
 
-def test_a_quote_stored_under_the_previous_scrub_rules_is_kept():
-    """Until December 2026 the password rule also read on into the next line, and an item stored
-    then keeps the marker of that day; today's rules alone would not find its quote again and
-    the repair would archive it."""
+@pytest.mark.parametrize(
+    ("rules", "quote", "stored_quote"),
+    [
+        (
+            scrub_previous.RULES,
+            'password: "correct horse 9" before the next deploy',
+            'password: "[REDACTED:credential] horse 9" before the next deploy',
+        ),
+        # Until 23 December the password rule also read on into the next line.
+        (
+            scrub_previous.OLDER,
+            "password:\n  hunter2-fake-pw9 before the next deploy",
+            "[REDACTED:credential] before the next deploy",
+        ),
+    ],
+    ids=["previous", "older"],
+)
+def test_a_quote_stored_under_earlier_scrub_rules_is_kept(rules, quote, stored_quote):
+    """An item keeps the marker of the day it was stored. Today's rules alone would not find its
+    quote again, and the repair would archive it."""
     _seed()
-    raw = _msg("assistant", "rotate the db password:\n  hunter2-fake-pw9 before the next deploy")
+    raw = _msg("assistant", "rotate the db " + quote)
     _q("h-qemu", raw, created=SINCE + timedelta(minutes=3), processed=DONE, stamp=(2600, 400))
-    quote = "password:\n  hunter2-fake-pw9 before the next deploy"
-    stored_quote = scrub(quote, rules=scrub_previous.RULES)[0]
-    assert stored_quote == "[REDACTED:credential] before the next deploy" != scrub(quote)[0]
+    assert stored_quote == scrub(quote, rules=rules)[0] != scrub(quote)[0]
     iid, _ = _item("h-qemu", "db password rotation", stored_quote, LATE_AT)
     p = resend_repair_replay.plan(_sel())
     assert iid not in p.projects["h-qemu"].archive_ids

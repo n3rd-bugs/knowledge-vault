@@ -50,7 +50,7 @@ from kbworker.digest_lines import (  # noqa: F401
     _trust_watch_line,
     night_of,
 )
-from kbworker.digest_recency_lines import contradiction_lines, verified_line
+from kbworker.digest_recency_lines import contradiction_lines, replaced_line, verified_line
 from kbworker.eval_epoch_lines import escalates, eval_case_lines, eval_epoch_line, first_pass_lines
 
 logger = logging.getLogger("kbworker.tail_steps")
@@ -102,6 +102,8 @@ def _alert_lines(counts: Mapping[str, Any]) -> list[str]:
 
     if stuck := (counts.get("auto_apply_counts") or {}).get("triage_unresolvable"):
         lines.append(f"triage stuck (needs owner): {stuck}")
+    if replaced := replaced_line(counts):
+        lines.append(replaced)
     archived = counts.get("archived")
     if digest_fleet_lines.is_num(archived) and archived > 0:
         lines.append(

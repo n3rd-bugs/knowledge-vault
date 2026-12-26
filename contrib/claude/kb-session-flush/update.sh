@@ -262,7 +262,7 @@ ask() { # <path> <file> -> CODE 200 or 404; the credential that the KB accepts s
     200 | 404) echo "update.sh: the KB accepted $NAME${REFUSED:+ (it refused $REFUSED)}" ;;
     401)
       WHY="the KB refused every credential tried here: $REFUSED. Nothing changed."
-      HOW="It needs a new token: kb_setup(project=\"...\") in a session that is connected to the KB prints one block to run here."
+      HOW="Run kb_setup(project=\"...\") in a session connected to the KB. It prints one block to run here for a new token."
       # Waiting brings no new token, so the next attended session has to say it.
       [ "$MODE" != auto ] || give_up failed "$(known bad)" "an update of the KB hook scripts stopped: $WHY $HOW"
       later "$WHY$LF           $HOW"

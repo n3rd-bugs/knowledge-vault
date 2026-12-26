@@ -52,11 +52,7 @@ PERSON, CLAUDE, AGENT, SESSION, SUMMARY, PROGRAM = (
 _BESIDE_MAX = 10
 #: How a text of the program itself begins, where no mark of the record says so. What the editor
 #: puts in front of a typed message (``<ide_opened_file>``, ``<ide_selection>``) is not here.
-_OF_THE_PROGRAM = re.compile(
-    r"\s*(?:<(?:command-(?:name|message|args)|local-command-(?:stdout|stderr|caveat)"
-    r"|bash-(?:input|stdout|stderr)|system-reminder|user-prompt-submit-hook)>"
-    r"|\[Request interrupted)"
-)
+_OF_THE_PROGRAM = re.compile(rf"\s*(?:<(?:{program_text.COMMAND_TAGS})>|\[Request interrupted)")
 
 
 def records(data: bytes) -> Iterator[dict[str, Any]]:

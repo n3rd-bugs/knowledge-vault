@@ -43,9 +43,10 @@ This file says how the system is built and which rules it must keep. All phases 
    changes knowledge.
 3. **Ingest is idempotent.** The same content again changes nothing (hashes on sources, chunks and
    transcript pieces).
-4. **Trust is explicit.** `verified` comes from a person, `unverified` from a model. What a model extracts
-   must rest on a passage that stands word for word in the source, or it is rejected. Every result shows its
-   trust.
+4. **Trust is explicit.** Verified means saved by the owner or a session using the owner's key, or
+   later confirmed by the owner (no proof a person read it). Unverified means nobody confirmed it.
+   What a model extracts must rest on a passage that stands word for word in the source, or it is
+   rejected. Every result shows its trust.
 5. **Automation never deletes knowledge.** It changes `status`. Migrations after 001 only add. The exceptions
    hold no knowledge: spent enrolment codes, abandoned upload parts, and search telemetry after 90 days. Of the
    access log, which counts how often a note was shown, only the searched words go then, and not Claude's own.
@@ -124,7 +125,8 @@ Entities come from tags and `code_ref`, without a model.
 
 Normalise, scrub, hash, register the project and source, insert the item, chunk, embed, insert the chunks: one
 transaction. The original of a file, session or document is stored compressed under `~/kb/raw`: text in any encoding
-after scrubbing, binary files (PDF, DOCX, images) byte for byte.
+after scrubbing, binary files (PDF, DOCX, images) byte for byte. A new card that `kb_put_doc` makes with a preview
+is `unverified` because the words of the document are in it. Existing cards keep their trust.
 
 ### 5.2 Chunker (`chunk.py`)
 
@@ -138,11 +140,15 @@ Removes credentials in a known form before they are stored: from items (title, b
 a correction or of `kb archive`, and the note of `kb review restore`), queued transcripts, originals that are text, and
 logged searches. The forms:
 
-- private keys; tokens of AWS, GitHub, GitLab, Slack, Stripe, Google, ntfy and Telegram bots, and `sk-…`; the addresses
-  of Slack and Discord webhooks; our own `kbg_` and `kbe_`; age keys; JWTs; authorization headers; passwords in URLs and
-  after `curl -u`; and the secret values of this server's own `.env`;
+- private keys, tokens of AWS, GitHub, GitLab, Slack, Stripe, Google, ntfy, Telegram bots, Hugging Face, npm, PyPI,
+  Tailscale, DigitalOcean and SendGrid, and `sk-…`. Also Slack, Discord and Teams webhook addresses, our own `kbg_`
+  and `kbe_`, age keys, JWTs, authorization headers, passwords in URLs and after `curl -u`, and the secret values of
+  this server's own `.env`. In logs (`logsafe.py`) the values of query parameters such as `auth` and `sig` go too.
 - what is set as `password`, `secret`, `token`, `api_key`, `access_key` or `secret_key` in `.env`, YAML, JSON or code, as
   `…_PASS`, `…_PWD` or `…_KEY` in `.env`, or after `--token` and `--password`;
+- in firmware, a quoted value of six characters or more in a `#define`, a `char` pointer or array or a `String` named
+  `PASSWORD`, `PASSWD`, `PASS`, `PSK`, `STAPSK`, `SECRET`, `TOKEN`, `API_KEY` or `AUTH`, also after an underscore
+  (`WIFI_PASS`). A network name (`SSID`) stays.
 - the value that stands alone on a line below such a label (at most two lines between, empty or the start of a block of
   code), also in the patch that an edit leaves in a transcript, or behind a bold label (`**Password:** …`), and the next
   cell in a table (`| Password | … |`);
@@ -152,15 +158,16 @@ logged searches. The forms:
 - all of the text that was marked in the editor (it travels with the next prompt), when the name of its file says that it
   holds logins or keys: `box-login.txt`, `passwords.csv`, `.env`, `id_ed25519`. The path and the line numbers stay.
 
-The count goes into `meta.redactions`. Session mail with such text is refused.
+After `password`, `passwd`, `passphrase` and `sshpass -p`, a quoted value on one line may include spaces (up to 128
+characters). The count goes into `meta.redactions`. A refusal of session mail names the field and line, never the text.
 
 It knows forms, not meanings. These pass:
 
-- a password in a sentence, one of fewer than 6 characters, and what follows a blank, quote or backslash inside one;
+- a password in a sentence, one of fewer than 6 characters, and what follows a blank in one without quotes;
 - a login without any label (`bob hunter2`) that comes from a file in another way than marked in the editor, or that was
   marked in a file with another name;
 - a short value under a quoted key, and a plain word (no digit, no two special signs) in every form but `password=…`,
-  `curl -u` and a URL;
+  quoted passwords with spaces, firmware settings, `curl -u` and a URL;
 - below a label, behind a bold one and behind `Password (root):`, what reads like the next setting (`name:…`, `NAME=…`),
   a date or a version, or begins with the name of a method (`oauth…`, `argon2…`), and a value without quotes that has
   other text beside it;
@@ -169,7 +176,7 @@ It knows forms, not meanings. These pass:
 - in a table, a value that does not look random (a digit beside both cases of letters, or 16 letters and digits in a
   run), one with the 40 digits of a commit number, one that shares its cell with other text, and a column under the
   heading "Password";
-- behind `pass:`, `pwd:` and `passphrase:`, a value of fewer than 8 characters or with one digit and one case of letters,
+- behind `pass:`, `pwd:` and unquoted `passphrase:`, fewer than 8 characters or one digit with one case of letters,
   and every one behind `PASS` or behind `pass` and `pwd` after another word (`SMTP pass:`); in `<password>`, one without
   a digit;
 - a Windows login in a URL or after `curl -u` whose user name begins with n, r or t (`ACME\nina`: `\n` reads as a line
@@ -229,8 +236,10 @@ no words in a text.
 Title, tags, excerpt and code anchor are each on one line, over MCP, REST and on the web page, and
 title, tags and anchor are already stored that way: a line break in them could start a line that looks like another
 result with a trust of its own. Control characters and marks that turn the writing direction are left out of such a
-line, and Claude Code's own tags `<system-reminder>` and `<task-notification>` begin with `‹` there: a note must not end
-the block in which a session reads it. `kb_get` shows the text of a note as it was stored.
+line, and Claude Code's own tags (`program_text.py`) begin with `‹` there. In `kb_get` and `kb://item` all links come
+above the first blank line. Everything after it is the stored text of the note. In a deep search the line that says
+whether the report was saved comes before the report. `kb_read_raw` marks a stored file as data above the blank line
+that precedes its text.
 
 **In what was said** (`said.py`, only with `KB_SAID`, for the owner alone). `kb_search(said=true)` and `kb search
 --said` look in the passages of conversations (§7.1) instead of the notes; the search page shows up to ten passages
@@ -260,7 +269,8 @@ of replacing it. A duplicate cannot be corrected while its copy lives on: the re
 serves. `link` relates two items, `trace` walks relations and replacements, `similar` finds the nearest items by
 meaning. `timeline` (`items.py`) lists a project's items by date, replaced ones included. It hides nothing unless the
 caller filters by `types` or `trust` (V4), so an unfiltered list is mostly what the last nights extracted. All of them
-show the trust of every item.
+show the trust of every item. The MCP and CLI replies to `supersede` and `link` give it beside each title. The REST
+reply to `supersede` gives the replacement's trust.
 
 An item is shown with its links to other items (`item_links.py`), each with type, trust, status and title of the
 other one: `supersedes`, `contradicts`, `fixes` and the other typed links first, then what it was made from. The
@@ -284,13 +294,15 @@ full, and the web page gives a constant text. The CLI prints it, because only th
 
 The same functions as JSON for scripts, plus what the session hooks need: enrolment, their scripts and the signed
 releases of them (`/api/setup/…`, §7.2), the text for a session (`/api/recall`, §7.2) and session mail. Same bearer,
-same rules.
+same rules. Enrolment records the machine name and the address from `CF-Connecting-IP` when valid, otherwise the
+peer's address.
 
 ### 6b. Web page (`kbweb`, port 8323)
 
 Search, items, projects, timeline, trace, statistics, review, session mail, and the owner's settings. Rendered on
-the server, no build step, only its own script files. Sign-in with Google or a token. A contributor may save,
-supersede and link; a reviewer may also reject and dismiss. Nobody promotes there (invariant 11).
+the server, no build step, only its own script files. Sign-in with Google or a token. Sign-out (`POST /logout` with
+the form token) clears this browser's cookie and returns to sign-in. A copy of the cookie stays valid until it expires.
+A contributor may save, supersede and link. A reviewer may also reject and dismiss. Nobody promotes there (invariant 11).
 
 `/status` shows the owner where every Claude session stands (§7.2). It is a page to read, the first link of the
 navigation, and signing in leads back to it. With `KB_WEB_PUBLIC_URL` set, a tap on the morning push leads to
@@ -625,6 +637,8 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    queue. Once all is embedded anew, `kb lasting learn --apply` is due (§7.2).
 7. Test search against the golden set (§8), write the report, push a short summary to the owner. If the embedder
    does not answer, the report goes in without vectors, the push says so and the next re-embedding adds them.
+   The report counts the verified notes that unverified ones have replaced since the report before; the push names
+   the first five pairs.
    The report measures how much text came into the queue and how much was read (7-day rates, days until the queue
    is empty), and how long Ollama worked per step and model, by its own timing of every reply. It books the
    drain's model time per window, per thousand tokens and per MB; a group's bytes count in step with the windows

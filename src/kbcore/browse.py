@@ -24,7 +24,7 @@ def _gate(column: str) -> tuple[str, list[Any]]:
 
 @read_mask.masked
 def item_refs(ids: Sequence[int]) -> dict[int, ItemRef]:
-    """Light refs (title/type/status/project) for a set of item ids, in one query.
+    """Light refs (title/type/status/project/trust) for a set of item ids, in one query.
 
     Withheld (non-public) or missing ids are absent from the dict — callers
     render a neutral fallback ("id N") without learning which case it was. A web save
@@ -38,22 +38,25 @@ def item_refs(ids: Sequence[int]) -> dict[int, ItemRef]:
         rows = conn.execute(
             f"""
             SELECT o.id, CASE WHEN {UNAPPROVED_WEB_SAVE} THEN %s ELSE o.title END,
-                   o.type, o.status, o.project
+                   o.type, o.status, o.project, COALESCE(s.trust, 'verified')
             FROM items o LEFT JOIN sources s ON s.id = o.source_id
             WHERE o.id = ANY(%s) {gate}
             """,  # noqa: S608 — constant fragments only; values ride params
             (WITHHELD, unique, *gparams),
         ).fetchall()
     return {
-        r[0]: ItemRef(item_id=r[0], title=r[1], type=r[2], status=r[3], project=r[4]) for r in rows
+        r[0]: ItemRef(item_id=r[0], title=r[1], type=r[2], status=r[3], project=r[4], trust=r[5])
+        for r in rows
     }
 
 
 def touched(done: str, *ids: int) -> str:
-    """A write's reply: what it did, then title and project of the items it touched. A wrong
+    """A write's reply names each item and its trust. A wrong
     id, or a title that still states the old claim, is seen at once that way."""
     refs = sorted(item_refs(ids).items())
-    return "\n".join([done, *(f"  {i}: {r.title} ({r.type}, {r.project})" for i, r in refs)])
+    return "\n".join(
+        [done, *(f"  {i}: {r.title} ({r.type}, {r.project}, {r.trust})" for i, r in refs)]
+    )
 
 
 @read_mask.masked
@@ -83,20 +86,21 @@ def list_tags(project: str | None = None, limit: int = 100) -> list[tuple[str, i
 def items_with_tag(tag: str, project: str | None = None, limit: int = 200) -> list[ItemRef]:
     """Items carrying ``tag`` (active first, newest first), public-scope-gated."""
     limit = max(1, min(int(limit), 500))
-    where = "WHERE %s = ANY(tags)"
+    where = "WHERE %s = ANY(i.tags)"
     params: list[object] = [tag]
     if project:
-        where += " AND project = %s"
+        where += " AND i.project = %s"
         params.append(project)
-    gate, gparams = _gate("project")
+    gate, gparams = _gate("i.project")
     with connect() as conn:
         rows = conn.execute(
             f"""
-            SELECT id, title, type, status FROM items
+            SELECT i.id, i.title, i.type, i.status, COALESCE(s.trust, 'verified')
+            FROM items i LEFT JOIN sources s ON s.id = i.source_id
             {where} {gate}
-            ORDER BY (status = 'active') DESC, created_at DESC
+            ORDER BY (i.status = 'active') DESC, i.created_at DESC
             LIMIT %s
             """,  # noqa: S608 — where/gate are constant fragments; values ride params
             (*params, *gparams, limit),
         ).fetchall()
-    return [ItemRef(item_id=r[0], title=r[1], type=r[2], status=r[3]) for r in rows]
+    return [ItemRef(item_id=r[0], title=r[1], type=r[2], status=r[3], trust=r[4]) for r in rows]

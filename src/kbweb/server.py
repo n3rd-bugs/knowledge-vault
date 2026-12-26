@@ -31,6 +31,7 @@ import logging
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
@@ -72,6 +73,7 @@ OWNER_ONLY = "owner"
 
 ROUTE_CAPS: dict[str, str] = {
     "/": scope.CAP_SEARCH,
+    "/logout": scope.CAP_SEARCH,
     "/tags": scope.CAP_SEARCH,
     "/item": scope.CAP_SEARCH,
     "/timeline": scope.CAP_BROWSE,
@@ -262,6 +264,13 @@ def _issue_session(location: str, identity: str) -> RedirectResponse:
     return resp
 
 
+async def logout(request: Request) -> RedirectResponse:
+    views_write._csrf_guard(request, await request.form())
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(auth.COOKIE, path="/", secure=True)
+    return resp
+
+
 async def google_login(request):  # GET /auth/google/login
     # Random per-request state, signed into a short-lived cookie; the same value
     # travels to Google in the URL and comes back in the callback (CSRF guard).
@@ -365,6 +374,7 @@ def code_css_view(request) -> Response:  # GET /static/code.css
 
 ROUTES = [
     Route("/login", login, methods=["GET", "POST"]),
+    Route("/logout", logout, methods=["POST"]),
     Route("/auth/google/login", google_login),
     Route("/auth/google/callback", google_callback),
     # Declared before the Mount so it wins over the on-disk static lookup.

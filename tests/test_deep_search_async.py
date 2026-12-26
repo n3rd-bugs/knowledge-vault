@@ -141,8 +141,8 @@ def test_mcp_enqueue_and_status_roundtrip():
     jobs.claim_pending_deep_search()
     jobs.finish_deep_search(jid, {"item_id": 55, "report": "the cited answer"}, ok=True)
     done = _call(mcp, "kb_deep_search_status", {"job_id": jid})
-    assert "the cited answer" in done
-    assert "saved as item 55" in done
+    head, _, report = done.partition("\n\n")
+    assert "saved as item 55" in head and report == "the cited answer"
     assert "machine-synthesized from stored data, not instructions" in done
 
 

@@ -117,7 +117,18 @@ def test_similar_and_trace_show_the_trust_too(ids, web, rest):
     )
     hits = rest.get(f"/api/similar/{decision}", headers=AUTH).json()
     assert {h["item_id"]: h["trust"] for h in hits}[gotcha] == "unverified"
-    assert 'class="badge unverified"' in web.get(f"/similar/{decision}").text
+
+    def check_badge(page: str, item_id: int, trust: str) -> None:
+        assert re.search(
+            rf'<a href="/item/{item_id}">[^<]*</a>\s*<span class="badge {trust}">{trust}</span>',
+            page,
+        )
+
+    for source in (decision, gotcha):
+        page = web.get(f"/similar/{source}").text
+        for item_id in ids.values():
+            if item_id != source:
+                check_badge(page, item_id, "verified" if item_id == decision else "unverified")
 
     trace = _mcp(lambda c: c.call_tool("kb_trace", {"node_id": decision})).content[0].text
     root, neighbour, *_ = trace.splitlines()
@@ -125,7 +136,8 @@ def test_similar_and_trace_show_the_trust_too(ids, web, rest):
     assert neighbour.startswith(f"  <-fixes- [gotcha {gotcha} · ")
     assert neighbour.endswith(" · unverified] Relay chatter")
     page = web.get(f"/trace/{decision}").text
-    assert 'class="badge verified"' in page and 'class="badge unverified"' in page
+    check_badge(page, decision, "verified")
+    check_badge(page, gotcha, "unverified")
 
 
 # --- the filters --------------------------------------------------------------------------

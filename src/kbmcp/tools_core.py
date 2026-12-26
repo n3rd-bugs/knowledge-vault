@@ -63,7 +63,8 @@ def kb_save(
     valid_from: str | None = None,
     valid_to: str | None = None,
 ) -> str:
-    """Save verified knowledge (a decision, gotcha, snippet, bug, runbook, …).
+    """Save a decision, gotcha, snippet, bug, runbook, etc. Saves with the owner's
+    key are verified. A project token saves unverified notes.
 
     Save at natural checkpoints: a non-obvious choice made, a pitfall hit, a
     bug fixed. type is one of note|decision|spec|snippet|bug|gotcha|pattern|

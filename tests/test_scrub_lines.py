@@ -6,13 +6,14 @@ the message in it. All secrets here are invented.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import time
 
 import pytest
 
-from kbcore import db, ingest_queue
+from kbcore import db, ingest_queue, scrub_previous
 from kbcore.config import settings
 from kbcore.scrub import scrub
 from kbcore.scrub_lines import scrub_lines
@@ -59,6 +60,28 @@ def test_a_line_that_the_scrub_would_break_is_scrubbed_value_by_value():
     }
     assert found == {"credential": 1, "kb_notify_token": 1}
     assert clean == _line(json.loads(clean)), "written compactly, as the client does"
+
+
+@pytest.mark.parametrize("extra", [{}, BROKEN])
+def test_a_quoted_password_goes_whole_and_the_next_field_stays(extra):
+    record = {"password": 'correct horse "blue" 42', "user": "keep"}
+    row = _line({**record, **extra})
+    clean, found = scrub_lines(row)
+    assert json.loads(clean) == {
+        "password": "[REDACTED:credential]",
+        "user": "keep",
+        **(MENDED if extra else {}),
+    }
+    assert found["credential"] == 1
+    assert scrub_lines(clean) == (clean, {})
+
+
+def test_a_resend_hash_uses_the_same_rules_to_mend_a_line():
+    text = '#define WIFI_PASS "hunter42"'
+    row = _line({"say": text, **BROKEN})
+    stored = _line({"say": text, **MENDED})
+    assert scrub_previous.content_hashes(row)[0] == hashlib.sha256(stored.encode()).hexdigest()
+    assert text not in json.loads(scrub_lines(row)[0])["say"]
 
 
 def test_nothing_of_a_broken_line_comes_back_unread():

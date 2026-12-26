@@ -37,6 +37,24 @@ def test_an_inline_document_is_retained_byte_for_byte(kb, as_owner):
     assert documents.read_raw(doc.source_id) == raw
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [b"Relay notes.", b"".join(f"def relay{i}():\n    return {i}\n\n".encode() for i in range(80))],
+)
+def test_the_preview_of_an_owners_document_is_unverified(kb, as_owner, raw):
+    from kbcore import recall_text
+    from kbcore.items import get_item
+    from kbcore.search import search
+
+    doc = documents.put_document("acme", "relay.py", content=raw)
+    assert get_item(doc.item_id).trust == "unverified"
+    hit = next(h for h in search("relay", tool=None) if h.item_id == doc.item_id)
+    assert recall_text.line(hit).startswith("- [note · unverified · acme ·")
+    assert documents.read_raw(doc.source_id) == raw
+    again = documents.put_document("acme", "relay.py", content=raw)
+    assert again.item_id is None and again.source_id == doc.source_id
+
+
 def test_the_registration_item_is_a_card_not_the_document(kb, as_owner):
     """A 100 MB body would bloat every index for content nobody searches by
     accident; the archive holds the document, the item describes it."""

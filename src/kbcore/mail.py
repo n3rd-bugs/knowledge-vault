@@ -40,7 +40,7 @@ from kbcore.mail_board import tell_next
 from kbcore.mail_identity import Address, may_write, parse_address, touch, whoami
 from kbcore.mail_message import CLOSES_ITSELF, COLS, ONLY_AN_END, Message
 from kbcore.mail_notice import KB_ADDRESS, lock_sending
-from kbcore.scrub import scrub
+from kbcore.scrub import HIDDEN, scrub
 
 MAX_SUBJECT_CHARS = 200
 MAX_BODY_BYTES = 16 * 1024
@@ -89,12 +89,15 @@ def check_text(subject: str, body: str) -> str:
             f"a message is 1 to {MAX_BODY_BYTES} bytes (this one is {size}). Put longer text in "
             "a file and send its path and SHA-256."
         )
-    found = {**scrub(subject)[1], **scrub(body)[1]}
-    if found:
-        raise InvalidOperation(
-            "not sent: the message contains something that must not be stored "
-            f"({', '.join(sorted(found))}). Remove it and send again."
-        )
+    for field, text in (("subject", subject), ("body", body)):
+        clean, found = scrub(text, HIDDEN)
+        if found:
+            lines = zip(text.split("\n"), clean.split("\n"), strict=False)
+            line = next((i for i, (a, b) in enumerate(lines, 1) if a != b), 1)
+            raise InvalidOperation(
+                f"not sent: {field} line {line} contains something that must not be stored "
+                f"({', '.join(sorted(found))}). Remove it and send again."
+            )
     return subject
 
 

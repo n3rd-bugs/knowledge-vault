@@ -47,7 +47,7 @@ from kbcore.errors import (
 )
 from kbcore.models import ItemDetail, ProjectInfo, SearchHit, SimilarHit
 from kbmcp import principal_ctx
-from kbmcp.bearer import BearerAuthMiddleware
+from kbmcp.bearer import BearerAuthMiddleware, client_ip
 from kbmcp.server import _validate_runtime_config
 from kbrest import (
     auth_alert,
@@ -235,7 +235,7 @@ def _register_write(app: FastAPI) -> None:
             raise HTTPException(status_code=404, detail="not found")
         raw = request.headers.get("authorization", "")
         code = raw[7:].strip() if raw[:7].lower() == "bearer " else raw.strip()
-        client = request.client.host if request.client else None
+        client = client_ip(request.scope) or None
         cred = enrolment.redeem(code, machine=payload.machine, from_addr=client)
         return {
             "token": cred.token,
@@ -358,7 +358,7 @@ def _register_write(app: FastAPI) -> None:
     def api_supersede(item_id: int, payload: SupersedeRequest) -> dict:
         new_id = supersede.supersede(item_id, **payload.model_dump())
         ref = browse.item_refs([new_id]).get(new_id)
-        named = {"title": ref.title, "project": ref.project} if ref else {}
+        named = {"title": ref.title, "project": ref.project, "trust": ref.trust} if ref else {}
         return {"old_item_id": item_id, "new_item_id": new_id, **named}
 
     @app.post("/api/links", status_code=201)

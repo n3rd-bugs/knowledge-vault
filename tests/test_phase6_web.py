@@ -7,6 +7,8 @@ without the OWNER identity. Behavioral admin tests live in test_web_admin.py.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -91,6 +93,35 @@ def test_web_unauthenticated_redirects_to_login(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/login"
+
+
+def test_logout_requires_the_live_csrf_and_clears_only_this_browser(monkeypatch):
+    from kbweb import auth, server
+
+    monkeypatch.setattr(settings, "kb_token", TEST_TOKEN)
+    monkeypatch.setattr(settings, "kb_bind", "127.0.0.1")
+    app = server.build_app()
+    first, other = (TestClient(app, base_url="https://testserver") for _ in range(2))
+    assert first.post("/logout", follow_redirects=False).status_code == 302
+    for browser in (first, other):
+        assert (
+            browser.post("/login", data={"token": TEST_TOKEN}, follow_redirects=False).status_code
+            == 303
+        )
+    page = first.get("/welcome").text
+    form = page.split('action="/logout"')[1].split("</form>")[0]
+    csrf = re.search(r'name="csrf" value="([^"]+)"', form)[1]
+    assert first.get("/logout").status_code == 405
+    for bad in ("", auth.issue_csrf("g:other")):
+        assert first.post("/logout", data={"csrf": bad}).status_code == 403
+        assert auth.COOKIE in first.cookies
+    out = first.post("/logout", data={"csrf": csrf}, follow_redirects=False)
+    assert out.status_code == 303 and out.headers["location"] == "/login"
+    cookie = out.headers["set-cookie"]
+    assert all(part in cookie for part in (auth.COOKIE, "Max-Age=0", "Path=/", "Secure"))
+    assert auth.COOKIE not in first.cookies
+    assert first.get("/welcome", follow_redirects=False).status_code == 302
+    assert other.get("/welcome", follow_redirects=False).status_code == 200
 
 
 def test_web_wrong_token_is_rejected(client):
@@ -238,11 +269,17 @@ def test_web_no_knowledge_mutation(web_app):
     write_routes = {r.path for r in views_write.ROUTES}
     assert write_routes == {"/save", "/supersede/{id:int}", "/link/{id:int}", "/resolve/{qid:int}"}
 
-    # (1) every route is GET-only except /login (auth), the owner-only authz
+    # (1) every route is GET-only except /login and /logout (auth), the owner-only authz
     #     allowlist, the owner-only backup-config surface, and the A11-3 confined
     #     write routes; nothing anywhere allows PUT/DELETE/PATCH. The /static Mount
     #     has no .methods — StaticFiles is GET/HEAD.
-    post_ok = {"/login"} | ADMIN_MUTATING_ROUTES | BACKUP_CONFIG_ROUTES | MAIL_ROUTES | write_routes
+    post_ok = (
+        {"/login", "/logout"}
+        | ADMIN_MUTATING_ROUTES
+        | BACKUP_CONFIG_ROUTES
+        | MAIL_ROUTES
+        | write_routes
+    )
     for route in web_app.routes:
         methods = set(getattr(route, "methods", None) or ())
         assert not (methods & {"PUT", "DELETE", "PATCH"}), f"{route.path} exposes a mutation verb"
@@ -250,7 +287,7 @@ def test_web_no_knowledge_mutation(web_app):
             assert methods <= {"GET", "POST", "HEAD"}, f"{route.path}: {methods}"
         else:
             assert methods <= {"GET", "HEAD"}, f"{route.path} is not GET-only: {methods}"
-    # The POST-capable set is EXACTLY login + authz allowlist + confined writes.
+    # The POST-capable set is EXACTLY login/logout + authz allowlist + confined writes.
     posters = {r.path for r in web_app.routes if "POST" in set(getattr(r, "methods", None) or ())}
     assert posters == post_ok, f"unexpected POST routes: {posters}"
 

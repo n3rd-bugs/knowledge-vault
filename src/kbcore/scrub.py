@@ -7,10 +7,13 @@ item carries ``meta.redactions`` and can be flagged in review. The rules are in
 
 from __future__ import annotations
 
+import json
 import re
 from functools import lru_cache
 
 from kbcore.scrub_rules import SECRET_PATTERNS
+
+Rules = list[tuple[str, re.Pattern[str]]]
 
 # What :mod:`kbcore.read_mask` writes instead when it shows a text that still holds a secret.
 # A masked text can come back (a correction, a transcript of the session that read it), and
@@ -122,15 +125,29 @@ def merge_redactions(dst: dict[str, int], src: dict[str, int]) -> None:
 
 
 def scrub_value(
-    value: str, redactions: dict[str, int], key: str = "", marker: str = "REDACTED"
+    value: str,
+    redactions: dict[str, int],
+    key: str = "",
+    marker: str = "REDACTED",
+    rules: Rules = SECRET_PATTERNS,
 ) -> str:
     """:func:`scrub` for a value that stands behind ``key`` in an object: ``"password": "…"``
     says what it is only with both. What was found is counted into ``redactions``."""
     head = f'"{key}": "' if key else ""
-    clean, found = scrub(head + value, marker)
+    if (
+        rules is SECRET_PATTERNS
+        and " " in value
+        and key.lower().endswith(("password", "passwd", "passphrase"))
+    ):
+        # In a decoded field a quote inside the password must not end it.
+        clean, found = scrub(head[:-1] + json.dumps(value, ensure_ascii=False), marker, rules)
+        if clean == head + f'[{marker}:credential]"':
+            merge_redactions(redactions, found)
+            return f"[{marker}:credential]"
+    clean, found = scrub(head + value, marker, rules)
     if not clean.startswith(head):  # the key held something itself
         head = ""
-        clean, found = scrub(value, marker)
+        clean, found = scrub(value, marker, rules)
     merge_redactions(redactions, found)
     return clean[len(head) :]
 
@@ -157,7 +174,7 @@ def scrub_tree(value: object, redactions: dict[str, int], key: str = "") -> obje
 def scrub(
     text: str,
     marker: str = "REDACTED",
-    rules: list[tuple[str, re.Pattern[str]]] = SECRET_PATTERNS,
+    rules: Rules = SECRET_PATTERNS,
 ) -> tuple[str, dict[str, int]]:
     """Redact secrets from *text*.
 

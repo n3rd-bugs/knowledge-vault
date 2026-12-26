@@ -78,7 +78,7 @@ _MIN_TOPIC_LEN = 12
 # callback's authorization code, and tokens/keys a client or library put in a URL.
 _SECRET_QUERY = re.compile(
     r"(?i)([?&](?:code|access_token|id_token|refresh_token|client_secret|token|"
-    r"password|key|api_key|apikey)=)(?!\[REDACTED:)[^&\s\"'#]+"
+    r"password|key|api_key|apikey|auth|sig)=)(?!\[REDACTED:)[^&\s\"'#]+"
 )
 _WITHHELD = "[log record withheld: redaction failed (%s)]"
 

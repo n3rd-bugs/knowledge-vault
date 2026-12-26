@@ -218,8 +218,6 @@ def put_document(
     digest = hashlib.sha256(raw).hexdigest()
     uri = f"doc://{project}/{name}"
 
-    # The registration item is a CARD: what this document is, not what it says.
-    # The bytes live in the archive, which is what raw_ref addresses.
     lines = raw.count(b"\n") + (0 if raw.endswith(b"\n") else 1)
     body_parts = [
         f"Raw document `{name}` submitted for reference.",
@@ -228,7 +226,8 @@ def put_document(
     if note:
         body_parts.append(note.strip())
     body_parts.append("\nPreview (first bytes; the full document is in the raw archive):\n")
-    body_parts.append(_preview(raw))
+    preview = _preview(raw)
+    body_parts.append(preview)
     body = "\n".join(body_parts)
 
     from kbcore.ingest import ingest
@@ -240,7 +239,7 @@ def put_document(
         body,
         kind="file",
         uri=uri,
-        trust="verified",  # the submission itself is a fact, not an extracted claim
+        trust="unverified" if preview else "verified",
         tags=list(tags or []),
         meta={
             "document": {"name": name, "bytes": len(raw), "sha256": digest, "lines": lines},

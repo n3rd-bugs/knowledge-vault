@@ -286,6 +286,30 @@ def test_the_morning_push_counts_each_promotion_once():
     assert not any("newly verified" in line for line in digest.digest_lines(quiet))
 
 
+def test_the_report_counts_verified_notes_replaced_by_unverified_ones_once():
+    old = ingest("acme", "note", "Port", "Use 8080.")
+    other = ingest("acme", "note", "Protocol", "Use HTTP.")
+    new = ingest("acme", "note", "Try another port", "Try 9090.", trust="unverified")
+    supersede(old, new_item_id=new, reason="moved")
+    supersede(other, new_body="Use HTTPS.", reason="changed")
+
+    counts = consolidate.main()
+    report = get_item(counts["report_item_id"])
+    assert "- verified_replaced_by_unverified: 1" in report.body
+    assert report.meta["unverified_replacements"] == [[old, new]]
+    assert f"verified replaced by unverified: 1 ({old} -> {new})" in digest.digest_lines(counts)
+
+    many = digest.digest_lines({"unverified_replacements": [[n, n + 100] for n in range(1, 8)]})
+    assert many == [
+        "verified replaced by unverified: 7 "
+        "(1 -> 101, 2 -> 102, 3 -> 103, 4 -> 104, 5 -> 105, +2 more)"
+    ]
+
+    quiet = consolidate.main()
+    assert quiet["verified_replaced_by_unverified"] == 0
+    assert not any("verified replaced by unverified" in line for line in digest.digest_lines(quiet))
+
+
 def test_the_cap_cannot_cut_the_newly_verified_line():
     """A whole project promoted by one call is what the line is for."""
     counts = {

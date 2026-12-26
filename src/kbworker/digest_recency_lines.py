@@ -18,7 +18,7 @@ def _count(counts: Mapping[str, Any], key: str) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
-PAIRS_SHOWN = 5  # resolved pairs named in the push; the report's meta has them all
+PAIRS_SHOWN = 5  # pairs named in one line of the push; the report's meta has them all
 
 
 def contradiction_lines(counts: Mapping[str, Any]) -> list[str]:
@@ -33,9 +33,21 @@ def _resolved(counts: Mapping[str, Any]) -> str | None:
     pairs = counts.get("auto_resolved_pairs")
     if not isinstance(pairs, list) or not pairs:
         return None
-    shown = ", ".join(f"{keep} over {retired}" for keep, retired in pairs[:PAIRS_SHOWN])
-    more = f", +{len(pairs) - PAIRS_SHOWN} more" if len(pairs) > PAIRS_SHOWN else ""
-    return f"auto-resolved: {len(pairs)} (kept {shown}{more})"
+    return f"auto-resolved: {len(pairs)} (kept {_named(pairs, 'over')})"
+
+
+def _named(pairs: list[list[int]], word: str) -> str:
+    """The first pairs with ``word`` between their numbers, and how many more there are."""
+    shown = ", ".join(f"{one} {word} {other}" for one, other in pairs[:PAIRS_SHOWN])
+    return shown + (f", +{len(pairs) - PAIRS_SHOWN} more" if len(pairs) > PAIRS_SHOWN else "")
+
+
+def replaced_line(counts: Mapping[str, Any]) -> str | None:
+    """``verified replaced by unverified: 2 (99 -> 101, 203 -> 205)`` since the last report."""
+    pairs = counts.get("unverified_replacements")
+    if not isinstance(pairs, list) or not pairs:
+        return None
+    return f"verified replaced by unverified: {len(pairs)} ({_named(pairs, '->')})"
 
 
 def auto_resolve_held_line(counts: Mapping[str, Any]) -> str | None:

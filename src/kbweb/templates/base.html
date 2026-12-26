@@ -56,6 +56,12 @@
     </nav>
     <div class="head-right">
       {% if not nav["/save"] %}<span class="ro-note">read-only</span>{% endif %}
+      {% if nav["/logout"] %}
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{ logout_csrf }}">
+        <button type="submit">sign out</button>
+      </form>
+      {% endif %}
       <button id="theme-toggle" type="button" title="cycle theme">◐</button>
     </div>
   </header>

@@ -33,6 +33,7 @@ from kbcore.ingest import ingest
 from kbcore.migrate import MIGRATIONS_DIR, migrate
 from kbcore.supersede import supersede
 from tests.test_web_caps import GHOST_PATH, assert_ghost_identical
+from tests.test_web_status import _steady
 
 TEST_TOKEN = "kbtest-" + "0" * 32
 
@@ -412,11 +413,13 @@ def test_reader_byte_identical_to_pre_migration_grantee_on_every_route(app, worl
         r1 = legacy.get(path, follow_redirects=False)
         r2 = reader.get(path, follow_redirects=False)
         assert r1.status_code == r2.status_code, path
-        assert r1.content == r2.content, f"{path}: default-role grantee differs from reader"
+        assert _steady(r1.text) == _steady(r2.text), (
+            f"{path}: default-role grantee differs from reader"
+        )
     # /welcome differs only by the principal's own display name
     w1 = legacy.get("/welcome").text.replace("legacy", "<NAME>")
     w2 = reader.get("/welcome").text.replace("modern", "<NAME>")
-    assert w1 == w2
+    assert _steady(w1) == _steady(w2)
 
 
 def test_reader_keeps_todays_full_grantee_surface(app, world):
@@ -445,6 +448,7 @@ def test_route_caps_totality(app):
     uncharted route refuses to serve at startup."""
     from kbweb import server
 
+    assert server.ROUTE_CAPS["/logout"] == scope.CAP_SEARCH
     server.assert_route_caps_total(server.ROUTES)  # must not raise
 
     class Uncharted:

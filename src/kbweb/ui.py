@@ -102,11 +102,13 @@ def _identity_ctx(request: Request) -> dict[str, object]:
     links. Display-only: route AUTHORIZATION stays in SessionAuthMiddleware +
     the in-view guards, never these flags (tiered access, PLAN.md §10).
     """
+    from kbweb import auth
     from kbweb.server import ROUTE_CAPS, switched_off  # runtime: server imports ui at load
 
     p = getattr(request.state, "principal", None)
     return {
         "signed_in": p is not None,
+        "logout_csrf": auth.issue_csrf(request.state.identity) if p is not None else "",
         "is_owner": p is not None and p.is_owner,
         # Chrome-only tier line (UX refactor): the principal's OWN role label and
         # the count of projects IT can read — both already surfaced verbatim on

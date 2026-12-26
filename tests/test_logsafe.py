@@ -228,7 +228,8 @@ def test_a_long_message_is_cut_and_nothing_past_the_cap_is_emitted(installed, ca
     assert "ya29." not in line and "chars dropped by kbcore.logsafe" in line
 
 
-def test_an_oauth_code_in_a_callback_url_is_redacted(installed):
+@pytest.mark.parametrize("name", ["code", "auth", "sig"])
+def test_a_secret_in_a_callback_url_is_redacted(installed, name):
     record = logging.getLogger("uvicorn.access").makeRecord(
         "uvicorn.access",
         logging.INFO,
@@ -238,14 +239,16 @@ def test_an_oauth_code_in_a_callback_url_is_redacted(installed):
         (
             "203.0.113.9:4444",
             "GET",
-            "/auth/callback?code=4/0AX4XfWh-secretcode&state=s1",
+            f"/auth/callback?{name}=4/0AX4XfWh-secretcode&state=s1",
             "1.1",
             302,
         ),
         None,
     )
     assert "4/0AX4XfWh" not in record.args[2]
-    assert record.args[2] == "/auth/callback?code=[REDACTED:query]&state=s1", "state stays readable"
+    assert record.args[2] == f"/auth/callback?{name}=[REDACTED:query]&state=s1", (
+        "state stays readable"
+    )
 
 
 def test_a_traceback_carrying_a_secret_is_redacted(installed, caplog):

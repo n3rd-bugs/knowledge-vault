@@ -62,6 +62,24 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "an API key in a sentence": ("The API key: %s works for the test box.", API, "credential"),
     "a secret key in .env": ("APP_SECRET_KEY=%s", fake("x", 24), "credential"),
     "a secret key base": ("SECRET_KEY_BASE=%s", fake("r", 64, HEX), "credential"),
+    "Wi-Fi": ('#define WIFI_PASS "%s"', "abcdef", "credential"),
+    "Arduino secret": ('#define SECRET_PASS "%s"', PW, "credential"),
+    "MQTT": ('#define MQTT_PASS\t"%s"', PW, "credential"),
+    "station": ('#define STAPSK "%s"', PW, "credential"),
+    "Blynk": ('#define BLYNK_AUTH_TOKEN "%s"', PW, "credential"),
+    "API key": ('#define API_KEY "%s"', PW, "credential"),
+    "device": ('#define DEVICE_SECRET "%s"', PW, "credential"),
+    "Wi-Fi pointer": ('static const char *PSK = "%s";', PW, "credential"),
+    "char array": ('char pass[] = "%s";', PW, "credential"),
+    "char pointer": ('constexpr const char* AUTH = "%s";', PW, "credential"),
+    "Arduino String": ('static String WIFI_PASSWORD = "%s";', "a b cd", "credential"),
+    "password with spaces": ('DB_PASSWORD="%s"', "Xk4 mP9qLw2zz 99", "credential"),
+    "a word list": ('password: "%s"', "correct horse 9 battery", "credential"),
+    "a word list in JSON": ('{"password": "%s"}', "correct horse battery staple", "credential"),
+    "password in JSON": ('{"password": "%s", "port": 12}', "Sommer 2024 Garten!", "credential"),
+    "passwd": ('passwd: "%s", user="keep"', r"abc \"def\" 42", "credential"),
+    "passphrase with spaces": ('passphrase: "%s"', "blue horse 42 battery", "credential"),
+    "sshpass with spaces": ("sshpass -p '%s' ssh acme", "blue horse 42", "credential"),
     "SMTP_PASS in .env": ("SMTP_PASS=%s", PW, "credential"),
     "DB_PWD in .env": ("DB_PWD='%s'", PW, "credential"),
     "another key in .env": ("APP_KEY=%s", "base64:" + fake("k", 43) + "=", "credential"),
@@ -77,6 +95,21 @@ FORMS: dict[str, tuple[str, str, str]] = {
     "GitHub fine-grained": ("%s", "github" + "_pat_" + fake("j", 70), "github_token"),
     "GitLab": ("%s", "gl" + "pat-" + fake("l", 20), "gitlab_token"),
     "Slack": ("%s", "xo" + "xb-" + fake("m", 12, "123456789") + "-" + fake("n", 24), "slack_token"),
+    "Teams webhook": (
+        "https://acme.webhook.office.com/webhookb2/%s",
+        f"{fake('j', 36)}@{fake('a', 36)}/IncomingWebhook/{API}/{fake('b', 36)}",
+        "webhook",
+    ),
+    "Hugging Face": ("%s", "hf_" + fake("h", 34), "huggingface_token"),
+    "npm": ("%s", "npm_" + fake("n", 36), "npm_token"),
+    "PyPI": ("%s", "pypi-" + fake("p", 60), "pypi_token"),
+    "Tailscale": ("%s", "tskey-auth-" + fake("a", 40), "tailscale_token"),
+    "Stripe test": ("%s", "sk_test_" + fake("k", 24), "stripe_key"),
+    "Stripe webhook": ("%s", "whsec_" + fake("w", 32), "stripe_key"),
+    "Slack app": ("%s", "xapp-1-" + fake("a", 40), "slack_token"),
+    "DigitalOcean": ("%s", "dop_v1_" + fake("d", 64, HEX), "digitalocean_token"),
+    "SendGrid": ("%s", "SG." + fake("s", 22) + "." + fake("t", 43), "sendgrid_token"),
+    "AWS temporary": ("%s", "ASIA" + fake("a", 16, UPPER), "aws_key"),
     "Slack webhook": (
         "https://hooks.slack.com/services/%s",
         f"T{fake('T', 9, UPPER)}/B{fake('B', 10, UPPER)}/{fake('w', 24)}",
@@ -273,6 +306,8 @@ def test_every_form_is_removed_and_counted_once(name):
     clean, found = scrub(text)
     assert secret not in clean
     assert found == {label: 1}
+    if " " in secret:
+        assert clean == text.replace(secret, f"[REDACTED:{label}]")
     before, after = template.split("%s")
     assert clean.startswith("before") and clean.endswith(f"{after} after"), clean
     assert scrub(clean) == (clean, {}), "a second pass must find nothing, or counts would lie"
@@ -436,6 +471,20 @@ def test_the_documents_of_this_repository_keep_their_shape():
 
 LEFT_ALONE = [
     # code
+    'It needs a new token: kb_setup(project="acme") in a session.',
+    "connect(password=getpass())",
+    '#define WIFI_SSID "example42"',
+    '#define PUBLIC_KEY "example42"',
+    '#define PASS_COUNT "example42"',
+    '#define PSK "short"',
+    '#define SECRET_PASS "your-password"',
+    'String password = "changeme";',
+    'char auth[] = "<your token>";',
+    'String password = "<password goes here>";',
+    'char pass[] = "xxxx";',
+    'char *token = "";',
+    "https://acme.webhook.office.com/home",
+    "npm_config_registry hf_model pypi-package",
     "token = mint_token()",
     "token = principals.create_principal(",
     'token = payload.get("access_token")',
@@ -466,6 +515,7 @@ LEFT_ALONE = [
     'KB_TOKEN="$PROJ_TOKEN"',
     'TOKEN="${KB_TOKEN:-${KB_ENROL_CODE:-}}"',
     'KB_TOKEN=$(grep -m1 token "$CFG")',
+    "grep '^DB_PASSWORD=' $A/.env > $B/.env; grep '^DB_HOST=' $A/.env >> $B/.env",
     "POSTGRES_PASSWORD: ${KB_DB_PASSWORD}",
     'curl -u "$NTFY_USER:$NTFY_PASSWORD" https://ntfy.example.com',
     "git clone https://x-access-token:${GITHUB_TOKEN}@github.com/acme/app",
@@ -665,6 +715,14 @@ def test_a_text_that_was_masked_on_reading_is_stored_with_the_ordinary_marker():
 # --- speed ------------------------------------------------------------------------------
 
 SLOW = [
+    '#define WIFI_PASS "',
+    'char *auth = "a a ',
+    'String PSK = "x',
+    r"passwd: \"a ",
+    "sshpass -p 'a ",
+    'token=kb_setup(project="',
+    "webhook.office.com/webhookb2/",
+    "hf_x npm_x pypi-x tskey-x sk_test_x whsec_x xapp-x dop_v1_x SG.x.x ASIA1 ",
     "token",
     'password: "',
     "api_key=a.",

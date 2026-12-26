@@ -217,8 +217,10 @@ the queue **is** the checkpoint.
 
 Items are immutable — corrections go through `supersede()`, automation only
 flips `status`, nothing is ever deleted (that rule recovered 114 MB once). Trust
-lives on sources: `verified` (human) vs `unverified` (machine). Documents, and the
-pieces of conversation that items were taken from, are archived on disk and pushed offsite nightly
+lives on sources. Verified means saved by the owner or a session using the owner's key,
+or later confirmed by the owner (no proof a person read it). Unverified means nobody
+confirmed it. Documents, and the pieces of conversation that items were taken from,
+are archived on disk and pushed offsite nightly
 (age-encrypted, by the 00:30 backup; the one after the pass stays on the server), so a better
 pipeline can read them again later. The full transcripts are in the queue's rows only.
 

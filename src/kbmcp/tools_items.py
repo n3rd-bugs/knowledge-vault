@@ -55,7 +55,7 @@ def kb_supersede(
     new_item_id (an existing active item takes over). Always give the reason.
     With new_body the replacement keeps the OLD TITLE unless you pass title: pass
     one whenever the old title states the claim you correct, because search shows
-    it first. The reply names title and project of both items.
+    it first. The reply shows title, project and trust for both items.
     valid_from/valid_to (optional, ISO-8601, new_body path only) set the
     replacement's validity interval instead of inheriting the old item's; when a
     new valid_from is supplied the old fact's still-open window is closed at it.
@@ -108,8 +108,9 @@ def kb_timeline(
     inclusive. Returns the most recent `limit` items (500 at most) in ascending
     order. Unfiltered, most of them are what a model extracted in the last
     nights. For the project's history pass types, e.g. ["decision", "gotcha"],
-    or trust: "verified" (a person saved or confirmed it) or "unverified"
-    (nobody has reviewed it yet; an answer of the owner is marked as one)."""
+    or trust: "verified" or "unverified". Verified means saved by the owner or a session
+    using the owner's key, or later confirmed by the owner (no proof a person read it).
+    Unverified means nobody confirmed it. An answer of the owner is marked as one."""
     try:
         entries = items.timeline(
             project, from_date=from_date, to_date=to_date, limit=limit, types=types, trust=trust

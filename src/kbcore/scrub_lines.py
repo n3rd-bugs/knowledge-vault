@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from kbcore.scrub import merge_redactions, scrub, scrub_value
+from kbcore.scrub import SECRET_PATTERNS, Rules, merge_redactions, scrub, scrub_value
 from kbcore.scrub_rules import PRIVATE_KEY
 from kbcore.unicode_safe import clean as without_lone_surrogates
 
@@ -21,9 +21,9 @@ _dumps = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode
 _SHORTEST = 6  # no rule matches less text than this
 
 
-def scrub_lines(text: str) -> tuple[str, dict[str, int]]:
+def scrub_lines(text: str, rules: Rules = SECRET_PATTERNS) -> tuple[str, dict[str, int]]:
     """:func:`kbcore.scrub.scrub`, but a line that was JSON before is JSON afterwards."""
-    clean, redactions = scrub(text)
+    clean, redactions = scrub(text, rules=rules)
     if clean == text:
         return clean, redactions
     before, after = text.split("\n"), clean.split("\n")
@@ -36,11 +36,11 @@ def scrub_lines(text: str) -> tuple[str, dict[str, int]]:
             continue
         found: dict[str, int] = {}
         try:
-            whole = _dumps(_scrubbed(record, found))
+            whole = _dumps(_scrubbed(record, found, rules))
         except RecursionError:  # nested a thousand deep: no message, and `new` is safe
             continue
         after[i] = without_lone_surrogates(whole) if found else old
-        _recount(redactions, scrub(old)[1], found)
+        _recount(redactions, scrub(old, rules=rules)[1], found)
     return "\n".join(after), redactions
 
 
@@ -52,26 +52,26 @@ def _parsed(line: str) -> Any:
         return None
 
 
-def _scrubbed(node: Any, found: dict[str, int], key: str = "") -> Any:
+def _scrubbed(node: Any, found: dict[str, int], rules: Rules, key: str = "") -> Any:
     """``node`` with every key and every value scrubbed. ``scrub_tree`` leaves keys and numbers
     as they are; here nothing of the original line may come through unread."""
     if isinstance(node, dict):
-        return {_text(k, found): _scrubbed(v, found, k) for k, v in node.items()}
+        return {_text(k, found, rules): _scrubbed(v, found, rules, k) for k, v in node.items()}
     if isinstance(node, list):
         texts = "\n".join(v for v in node if isinstance(v, str))
         if PRIVATE_KEY.search(texts):  # a key as a list of its lines: no line says what it is
             node = [texts, *(v for v in node if not isinstance(v, str))]
-        return [_scrubbed(v, found) for v in node]
+        return [_scrubbed(v, found, rules) for v in node]
     if isinstance(node, str):
-        return _text(node, found, key)
+        return _text(node, found, rules, key)
     if node is None or isinstance(node, bool):
         return node
-    number = _text(str(node), found)
+    number = _text(str(node), found, rules)
     return node if number == str(node) else number
 
 
-def _text(value: str, found: dict[str, int], key: str = "") -> str:
-    return value if len(value) < _SHORTEST else scrub_value(value, found, key)
+def _text(value: str, found: dict[str, int], rules: Rules, key: str = "") -> str:
+    return value if len(value) < _SHORTEST else scrub_value(value, found, key, rules=rules)
 
 
 def _recount(total: dict[str, int], wrong: dict[str, int], right: dict[str, int]) -> None:

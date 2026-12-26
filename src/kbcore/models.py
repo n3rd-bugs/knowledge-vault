@@ -224,6 +224,7 @@ class ItemRef(BaseModel):
     title: str
     type: str
     status: str
+    trust: str
     project: str = ""
 
 

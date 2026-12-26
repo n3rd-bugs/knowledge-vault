@@ -143,9 +143,10 @@ def plan(sel: RepairSelector) -> ReplayPlan:
 def _plan_items(conn, p: ReplayPlan, texts: list[str]) -> None:
     """Per candidate: recalled / successor / reprocess / no quote / quote in a NEW
     row's text (raw or scrubbed) -> keep; else archive. A quote carries the markers of the
-    rules that were in force when it was stored, so the previous ones are tried too."""
+    rules that were in force when it was stored, so the earlier ones are tried too."""
     scrubbed = [scrub(t)[0] for t in texts]
-    scrubbed += [scrub(t, rules=scrub_previous.RULES)[0] for t in texts]
+    for rules in (scrub_previous.RULES, scrub_previous.OLDER):
+        scrubbed += [scrub(t, rules=rules)[0] for t in texts]
     for iid, project, quote, recalled, successor, reprocessed in conn.execute(
         _CANDIDATES_SQL, {"uri": p.uri, "w0": p.w0, "w1": p.w1}
     ).fetchall():

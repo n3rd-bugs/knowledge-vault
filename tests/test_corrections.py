@@ -233,7 +233,10 @@ def _mcp(tool: str, args: dict) -> str:
 
 
 def test_mcp_supersede_and_link_name_the_items():
-    old, bug = _api(), ingest("globex", "bug", "the client times out", "wrong port")
+    old, bug = (
+        _api(),
+        ingest("globex", "bug", "the client times out", "wrong port", trust="unverified"),
+    )
     out = _mcp(
         "kb_supersede",
         {
@@ -246,14 +249,19 @@ def test_mcp_supersede_and_link_name_the_items():
     new = get_item(old).superseded_by
     assert out.splitlines() == [
         f"item {old} superseded by {new}",
-        f"  {old}: The API listens on 8080 (gotcha, acme)",
-        f"  {new}: The API listens on 9090 (gotcha, acme)",
+        f"  {old}: The API listens on 8080 (gotcha, acme, verified)",
+        f"  {new}: The API listens on 9090 (gotcha, acme, verified)",
     ]
     out = _mcp("kb_link", {"src_item_id": new, "rel": "fixes", "dst_item_id": bug})
     assert out.splitlines() == [
         f"linked {new} -fixes-> {bug}",
-        f"  {bug}: the client times out (bug, globex)",
-        f"  {new}: The API listens on 9090 (gotcha, acme)",
+        f"  {bug}: the client times out (bug, globex, unverified)",
+        f"  {new}: The API listens on 9090 (gotcha, acme, verified)",
+    ]
+    out = _mcp("kb_supersede", {"old_id": new, "new_item_id": bug, "reason": "see bug"})
+    assert out.splitlines()[1:] == [
+        f"  {bug}: the client times out (bug, globex, unverified)",
+        f"  {new}: The API listens on 9090 (gotcha, acme, verified)",
     ]
 
 
@@ -274,7 +282,15 @@ def test_rest_supersede_takes_a_title_and_names_it(monkeypatch):
         "new_item_id": get_item(old).superseded_by,
         "title": "The API listens on 9090",
         "project": "acme",
+        "trust": "verified",
     }
+    replacement = ingest("acme", "note", "Check the port", "Try 8081", trust="unverified")
+    reply = TestClient(build_app()).post(
+        f"/api/items/{r.json()['new_item_id']}/supersede",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        json={"reason": "new port", "new_item_id": replacement},
+    )
+    assert reply.json()["trust"] == "unverified"
 
 
 def test_cli_supersede_and_link_name_the_items():
@@ -285,9 +301,9 @@ def test_cli_supersede_and_link_name_the_items():
     out = CliRunner().invoke(app, argv)
     new = get_item(old).superseded_by
     assert out.exit_code == 0 and get_item(new).title == "Port 9090"
-    assert f"  {new}: Port 9090 (gotcha, acme)" in out.output.splitlines()
+    assert f"  {new}: Port 9090 (gotcha, acme, verified)" in out.output.splitlines()
     out = CliRunner().invoke(app, ["link", str(new), "derived_from", str(old)])
-    assert f"  {old}: The API listens on 8080 (gotcha, acme)" in out.output.splitlines()
+    assert f"  {old}: The API listens on 8080 (gotcha, acme, verified)" in out.output.splitlines()
 
 
 def test_the_web_form_proposes_a_title(monkeypatch):

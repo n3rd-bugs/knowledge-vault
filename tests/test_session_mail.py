@@ -418,6 +418,21 @@ def test_a_limit_of_zero_switches_sending_off_including_urgent_mail(trader, monk
                 _send("trader/pc", urgent=urgent)
 
 
+@pytest.mark.parametrize(
+    ("subject", "body", "where"),
+    [
+        ("ok", "text\nprivate password=hunter42", "body line 2"),
+        ("private password=hunter42", "ok", "subject line 1"),
+        ("ok", "text\npassword:\n  hunter42", "body line 3"),
+    ],
+)
+def test_a_mail_refusal_names_the_field_and_line_only(subject, body, where):
+    with pytest.raises(InvalidOperation) as err:
+        mail.check_text(subject, body)
+    assert where in str(err.value) and "credential" in str(err.value)
+    assert "hunter42" not in str(err.value) and "private" not in str(err.value)
+
+
 def test_a_message_with_a_credential_is_refused_and_never_echoed(trader):
     secret = "ghp_" + "0" * 36
     with as_("trader@server"):

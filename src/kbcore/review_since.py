@@ -57,3 +57,25 @@ def resolved_pairs(since: datetime | None) -> list[list[int]]:
             {"kind": RESOLVED_KIND, "since": since},
         ).fetchall()
     return [list(pair) for pair in rows]
+
+
+def unverified_replacements(since: datetime | None) -> list[list[int]]:
+    """Pairs of verified old item and unverified replacement. A link alone retires nothing."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT r.dst_id, r.src_id
+            FROM relations r
+            JOIN items old ON old.id = r.dst_id AND old.superseded_by = r.src_id
+            JOIN items replacement ON replacement.id = r.src_id
+            LEFT JOIN sources original ON original.id = old.source_id
+            JOIN sources current_source ON current_source.id = replacement.source_id
+            WHERE r.rel = 'supersedes' AND r.src_kind = 'item' AND r.dst_kind = 'item'
+              AND COALESCE(original.trust, 'verified') = 'verified'
+              AND current_source.trust = 'unverified'
+              AND (%(since)s::timestamptz IS NULL OR r.created_at > %(since)s)
+            ORDER BY r.created_at, r.id
+            """,
+            {"since": since},
+        ).fetchall()
+    return [list(pair) for pair in rows]

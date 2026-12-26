@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import re
 
+from kbcore import scrub_literals
+
 _Q = r"\\{0,7}[\"'`]"  # a quote; escaped, and once more for each JSON text inside another
 _NO = r"\s\x00-\x1f"  # what no value holds: a blank, a line break, a control character
 _V = rf"[^{_NO}\"'`\\]"  # what a value is made of when no quote stands around it
@@ -103,7 +105,7 @@ _NOT_A_SECRET = rf"""(?! (?: \d{{8,12}} )? {_DONE}               # also behind t
   | [a-z]{{1,20}} (?: Token | Secret | Password | Key ) s? {_CLOSE}    # accessToken
   | (?i: string | bytes | object | number | boolean | true | false | none | null | undefined
       | optional | required ) (?![\w-])
-)"""
+{scrub_literals.EXCEPTIONS})"""
 # What a password has and a word has not: a digit, or two special characters.
 _NO_WORD = rf"""(?: (?= (?: (?!\d) {_ANY} ){{0,63}} \d )
                 | (?= (?: (?: (?![!@\#$%^&*+=?~]) {_ANY} ){{0,30}} [!@\#$%^&*+=?~] ){{2}} ) )"""
@@ -179,6 +181,9 @@ SELECTION = _rule(
     """
 )
 
+_ARG = rf"(?: {_B}++ (?!-p) (?: [^{_NO};|&\\]++ | {_Q} ){{1,9}}+ )"
+LITERALS = scrub_literals.rules(_SLASH, _B, _ARG)
+
 # Order matters: exact token shapes first, the loose forms last, so that `token=ghp_…` is
 # labelled as a GitHub token. One label may have several rules.
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -189,6 +194,7 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     # A working bearer for an hour wherever a copy lands. It runs BEFORE the short shapes: a
     # token that contains "tk_" + 8 characters was split by the ntfy rule otherwise.
     ("google_access_token", re.compile(r"ya29\.[A-Za-z0-9_\-.]{20,}")),
+    *LITERALS,
     ("aws_key", re.compile(r"AKIA[0-9A-Z]{16}")),
     ("github_token", re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}")),
     ("github_token", re.compile(r"github_pat_[A-Za-z0-9_]{40,}")),
@@ -416,7 +422,6 @@ SECRET_PATTERNS += [
 ]
 # Commands, `.netrc` and SQL. Each is a rule of its own, because a rule that begins with fixed
 # letters is ten times faster than one that has a choice there.
-_ARG = rf"(?: {_B}++ (?!-p) (?: [^{_NO};|&\\]++ | {_Q} ){{1,9}}+ )"
 _SPACE = rf"(?: {_B} | {_BREAK} )++"
 SECRET_PATTERNS += [
     # `-p 8080:8080` belongs to `docker run --name login`, and `&` begins an entity of HTML.

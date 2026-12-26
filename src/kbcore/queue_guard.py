@@ -177,8 +177,8 @@ def probe(
     """Appendix F step 2 in order: (a) cross-project prior, (b) mined twin anywhere,
     (c) same-principal hash-xsession (gated). The hit and its ledger kind, or None.
 
-    ``hashes`` is the chunk's own hash, then the one that the previous scrub rules gave it
-    (:mod:`kbcore.scrub_previous`). Under that one a row of the SAME project is a hit too,
+    ``hashes`` is the chunk's own hash, then those that earlier scrub rules gave it
+    (:mod:`kbcore.scrub_previous`). Under these a row of the SAME project is a hit too,
     because the UNIQUE key no longer sees it. A row that failed for good is not: the new row
     is then its second chance, as a re-arm would be.
     """

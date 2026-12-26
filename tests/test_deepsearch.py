@@ -174,6 +174,18 @@ def test_conflicts_passed_to_synthesize(corpus, monkeypatch):
 # --- surfaces: CLI + MCP -------------------------------------------------------------
 
 
+def test_deep_search_names_the_saved_item_before_the_report():
+    from kbcore.models import DeepSearchResult
+    from kbcore.render import render_deep_search
+
+    result = DeepSearchResult(
+        question="q", queries=["a\n\nb"], report="text\n(not saved)", item_id=7
+    )
+    head, _, body = render_deep_search(result).partition("\n\n")
+    assert "queries: a b" in head and "(saved as item 7)" in head
+    assert body == result.report
+
+
 def test_cli_deep_search_smoke(corpus):
     from typer.testing import CliRunner
 

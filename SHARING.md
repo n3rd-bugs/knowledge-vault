@@ -287,9 +287,11 @@ kb principal grant alice acme-infra
 kb principal list
 ```
 
-A share shows every active note of the project. A model took most of them from your sessions, and
-nobody has reviewed those: they are marked `unverified`. The line of the session that such a note
-rests on is shown to you and to principals with the role `reviewer`, not to a reader.
+A share shows every active note of the project. A model took most of them from your sessions.
+Verified means saved by the owner or a session using the owner's key, or later confirmed by the
+owner (no proof a person read it). Unverified means nobody confirmed it.
+The line of the session that such a note rests on is shown to you and to principals with the role
+`reviewer`, not to a reader.
 
 If your Google OAuth app is still in **Testing** status, also add
 `alice@gmail.com` as a test user in the Google Cloud console — see §6.

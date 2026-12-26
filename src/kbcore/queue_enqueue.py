@@ -200,9 +200,9 @@ def enqueue(
     meta["submitted_by"] = principal
     if redactions:
         meta["redactions"] = redactions
-    # Both hashes the chunk may be stored under (its own, and the one from before the scrub
-    # rules changed), taken before a connection is held.
-    hashes = (content_hash, scrub_previous.content_hash(content)) if guarded_uri else ()
+    # All hashes the chunk may be stored under (its own, and those from before the scrub rules
+    # changed), taken before a connection is held.
+    hashes = (content_hash, *scrub_previous.content_hashes(content)) if guarded_uri else ()
     state = session_state.arriving(kind, uri, clean)
 
     with transaction() as conn:

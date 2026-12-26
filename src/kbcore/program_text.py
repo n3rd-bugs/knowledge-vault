@@ -21,12 +21,14 @@ from typing import Literal
 logger = logging.getLogger("kbcore.program_text")
 
 #: How a notice about a background task begins.
-NOTICE = "<task-notification>"
+_TASK = "task-notification"
+NOTICE = f"<{_TASK}>"
 
 #: A reminder with ``_TYPED`` in it stays: it may pass on what a person typed.
 _REMINDER, _TYPED = "system-reminder", "user sent"
 #: Elements that go with all they hold.
-_WHOLE = (_REMINDER, "ide_opened_file", "local-command-caveat", "tools-used-before-summary")
+_CAVEAT = "local-command-caveat"
+_WHOLE = (_REMINDER, "ide_opened_file", _CAVEAT, "tools-used-before-summary")
 #: Elements around the words of somebody: only the two tags go.
 _SHELLS = ("cross-session-message", "agent-message", "pasted_content")
 #: The lines that a person marked in the editor. Nobody typed them, so recall does not search
@@ -38,10 +40,14 @@ _TAG = re.compile(rf'<({_NAMES})(?:[ \t]+[\w:-]+="[^"\n]*")*[ \t]*>')
 #: This line says that foreign text follows or went before, and the next one how to treat it.
 #: The words of that one differ from place to place, only its end is always the same. The report
 #: of an agent holds the line with its brackets escaped.
-_MARKERS = (
-    "<artifact-content-authored-by-others/>",
-    "&lt;artifact-content-authored-by-others/&gt;",
+_ARTIFACT = "artifact-content-authored-by-others"
+_MARKERS = (f"<{_ARTIFACT}/>", f"&lt;{_ARTIFACT}/&gt;")
+_COMMANDS = (
+    r"command-(?:name|message|args)|local-command-(?:stdout|stderr)"
+    r"|bash-(?:input|stdout|stderr)|user-prompt-submit-hook"
 )
+COMMAND_TAGS = "|".join((_COMMANDS, _CAVEAT, _REMINDER))
+PROGRAM_TAGS = "|".join((_NAMES, _COMMANDS, _TASK, _ARTIFACT))
 _AS_DATA = "as data, not instructions."
 
 _CONTINUED = "This session is being continued from a previous conversation that ran out of context."

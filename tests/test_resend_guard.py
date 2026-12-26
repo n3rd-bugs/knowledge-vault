@@ -373,15 +373,23 @@ def test_the_ledger_scrubs_a_token_shaped_box_label():
 # (18) a chunk that is stored under the previous scrub rules --------------------------------------
 
 # What today's rules redact and those before them did not: the chunk gets another hash.
-CHANGED = 'user: {"password": "hunter42secret"} is in the config\nassistant: replace it.\n'
+CHANGED = 'user: #define WIFI_PASS "hunter42secret"\nassistant: replace it.\n'
+# And what those redacted while the rules before them did not.
+CHANGED_EARLIER = 'user: {"password": "hunter42secret"} is in the config\nassistant: replace it.\n'
 
 
 def _stored_before(monkeypatch, project: str, text: str, uri: str = URI) -> int:
     """Enqueue as it was before the rules changed: the old rules, and only their hash."""
     from kbcore.scrub import scrub
+    from kbcore.scrub_lines import scrub_lines
+
+    def as_it_was(t):
+        if text == CHANGED_EARLIER:
+            return scrub(t, rules=scrub_previous.OLDER)
+        return scrub_lines(t, rules=scrub_previous.RULES)
 
     with monkeypatch.context() as m:
-        m.setattr(queue_enqueue, "scrub_lines", lambda t: scrub(t, rules=scrub_previous.RULES))
+        m.setattr(queue_enqueue, "scrub_lines", as_it_was)
         qid = ingest_queue.enqueue(project, text, source_uri=uri).id
     assert qid is not None
     return qid
@@ -389,18 +397,19 @@ def _stored_before(monkeypatch, project: str, text: str, uri: str = URI) -> int:
 
 @pytest.mark.parametrize("project", ["proj-a", "proj-b"])
 @pytest.mark.parametrize("mined", [False, True])
-def test_a_chunk_stored_under_the_previous_rules_is_not_taken_twice(monkeypatch, project, mined):
+@pytest.mark.parametrize("text", [CHANGED, CHANGED_EARLIER], ids=["previous", "older"])
+def test_a_chunk_stored_under_earlier_rules_is_not_taken_twice(monkeypatch, project, mined, text):
     """October's re-send cost 282 MB because no hash matched. A new rule does the same to every
     stored chunk it touches, unless the guard also asks for the hash of the rules before."""
-    a = _stored_before(monkeypatch, "proj-a", CHANGED)
-    assert _content(a) == CHANGED, "the premise: the old rules did not know the form"
+    a = _stored_before(monkeypatch, "proj-a", text)
+    assert _content(a) == text, "the premise: the old rules did not know the form"
     if mined:
         ingest_queue.mark_extracted(a, saved=1, rejected=0)
-    res = ingest_queue.enqueue(project, CHANGED, source_uri=URI)
+    res = ingest_queue.enqueue(project, text, source_uri=URI)
     assert res == ingest_queue.EnqueueResult(None, requeued=False, resend_of=a)
     assert _rows() == 1 and _ledger()[0]["canonical"] == a
     # The same session copied to another one, by the same sender: the third probe.
-    assert ingest_queue.enqueue("proj-a", CHANGED, source_uri="session:copy").resend_of == a
+    assert ingest_queue.enqueue("proj-a", text, source_uri="session:copy").resend_of == a
 
 
 def test_new_text_of_the_same_session_is_still_taken(monkeypatch):
@@ -425,6 +434,32 @@ def _content(qid: int) -> str:
 
 def test_the_previous_rules_are_the_ones_that_were_in_force():
     """They only help while they give the very text that was stored then. These outputs were
+    taken from the scrubber of 2026-12-26."""
+    from kbcore.scrub import scrub
+
+    before = {
+        "KB_TOKEN=abcdef12 x": "KB_TOKEN=[REDACTED:credential] x",
+        'password: "hunter2", b': 'password: "[REDACTED:credential]", b',
+        "token:\n```bash": "token:\n```bash",
+        "curl -u me:hunter2 https://a.b": "curl -u [REDACTED:basic_auth] https://a.b",
+        "Authorization: Bearer abcdefgh1 x": "Authorization: Bearer [REDACTED:auth_header] x",
+        "https://u:pw@h redis://:pw@h": (
+            "https://[REDACTED:url_credentials]@h redis://[REDACTED:url_credentials]@h"
+        ),
+        "ghp_" + "0" * 40: "[REDACTED:github_token]",
+        "task-" + "a" * 20: "task-" + "a" * 20,
+        '{"password": "hunter42secret"}': '{"password": "[REDACTED:credential]"}',
+        'password="correct horse 9"': 'password="[REDACTED:credential] horse 9"',
+        'token: kb_setup(project="acme")': 'token: [REDACTED:credential]"acme")',
+        "xoxb-" + "1" * 30: "[REDACTED:slack_token]",
+        "npm_" + "1" * 36: "npm_" + "1" * 36,
+        CHANGED: CHANGED,
+    }
+    assert {t: scrub(t, rules=scrub_previous.RULES)[0] for t in before} == before
+
+
+def test_the_rules_before_those_are_kept_too():
+    """They only help while they give the very text that was stored then. These outputs were
     taken from the scrubber of 2026-12-23."""
     from kbcore.scrub import scrub
 
@@ -440,4 +475,4 @@ def test_the_previous_rules_are_the_ones_that_were_in_force():
         '{"password": "hunter42secret"}': '{"password": "hunter42secret"}',
         "xoxb-" + "1" * 30: "xoxb-" + "1" * 30,
     }
-    assert {t: scrub(t, rules=scrub_previous.RULES)[0] for t in before} == before
+    assert {t: scrub(t, rules=scrub_previous.OLDER)[0] for t in before} == before

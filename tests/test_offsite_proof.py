@@ -508,14 +508,16 @@ def test_without_a_scope_that_keeps_off_the_swap_the_key_is_not_read(small, env,
     os.close(there)
 
 
-def test_no_core_file_can_hold_the_key(small, tmp_path):
+def test_no_core_file_or_child_environment_can_hold_the_key(small, tmp_path):
     """Although the caller's shell allows them."""
     (tmp_path / "into").mkdir()
     opened = f"bash {REPO}/scripts/open_copies.sh {tmp_path}/into {small.remote}/{FILES[2]}"
     command = ["bash", "-c", f'ulimit -Sc "$(ulimit -Hc)" && {opened}']
+    small.env.update(KEY="", line="")
     subprocess.run(command, env=small.env, input=small.key, text=True, check=True)
     told = (small.stub / "tools.log").read_text()
     assert "age -d -i - " in told and set(re.findall(r"^(\d+|unlimited)$", told, re.M)) == {"0"}
+    assert small.key not in told
 
 
 # --- the key in a terminal ------------------------------------------------------------------------

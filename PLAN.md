@@ -304,6 +304,8 @@ request (§10). **Kill switch:** `docker compose stop kb-cloudflared`. The data 
 ### 6d. Encrypted copies elsewhere (optional)
 
 `scripts/offsite.sh` encrypts a finished backup with `age` and sends only the encrypted file with `rclone`.
+Drive keeps the newest `KB_OFFSITE_KEEP` of each kind. The dump, originals and settings of the newest night
+that has all three stay even when they fall outside that count.
 `scripts/archive.sh` keeps a longer series on a second disk. The private key never lies beside the encrypted
 files and never in git. If either copy fails, the local backup is still there and the run reports the failure.
 
@@ -589,8 +591,9 @@ On weekdays it starts nothing new after noon. At the weekend it reads until the 
 `KB_DRAIN_WEEKEND_TAIL_HOURS` (10) before Monday, then does everything else once, so that the report is written and
 Monday's pass can start. A pass that begins after that hour is Monday's pass, early. Topic summaries get at most
 `KB_SUMMARY_MINUTES` (120) of a pass, those that somebody read first. It pauses on battery: while the house is cut off
-from the grid, also when the sun charges the battery meanwhile (`power_rules.py`). What is left waits for the next
-night. The report says why a step stopped early and how much it left, triage included (time limit, battery, its share of
+from the grid, also when the sun charges the battery meanwhile (`power_rules.py`). When deciding whether to pause
+or resume, it ignores readings more than two minutes ahead of the clock.
+The report says why a step stopped early and how much it left, triage included (time limit, battery, its share of
 the tail, a model that does not answer, no usable replies). Limits, models and measurements:
 [docs/DATA_FLOW.md](docs/DATA_FLOW.md).
 
@@ -706,7 +709,7 @@ named, replaced, linked or rejected a note or took a word from it.
 | `kb-backup.timer` | 00:30 | Database and originals; keeps 14 days and 8 weeks |
 | `kb-consolidate.timer` | 00:45 | The nightly pass, then a fresh backup on this disk only |
 | `kb-consolidate-boot.timer` | after a start | Catches up when a night was cut off |
-| `kb-ac-restore.timer` | every 5 minutes, enabled by hand | Resumes a night that paused on battery; after the weekday deadline it leaves the rest to the next night |
+| `kb-ac-restore.timer` | every 5 minutes, enabled by hand | Resumes a night that paused on battery up to three times. The count resets after 12 hours without a change. After the weekday deadline the rest waits for the next night |
 | `kb-boot-check`, `kb-notify-fail@` | on an event | Report an unclean shutdown or a failed unit |
 | `kb-restore-test.timer` | monthly, off by default | Restores the newest backup into a throwaway container |
 | `kb-cloudflared-refresh.timer` | monthly, off by default | Updates the tunnel |
@@ -721,12 +724,14 @@ server, and the key of the settings copy as long as that is another one.
 
 The nightly backup also keeps the settings, encrypted (`kb-secrets-<date>.tar.age`), everywhere the dumps go:
 the backups folder, the archive disk and the offsite copy. It holds the files that `KB_SETTINGS_BACKUP_PATHS` lists
-(by default `.env`, the other `*.env` files, the key that signs the session hooks and the private eval files), the ntfy
-user database and the MCP sign-in store; a `.members` file beside it lists names and sizes only. The key is
+(by default `.env`, the other `*.env` files and the private eval files), the ntfy user database and the MCP sign-in store.
+It also holds `hook-release.key` and the key named by `KB_HOOK_SIGNING_KEY` if its path is relative and stays inside
+the repository. A `.members` file beside the copy lists names and sizes only. The encryption key is
 `KB_SECRETS_RECIPIENT` in `.env` itself, never the one the web UI may write; without it the copy is skipped with a
 warning. No plain copy is written, and the private key is not on the server. Step 9 of `docs/INSTALL.md` says how to
 restore.
 
+The count beside the originals comes from the finished archive, leaving out `.uploads` and `.session-locks`.
 Nothing deletes items, chunks, relations or stored originals, so a backup that holds fewer of them than the newest
 earlier one is a loss. It is kept as `*.suspect`, the run fails, and nothing is pruned, archived or pushed; the status
 file and the morning push say what fell. The night adds rows and could hide a loss, so every later backup is a suspect
@@ -792,8 +797,9 @@ are the kernel's (`bwrap`), so they hold whatever a setting says.
 
 `make trial` makes a running copy of the vault from a backup and throws it away again. The dump is loaded into a
 container of its own that has no network; REST, MCP and the web page run in the box, with the code of any work tree
-(`--tree`), its migrations included. Settings are taken over, apart from names that end in `TOKEN`, `PASSWORD`,
-`SECRET`, `KEY`, `URL` or `DIR`. The trial compares the counts with the backup, asks the copy, holds the search test
+(`--tree`), its migrations included. The trial leaves out the tree's top-level `.env` and writes a file of its own.
+Settings are taken over, apart from names that end in `TOKEN`, `PASSWORD`, `SECRET`, `KEY`, `URL` or `DIR`.
+The trial compares the counts with the backup, asks the copy, holds the search test
 against the newest nightly report inside it, and adds a line to `~/kb/trial/log.txt`: commit, backup, minutes until
 the first search was answered, verdict. While the pass or a backup runs, the copy gets no model server, and a short
 pass in it (`--night`) is refused; so it is when the real one could begin before it ends.
@@ -803,8 +809,8 @@ over ssh or is asked for in the terminal. The script fetches the three copies of
 opens them, makes a trial from nothing else, and writes the result into `restore-drill.json`, where the morning push
 finds it. The trial asks the model servers of this server, whatever the settings copy names. A copy that does not open
 or lacks a file, and a vault that does not answer, are a failed drill; another key changes nothing. The key goes through
-pipes only: it is in no file, argument, output or swap (without a systemd scope that keeps off the swap, the script
-stops before it reads the key). What it opened, the settings among it, lies in `~/kb/trial/proof` only while it runs;
+pipes only. It is in no file, argument, child process environment, output or swap. Without a systemd scope that keeps
+off the swap, the script stops before it reads the key. What it opened lies in `~/kb/trial/proof` only while it runs;
 after a power cut `--clean` takes it away. A local drill that follows keeps the date of the last proof, and that of a
 proof which has failed since: that one is an alert once a week, until a proof succeeds. With `KB_OFFSITE_PROOF_DAYS`
 above 0, the push of the weekly day asks for the key when the last proof is older, or when there is none.

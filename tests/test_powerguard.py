@@ -180,6 +180,22 @@ def test_the_filter_is_applied_before_the_window_is_cut(tmp_path, monkeypatch):
     assert powerguard.grid_state() == "grid" and powerguard._on_battery() is False
 
 
+@pytest.mark.parametrize(
+    ("readings", "state"),
+    [
+        ([(1, 60 * i, 0.0, GRID) for i in range(5)], "battery"),
+        ([(1, -120, 230.0, GRID)], "grid"),
+        ([], "unknown"),
+    ],
+)
+def test_future_readings_do_not_fill_the_window(tmp_path, monkeypatch, readings, state):
+    future = [(1, -3600 + i * 60, 230.0, GRID) for i in range(5)]
+    _use(monkeypatch, tmp_path, future + readings)
+    assert powerguard.grid_state() == state
+    assert powerguard._on_battery() is (state == "battery")
+    assert len(powerguard._grid_rows()) == len(readings)
+
+
 def test_a_stale_battery_inverter_is_unknown_even_with_a_fresh_second_inverter(
     tmp_path, monkeypatch, caplog
 ):

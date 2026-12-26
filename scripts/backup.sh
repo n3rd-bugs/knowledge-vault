@@ -10,9 +10,9 @@
 #
 # Archive tier (owner decision 2026-11-29, opt-in via KB_ARCHIVE_DIR): the nightly
 # run and the --local-only boot run copy the new dump and raw archive to a local
-# backup disk with long retention (scripts/archive.sh), because Google Drive now
-# keeps only the newest KB_OFFSITE_KEEP. An archive failure never touches the
-# local backup. It fails the run at the end, after the offsite push has still run.
+# backup disk with long retention (scripts/archive.sh), because Google Drive
+# keeps a short history. An archive failure leaves the local backup intact and
+# fails the run at the end, after the offsite push has still run.
 #
 # --no-archive: skip the archive tier. kb-consolidate.service's post-drain backup
 # passes it together with --local-only: a failed copy or upload there must not fail
@@ -220,13 +220,13 @@ if [[ -d "${KB_RAW}" ]]; then
   # -C so paths are relative to KB_RAW (portable restore); zstd via tar's filter.
   tar -C "${KB_RAW}" -cf - . | zstd -9 -q -o "${RAW_OUT}.tmp" -f
   chmod 600 "${RAW_OUT}.tmp"
-  # Same integrity gate as the dump (ops-6): a bad raw archive fails the unit.
-  if ! zstd -t -q "${RAW_OUT}.tmp"; then
-    echo "backup.sh: FAILED — ${RAW_OUT}.tmp did not pass the zstd integrity check" >&2
+  # Count during the integrity check. The live folder may already hold new originals.
+  if ! raw_files="$(zstd -dc "${RAW_OUT}.tmp" |
+    tar -tvf - --exclude=./.uploads --exclude=./.session-locks |
+    awk '/^[-h]/ { n++ } END { print n+0 }')"; then
+    echo "backup.sh: FAILED — could not count the files in ${RAW_OUT}.tmp" >&2
     exit 1
   fi
-  # Upload parts and lock files are scratch: the nightly pass sweeps old parts.
-  raw_files="$(cd "${KB_RAW}" && find . \( -path ./.uploads -o -path ./.session-locks \) -prune -o -type f -printf . | wc -c)"
   printf 'raw_files=%d\n' "${raw_files}" > "${RAW_OUT}.counts.tmp"
   settle "${RAW_OUT}" raw_files
 else

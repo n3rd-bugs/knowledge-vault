@@ -250,6 +250,28 @@ def test_raw_archive_pushes_and_prunes_as_its_own_family(tmp_path):
     ], objs
 
 
+@pytest.mark.parametrize("keep", [1, 2])
+def test_two_nights_without_settings_keep_the_newest_complete_night(tmp_path, keep):
+    _, remote, _, env = _setup(tmp_path)
+    env["KB_OFFSITE_KEEP"] = str(keep)
+    for day in ("23", "24", "25", "26", "27"):
+        names = [f"kb-2026-12-{day}.sql.zst.age", f"kb-raw-2026-12-{day}.tar.zst.age"]
+        if day not in ("25", "26"):
+            names.append(f"kb-secrets-2026-12-{day}.tar.age")
+        for name in names:
+            copy = tmp_path / name
+            copy.write_bytes(b"encrypted")
+            pushed = _run_offsite(["push", str(copy)], env, tmp_path)
+            assert pushed.returncode == 0, pushed.stderr
+
+        if day == "26":
+            assert len(list(remote.glob("*-24.*"))) == 3
+            assert len(list(remote.iterdir())) == 3 * keep + 2
+
+    assert len(list(remote.glob("*-27.*"))) == 3
+    assert len(list(remote.iterdir())) == 3 * keep
+
+
 def test_fetch_raw_selects_the_raw_family(tmp_path):
     """`fetch <dest> raw` pulls the newest raw archive; the default stays the dump."""
     dump, remote, crypto, env = _setup(tmp_path)

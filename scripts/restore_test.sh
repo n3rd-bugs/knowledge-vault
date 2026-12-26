@@ -231,7 +231,7 @@ sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
 from settings_bundle import paths
 try:
     listed = {line.rstrip("\n").split("\t", 1)[1] for line in Path(sys.argv[2]).read_text().splitlines()}
-    for name in paths():
+    for name in paths(Path(sys.argv[3])):
         if (Path(sys.argv[3]) / name).exists() and name.removeprefix("./") not in listed:
             print(f"restore_test: missing settings member: {name}", file=sys.stderr)
             sys.exit(1)

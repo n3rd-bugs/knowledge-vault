@@ -158,6 +158,19 @@ def test_a_branch_is_tried_with_its_own_migration_and_files(full, tmp_path):
 
 
 @sealed
+def test_a_tracked_env_link_cannot_redirect_the_trial_settings(rig):
+    tree = Path(rig.small_tree())
+    live = rig.settings / ".env"
+    before = live.read_bytes()
+    (tree / ".env").symlink_to(live)
+    git(tree, "add", "-f", ".env")
+    check = "test -f .env && test ! -L .env && grep '^KB_OFFSITE_ENABLED=false$' .env"
+    done = rig.run("--no-card", "--tree", str(tree), "--run", check)
+    assert live.read_bytes() == before
+    assert "KB_OFFSITE_ENABLED=false" in done.stdout.splitlines(), done.stdout + done.stderr
+
+
+@sealed
 def test_with_the_card_the_search_test_and_a_short_night_run_too(full, monkeypatch):
     """The model server is a stand-in outside; the copy reaches it through a socket only."""
     golden = full.settings / "eval" / "golden.yaml"

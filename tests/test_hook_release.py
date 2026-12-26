@@ -390,6 +390,12 @@ def checkout(shelf, monkeypatch):
     return repo
 
 
+def test_a_relative_key_path_counts_from_the_repository(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(settings, "kb_hook_signing_key", Path("keys/own.key"))
+    assert hook_release._signing_key() == Path(__file__).resolve().parents[1] / "keys/own.key"
+
+
 def test_git_overlooks_the_key_in_every_version_of_the_checkout(checkout):
     hook_release.publish()
     assert (checkout / "hook-release.key").exists()

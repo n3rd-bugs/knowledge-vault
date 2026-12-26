@@ -421,6 +421,7 @@ def test_a_file_that_is_there_already_is_kept(machine):
 # --- what stands in the script and in the guide ---------------------------------------------------
 def test_the_guide_brings_the_real_lines_back(machine):
     assert machine.rescue().returncode == 0
+    machine.stand_in("systemctl", '#!/bin/sh\necho "systemctl $*" >> "$STUB_DIR/calls"\n')
     (block,) = [block for block in BLOCKS if "go-live.env" in block]
     command = ["bash", "-euo", "pipefail", "-c", block]
     subprocess.run(command, cwd=machine.tree, env=machine.env, check=True)
@@ -428,6 +429,10 @@ def test_the_guide_brings_the_real_lines_back(machine):
     assert lines[-3:] == GO_LIVE and not set(QUIET) & set(lines)
     assert not (machine.tree / "go-live.env").exists()
     assert machine.calls() == [*ALL, "make up"]
+    assert (machine.stub / "calls").read_text().splitlines()[-2:] == [
+        "make up",
+        "systemctl --user restart kb-worker.service",
+    ]
 
 
 def test_the_script_and_the_guide_raise_the_ids_in_the_same_way():

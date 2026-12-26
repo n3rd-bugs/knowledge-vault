@@ -138,7 +138,10 @@ sys.path.insert(0, str(scripts))
 from settings_bundle import paths, runs
 
 night = datetime.fromisoformat(sys.argv[4]).replace(tzinfo=UTC).timestamp()
-due = [name for name in paths() if (home / name).exists() and (home / name).stat().st_mtime < night]
+due = [
+    name for name in paths(home)
+    if (home / name).exists() and (home / name).stat().st_mtime < night
+]
 due += [".env", *["user.db"] * runs("ntfy"), *["fastmcp"] * runs("public")]
 missing = sorted({name for name in due if not (copy / name).exists()})
 if missing:

@@ -463,7 +463,7 @@ def test_the_attempt_cap_says_so_once_then_stands_down(tmp_path):
     (state / "resume-attempts").write_text("3\n")
     first = _run(env)
     assert first.returncode == 0 and not calls.exists()
-    assert "leaving leftovers to the nightly" in first.stdout
+    assert "standing down for up to 12 hours" in first.stdout
     assert (state / "resume-attempts").read_text().strip() == "4"
     second = _run(env)
     assert (second.returncode, second.stdout) == (0, "") and not calls.exists()
@@ -550,6 +550,17 @@ def test_the_next_night_counts_its_resumes_from_one(tmp_path):
     os.utime(stamp, (later - 1000, later - 1000))
     resumed = _run(env)
     assert calls.exists() and "resume attempt 1/3" in resumed.stdout, resumed.stdout
+
+
+def test_the_count_expires_even_on_a_day_without_a_deadline(tmp_path):
+    state, calls, env = _rig(tmp_path, deadline="open")
+    _armed(state)
+    attempts = state / "resume-attempts"
+    attempts.write_text("4\n")
+    old = time.time() - 12 * 3600 - 60
+    os.utime(attempts, (old, old))
+    assert "resume attempt 1/3" in _run(env).stdout
+    assert calls.exists() and attempts.read_text() == "1\n"
 
 
 def test_after_the_deadline_nothing_starts_and_the_marker_stays(tmp_path):

@@ -16,13 +16,26 @@ DEFAULT = (
 ALWAYS = "hook-release.key"
 
 
-def paths() -> list[str]:
+def paths(root: Path = Path(".")) -> list[str]:
     values = os.environ.get("KB_SETTINGS_BACKUP_PATHS", DEFAULT).split()
     values += [] if ALWAYS in values else [ALWAYS]
     for value in values:
         path = PurePosixPath(value)
         if path.is_absolute() or ".." in path.parts or value.startswith("-") or value in (".", ""):
             raise ValueError("invalid settings backup path")
+    if key := os.environ.get("KB_HOOK_SIGNING_KEY"):
+        signer = Path(key)
+        if (
+            signer.is_absolute()
+            or key.startswith("~")
+            or ".." in signer.parts
+            or not (root / signer).resolve().is_relative_to(root.resolve())
+            or (root / signer).is_dir()
+        ):
+            print("settings backup: KB_HOOK_SIGNING_KEY is not in the bundle", file=sys.stderr)
+            values = [name for name in values if Path(name) != signer]
+        elif str(signer) not in values:
+            values.append(str(signer))
     return values
 
 
@@ -36,7 +49,7 @@ def runs(profile: str) -> bool:
 def main() -> int:
     root, sidecar = Path(sys.argv[1]), Path(sys.argv[2])
     try:
-        names = paths()
+        names = paths(root)
     except ValueError as exc:
         print(f"settings backup: {exc}", file=sys.stderr)
         return 1

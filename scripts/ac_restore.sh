@@ -33,10 +33,9 @@
 #     the boot guard only fires at boot+10; a drain must not start under a dump or an
 #     offsite push.
 #
-# ATTEMPT CAP (review #8 H10c). $KB_STATE_DIR/resume-attempts counts starts since the
-# marker was armed. After RESUME_MAX_ATTEMPTS (3) starts without the marker clearing,
-# ONE line says 'leaving leftovers to the nightly' and the trigger stands down until a
-# clean run clears the marker (the no-marker path sweeps the counter with the stamp).
+# ATTEMPT CAP. After RESUME_MAX_ATTEMPTS (3) starts without the marker clearing,
+# the trigger stands down. A weekend has no deadline to clear the count, so it
+# also expires 12 hours after the last write to resume-attempts.
 #
 # DEADLINE. The rule (time, days, weekends without one) is kbcore.drainsched's; this
 # script only asks. $KB_STATE_DIR/left-to-nightly.stamp remembers the answer past
@@ -164,7 +163,8 @@ if [[ ! -f "${STAMP}" ]]; then
   exit 0
 fi
 
-AGE="$(( $(date +%s) - $(stat -c %Y "${STAMP}") ))"
+NOW="$(date +%s)"
+AGE="$(( NOW - $(stat -c %Y "${STAMP}") ))"
 if (( AGE < GRID_DEBOUNCE_SECONDS )); then
   if [[ "${DRY_RUN}" == "1" ]]; then
     echo "ac_restore: dry-run: state=grid, stamp ${AGE}s old (< ${GRID_DEBOUNCE_SECONDS}s) — would keep waiting"
@@ -174,7 +174,7 @@ fi
 
 # ATTEMPT CAP: how many times has this marker already been resumed?
 ATTEMPTS_N=0
-if [[ -f "${ATTEMPTS}" ]]; then
+if [[ -f "${ATTEMPTS}" ]] && (( NOW - $(stat -c %Y "${ATTEMPTS}") <= 12 * 3600 )); then
   ATTEMPTS_N="$(tr -dc '0-9' < "${ATTEMPTS}")"
   ATTEMPTS_N="${ATTEMPTS_N:-0}"
 fi
@@ -182,8 +182,8 @@ if (( ATTEMPTS_N >= RESUME_MAX_ATTEMPTS )); then
   if [[ "${DRY_RUN}" == "1" ]]; then
     echo "ac_restore: dry-run: ${ATTEMPTS_N} resume start(s) without the marker clearing (cap ${RESUME_MAX_ATTEMPTS}) — would stand down"
   elif (( ATTEMPTS_N == RESUME_MAX_ATTEMPTS )); then
-    # Said ONCE: the transition writes cap+1 so every later tick stays silent.
-    echo "ac_restore: ${ATTEMPTS_N} resume starts without the pause marker clearing (cap ${RESUME_MAX_ATTEMPTS}) — leaving leftovers to the nightly; standing down until a clean run clears the marker"
+    # Write cap+1 so later ticks stay silent until the count expires.
+    echo "ac_restore: ${ATTEMPTS_N} resumes without a clean run — standing down for up to 12 hours"
     echo "$(( ATTEMPTS_N + 1 ))" > "${ATTEMPTS}"
   fi
   exit 0

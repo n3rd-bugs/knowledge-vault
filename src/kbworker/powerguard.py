@@ -92,13 +92,15 @@ def _grid_rows() -> list[Any]:
 
     path = (settings.kb_power_db or "").strip()
     with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5) as conn:
+        # After a clock correction, future readings can hide a whole outage.
+        conn.create_function("reading_age", 1, _reading_age_seconds)
         return conn.execute(
             "SELECT r.grid_voltage, r.timestamp, r.inverter_id, r.raw_data "
             "FROM monitor_inverterreading AS r "
             "JOIN monitor_inverter AS i ON i.id = r.inverter_id "
-            "WHERE i.has_battery = 1 "
+            "WHERE i.has_battery = 1 AND coalesce(reading_age(r.timestamp), 0) >= ? "
             "ORDER BY r.timestamp DESC LIMIT ?",
-            (max(1, int(settings.kb_power_window)),),
+            (-120, max(1, int(settings.kb_power_window))),
         ).fetchall()
 
 

@@ -5,7 +5,7 @@
 #   push <dump.sql.zst>   age-encrypt the dump LOCALLY (recipient =
 #                         KB_AGE_RECIPIENT public key), rclone-copy ONLY the
 #                         resulting *.age ciphertext to KB_RCLONE_REMOTE, then
-#                         prune the remote to the KB_OFFSITE_KEEP newest.
+#                         prune the remote (see prune_remote below).
 #                         The plaintext dump never leaves the box.
 #   fetch <dest-dir>      pull the newest kb-*.sql.zst.age from the remote,
 #                         decrypt with the KB_AGE_IDENTITY key file, print the
@@ -85,6 +85,7 @@ RCLONE_BIN="${KB_RCLONE_BIN:-rclone}"
 NAME_RE='^kb-[0-9]{4}-[0-9]{2}-[0-9]{2}\.sql\.zst\.age$'
 RAW_RE='^kb-raw-[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.zst\.age$'
 SETTINGS_RE='^kb-secrets-[0-9]{4}-[0-9]{2}-[0-9]{2}\.tar\.age$'
+BACKUP_RE="${NAME_RE}|${RAW_RE}|${SETTINGS_RE}"
 
 # Derive a family regex from an artifact basename by replacing its date with the
 # date pattern and anchoring +.age — e.g. kb-2026-07-18.sql.zst -> the dump
@@ -129,30 +130,49 @@ require_remote_config() {
   fi
 }
 
-# Prune the remote to the KB_OFFSITE_KEEP newest kb-*.sql.zst.age objects
-# (dates sort lexically, mirroring the local prune in backup.sh). Only objects
-# matching NAME_RE are ever deleted — anything else on the remote is untouched.
+newest_complete_night() {
+  printf '%s\n' "$1" | sort -u |
+    sed -nE "/${BACKUP_RE}/s/^[^0-9]*([0-9-]+).*/\\1/p" |
+    sort | uniq -c | awk '$1 == 3 { night = $2 } END { print night }'
+}
+
+# Keep the newest KB_OFFSITE_KEEP of this family and its file from the newest night
+# with all three copies. A run of incomplete nights must leave one night for rescue.
 prune_remote() {
   local family_re="${1:-${NAME_RE}}" pushed="$2"
-  local listing f n=1
-  listing="$("${RCLONE_BIN}" lsf --files-only "${KB_RCLONE_REMOTE}")" \
+  local listing night other
+  listing="$("${RCLONE_BIN}" lsf --files-only "${KB_RCLONE_REMOTE}" | sort -r)" \
     || die "rclone lsf failed during remote prune"
+  night="$(newest_complete_night "${listing}")"
+  prune_family "${listing}" "${night}" "${family_re}" "${pushed}"
+  # The first two uploads may have kept an extra file until this night was complete.
+  if [[ -n "${night}" && "${pushed}" == *"-${night}."* && "${pushed}" =~ ${BACKUP_RE} ]]; then
+    for other in "${NAME_RE}" "${RAW_RE}" "${SETTINGS_RE}"; do
+      [[ "${pushed}" =~ ${other} ]] || prune_family "${listing}" "${night}" "${other}"
+    done
+  fi
+}
+
+prune_family() {
+  local listing="$1" night="$2" family_re="$3" pushed="${4:-}" f n=0
+  [[ -z "${pushed}" ]] || n=1
   while IFS= read -r f; do
     [[ -n "${f}" ]] || continue
     [[ "${f}" =~ ${family_re} ]] || continue
     [[ "${f}" == "${pushed}" ]] && continue
-    n=$((n + 1))
-    if (( n > KB_OFFSITE_KEEP )); then
+    if (( n >= KB_OFFSITE_KEEP )) && [[ -z "${night}" || "${f}" != *"-${night}."* ]]; then
       "${RCLONE_BIN}" deletefile "${KB_RCLONE_REMOTE}/${f}" \
         || die "rclone deletefile ${f} failed during remote prune"
       if [[ "${f}" =~ ^kb-secrets-.*\.tar\.age$ ]] && \
-          printf '%s\n' "${listing}" | grep -Fxq -- "${f%.tar.age}.members"; then
+          grep -Fxq -- "${f%.tar.age}.members" <<< "${listing}"; then
         "${RCLONE_BIN}" deletefile "${KB_RCLONE_REMOTE}/${f%.tar.age}.members" || die "rclone delete members failed"
       fi
       log "pruned remote ${f}"
+    else
+      n=$((n + 1))
     fi
-  done < <(printf '%s\n' "${listing}" | sort -r)
-  log "remote retention: $(( n < KB_OFFSITE_KEEP ? n : KB_OFFSITE_KEEP )) object(s) kept (KB_OFFSITE_KEEP=${KB_OFFSITE_KEEP})"
+  done <<< "${listing}"
+  log "remote retention: ${n} object(s) kept (KB_OFFSITE_KEEP=${KB_OFFSITE_KEEP})"
 }
 
 cmd_push() {
@@ -192,7 +212,6 @@ cmd_push() {
   fi
   log "pushed ${name} -> ${KB_RCLONE_REMOTE}"
 
-  # Prune only THIS artifact's family (dumps and raw archives retain separately).
   prune_remote "$(family_re_for "$(basename "${dump}")")" "${name}"
 }
 
@@ -238,9 +257,7 @@ cmd_pull() {
   command -v "${RCLONE_BIN}" >/dev/null 2>&1 || die "rclone not found"
   listing="$("${RCLONE_BIN}" lsf --files-only "${KB_RCLONE_REMOTE}")" \
     || die "rclone lsf failed for ${KB_RCLONE_REMOTE}"
-  # Three files of one night, as a rescue needs them: of the last night one can be missing.
-  night="$(printf '%s\n' "${listing}" | sort -u | grep -E "${NAME_RE}|${RAW_RE}|${SETTINGS_RE}" \
-    | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | sort -r | uniq -c | awk '$1 == 3 { print $2; exit }' || true)"
+  night="$(newest_complete_night "${listing}")"
   [[ -n "${night}" ]] || die "no night has its dump, originals and settings on ${KB_RCLONE_REMOTE}"
   for name in "kb-${night}.sql.zst.age" "kb-raw-${night}.tar.zst.age" "kb-secrets-${night}.tar.age"; do
     "${RCLONE_BIN}" copy "${KB_RCLONE_REMOTE}/${name}" "${dest}" || die "rclone copy (pull) failed"

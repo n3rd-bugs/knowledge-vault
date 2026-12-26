@@ -54,6 +54,22 @@ def test_the_key_that_signs_the_hooks_is_always_in_it(tmp_path):
     assert result.returncode == 0 and "hook-release.key" in sidecar.read_text()
 
 
+@pytest.mark.parametrize("key", ["keys/agent.key", "../outside.key", "absolute", "link.key"])
+def test_the_configured_signing_key_must_be_relative_and_inside_the_repo(tmp_path, key):
+    root = tmp_path / "repo"
+    (root / "keys").mkdir(parents=True)
+    (root / "keys/agent.key").write_text("invented")
+    (tmp_path / "outside.key").write_text("outside")
+    (root / "link.key").symlink_to(tmp_path / "outside.key")
+    if key == "absolute":
+        key = str(root / "keys/agent.key")
+    result, sidecar = run_bundle(tmp_path, ".env", KB_HOOK_SIGNING_KEY=key)
+    assert result.returncode == 0
+    assert ("keys/agent.key" in sidecar.read_text()) == (key == "keys/agent.key")
+    assert b"outside" not in result.stdout
+    assert (b"KB_HOOK_SIGNING_KEY" in result.stderr) == (key != "keys/agent.key")
+
+
 def test_bundle_rejects_escaping_paths(tmp_path):
     for path in ("/absolute", "eval/../outside"):
         result, sidecar = run_bundle(tmp_path, path)

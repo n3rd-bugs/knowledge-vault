@@ -270,6 +270,7 @@ fi
 copy_tree() { # what git knows and what is new, as it lies there now; a deleted file is left out
   (cd "${TREE}" && git ls-files -z --cached --others --exclude-standard |
     while IFS= read -r -d '' file; do
+      [[ "${file}" != .env ]] || continue
       [[ ! -e "${file}" && ! -L "${file}" ]] || printf '%s\0' "${file}"
     done | tar --null -T - -cf -) | tar -xf - -C "${RUN}/home/kb/repo"
 }
@@ -334,7 +335,8 @@ EOF
     toupper($1) !~ /(TOKEN|PASSWORD|SECRET|KEY|URL|DIR)$/ && !(toupper($1) in fixed)' \
     "${RUN}/fixed.env" "${ENV_FILE}"
   cat -- "${RUN}/fixed.env"
-} > "${RUN}/home/kb/repo/.env"
+} > "${RUN}/trial.env"
+mv -T -- "${RUN}/trial.env" "${RUN}/home/kb/repo/.env"
 
 # --- does it answer? ------------------------------------------------------------------------------
 box() { # for a subshell: the box takes its place, and so it ends when this script is killed

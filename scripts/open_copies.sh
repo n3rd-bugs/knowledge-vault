@@ -59,6 +59,7 @@ fi
 
 # --- the key ---------------------------------------------------------------------------------------
 in_text() { LC_ALL=C grep -aoE 'AGE-SECRET-KEY-1[0-9A-Z]{58}' || true; }
+unset KEY line # inherited names may be exported
 if [[ -t 0 ]]; then
   trap 'stty echo' EXIT
   stty -echo

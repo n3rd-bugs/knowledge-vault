@@ -196,6 +196,20 @@ def test_a_lost_original_is_a_suspect_and_an_upload_part_is_not(night):
     assert _run(BACKUP, night["env"], "--accept-fewer").returncode == 0
 
 
+def test_an_original_that_arrives_after_tar_is_not_counted(night):
+    tar = shutil.which("tar")
+    _stub(
+        night["tmp"] / "bin",
+        "tar",
+        f'"{tar}" "$@" || exit 1\nif [[ "$1" == -C ]]; then touch "$KB_RAW/late.txt"; fi',
+    )
+    proc = _run(BACKUP, night["env"])
+    assert proc.returncode == 0, proc.stderr
+    assert (night["tmp"] / "raw/late.txt").exists()
+    (counts,) = night["backups"].glob("kb-raw-*.counts")
+    assert counts.read_text() == "raw_files=1\n"
+
+
 def test_a_missing_raw_folder_is_a_suspect(night):
     shutil.rmtree(night["tmp"] / "raw")
     proc = _run(BACKUP, night["env"], "--local-only")

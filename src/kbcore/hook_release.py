@@ -237,10 +237,15 @@ def _list(release: Release) -> str:
     )
 
 
+def _signing_key() -> Path:
+    """Where the key lies. A relative path counts from the repository, as the backup takes it."""
+    return Path(__file__).resolve().parents[2] / settings.kb_hook_signing_key.expanduser()
+
+
 def _signer_line() -> str:
     """The key to sign with, made on the first release. Machines keep the public half that they
     learned, so another key would shut every one of them out: that is never done in passing."""
-    key, known = settings.kb_hook_signing_key.expanduser(), signer()
+    key, known = _signing_key(), signer()
     _root().mkdir(parents=True, exist_ok=True)
     _keep_out_of_git(key)
     if not key.exists():
@@ -283,7 +288,7 @@ def _keep_out_of_git(key: Path) -> None:
 
 def _sign(text: bytes, signer_line: str) -> bytes:
     """The signature, checked the way a machine will check it."""
-    key = str(settings.kb_hook_signing_key.expanduser())
+    key = str(_signing_key())
     signature = _ssh_keygen("-Y", "sign", "-q", "-f", key, "-n", NAMESPACE, stdin=text)
     with tempfile.TemporaryDirectory() as tmp:
         known, sig = Path(tmp) / "known", Path(tmp) / "sig"

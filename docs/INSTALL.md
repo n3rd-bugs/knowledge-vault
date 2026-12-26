@@ -327,8 +327,8 @@ everything in `~/kb/repo`, except in 9.1.
 | `kb-secrets-DATE.tar.age` | settings files, the key that signs the hooks, ntfy users, connector sign-ins | the key to `KB_SECRETS_RECIPIENT` |
 
 They are in `~/kb/backups`, in `KB_ARCHIVE_DIR` on the backup disk, and in the folder `kb-backups` in Drive. Copy them
-into a folder of their own. Later backups delete old ones, and in Drive only the newest nights stay. Leave a file that
-ends in `.suspect` alone: something was missing already when it was made.
+into a folder of their own. Drive keeps the newest `KB_OFFSITE_KEEP` of each kind and always keeps the newest night
+with all three files. Leave a file that ends in `.suspect` alone: something was missing already when it was made.
 
 ```bash
 mkdir -m 700 ~/restore      # put the files here
@@ -536,6 +536,7 @@ Only when all of it is right, open the tunnel. Into this server: put the old val
 sed -i -E '/^(COMPOSE_PROFILES|KB_NOTIFY_URL|KB_OFFSITE_ENABLED)=/d' .env
 cat go-live.env >> .env && rm go-live.env
 make up
+systemctl --user restart kb-worker.service
 ```
 
 **The old server must never start as it was.** It has the same tunnel token, so it would get a part of all requests,

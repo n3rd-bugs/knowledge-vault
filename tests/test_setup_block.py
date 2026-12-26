@@ -361,7 +361,7 @@ def test_a_machine_with_the_key_stops_at_the_updater(tmp_path, guide):
 @pytest.mark.parametrize("name", ["README.md", "SHARING.md", "docs/INSTALL.md"])
 def test_the_guides_say_how_to_start_signed_updates(name):
     guide = (REPO / name).read_text()
-    assert "STALE HOOKS" in guide and "~/.claude/kb-trust/allowed_signers" in guide
+    assert "old hooks" in guide and "~/.claude/kb-trust/allowed_signers" in guide
     assert "`bash ~/.claude/hooks/update.sh`" in guide and "updates:  by themselves" in guide
 
 

@@ -175,9 +175,10 @@ def test_a_turn_that_asks_nothing_has_finished(pc, ollama, phone):
 
 
 def test_the_session_does_not_wait_for_the_model(pc, ollama, phone):
-    ollama.seconds = 3.0
-    assert pc.ends() < ollama.seconds
-    assert not phone.got, "the push is out before there is a note"
+    ollama.may_answer.clear()
+    pc.ends()
+    assert not phone.got, "it has returned, and the model has not answered yet"
+    ollama.may_answer.set()
     assert phone.push()[1].startswith(RESULT)
 
 
@@ -390,7 +391,9 @@ def test_one_push_when_the_second_half_comes_too_late(pc, ollama, phone):
     stub = pc.bin / "setsid"
     stub.write_text(
         "#!/usr/bin/env bash\n"
-        f'exec {shutil.which("setsid")} bash -c \'sleep 1.5; "$@"; echo $? >{came}\' late "$@"\n'
+        f"exec {shutil.which('setsid')} bash -c '"
+        'for _ in {1..400}; do [ -e "$KB_NOTE_EVENT" ] || break; sleep 0.05; done; '
+        f'"$@"; echo $? >{came}\' late "$@"\n'
     )
     stub.chmod(0o755)
     pc.ends()
@@ -415,7 +418,7 @@ def test_one_push_when_the_event_cannot_be_moved(pc, ollama, phone):
 
 def test_one_push_when_the_second_half_is_told_to_end(pc, ollama, phone):
     """Its question to the KB ends, and it says who has finished."""
-    ollama.seconds = 5.0
+    ollama.may_answer.clear()
     second = pc.home / "second"
     stub = pc.bin / "setsid"
     stub.write_text(
@@ -427,7 +430,7 @@ def test_one_push_when_the_second_half_is_told_to_end(pc, ollama, phone):
     while not ollama.asked and time.monotonic() < until:
         time.sleep(0.02)
     os.killpg(int(second.read_text()), signal.SIGTERM)
-    assert _plain(phone.push(within=3.0)), "before the model has answered"
+    assert _plain(phone.push()), "the model has not answered"
     assert pc.left_behind() == []
 
 

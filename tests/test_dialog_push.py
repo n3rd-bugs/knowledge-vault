@@ -1,7 +1,7 @@
 """The push about a dialog that nobody answers: the real script and the real endpoint.
 
 A dialog stops the session, and no event tells of it afterwards. So the hook starts a second half
-before the dialog opens; here it waits a second, not three minutes.
+before the dialog opens. That one sleeps, and here the test says when its time is over.
 """
 
 # ruff: noqa: F811 — the fixtures of other files
@@ -27,7 +27,12 @@ from tests.test_turn_note_push import Session, Web, _ask, _plain, phone  # noqa:
 GIVEN = {"questions": [QUESTION, OTHER]}
 WAITS = "Claude waits - Trader @ box"
 NOTE = "Old exports: Shall I delete the 12 old files now?\nand 1 more question"
-WAIT = 1.0
+#: In place of `sleep`. The short ones are of the push itself.
+SLEEP = """#!/usr/bin/env bash
+case "$1" in 0.* | 1) exec /bin/sleep "$1" ;; esac
+echo "$1 $PPID" >"$HOME/slept"
+for _ in {1..600}; do [ -e "$HOME/over" ] && exit 0; /bin/sleep 0.05; done
+"""
 
 
 def _result(dialog: str, said: str = "Yes") -> str:
@@ -42,11 +47,14 @@ class Asking(Session):
         super().__init__(tmp, url, phone)
         self.transcript = self.home / "s1.jsonl"
         self.transcript.write_text(_result("toolu_old") + "\n")
+        self.slept, self.over = self.home / "slept", self.home / "over"
+        (self.bin / "sleep").write_text(SLEEP)
+        (self.bin / "sleep").chmod(0o755)
 
     def asks(
         self, tool: str = ASK, given: object = None, *, where: Path | None = None, **more: object
-    ) -> float:
-        """Claude Code runs the hook, and opens the dialog once it has returned. -> seconds"""
+    ) -> None:
+        """Claude Code runs the hook, and opens the dialog once it has returned."""
         env = {k: str(v) for k, v in more.items() if k.isupper()}
         event = {
             "hook_event_name": "PreToolUse",
@@ -57,34 +65,58 @@ class Asking(Session):
             "tool_input": GIVEN if given is None else given,
             "tool_use_id": "toolu_new",
         } | {k: v for k, v in more.items() if not k.isupper()}
-        begin = time.monotonic()
         hook = subprocess.Popen(
             ["bash", str(self.hooks / "notify-complete.sh"), "PreToolUse"],
-            env=self.env(**{"KB_DIALOG_SECONDS": str(WAIT)} | env),
+            env=self.env(**env),
             cwd=self.home,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
         )
-        said = hook.communicate(json.dumps(event, ensure_ascii=False).encode(), timeout=30)
-        took = time.monotonic() - begin
+        said = hook.communicate(json.dumps(event, ensure_ascii=False).encode(), timeout=20)
         try:
             os.killpg(hook.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         assert (hook.returncode, *said) == (0, b"", b"")
         self.writes({"type": "assistant", "content": [{"type": "tool_use", "id": "toolu_new"}]})
-        return took
 
     def writes(self, record: object) -> None:
         with self.transcript.open("a") as fh:
             fh.write((record if isinstance(record, str) else json.dumps(record)) + "\n")
 
-    def hears_nothing(self, phone: Web) -> None:
-        time.sleep(WAIT + 1.2)
-        assert not phone.got
+    def second_half(self) -> tuple[int, int]:
+        """How long it is to sleep, and its process."""
+        until = time.monotonic() + 8
+        while not (self.slept.exists() and self.slept.read_text()) and time.monotonic() < until:
+            time.sleep(0.02)
+        seconds, pid = self.slept.read_text().split()
+        return int(seconds), int(pid)
+
+    def nothing_waits(self) -> bool:
+        """The hook has returned, and no second half has got the event."""
+        return self.left_behind() == [] and not self.slept.exists()
+
+    def time_is_over(self) -> None:
+        self.over.touch()
+
+    def ends_without_a_push(self, phone: Web) -> None:
+        _, pid = self.second_half()
+        self.time_is_over()
+        until = time.monotonic() + 8
+        while _runs(pid) and time.monotonic() < until:
+            time.sleep(0.02)
+        assert not _runs(pid) and not phone.got
         assert self.left_behind() == []
+
+
+def _runs(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 @pytest.fixture()
@@ -93,10 +125,11 @@ def pc(server, tmp_path, phone) -> Asking:
 
 
 def test_a_dialog_that_stays_open_is_announced_once(pc, ollama, phone):
-    assert pc.asks() < WAIT, "the dialog opens only when the hook has returned"
+    pc.asks()
     pc.writes(_result("toolu_other"))  # of a tool that ran beside it
     pc.writes({"type": "progress", "toolUseID": "toolu_new"})
-    assert not phone.got
+    assert pc.second_half()[0] == 180 and not phone.got
+    pc.time_is_over()
     assert phone.push() == (WAITS, NOTE)
     assert pc.left_behind() == [] and not ollama.asked
 
@@ -113,17 +146,18 @@ def test_a_dialog_that_stays_open_is_announced_once(pc, ollama, phone):
 def test_an_answered_dialog_is_not_announced(pc, ollama, phone, record):
     pc.asks()
     pc.writes(record)
-    pc.hears_nothing(phone)
+    pc.ends_without_a_push(phone)
 
 
 def test_a_session_that_is_gone_is_not_announced(pc, ollama, phone):
     pc.asks()
     pc.transcript.unlink()
-    pc.hears_nothing(phone)
+    pc.ends_without_a_push(phone)
 
 
 def test_a_plan_waits_as_well(pc, ollama, phone):
     pc.asks(PLAN, {"plan": "# Move the import to the new disk\n\nFirst, stop it."})
+    pc.time_is_over()
     assert phone.push() == (WAITS, "Plan to approve: Move the import to the new disk")
 
 
@@ -133,6 +167,7 @@ def test_the_turn_goes_on_behind_a_dialog(pc, ollama, phone):
     (pc.state / "turns" / "s1").write_text("1\n")
     pc.asks()
     assert (pc.state / "turns" / "s1").read_text() == "1\n"
+    pc.time_is_over()
     assert phone.push()[0] == WAITS
     pc.ends(KB_TURN_NOTE="0")
     assert _plain(phone.push())
@@ -141,29 +176,21 @@ def test_the_turn_goes_on_behind_a_dialog(pc, ollama, phone):
 @pytest.mark.parametrize(
     ("line", "seconds"),
     [
-        ("", "180"),
-        ("NTFY_DIALOG_MINUTES=20", "1200"),
-        ("NTFY_DIALOG_MINUTES=1\r", "60"),
-        ("NTFY_DIALOG_MINUTES=soon", "180"),
-        ("NTFY_DIALOG_MINUTES=0", ""),
+        ("NTFY_DIALOG_MINUTES=20", 1200),
+        ("NTFY_DIALOG_MINUTES=1\r", 60),
+        ("NTFY_DIALOG_MINUTES=soon", 180),
+        ("NTFY_DIALOG_MINUTES=0", 0),
     ],
 )
 def test_a_machine_says_how_long_a_dialog_may_stay_open(pc, ollama, phone, line, seconds):
-    slept = pc.home / "slept"
-    stub = pc.bin / "sleep"
-    stub.write_text(
-        '#!/usr/bin/env bash\ncase "$1" in 0.*) exec /bin/sleep "$1" ;; esac\n'
-        f'echo "$1" >>"{slept}"\n'
-    )
-    stub.chmod(0o755)
     with pc.notify.open("a", newline="") as fh:
         fh.write(f"{line}\n")
-    pc.asks(KB_DIALOG_SECONDS="")
+    pc.asks()
+    pc.time_is_over()
     if seconds:
-        assert phone.push() == (WAITS, NOTE)
-        assert slept.read_text().split()[0] == seconds
+        assert phone.push() == (WAITS, NOTE) and pc.second_half()[0] == seconds
     else:
-        pc.hears_nothing(phone)
+        assert pc.nothing_waits()
 
 
 @pytest.mark.parametrize(
@@ -180,11 +207,12 @@ def test_a_machine_says_how_long_a_dialog_may_stay_open(pc, ollama, phone, line,
 )
 def test_nobody_is_told_where_no_person_is_asked_or_nothing_can_be_known(pc, ollama, phone, more):
     pc.asks(**more)
-    pc.hears_nothing(phone)
+    assert pc.nothing_waits()
 
 
 def test_a_question_that_speaks_of_agents_is_announced(pc, ollama, phone):
     pc.asks(given={"questions": [{"question": 'Is "agent_id" in the event?', "header": ""}]})
+    pc.time_is_over()
     assert phone.push() == (WAITS, 'Is "agent_id" in the event?')
 
 
@@ -195,6 +223,7 @@ def test_without_the_kb_it_says_only_that_there_is_a_question(pc, ollama, phone,
     if why == "KB silent":
         monkeypatch.setattr("kbcore.config.settings.kb_turn_note_models", "")
     pc.asks(KB_TURN_NOTE="0" if why == "switched off" else "1")
+    pc.time_is_over()
     assert phone.push() == (WAITS, "An open question in the session.")
     assert pc.left_behind() == (["down"] if why == "KB away" else [])
 
@@ -204,11 +233,13 @@ def test_a_name_in_other_letters_is_in_the_text(pc, ollama, phone):
     folder.mkdir()
     (pc.state / "s1.project").write_text("trader\tcwd\n")
     pc.asks(where=folder)
+    pc.time_is_over()
     assert phone.push() == ("Claude Code", f"Claude waits - Größe @ box\n{NOTE}")
 
 
 def test_the_log_tells_a_dialog_from_the_end_of_a_turn(pc, ollama, phone):
     pc.asks()
+    pc.time_is_over()
     phone.push()
     fired, pushed = (pc.hooks / "notify.log").read_text().splitlines()
     assert re.fullmatch(r"[\d:]+ fired dialog sid=s1 proj=Trader", fired), fired

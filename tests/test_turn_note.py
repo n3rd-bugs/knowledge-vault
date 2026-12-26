@@ -42,6 +42,8 @@ class Ollama:
         self.content = json.dumps({"result": RESULT, "question": QUESTION})
         self.status = 200
         self.seconds = 0.0
+        self.may_answer = threading.Event()
+        self.may_answer.set()
         self.asked: list[dict] = []
 
     def says(self, result: object, question: object = "") -> None:
@@ -69,6 +71,7 @@ def ollama(monkeypatch) -> Iterator[Ollama]:
         def do_POST(self) -> None:  # noqa: N802
             fake.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             time.sleep(fake.seconds)
+            fake.may_answer.wait(10)
             self._send(fake.status, {"message": {"content": fake.content}})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -77,6 +80,7 @@ def ollama(monkeypatch) -> Iterator[Ollama]:
     monkeypatch.setattr(settings, "kb_turn_note_models", "big:12b, spare:14b")
     monkeypatch.setattr(turn_note.tool_calls, "note", lambda *_, **__: None)
     yield fake
+    fake.may_answer.set()
     server.shutdown()
     server.server_close()
 

@@ -15,7 +15,11 @@ it (measured on 55 real messages, 2026-12-25):
   that is lost on the way passes; to refuse a result whose nearest sentence has one more or less
   costs one right note in six, and none of the 115 of gemma4 was wrong like that.
 
-What fails that, and every message that no model reads in time, gets its own first sentence.
+What fails that, and every message that no model reads in time, gets its own first sentence. Without
+a model its last sentence is the question if it ends like one.
+
+A locked phone shows the note as well. So a line with a login in it says only that. The filter for
+secrets knows them by their form; this one also reads "the password is horsebattery".
 
 THE NIGHTLY PASS HAS THE CARD FOR HALF OF THE DAY, and the card holds one model. So a model of the
 list that is loaded already is taken before the first one, and where another one works the note does
@@ -41,13 +45,17 @@ from typing import Any
 
 import httpx
 
-from kbcore import llm_caps, tool_calls, unicode_safe
+from kbcore import llm_caps, tool_calls, typed_login, unicode_safe
 from kbcore.config import settings
 from kbcore.scrub import scrub
 
 logger = logging.getLogger("kbcore.turn_note")
 
 ASKS = "Asks: "
+#: In place of a line with a login in it, and of a question that no phone can show.
+LOGIN, LOOK = "(holds a login: see the session)", "(see the session)"
+#: Stands where code or a table was taken out, or the middle of a long message.
+GAP = "[...]"
 #: Stands in the numbers of ``kb tools``; an error there is a note without a model.
 COUNTED = "turn_note"
 #: What a phone shows of a line without a tap on it.
@@ -64,7 +72,8 @@ OWN_WORDS, WORDS_MIN = 0.5, 2
 #: So much alike are a sentence and a copy of it with a slip in it, and a statement and its copy
 #: with a question mark: "Continue?" was not copied from "I will continue when it is done."
 COPIED, COPIED_AND_ASKED = 0.8, 0.9
-#: What is compared of a sentence. Two of 1,000 times the same letter take seconds.
+#: What is compared of a sentence, and looked at for the phone. Two of 1,000 times the same letter
+#: take seconds.
 COMPARED = 300
 #: A first sentence as short as "Yes." says nothing without the next one.
 SHORT = 30
@@ -105,14 +114,20 @@ _SCHEMA = {
     "properties": {"result": {"type": "string"}, "question": {"type": "string"}},
     "required": ["result", "question"],
 }
-_CODE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+_CODE = re.compile(r"(?<!`)(`{3,}+).*?(?:\1|\Z)", re.DOTALL)
+#: `build/*` and `_line`: in there no sign is a mark.
+_INLINE = re.compile(r"(?<!`)(`++)(.+?)(?<!`)\1(?!`)")
+_KEPT = {"*": "\ue000", "_": "\ue001"}
 _LINK = re.compile(r"!?\[([^\]\n]{0,300})\]\([^)\n]{0,2000}\)")
 _BULLET = re.compile(r"\A(?:#{1,6}|[-*+]|\d{1,3}[.)])\s+")
-#: Not the star of 64*1024 or 2 * 3, and not the line of a_name.
-_MARKS = re.compile(r"`+|(?<!\w)\*+(?=\S)|(?<=\S)\*+(?!\w)|(?<!\w)_+|_+(?!\w)")
+#: Not the star of 64*1024, 2 * 3, build/* or *.py, and not the line of a_name.
+_MARKS = re.compile(
+    r"`+|(?<![\w/*])\*++(?=[^\s./])|(?<=[^\s/*])\*++(?!\w)|(?<!\w)_+|(?<!_)_++(?!\w)"
+)
 _END = re.compile(r"(?<=[.!?])\s+(?=[^a-z\s])")
 _NUMBER = re.compile(r"\d(?:[\d.,:]*\d)?")
 _THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_DATE = re.compile(r"\d{4}-\d\d-\d\d")
 _WORD = re.compile(r"[a-z0-9]{4,}")
 _BETWEEN = re.compile(r"[^a-z0-9]+")
 #: "You don't need to do anything right now." is no question, though a model once took it for one.
@@ -130,7 +145,9 @@ _ASCII = str.maketrans(
     | dict.fromkeys("✗✘❌✖", "failed")
     | {"…": "...", "→": "->", "←": "<-", "↔": "<->", "⇒": "=>", "↑": "up", "↓": "down"}
     | {"≥": ">=", "≤": "<=", "≠": "!=", "≈": "~", "±": "+/-", "×": "x", "÷": "/", "\u2044": "/"}
-    | {"€": "EUR", "£": "GBP", "‰": " per 1000", "°": " deg", "µ": "u", "\u03bc": "u"}
+    | {"€": "EUR", "£": "GBP", "₹": "Rs", "‰": " per 1000", "°": " deg", "µ": "u", "\u03bc": "u"}
+    | {"\u03a9": "Ohm", "\u0394": "delta", "δ": "delta", "π": "pi", "σ": "sigma", "λ": "lambda"}
+    | {"\u03b1": "alpha", "β": "beta", "ε": "epsilon", "η": "eta", "θ": "theta", "τ": "tau"}
     | {"ß": "ss", "ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D", "ı": "i"}
     | {"æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE"}
 )
@@ -158,36 +175,58 @@ def lines(message: str) -> list[str]:
     if len(message) > MESSAGE_MAX:  # not in the middle of a word: it may be a key
         message = message[:MESSAGE_MAX].rpartition(" ")[0]
     text = scrub(unicode_safe.clean(message))[0].strip()
-    said = sentences(text)
+    pieces = _pieces(text)
+    said = [piece for piece in pieces if piece != GAP]
     if not said:
         return []
     written = _written(text)
     tool_calls.note(COUNTED, failed=written is None)
-    result, question = written or ("", "")
-    first = _line(result) or _line(_opening(said))
-    return [line for line in (first, _line(question, ASKS)) if line]
+    result, question = written or ("", said[-1] if said[-1].endswith("?") else "")
+    first = _shown(_unmarked(result)) or _shown(_opening(pieces))
+    asks = question and (_shown(question, ASKS) or ASKS + LOOK)
+    return [line for line in (first, asks) if line]
 
 
 def sentences(text: str) -> list[str]:
     """The sentences of a message without code, tables and the marks of Markdown."""
+    return [piece for piece in _pieces(text) if piece != GAP]
+
+
+def _pieces(text: str) -> list[str]:
+    """The same, with GAP where code or a table stood."""
     found: list[str] = []
-    for raw in _LINK.sub(r"\1", _CODE.sub("\n", text)).splitlines():
+    for raw in _LINK.sub(r"\1", _CODE.sub(f"\n{GAP}\n", text)).splitlines():
         line = raw.strip()
-        if line.startswith("|") or not any(c.isalnum() for c in line):
-            continue
-        line = _MARKS.sub("", _BULLET.sub("", line)).strip()
-        found += [s for part in _END.split(line) if len(s := part.strip()) > 1]
+        if line == GAP or line.startswith("|"):
+            found += [GAP] if found[-1:] != [GAP] else []
+        elif any(c.isalnum() for c in line):
+            line = _unmarked(_BULLET.sub("", line)).strip()
+            found += [s for part in _END.split(line) if len(s := part.strip()) > 1]
     return found
 
 
-def _opening(said: list[str]) -> str:
+def _unmarked(line: str) -> str:
+    """Without the marks of Markdown. The name of a file keeps its stars and lines."""
+    line = _INLINE.sub(lambda m: m[2].translate(str.maketrans(_KEPT)), line)
+    line = _MARKS.sub("", line)
+    return line.translate(str.maketrans({kept: sign for sign, kept in _KEPT.items()}))
+
+
+def _opening(pieces: list[str]) -> str:
     """The first sentence, and behind it the next one while it says nothing alone: "Yes.", or
-    "The deploy failed with this error:" in front of a list."""
-    text = said[0]
-    for following in said[1:3]:
-        if len(text) >= SHORT and not text.endswith(":"):
+    "The deploy failed with this error:" in front of a list. What was left out between them is
+    marked: the next sentence is not what the error said."""
+    text, more = "", 2
+    for piece in pieces:
+        if not text:
+            text = piece if piece != GAP else ""
+        elif not more or (len(text) >= SHORT and not text.endswith((":", GAP))):
             break
-        text = f"{text}{'' if text[-1] in '.!?:' else ':'} {following}"
+        elif piece == GAP:
+            text += f" {GAP}"
+        else:
+            text = f"{text}{'' if text[-1] in '.!?:]' else ':'} {piece}"
+            more -= 1
     return text
 
 
@@ -225,24 +264,29 @@ def _turn() -> Iterator[None]:
 
 
 def _shortened(text: str) -> str:
-    """What the model reads of a message: a long one without its middle, in whole lines."""
+    """What the model reads of a message: a long one without its code, which would take the place
+    of the question behind it, and if need be without its middle, in whole lines."""
+    if len(text) > HEAD + TAIL:
+        text = _CODE.sub(GAP, text)
     if len(text) <= HEAD + TAIL:
         return text
     head, tail = text[:HEAD], text[-TAIL:]
     head, tail = head.rpartition("\n")[0] or head, tail.partition("\n")[2] or tail
-    return f"{head}\n[...]\n{tail}"
+    return f"{head}\n{GAP}\n{tail}"
 
 
 def _of(result: str, text: str) -> bool:
     """Whether this is a result of this message: its numbers and most of its words stand there. A
-    number counts as a whole, with or without the commas of its thousands. A word counts by its
-    beginning, because "fails" may have become "failed"."""
+    number counts as a whole, with or without the commas of its thousands: 2026-12-25, 12:15 and
+    v2.3.1 hold no 25, no 15 and no 3. A word counts by its beginning, because "fails" may have
+    become "failed"."""
     words = _WORD.findall(result.lower())
-    if len(words) < WORDS_MIN:
+    if len(words) < WORDS_MIN or not set(_DATE.findall(result)) <= set(_DATE.findall(text)):
         return False
-    plain = _THOUSANDS.sub("", text)
-    for number in _NUMBER.findall(_THOUSANDS.sub("", result)):
-        if not re.search(rf"(?<!\d){re.escape(number)}(?!\d)", plain):
+    plain = _THOUSANDS.sub("", _DATE.sub(" ", text))
+    for number in _NUMBER.findall(_THOUSANDS.sub("", _DATE.sub(" ", result))):
+        before, behind = (".,:", r"(?![.,:]\d)") if number.isdigit() else (".,", "")
+        if not re.search(rf"(?<!\d)(?<!\d[{before}]){re.escape(number)}(?!\d){behind}", plain):
             return False
     known = {w[:5] for w in _WORD.findall(text.lower())}
     return sum(w[:5] in known for w in words) >= OWN_WORDS * len(words)
@@ -327,11 +371,19 @@ def _alike(copied: str, asked: bool, said: dict[str, str]) -> str:
     return best
 
 
+def _shown(text: str, head: str = "") -> str:
+    """The line with ``text``, or that there is a login in it."""
+    text = text[:COMPARED]
+    if typed_login.without_logins("", "", text) != text:
+        return head + LOGIN
+    return _line(text, head)
+
+
 def _line(text: str, head: str = "") -> str:
     """``text`` on one line of plain ASCII, cut at a word. Windows spoils any other character on
     its way to the push server, which then refuses the whole push (KB 12885). Nothing where a
     letter or a sign would be lost that says something: what is left may say the opposite."""
-    text = _FRACTION.sub(r" \g<0>", _MARKS.sub("", text).lstrip(_TICKS))
+    text = _FRACTION.sub(r" \g<0>", text.lstrip(_TICKS))
     text = _POWER.sub(lambda m: "^" + unicodedata.normalize("NFKD", m[0]), text)
     plain = unicodedata.normalize("NFKD", text.translate(_ASCII)).translate(_ASCII)
     if any(unicodedata.category(c) in _SAYS or c == "\u0338" for c in plain if not c.isascii()):

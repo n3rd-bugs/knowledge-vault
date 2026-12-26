@@ -476,10 +476,14 @@ says how long the turn took and how much of the session the KB has. With `KB_TUR
 says in one line what came out, and in a second one what Claude asks, if it asks something; then the title says so too
 (`POST /api/mail/turn`, `turn_note.py`):
 
-- A local model reads the last message of the turn, without the secrets in it (§5.3). The question is a sentence of the
-  message, word for word, or it is left out. What came out may stand in other words, but every number and at least half
-  of the words are in the message. If not, and when no model answers within `KB_TURN_NOTE_SECONDS`, the first sentence
-  of the message stands there. A line is plain ASCII; one that would lose a word or a sign by that is left out.
+- A local model reads the last message of the turn, without the secrets in it (§5.3), and of a long one neither the code
+  nor the middle. The question is a sentence of the message, word for word, or it is left out. What came out may stand
+  in other words, but every number and at least half of the words are in the message; a piece of a date, a time or a
+  version is no number of it. If not, and when no model answers within `KB_TURN_NOTE_SECONDS`, the first sentence of the
+  message stands there. Without a model a last sentence that ends with a question mark is the question.
+- A line is plain ASCII. A result that would lose a word or a sign by that gives way to the first sentence, and a
+  question to "(see the session)". A locked phone shows the lines too: in place of one with a login in it stands only
+  that there is one, by the rules for typed answers (`typed_login.py`).
 - The first model of the list is loaded for it. The others stand in while they are on the card for something else, such
   as the nightly pass. Beside a model that is not in the list none is asked; only the embedder makes room. A note takes
   about a second of the card, and 4 seconds more when the model has to be loaded, or 16 from a cold disk.

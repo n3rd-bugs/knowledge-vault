@@ -245,6 +245,28 @@ def test_a_number_may_stand_beside_letters_and_marks(result, message):
     assert turn_note._of(result, message)
 
 
+@pytest.mark.parametrize(
+    ("result", "same"),
+    [
+        ("The nightly backup failed 25 times", False),  # the day of a date
+        ("The nightly backup failed 15 times", False),  # the minutes of a time
+        ("The nightly backup failed 3 times", False),  # of the version
+        ("The nightly backup failed 5 times", False),  # of 48.5
+        ("The nightly backup failed 48 times", False),
+        ("The nightly backup failed on 2026-12-25 at 12:15", True),
+        ("The nightly backup failed on 2026-12-24", False),
+        ("The nightly backup failed 7 times", True),  # at the end of a sentence
+        ("The nightly backup failed 14 times", True),  # in front of a comma
+    ],
+)
+def test_a_piece_of_a_date_or_of_a_time_is_no_number_of_the_message(result, same):
+    message = (
+        "The nightly backup failed on 2026-12-25 at 12:15 with v2.3.1, after 48.5 GB. It has "
+        "failed 14, not 13 times this year; last month it was 7."
+    )
+    assert turn_note._of(result, message) == same
+
+
 def test_the_words_may_change_their_ending(ollama):
     ollama.says("Copying to the second disk fails; the backups are complete")
     assert turn_note.lines(MESSAGE) == [
@@ -256,6 +278,17 @@ def test_the_words_may_change_their_ending(ollama):
 def test_an_answer_that_nobody_can_read_leaves_the_first_sentence(ollama, content):
     ollama.content = content
     assert turn_note.lines(MESSAGE) == [OPENING]
+
+
+def test_without_a_model_the_last_sentence_may_be_the_question(ollama):
+    """Of 115 real messages 4 end like that, and each of them asked its user."""
+    ollama.status = 500
+    message = f"{OPENING} It is full. {QUESTION}"
+    assert turn_note.lines(message) == [OPENING, f"Asks: {QUESTION}"]
+    assert turn_note.lines(f"{message}\n\n```\nls old/\n```") == [OPENING, f"Asks: {QUESTION}"]
+    ollama.status = 200
+    ollama.says(RESULT, "")
+    assert len(turn_note.lines(message)) == 1, "a model has read all of it"
 
 
 def test_a_model_that_fails_leaves_the_first_sentence(ollama):
@@ -367,6 +400,40 @@ def test_a_secret_reaches_neither_the_model_nor_the_phone(ollama):
     assert token not in " ".join(note) and note[0].startswith("The key")
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "The test box is up again, the password is horsebattery.",
+        "Log in as root with changeme-2 and look at the valve.",
+        "The code of the door is 4711.",
+    ],
+)
+def test_a_locked_phone_shows_no_login(ollama, said):
+    """In plain words the filter for secrets lets it pass, because a note may need it."""
+    login = "(holds a login: see the session)"
+    ollama.says(said, "")
+    assert turn_note.lines(f"{OPENING} {said}") == [login]
+    ollama.says(OPENING, said)
+    assert turn_note.lines(f"{OPENING} {said}") == [OPENING, f"Asks: {login}"]
+    ollama.status = 500
+    assert turn_note.lines(f"{said} {OPENING}") == [login]
+
+
+def test_the_question_behind_a_long_block_of_code_is_found(ollama):
+    """Cut in its middle, the block took the question with it, or gave one of its own."""
+    ask = "Shall I delete these copies as well?"
+    ollama.says("The backup ran, but the copy to the second disk failed", ask)
+    before, after = "It is full. " * 30, "They are old. " * 20
+    for lines in (70, 400):
+        code = "# Shall I run this one now?\nrm old/copy.dump\n" * lines
+        message = f"{OPENING} {before}\n\n```sh\n{code}```\n\n{after}{ask}"
+        assert turn_note.lines(message)[1:] == [f"Asks: {ask}"]
+        assert "rm old" not in ollama.asked[-1]["messages"][-1]["content"]
+    short = f"{OPENING}\n```sh\nrm old/copy.dump\n```\n{ask}"
+    turn_note.lines(short)
+    assert ollama.asked[-1]["messages"][-1]["content"] == short, "code says what was done, too"
+
+
 def test_a_long_message_is_read_at_both_ends(ollama):
     long = "The first word. " + "Something else happened here. " * 400 + "The last word."
     turn_note.lines(long)
@@ -379,9 +446,15 @@ def test_a_long_message_is_read_at_both_ends(ollama):
     ("message", "opening"),
     [
         ("Here is where we stand:\n\n| a |\n|---|\n\nAll tests are green, nothing is left open.",
-         "Here is where we stand: All tests are green, nothing is left open."),
+         "Here is where we stand: [...] All tests are green, nothing is left open."),
         ("The deploy failed with this error:\n```\nno space\n```\nThe database is untouched.",
-         "The deploy failed with this error: The database is untouched."),
+         "The deploy failed with this error: [...] The database is untouched."),
+        ("The deploy failed with this error:\n- no space\n- no time", 
+         "The deploy failed with this error: no space"),
+        ("```\nls\n```\nYes.\n\n| a |\n|---|\n| b |\n\nThe pump runs again.",
+         "Yes. [...] The pump runs again."),
+        ("The state of the four pumps this morning:\n\n| a |\n|---|\n| b |",
+         "The state of the four pumps this morning: [...]"),
         ("Yes. The pump runs again.", "Yes. The pump runs again."),
         ("**No, not yet.** The part arrives on Monday, and then I go on.",
          "No, not yet. The part arrives on Monday, and then I go on."),
@@ -395,7 +468,7 @@ def test_a_long_message_is_read_at_both_ends(ollama):
     ],
 )  # fmt: skip
 def test_the_first_sentence_says_something(message, opening):
-    assert turn_note._opening(turn_note.sentences(message)) == opening
+    assert turn_note._opening(turn_note._pieces(message)) == opening
 
 
 def test_a_line_is_short_and_plain_ascii():
@@ -416,9 +489,9 @@ def test_a_line_is_short_and_plain_ascii():
         ("Lint ✓, types ✓, tests ✗ on Windows", "Lint ok, types ok, tests failed on Windows"),
         ("✅ The tests pass 🎉", "The tests pass"),
         ("❌ Deploy", "failed Deploy"),
-        ("64*1024 bytes, 2 * 3 pumps, **so** *on*", "64*1024 bytes, 2 * 3 pumps, so on"),
         ("40 °C for €5 at Łódź", "40 degC for EUR5 at Lodz"),
-        ("__init__ of a_name", "init of a_name"),
+        ("47 kΩ or 47 k\u2126, ₹500, Δt of 3σ", "47 kOhm or 47 kOhm, Rs500, deltat of 3sigma"),
+        ("build/* and __init__.py", "build/* and __init__.py"),  # plain already
         # What is left of these would say something else, so nothing is shown.
         ("Tests pass نہیں ہوئے، صرف 3", ""),
         ("Done, but 你好 failed", ""),
@@ -431,14 +504,49 @@ def test_no_sign_that_says_something_gets_lost(text, shown):
     assert turn_note._line(text) == shown
 
 
+@pytest.mark.parametrize(
+    ("line", "plain"),
+    [
+        ("64*1024 bytes, 2 * 3 pumps, **so** *on*", "64*1024 bytes, 2 * 3 pumps, so on"),
+        ("**Done.** `make` ***ran***, _twice_ and __well__.", "Done. make ran, twice and well."),
+        ("a_name and a* b*", "a_name and a b"),
+        ("Delete `build/*` and `*_test.py`, not `__init__.py`?",
+         "Delete build/* and *_test.py, not __init__.py?"),
+        ("Delete build/* and **/*.py, or src/*.log?", "Delete build/* and **/*.py, or src/*.log?"),
+        ("``a ` b_`` and `c", "a  b_ and c"),
+    ],
+)  # fmt: skip
+def test_the_name_of_a_file_keeps_its_stars(line, plain):
+    """To delete `build/` is another question than to delete `build/*`."""
+    assert turn_note._unmarked(line) == plain
+
+
+def test_the_question_about_some_files_names_them(ollama):
+    message = f"{OPENING} Shall I delete `build/*` and keep `_old`?"
+    ollama.says(OPENING, "Shall I delete `build/*` and keep `_old`?")
+    assert turn_note.lines(message)[1] == "Asks: Shall I delete build/* and keep _old?"
+    ollama.says("The copy to the second disk failed, `build/*` is **left**", "")
+    assert turn_note.lines(message)[0] == "The copy to the second disk failed, build/* is left"
+
+
 def test_a_result_that_a_phone_cannot_show_gives_way_to_the_first_sentence(ollama):
     ollama.says("The backup ran, but the copy to the second disk ہوئے")
     assert turn_note.lines(MESSAGE) == [OPENING]
 
 
+def test_a_question_that_a_phone_cannot_show_is_told(ollama):
+    """Or the title says that Claude has finished, while it waits."""
+    asks = "Shall I delete the copies called 你好?"
+    ollama.says(RESULT, asks)
+    assert turn_note.lines(f"{MESSAGE}\n{asks}") == [RESULT, "Asks: (see the session)"]
+
+
 def test_a_monstrous_message_is_read_in_no_time(ollama):
     """Also when the model copies as much of it as it may."""
-    for piece in ("a" * 90_000, "[" * 90_000, "``` " * 30_000, "* " * 50_000, "a. " * 40_000):
+    marks = ("`" * 90_000, "a" + "_" * 90_000 + "b", "a" + "*" * 90_000 + "b", "` `` ``` " * 9_000)
+    runs = "".join("`" * n + " " for n in range(1, 340))
+    words = ("a" * 90_000, "[" * 90_000, "``` " * 30_000, "* " * 50_000, "a. " * 40_000)
+    for piece in (*words, *marks, runs):
         for copy in ("some question that nobody asked, ever?", "a" * 1_000, piece[:600]):
             ollama.says(copy, copy)
             begin = time.monotonic()

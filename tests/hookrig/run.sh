@@ -41,7 +41,7 @@ BUILD_LOG="${TMPDIR:-/tmp}/kb-hookrig-build-$RUNID.log"
 # thrash the builder — serialise just the build phase when flock is available.
 BUILD_LOCK="${TMPDIR:-/tmp}/kb-hookrig-build.lock"
 # Fake, shaped like a real bearer -- the rig must never carry a live token.
-RIG_TOKEN="kbrig_0000000000000000000000000000"
+RIG_TOKEN="kbg_0000000000000000000000000000000000000000000"
 CLEAN_IMAGE=0
 
 FILTERS=()

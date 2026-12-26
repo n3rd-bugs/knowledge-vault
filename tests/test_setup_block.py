@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 import threading
 import time
 from datetime import UTC, datetime
@@ -287,6 +288,81 @@ def test_without_a_signed_set_it_ends_with_an_error(machine, url, shelf, monkeyp
 def _guide() -> str:
     code = enrolment.IssuedCode("kbe_" + "0" * 32, datetime.now(UTC), True, "owner", "acme")
     return tools_setup.build_setup_guide(enrol=code)
+
+
+@pytest.mark.parametrize("failure", ["folder", "busy", "refresh", "fetch"])
+def test_the_block_stops_before_installing_or_spending_the_code(tmp_path, failure):
+    block = re.search(r"```bash\n(export KB_REST_URL=.*?)```", _guide(), re.S).group(1)
+    setup = tmp_path / ".claude" / "kb-setup"
+    hooks, trust = setup.with_name("hooks"), setup.with_name("kb-trust")
+    hooks.mkdir(parents=True)
+    trust.mkdir()
+    if failure != "fetch":
+        (trust / "allowed_signers").write_text("a key\n")
+    if failure == "folder":
+        setup.touch()
+    else:
+        setup.mkdir()
+        (setup / "install.sh").write_text('echo install >>"$HOME/ran"\n')
+        if failure == "busy":
+            (setup / ".update.lock").touch()
+    (tmp_path / "install.sh").write_text('echo project >>"$HOME/ran"\n')
+    (hooks / "update.sh").write_text('echo update >>"$HOME/asked"\nexit 1\n')
+    for name, action in [
+        ("sleep", 'echo wait >>"$HOME/waits"'),
+        ("curl", 'echo fetch >>"$HOME/asked"; exit 1'),
+        ("kb-flush-backfill.sh", 'echo backfill >>"$HOME/ran"'),
+    ]:
+        (hooks / name).write_text(f"#!/bin/sh\n{action}\n")
+        (hooks / name).chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-uc", block],
+        cwd=tmp_path,
+        env={"HOME": str(tmp_path), "PATH": f"{hooks}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode != 0 and not (tmp_path / "ran").exists()
+    if failure == "busy":
+        assert "try this block again" in done.stderr
+        assert (tmp_path / "waits").read_text() == "wait\n" * 6
+    if failure in ("folder", "busy"):
+        assert not (tmp_path / "asked").exists()
+    else:
+        assert (tmp_path / "asked").read_text() == ("fetch\n" if failure == "fetch" else "update\n")
+
+
+@pytest.mark.parametrize("guide", ["by hand", "inline", "mail"])
+def test_a_machine_with_the_key_stops_at_the_updater(tmp_path, guide):
+    if guide == "mail":
+        text = (REPO / "docs" / "SESSION_MAIL.md").read_text()
+        command = "/api/mail/client.sh"
+    else:
+        text = tools_setup.build_setup_guide(include_scripts=guide == "inline")
+        command = "bash ~/.claude/kb-setup/install.sh"
+    block = next(b for b in re.findall(r"```bash\n(.*?)```", text, re.S) if command in b)
+    hooks = tmp_path / ".claude" / "hooks"
+    for name in ("hooks", "kb-setup", "kb-trust"):
+        hooks.with_name(name).mkdir(parents=True)
+    (hooks.with_name("kb-trust") / "allowed_signers").write_text("a key\n")
+    (hooks / "update.sh").write_text("echo update\nexit 1\n")
+    (hooks.with_name("kb-setup") / "install.sh").write_text("echo install\n")
+    (hooks / "curl").write_text("#!/bin/sh\necho fetch\n")
+    (hooks / "curl").chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", block],
+        env={"HOME": str(tmp_path), "PATH": f"{hooks}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 1 and done.stdout == "update\n"
+
+
+@pytest.mark.parametrize("name", ["README.md", "SHARING.md", "docs/INSTALL.md"])
+def test_the_guides_say_how_to_start_signed_updates(name):
+    guide = (REPO / name).read_text()
+    assert "STALE HOOKS" in guide and "~/.claude/kb-trust/allowed_signers" in guide
+    assert "`bash ~/.claude/hooks/update.sh`" in guide and "updates:  by themselves" in guide
 
 
 @pytest.mark.parametrize("name", ["README.md", "SHARING.md"])

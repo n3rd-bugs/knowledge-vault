@@ -5,9 +5,9 @@
 #
 # update.sh runs the one of a new release before it installs that release, so scripts that this
 # machine's bash, sed or JSON tool cannot run never replace scripts that work. It installs the
-# set into an empty home folder, plays the start of one session through it, against an address
+# set into an empty home folder, plays a session through it, against an address
 # where nobody answers, and updates it. Outside of that folder nothing is read or changed, and
-# nothing is sent anywhere. The last line says how it went; exit 0 = everything ran.
+# nothing is sent anywhere. The last line says how it went.
 set -uo pipefail
 [ -z "${KB_SELFTEST:-}" ] || exit 0 # called by the update at the end of this very test
 
@@ -97,7 +97,7 @@ done
 sha() { { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -d' ' -f1; }
 sign() { ssh-keygen -Y sign -q -f "$T/key" -n kb-hook-release-v1 2>/dev/null; }
 if [ -n "$(sha "$0")" ] && ssh-keygen -q -t ed25519 -N '' -C x -f "$T/key" </dev/null >/dev/null 2>&1 &&
-  sign </dev/null >/dev/null; then # else updates are made by hand here
+  sign </dev/null >/dev/null; then
   {
     printf 'kb-hook-release 1\nreleased %s\nversion 0123456789ab\nstable yes\n' "$(date +%s)"
     for script in "$DIR"/*.sh; do printf 'file %s %s\n' "$(sha "$script")" "${script##*/}"; done
@@ -127,10 +127,24 @@ EOF
   printf 'kb-hooks namespaces="kb-hook-release-v1" %s\n' "$(cut -d' ' -f1,2 "$T/key.pub")" \
     >"$HOME/.claude/kb-trust/allowed_signers"
   echo KB_HOOK_AUTO_UPDATE=1 >>"$HOME/.claude/kb-flush.env"
-  KB_SELFTEST=1 SELFTEST_KB="$T" SELFTEST_SET="$DIR" "$SH" "$HOOKS/update.sh" --auto >/dev/null 2>&1
-  if [ "$(cat "$HOOKS/.setup-version" 2>/dev/null)" != 0123456789ab ]; then
+  export KB_SELFTEST=1 SELFTEST_KB="$T" SELFTEST_SET="$DIR"
+  printf '{"hook_event_name":"SessionStart","session_id":"next","cwd":"%s","source":"startup"}' "$WORK" |
+    "$SH" "$HOOKS/kb-hook-dispatch.sh" SessionStart >"$T/said" 2>&1 || bad "SessionStart"
+  ! broken >/dev/null || bad "SessionStart"
+  STATE="$HOOKS/state/.update"
+  LOCK="$HOME/.claude/kb-setup/.update.lock"
+  for _ in {1..20}; do
+    [ -s "$STATE" ] && [ ! -e "$LOCK" ] && break
+    sleep 1
+  done
+  if [ ! -s "$STATE" ] || [ -e "$LOCK" ]; then
+    echo "selftest: automatic update not tested (no result after 20 seconds)"
+  elif ! grep -q '^result=ok$' "$STATE" ||
+    [ "$(cat "$HOOKS/.setup-version" 2>/dev/null)" != 0123456789ab ]; then
     cat "$HOME/.claude/kb-setup/update.log" >"$T/said" 2>/dev/null
     bad "update.sh"
   fi
+else
+  echo "selftest: automatic update not tested (cannot hash or sign files here)"
 fi
 echo "selftest: ok"

@@ -529,16 +529,20 @@ session, and `update.sh`:
   withdrawn. A newer one does not stop it: else no machine would get any while somebody deploys every few days. So the
   deploy and `kb hooks withdraw` name the releases that still go out, with the command. Only a release that goes back to
   earlier scripts takes back what came in between;
-- tries the scripts in an empty home folder (`kb-selftest.sh`) before it installs them, and puts the old ones back when
-  the installation does not end well or was cut off;
-- leaves the reason behind when something went wrong. The next session tells it once, and the morning push names the
-  machine (§9). A release that failed in the empty home folder is tried there once more the next day, because the disk
+- checks that the signature fails on different text and checks every file against its signed digest. Before installing,
+  it tries the scripts in an empty home folder (`kb-selftest.sh`). A new session there starts the next update. That
+  step counts as untested if the tools are missing or there is no result in 20 seconds.
+- keeps the old copies until it has saved the highest signed release number and puts them back if the installation
+  fails or is cut off. An interrupted release can be tried again. Under the lock it clears work folders older than a day.
+- leaves the reason behind when something went wrong. The next attended session tells it once, and the morning push
+  names the machine (§9). A release that failed in the empty home folder is tried once more the next day, because the disk
   may just have been full. After that, or after a failed installation, this machine does not try it again.
 
 So whoever controls the tunnel, a container or the network can keep a machine on its old scripts, or bring it to any
 later release that was signed once, a withdrawn one too, and no more. The block that `kb_setup` prints for one more
-project keeps to this: on a machine that knows the key it takes no script that is not signed, and runs the installer
-that the last update left there. Only the text of the block is not signed; kb-mcp prints it, and a person runs it.
+project waits up to a minute for an update and stops if it is still running. On a machine that knows the key it uses
+the installer from the last update or gets a signed set first. The installer accepts an enrolment token only if it is
+`kbg_` followed by 43 characters from `A-Z`, `a-z`, `0-9`, `_` and `-`. The block itself is unsigned. A person runs it.
 Whoever has the owner's account on this server has the key too. `KB_HOOK_AUTO_UPDATE=0` in a machine's `kb-flush.env`
 leaves updates to its owner, `KB_HOOK_UPDATE_DAYS` changes the week. A machine without the key, or with an `ssh-keygen`
 older than 8.1, is updated by hand; then the KB's own digests are the only check.

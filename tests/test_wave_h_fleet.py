@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -295,6 +296,47 @@ def test_update_fetches_verifies_and_hands_over_to_the_fetched_installer(tmp_pat
     # update.sh itself never touches the installed hooks, and leaves no staging dir.
     assert not (home / ".claude" / "hooks" / "kb-session-brief.sh").exists()
     assert not list(setup.glob(".update.*"))
+
+
+@requires_bash
+def test_an_update_clears_only_its_own_work_folders_older_than_a_day(tmp_path):
+    served = _serve(tmp_path, _THREE)
+    home, env, _rec = _update_box(tmp_path, cfg=_CFG_SHARED)
+    setup = home / ".claude" / "kb-setup"
+    setup.mkdir()
+    old = setup / ".update.A7bC03"
+    recent = setup / ".update.123abc"
+    others = [setup / name for name in (".update.a-bcde", ".update.1234567", "other")]
+    for folder in [old, recent, *others]:
+        folder.mkdir()
+        (folder / "file").touch()
+        stamp = time.time() - (23 if folder == recent else 25) * 3600
+        os.utime(folder, (stamp, stamp))
+    file = setup / ".update.abc123"
+    file.touch()
+    os.utime(file, (1, 1))
+    assert _run_update(home, env, served).returncode == 0
+    assert not old.exists() and file.exists()
+    assert all((folder / "file").exists() for folder in [recent, *others])
+
+
+@requires_bash
+@pytest.mark.parametrize("args", [(), ("--auto",)])
+def test_a_missing_pin_stops_the_update_before_any_unsigned_fetch(tmp_path, args):
+    served = _serve(tmp_path, _THREE)
+    home, env, rec = _update_box(tmp_path, cfg=_CFG_SHARED)
+    pin = home / ".claude" / "kb-trust" / "allowed_signers"
+    pin.parent.mkdir()
+    pin.write_text("a key\n")
+    stage = home / "bin" / "mktemp"
+    stage.write_text(
+        '#!/bin/sh\nmv "$HOME/.claude/kb-trust/allowed_signers" "$HOME/away"\n'
+        f'exec {shutil.which("mktemp")} "$@"\n'
+    )
+    stage.chmod(0o755)
+    assert _run_update(home, env, served, *args).returncode != 0
+    assert not pin.exists() and not _recorded(rec, "argv")
+    assert not (home / "installer.ran").exists()
 
 
 @requires_bash

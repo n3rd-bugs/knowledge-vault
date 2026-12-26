@@ -15,7 +15,7 @@
 #
 # --auto installs a release a week after it was made (KB_HOOK_UPDATE_DAYS), or at once when it is
 # marked as stable. KB_HOOK_AUTO_UPDATE=0 turns it off. Both go into ~/.claude/kb-flush.env. What
-# went wrong stands in ~/.claude/hooks/state/.update, for the next session to say, and
+# went wrong stands in ~/.claude/hooks/state/.update, for the next attended session to say, and
 # ~/.claude/kb-setup/update.log has the rest.
 #
 # WHY IT DOES NOT BREAK A MACHINE. Everything is fetched and checked before anything is touched.
@@ -94,6 +94,8 @@ SETUP="$HOME/.claude/kb-setup" # where the scripts arrive, before they are insta
 OLD="$SETUP/previous"          # there = an installation has begun and has not ended
 STATE="$HOOKS/state/.update"
 PIN="$HOME/.claude/kb-trust/allowed_signers"
+PINNED=0
+[ ! -e "$PIN" ] || PINNED=1
 SIGNER='kb-hooks namespaces="kb-hook-release-v1" ssh-ed25519 '
 NOW=$(date +%s)
 LF=$'\n'
@@ -197,8 +199,7 @@ elif ! take_lock && { busy || ! take_over; }; then
   echo "update.sh: another update is running here. Nothing changed." >&2
   exit 1
 fi
-# How a run ends that did not install anything. --auto leaves the words to the next session, also
-# when it stopped somewhere without any (a full disk).
+# --auto leaves the words to the next attended session, even after a full disk.
 give_up() { # <failed|refused|no-signer> <the release that does not work here> <what happened>
   echo "update.sh: $3" >&2
   remember "$NOW" "$1" "$2" "$(printf '%s' "$3" | LC_ALL=C tr -cd '\040-\176' | cut -c1-500)"
@@ -212,6 +213,10 @@ clean_up() {
   [ -z "$LOCK" ] || ! mine || rm -f "$LOCK"
 }
 trap clean_up EXIT
+if [ "$MODE" != trust ]; then
+  LC_ALL=C find "$SETUP" -maxdepth 1 -type d -name '.update.??????' ! -name '.update.*[!a-zA-Z0-9]*' \
+    -mmin +1440 -exec rm -rf {} + 2>/dev/null
+fi
 STAGE=$(mktemp -d "$SETUP/.update.XXXXXX") || exit 1
 [ "$MODE" != auto ] || exec >"$STAGE/.log" 2>&1
 
@@ -258,7 +263,7 @@ ask() { # <path> <file> -> CODE 200 or 404; the credential that the KB accepts s
     401)
       WHY="the KB refused every credential tried here: $REFUSED. Nothing changed."
       HOW="It needs a new token: kb_setup(project=\"...\") in a session that is connected to the KB prints one block to run here."
-      # Waiting brings none, so the next session has to say it.
+      # Waiting brings no new token, so the next attended session has to say it.
       [ "$MODE" != auto ] || give_up failed "$(known bad)" "an update of the KB hook scripts stopped: $WHY $HOW"
       later "$WHY$LF           $HOW"
       ;;
@@ -276,19 +281,25 @@ kb_sha256() { # <file> -> lowercase hex digest; empty when this box has no backe
       if command -v "$_py" >/dev/null 2>&1; then
         "$_py" -c 'import hashlib,sys
 print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null
-        return 0
+        return
       fi
     done
   fi
 }
+have_sha() {
+  local digest
+  digest=$(kb_sha256 "$0") && [ -n "$digest" ]
+}
 
 # ------------------------------------------------------------------- signatures
 signed_by() { # <allowed signers> <signature> <text>
-  ssh-keygen -Y verify -f "$1" -I kb-hooks -n kb-hook-release-v1 -s "$2" <"$3" >/dev/null 2>&1
+  # Some wrappers report success even when the text is wrong.
+  ssh-keygen -Y verify -f "$1" -I kb-hooks -n kb-hook-release-v1 -s "$2" <"$3" >/dev/null 2>&1 &&
+    ! ssh-keygen -Y verify -f "$1" -I kb-hooks -n kb-hook-release-v1 -s "$2" <<<"changed" >/dev/null 2>&1
 }
 NEEDS="ssh-keygen of OpenSSH 8.1 or newer, and sha256sum"
 can_check() { # does a good signature count as good here? -Y came with OpenSSH 8.1
-  [ -n "$(kb_sha256 "$0")" ] && mkdir "$STAGE/.try" || return 1
+  have_sha && mkdir "$STAGE/.try" || return 1
   (
     cd "$STAGE/.try" || exit 1
     ssh-keygen -q -t ed25519 -N '' -C try -f key </dev/null &&
@@ -332,12 +343,16 @@ INSTALLED=$(number "$(cat "$HOOKS/.setup-release" 2>/dev/null)")
 # machine, wrong or right, makes room for an older one.
 NEWEST="${PIN%/*}/newest"
 FLOOR=$(number "$(cat "$NEWEST" 2>/dev/null)")
-[ "$INSTALLED" -ge "$FLOOR" ] || INSTALLED=$FLOOR
-is_here() { # the installed scripts are those of RELEASED
-  [ -z "$RELEASED" ] || [ "$RELEASED" -le "$FLOOR" ] || echo "$RELEASED" >"$NEWEST"
-  remember "$NOW" ok "" ""
+save_release() {
+  [ -n "$RELEASED" ] && [ "$RELEASED" -gt "$FLOOR" ] || return 0
+  if printf '%s\n' "$RELEASED" >"$NEWEST.new"; then
+    sync -d "$NEWEST.new" 2>/dev/null || sync "$NEWEST.new" 2>/dev/null || true
+    [ ! -d "$NEWEST" ] && mv -f "$NEWEST.new" "$NEWEST" && return 0
+  fi
+  give_up failed "$(known bad)" "The update is not finished. Could not save the release number in $NEWEST."
 }
-if [ -s "$PIN" ]; then
+if [ "$MODE" = auto ] || [ "$PINNED" = 1 ] || [ -e "$PIN" ]; then
+  [ -s "$PIN" ] || give_up refused "$(known bad)" "The KB's signing key is missing. Nothing changed."
   DAYS=0
   if [ "$MODE" = auto ]; then
     case "$KB_HOOK_UPDATE_DAYS" in '' | *[!0-9]*) DAYS=7 ;; *) DAYS=$(number "$KB_HOOK_UPDATE_DAYS") ;; esac
@@ -353,7 +368,7 @@ if [ -s "$PIN" ]; then
   sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' "$STAGE/.release" >"$STAGE/.list"
   sed -n '/^-----BEGIN SSH SIGNATURE-----$/,$p' "$STAGE/.release" >"$STAGE/.sig"
   # The signature covers the digests, so without a program for those it covers nothing.
-  if [ -z "$(kb_sha256 "$0")" ] || ! signed_by "$PIN" "$STAGE/.sig" "$STAGE/.list"; then
+  if ! have_sha || ! signed_by "$PIN" "$STAGE/.sig" "$STAGE/.list"; then
     can_check || give_up no-signer "$(known bad)" "this machine can no longer check signatures (that takes $NEEDS), so its KB hook scripts stay as they are."
     give_up refused "$(known bad)" "REFUSED an update of the KB hook scripts: it is not signed with the key that this machine knows ($PIN). The installed scripts stay. If this machine was moved to another KB, delete ${PIN%/*} and run ~/.claude/hooks/update.sh. If not, somebody may be tampering with the KB."
   fi
@@ -378,19 +393,21 @@ if [ -s "$PIN" ]; then
   HERE=$(cat "$HOOKS/.setup-version" 2>/dev/null)
   if [ "$MODE" = auto ]; then
     if [ "$VERSION" = "$HERE" ]; then # by whatever way, also after it had failed here once
-      is_here
+      save_release
+      remember "$NOW" ok "" ""
       exit 0
     fi
     if [ "$RELEASED" = "$(known bad)" ]; then # it stands there why
       remember "$NOW" "$(known result)" "$RELEASED" "$(known why)"
       exit 0
     fi
-    if [ "$RELEASED" -le "$INSTALLED" ] ||
+    # A cut after save_release can put the old scripts back. The very same release may finish.
+    if [ "$RELEASED" -le "$INSTALLED" ] || [ "$RELEASED" -lt "$FLOOR" ] ||
       { [ "$STABLE" = no ] && [ "$((RELEASED + DAYS * 86400))" -gt "$NOW" ]; }; then
       remember "$NOW" ok "" ""
       exit 0
     fi
-  elif [ "$VERSION" != "$HERE" ] && [ "$RELEASED" -lt "$INSTALLED" ]; then
+  elif [ "$VERSION" != "$HERE" ] && { [ "$RELEASED" -lt "$INSTALLED" ] || [ "$RELEASED" -lt "$FLOOR" ]; }; then
     echo "update.sh: the newest release is of $(day "$RELEASED"), and what is installed here is newer. Nothing changed."
     exit 0
   fi
@@ -413,13 +430,13 @@ fi
 
 # ------------------------------------------------------------- fetch, check, try
 HAVE_SHA=1
-[ -n "$(kb_sha256 "$0")" ] || HAVE_SHA=0
+[ -n "$RELEASED" ] || have_sha || HAVE_SHA=0
 [ "$HAVE_SHA" = 1 ] || echo "update.sh: no sha256 backend on this box -- downloads are NOT verified here (install.sh will report the same)" >&2
 N=0
 while read -r NAME WANT; do
   fetch "$FROM/$NAME" "$STAGE/$NAME"
   [ "$CODE" = 200 ] || later "fetch FAILED for $NAME (HTTP $CODE) -- aborting, nothing changed."
-  GOT=$(kb_sha256 "$STAGE/$NAME")
+  GOT=$(kb_sha256 "$STAGE/$NAME") || GOT=""
   if [ "$HAVE_SHA" = 1 ] && [ "$GOT" != "$WANT" ]; then
     [ -z "$RELEASED" ] || give_up refused "$(known bad)" "REFUSED an update of the KB hook scripts: its $NAME is not the file that was signed. The installed scripts stay. Somebody may be tampering with the KB."
     echo "update.sh: sha256 MISMATCH for $NAME (expected $(printf '%.12s' "$WANT"), got $(printf '%.12s' "$GOT")) -- aborting, nothing changed." >&2
@@ -513,9 +530,10 @@ if [ "$RC" != 0 ] || [ "$(cat "$HOOKS/.setup-version" 2>/dev/null)" != "$VERSION
   give_up failed "$RELEASED" "$WHAT could not be installed on this machine (install.sh ended with $RC), so the ones from before are back."
 fi
 to_disk "$HOOKS"
+save_release
 drop_old || exit 1
 keep_set
-is_here
+remember "$NOW" ok "" ""
 echo "update.sh: done. The KB hook scripts of this machine are version $VERSION."
 [ "$MODE" != auto ] || cp "$STAGE/.log" "$SETUP/update.log"
 exit 0

@@ -71,7 +71,7 @@ from stub_contract import (
 )
 from stub_releases import Releases
 
-TOKEN = os.environ.get("RIG_TOKEN", "kbrig_0000000000000000000000000000")
+TOKEN = os.environ.get("RIG_TOKEN", "kbg_0000000000000000000000000000000000000000000")
 # Delay every ingest answer (REST and MCP) by this many ms -- the way wincases/08
 # proves a >= 1 MB POST survives a 12 s server think-time on Schannel (C6).
 DELAY_MS_DEFAULT = int(os.environ.get("RIG_DELAY_MS", "0") or 0)

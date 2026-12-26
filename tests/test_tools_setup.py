@@ -91,7 +91,7 @@ def test_guide_falls_back_to_configured_public_rest_url(monkeypatch):
 
 # --- rest_url is a fetch-and-execute target: validate + host-gate it ----------
 # The bootstrap block exports the live kbe_ code as a bearer, curls install.sh
-# from $KB_REST_URL and runs `bash install.sh`. So a caller-supplied rest_url
+# from $KB_REST_URL and runs it. So a caller-supplied rest_url
 # decides WHERE a new machine downloads-and-runs its installer: it must be https,
 # metacharacter-free, and pointed at the configured host or an allowlisted one.
 
@@ -637,7 +637,7 @@ def test_the_bootstrap_block_is_a_runnable_one_command_setup():
     guide = _prose(tools_setup.build_setup_guide(enrol=_issued()))
     assert "kbe_" + "a" * 32 in guide, "the code is not in the block the user copies"
     assert "export KB_ENROL_CODE=" in guide
-    assert "bash install.sh" in guide, "the block never actually runs the installer"
+    assert "bash ~/.claude/kb-setup/install.sh" in guide
     assert "curl -fsS -K - " in guide and "Bearer $KB_ENROL_CODE" not in guide, "not on argv"
 
 

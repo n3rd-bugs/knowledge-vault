@@ -558,6 +558,20 @@ kb_store_token() { # KEY TOKEN -> 0 = stored; else kb-tokens.env is as it was
   return "$_kbtr"
 }
 # <<< KB STORE TOKEN v1
+# The hooks source both files. Check the whole string before the shell drops trailing newlines.
+kb_enrol_token() {
+  if [ -n "$KB_JQ_BIN" ]; then
+    # By the numbers of the characters: some builds of jq have no regular expressions.
+    "$KB_JQ_BIN" -sj 'select(length == 1) | .[0].token | strings |
+      select(length == 47 and startswith("kbg_") and (explode | map(. == 45 or . == 95 or
+        (. > 47 and . < 58) or (. > 64 and . < 91) or (. > 96 and . < 123)) | all))'
+  else
+    "$KB_PY_BIN" -c 'import json,re,sys
+token=json.load(sys.stdin).get("token")
+if isinstance(token,str) and re.fullmatch(r"kbg_[A-Za-z0-9_-]{43}",token):
+    sys.stdout.write(token)'
+  fi
+}
 if [ -n "${KB_ENROL_CODE:-}" ]; then
   if [ -z "${KB_REST_URL:-}" ]; then
     ENROL_WHY="KB_REST_URL is not set, so there is no KB to send it to"
@@ -603,7 +617,7 @@ if [ -n "${KB_ENROL_CODE:-}" ]; then
       | kb_timeout 30 curl -sS -K - --max-time 25 -X POST "${KB_REST_URL%/}/api/enrol" \
         -H "Content-Type: application/json" \
         -d "$(kb_json_build - machine s "$(kb_machine)")" 2>/dev/null) || ENROL_RC=$?
-    ENROL_TOK=$(printf '%s' "$ENROL_OUT" | kb_json_get token || true)
+    ENROL_TOK=$(printf '%s' "$ENROL_OUT" | kb_enrol_token 2>/dev/null) || ENROL_TOK=""
     if [ -n "$ENROL_TOK" ]; then
       ENROL_NOT="the new token was NOT stored"
       ENROL_PROJ=$(printf '%s' "$ENROL_OUT" | kb_json_get project)
@@ -679,7 +693,7 @@ if [ -n "${KB_ENROL_CODE:-}" ]; then
       elif [ "$ENROL_RC" != 0 ] || [ -z "$ENROL_OUT" ]; then
         ENROL_WHY="NO RESPONSE from $KB_REST_URL — network, DNS or the wrong URL (curl exit $ENROL_RC)"
       else
-        ENROL_WHY="unreadable response from $KB_REST_URL (not JSON) — wrong URL, or a proxy in the way"
+        ENROL_WHY="unreadable response from $KB_REST_URL (not JSON or invalid token)"
       fi
     fi
     # Sent, so no more use to the fetches further down. One that was NOT sent still is: it is
@@ -1026,12 +1040,12 @@ setup_auth_config() { # -> curl config on stdout; bearer-less when we have nothi
   printf 'header = "Authorization: Bearer %s"\n' "$_sab"
 }
 
-# sha256 of one file, for the verification below. sha256sum where it exists
-# (coreutils, incl. Git Bash), else the same python3 the JSON fallback already
-# relies on — hashlib is stdlib, so this adds NO new dependency to any box.
+# Use the same digest tools as update.sh, including shasum on a Mac.
 kb_sha256() { # <file> -> lowercase hex digest (empty when no backend exists)
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
   else
     _kbsp="$KB_PY_BIN"
     if [ -z "$_kbsp" ]; then
@@ -1070,10 +1084,13 @@ if [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_MANIFEST_FILE:-}${PRE_MANIFEST:
     # no manifest to verify against. Same outcome as before this check existed
     # — no stamp — but SAID, in one line, instead of silently skipped.
     echo "version:  no manifest available -- installed hooks not verified, no version stamped"
-  elif [ -z "$(kb_sha256 "$HOOK" || true)" ]; then
-    # No sha256 backend at all (neither sha256sum nor python3 — a box this
-    # minimal still passed the JSON probe via jq). Verification is impossible,
-    # not failed: stamp exactly as before rather than punish the box.
+    [ -z "${KB_SETUP_RELEASED:-}" ] || exit 1
+  elif ! _hash=$(kb_sha256 "$HOOK") || [ -z "$_hash" ]; then
+    if [ -n "${KB_SETUP_RELEASED:-}" ]; then
+      echo "verify:   cannot check the signed files, no version stamped" >&2
+      exit 1
+    fi
+    # Only an unsigned setup can record a version without a digest.
     printf '%s\n' "$_v" >"$HOOKS/.setup-version" 2>/dev/null || true
     printf '%s\n' "${KB_SETUP_RELEASED:-$(date +%s)}" >"$HOOKS/.setup-release" 2>/dev/null || true
     echo "version:  $_v (recorded UNVERIFIED -- no sha256 backend on this box)"
@@ -1087,7 +1104,7 @@ if [ -n "${KB_REST_URL:-}" ] && [ -n "${KB_SETUP_MANIFEST_FILE:-}${PRE_MANIFEST:
       kb-mail.sh; do
       _want=$(printf '%s' "$_vfiles" | kb_json_get "$_hf" || true)
       if [ -f "$HOOKS/$_hf" ]; then
-        _got=$(kb_sha256 "$HOOKS/$_hf" || true)
+        _got=$(kb_sha256 "$HOOKS/$_hf") || _got=""
         if [ -z "$_want" ]; then
           _vbad=1
           echo "verify:   MISMATCH $_hf -- the manifest carries no hash for it (installed $(printf '%.12s' "$_got"))" >&2

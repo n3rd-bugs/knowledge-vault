@@ -208,8 +208,10 @@ chats go into the vault. If the settings copy has a key of its own, send both. `
 you.
 
 When all of this works, run `make deploy` once. It also signs the scripts of the session hooks, so that every machine
-can update itself (step 8). Until then the morning push says `HOOKS NOT SIGNED`. A machine that was set up before that
-deploy does not know the key yet: run `~/.claude/hooks/update.sh` there once.
+can update itself (step 8). Until then the morning push says `HOOKS NOT SIGNED`. Hooks from before signed updates
+never update themselves. Look under `STALE HOOKS` in the morning push for machines to check. On each with old hooks
+and no `~/.claude/kb-trust/allowed_signers`, run `bash ~/.claude/hooks/update.sh` once by hand. Look for
+`updates:  by themselves`.
 
 ## 6. A public address (optional)
 

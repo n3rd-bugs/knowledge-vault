@@ -15,25 +15,38 @@ from kbcore.config import settings
 # off curl's command line. No block here has a comment: the shell of a Mac (zsh) takes a pasted `#`
 # for a command and `~15` for a folder, and of a block with "# ... expires in ~15 min" it ran
 # nothing at all.
-_THERE = "mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup\n"
-_FETCH = """for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \\
+_THERE = "mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup &&\n"
+_FILE_LOOP = """for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \\
          kb-mcp-call.sh notify-complete.sh turn-start.sh \\
-         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+         kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do"""
+_FETCH = f"""({_FILE_LOOP}
   printf 'ipv4\\nheader = "Authorization: Bearer %%s"\\n' "$%s" |
-    curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
-done
+    curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f" || exit 1
+  [ -s "$f" ] || exit 1
+done) &&
 """
-# A machine that knows this KB's key takes signed scripts only. For one more project it runs the
-# installer that its last update left there: an update that is running ends first, and if the
-# scripts there are not the installed ones, the newest signed release comes first.
-_INSTALL = f"""if [ -s ~/.claude/kb-trust/allowed_signers ]; then
+# The cached set can repair update.sh itself when the other hooks match.
+_INSTALL = f"""if [ -e ~/.claude/kb-trust/allowed_signers ]; then (
   for i in 1 2 3 4 5 6; do [ ! -e .update.lock ] || sleep 10; done
-  if [ ! -s install.sh ] || LC_ALL=C diff -q . ~/.claude/hooks | grep -q '^Files'; then
-    bash ~/.claude/hooks/update.sh
+  if [ -e .update.lock ]; then
+    echo 'Please try this block again in a few minutes when the update has finished.' >&2
+    exit 1
   fi
-  KB_SETUP_MANIFEST_FILE=/dev/null bash install.sh
+  kb_setup_ready() (
+{indent(_FILE_LOOP, "    ")}
+      [ -s "$f" ] || exit 1
+      case "$f" in install.sh|kb-selftest.sh|update.sh) continue ;; esac
+      cmp -s "$f" ~/.claude/hooks/"$f" || exit 1
+    done
+  )
+  if ! kb_setup_ready; then
+    bash ~/.claude/hooks/update.sh || exit 1
+    kb_setup_ready || exit 1
+  fi
+  KB_SETUP_MANIFEST_FILE=/dev/null bash ~/.claude/kb-setup/install.sh
+)
 else
-{indent(_FETCH % "KB_ENROL_CODE", "  ")}  bash install.sh
+{indent(_FETCH % "KB_ENROL_CODE", "  ")}  bash ~/.claude/kb-setup/install.sh
 fi"""
 # MCP lives on its own host (kb.<domain>), not under the REST base.
 _PLACEHOLDER_MCP_URL = "https://kb.example.com/mcp"
@@ -58,7 +71,7 @@ The code in it works once, for about {mins} minutes.
 export KB_REST_URL={url}
 export KB_ENROL_CODE={enrol.code}
 {_THERE}{_INSTALL} && {{
-  ~/.claude/hooks/kb-flush-backfill.sh
+  ~/.claude/hooks/kb-flush-backfill.sh &&
   ~/.claude/hooks/kb-flush-backfill.sh --push
 }}
 ```
@@ -70,10 +83,11 @@ is no letter or digit. The installer's `config:` line says how this machine send
 
 **For each further project** run the block of a new `kb_setup(project=...)`: on a machine that knows
 this KB's key (`~/.claude/kb-trust`) it adds that project's token and leaves the rest alone. Such a
-machine takes signed scripts only: the block waits for an update that is running, and gets the
-newest signed release if the scripts in `~/.claude/kb-setup` are not the installed ones. A machine
-with older hooks gets the current scripts and the key as well. `export KB_MACHINE=<name>` first if
-another machine has the same host name (Git Bash and WSL on one PC, cloned VMs).
+machine takes signed scripts only. The block waits up to a minute for an update, then asks you
+to try again if it is still running. The set in `~/.claude/kb-setup` can repair `update.sh` itself.
+If the set is incomplete or the other hooks differ, the block gets the newest signed release first.
+A machine with older hooks gets the current scripts and the key as well. `export KB_MACHINE=<name>`
+first if another machine has the same host name (Git Bash and WSL on one PC, cloned VMs).
 
 If no token was added, the installer's last lines say why (exit code 3). Ask for a new code rather
 than reusing this message.
@@ -114,17 +128,24 @@ def by_hand(url: str, configured: bool, token: str | None, why: str, inline: boo
     token_line = token or "<your KB bearer token>"
     no_block = f"\nOne-command setup is not available here: {why}\n" if why else ""
     scripts = (
-        "Write the files below to `~/.claude/kb-setup/`, then run the installer:\n\n```bash\n"
+        "Write the files below to `~/.claude/kb-setup/`, then run the installer."
         if inline
         else "Get the scripts with the token (`KB_TOKEN` in that file), then run the installer. In "
         "LOCAL mode they are in the repository, and a machine without a token gets them from "
-        "`kb_setup(include_scripts=true)`.\n\n"
-        f"```bash\nexport KB_REST_URL={url}\n. ~/.claude/kb-flush.env\n{_THERE}"
-        + _FETCH
-        % "KB_TOKEN"
+        "`kb_setup(include_scripts=true)`."
+    )
+    fetch = (
+        ""
+        if inline
+        else (
+            f"export KB_REST_URL={url}\n. ~/.claude/kb-flush.env &&\n{_THERE}" + _FETCH % "KB_TOKEN"
+        )
     )
     return f"""
 ## By hand
+
+If `~/.claude/kb-trust/allowed_signers` exists, run `bash ~/.claude/hooks/update.sh` and stop
+there, even if it fails. The rest is for a machine without the key.
 {no_block}
 Without `~/.claude/kb-flush.env` the installer picks the way that this machine sends, and the first
 match wins:
@@ -168,7 +189,14 @@ KB_DIR=/absolute/path/to/the/kb/repo
 UV=/absolute/path/to/uv
 ```
 
-{scripts}bash ~/.claude/kb-setup/install.sh
+{scripts}
+
+```bash
+if [ -e ~/.claude/kb-trust/allowed_signers ]; then
+  bash ~/.claude/hooks/update.sh
+else
+{indent(fetch, "  ")}  bash ~/.claude/kb-setup/install.sh
+fi
 ```
 
 It needs no sudo, can be run again at any time, and leaves your other hooks alone.

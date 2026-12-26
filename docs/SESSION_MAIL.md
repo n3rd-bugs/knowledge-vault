@@ -40,28 +40,33 @@ What the proof is worth:
 arrive that looks as if the owner sent it.
 
 ## Set up a machine
-The machine needs the KB hooks and a token for the project (`kb_setup`, as the owner). The script comes
-with the hooks, as `~/.claude/hooks/kb-mail.sh`. On a machine that does not have it yet, this fetches it, as
-it does every later version:
+If `~/.claude/kb-trust/allowed_signers` exists, run the command below and stop there, even if it fails.
+If the hooks must stay as they are, wait to update mail too.
 
 ```bash
 bash ~/.claude/hooks/update.sh
 ```
 
+The machine needs the KB hooks and a token for the project (`kb_setup`, as the owner). The script comes
+with the hooks, as `~/.claude/hooks/kb-mail.sh`. The command above gets every later version.
 The project is the one that the hooks file the folder's sessions under: the name of the git repository, or
 the first line of a `.kbproject` file. Such a file also names a folder that is not in git, with everything
 below it. `kb-mail.sh whoami` says which project it is.
 
-If a machine's hooks must stay as they are for now, the script can be fetched alone. `P` is your project
+Only on a machine without the key can the script be fetched alone. `P` is your project
 in capitals, with `_` for anything that is not a letter or digit:
 
 ```bash
-P=TRADER
-U=$(sed -n 's/^KB_REST_URL=//p' ~/.claude/kb-flush.env | tail -n 1 | tr -d "\r\"'")
-T=$(sed -n "s/^KB_TOKEN_$P=//p" ~/.claude/kb-tokens.env | tail -n 1 | tr -d "\r\"'")
-printf 'header = "Authorization: Bearer %s"\n' "$T" |
-  curl -4fsS -K - "$U/api/mail/client.sh" -o ~/.claude/hooks/kb-mail.sh
-bash ~/.claude/hooks/kb-mail.sh --project trader whoami
+if [ -e ~/.claude/kb-trust/allowed_signers ]; then
+  bash ~/.claude/hooks/update.sh
+else
+  P=TRADER
+  U=$(sed -n 's/^KB_REST_URL=//p' ~/.claude/kb-flush.env | tail -n 1 | tr -d "\r\"'")
+  T=$(sed -n "s/^KB_TOKEN_$P=//p" ~/.claude/kb-tokens.env | tail -n 1 | tr -d "\r\"'")
+  printf 'header = "Authorization: Bearer %s"\n' "$T" |
+    curl -4fsS -K - "$U/api/mail/client.sh" -o ~/.claude/hooks/kb-mail.sh &&
+    bash ~/.claude/hooks/kb-mail.sh --project trader whoami
+fi
 ```
 
 To replace a machine's token and keep its address, issue a new one. Do not revoke the old one first: a

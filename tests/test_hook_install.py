@@ -290,6 +290,19 @@ def test_a_settings_file_that_cannot_be_replaced_is_a_failure(
     assert not list((home / ".claude").glob("*.kbtmp.*")), "a half-written file stays behind"
 
 
+@pytest.mark.parametrize("answer", ["", 'REAL "$@"'], ids=["no digest", "digest but failed"])
+def test_a_signed_install_needs_a_working_digest_program(tmp_path, answer):
+    home = _hook_home(tmp_path)
+    env = _env(home, "jq")
+    _stub(home, "sha256sum", f"{answer}\nexit 1")
+    manifest = home / "manifest"
+    manifest.write_text(_shipped_manifest()[1])
+    env.update(KB_REST_URL=KB, KB_SETUP_MANIFEST_FILE=str(manifest), KB_SETUP_RELEASED="1700000000")
+    done = _run_hook(INSTALL, {}, home, env)
+    assert done.returncode != 0
+    assert not (home / ".claude" / "hooks" / ".setup-version").exists()
+
+
 def test_a_first_install_leaves_no_copy_of_an_empty_file(tmp_path):
     home = _hook_home(tmp_path)
     res = _run_hook(INSTALL, {}, home, _env(home, "jq"))
@@ -613,8 +626,23 @@ def test_a_code_that_brings_no_token_still_gets_the_hooks_checked(
         ("", "7", "NO RESPONSE from https://api.example.com"),
         ('{"token": "kbg_cut-of', "18", "NO RESPONSE from https://api.example.com"),
         ("<html>a proxy</html>", "0", "not JSON"),
+        (_reply(token=FAKE_TOKEN + "\nEXTRA=1"), "0", "invalid token"),
+        (_reply(token=FAKE_TOKEN + "\n", project=None), "0", "invalid token"),
+        (_reply(token=FAKE_TOKEN[:-1] + "+"), "0", "invalid token"),
+        (_reply(token=FAKE_TOKEN[:-1]), "0", "invalid token"),
+        (_reply() + _reply(), "0", "invalid token"),
     ],
-    ids=["refused", "unreachable", "cut-off", "proxy-page"],
+    ids=[
+        "refused",
+        "unreachable",
+        "cut-off",
+        "proxy-page",
+        "extra-line",
+        "shared",
+        "plus",
+        "short",
+        "two",
+    ],
 )
 def test_a_code_that_does_not_work_says_why(tmp_path, tool, state, reply: str, rc: str, why: str):
     """Without a network, and with a proxy's page for an answer, the run ended in the middle
@@ -624,9 +652,10 @@ def test_a_code_that_does_not_work_says_why(tmp_path, tool, state, reply: str, r
     res = _enrol(tmp_path, home, tool, reply, CURL_ENROL_RC=rc)
     assert res.returncode == 3, res.stdout + res.stderr
     assert "NOT used" in res.stderr and why in res.stderr, res.stderr
-    assert "kbg_cut" not in res.stdout + res.stderr, "part of a token was printed"
+    assert "kbg_" not in res.stdout + res.stderr, "part of a token was printed"
     if state == "new":
         assert not (home / ".claude" / "kb-flush.env").exists(), "it looks set up and is not"
+        assert not (home / ".claude" / "kb-tokens.env").exists()
     else:
         assert (home / ".claude" / "kb-tokens.env").read_bytes() == before
         assert _commands(_settings(home), "Stop") == [f"{_dispatch(home)} Stop"]

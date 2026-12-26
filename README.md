@@ -186,21 +186,37 @@ token ([SHARING.md §2.5](SHARING.md#25-enrolment-codes)):
 
 ```bash
 export KB_ENROL_CODE=kbe_…   KB_REST_URL=https://api.<host>
-mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
-if [ -s ~/.claude/kb-trust/allowed_signers ]; then
+mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup &&
+if [ -e ~/.claude/kb-trust/allowed_signers ]; then (
   for i in 1 2 3 4 5 6; do [ ! -e .update.lock ] || sleep 10; done
-  if [ ! -s install.sh ] || LC_ALL=C diff -q . ~/.claude/hooks | grep -q '^Files'; then
-    bash ~/.claude/hooks/update.sh
+  if [ -e .update.lock ]; then
+    echo 'Please try this block again in a few minutes when the update has finished.' >&2
+    exit 1
   fi
-  KB_SETUP_MANIFEST_FILE=/dev/null bash install.sh
+  kb_setup_ready() (
+    for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
+             kb-mcp-call.sh notify-complete.sh turn-start.sh \
+             kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+      [ -s "$f" ] || exit 1
+      case "$f" in install.sh|kb-selftest.sh|update.sh) continue ;; esac
+      cmp -s "$f" ~/.claude/hooks/"$f" || exit 1
+    done
+  )
+  if ! kb_setup_ready; then
+    bash ~/.claude/hooks/update.sh || exit 1
+    kb_setup_ready || exit 1
+  fi
+  KB_SETUP_MANIFEST_FILE=/dev/null bash ~/.claude/kb-setup/install.sh
+)
 else
-  for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
+  (for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
            kb-mcp-call.sh notify-complete.sh turn-start.sh \
            kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
     printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" |
-      curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
-  done
-  bash install.sh
+      curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f" || exit 1
+    [ -s "$f" ] || exit 1
+  done) &&
+  bash ~/.claude/kb-setup/install.sh
 fi
 ```
 
@@ -225,10 +241,11 @@ with a bearer in `~/.claude.json`) → **CONNECTOR** (any `claude` binary) → *
   what will last. Nobody is asked by default.
 - **Session mail:** every start brings a short note with the session's address, its new mail, and whom it can
   write to ([docs/SESSION_MAIL.md](docs/SESSION_MAIL.md)). `KB_MAIL_NOTE=0` turns it off.
-- **Updates.** `make deploy` signs the scripts, and every machine installs a release by itself when it is a week
-  old: after checking the signature, and after trying the scripts in an empty home folder. What goes wrong leaves
-  the old ones in place, and the next session says so. `~/.claude/hooks/update.sh` does the same by hand, without
-  the week.
+- **Updates.** Hooks from before signed updates never update themselves. Look for `STALE HOOKS` in the morning
+  message and check that machine for `~/.claude/kb-trust/allowed_signers`. If the old hooks have no key, run
+  `bash ~/.claude/hooks/update.sh` there once by hand. Look for `updates:  by themselves`.
+  After that the machine checks the signature and tries the scripts in an empty home folder before installing
+  a week-old release. The same command by hand skips the week. The next attended session reports any failure.
 
 **Which project a session files under.** The **git root's** directory name, slugified, so a session in a
 subdirectory files under the repo. A workspace can name itself instead, with one line in a `.kbproject` file at

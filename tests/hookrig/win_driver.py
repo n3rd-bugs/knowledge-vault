@@ -417,7 +417,7 @@ def main() -> int:
             "@echo off\r\n"
             f"set RIG_PORT={port}\r\n"
             f"set RIG_RECORD={sandbox}\\requests.jsonl\r\n"
-            "set RIG_TOKEN=kbrig_0000000000000000000000000000\r\n"
+            "set RIG_TOKEN=kbg_0000000000000000000000000000000000000000000\r\n"
             f"set PYTHONPATH={sandbox}\r\n"
             # So the stub can serve the real hook scripts at /api/setup/<name>,
             # which is what a bootstrapping machine fetches.
@@ -460,7 +460,7 @@ def main() -> int:
             names = [n for n in names if any(f in n for f in only)]
         env_base = {
             "STUB": stub_url,
-            "RIG_TOKEN": "kbrig_0000000000000000000000000000",
+            "RIG_TOKEN": "kbg_0000000000000000000000000000000000000000000",
             "SKILL": f"{sandbox_posix}/skill",
             "RIG_LIB": f"{sandbox_posix}/lib.sh",
             "RIG_SANDBOX": sandbox_posix,

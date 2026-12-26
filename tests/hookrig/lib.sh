@@ -9,7 +9,7 @@
 # Exit 0 = PASS, non-zero = FAIL.
 
 STUB="${STUB:-http://hookrig-stub:8000}"
-RIG_TOKEN="${RIG_TOKEN:-kbrig_0000000000000000000000000000}"
+RIG_TOKEN="${RIG_TOKEN:-kbg_0000000000000000000000000000000000000000000}"
 SKILL="${SKILL:-/skill}"
 # The RIG's own JSON tools. On the base image these are the PATH jq/python3; on
 # the nojq/nojson image variants the image sets them to /rigbin/... -- a location

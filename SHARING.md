@@ -121,32 +121,52 @@ prints this block with a code that works for about 15 minutes:
 ```bash
 export KB_ENROL_CODE=kbe_…
 export KB_REST_URL=https://api.<host>
-mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup
-if [ -s ~/.claude/kb-trust/allowed_signers ]; then
+mkdir -p ~/.claude/kb-setup && cd ~/.claude/kb-setup &&
+if [ -e ~/.claude/kb-trust/allowed_signers ]; then (
   for i in 1 2 3 4 5 6; do [ ! -e .update.lock ] || sleep 10; done
-  if [ ! -s install.sh ] || LC_ALL=C diff -q . ~/.claude/hooks | grep -q '^Files'; then
-    bash ~/.claude/hooks/update.sh
+  if [ -e .update.lock ]; then
+    echo 'Please try this block again in a few minutes when the update has finished.' >&2
+    exit 1
   fi
-  KB_SETUP_MANIFEST_FILE=/dev/null bash install.sh
+  kb_setup_ready() (
+    for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
+             kb-mcp-call.sh notify-complete.sh turn-start.sh \
+             kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
+      [ -s "$f" ] || exit 1
+      case "$f" in install.sh|kb-selftest.sh|update.sh) continue ;; esac
+      cmp -s "$f" ~/.claude/hooks/"$f" || exit 1
+    done
+  )
+  if ! kb_setup_ready; then
+    bash ~/.claude/hooks/update.sh || exit 1
+    kb_setup_ready || exit 1
+  fi
+  KB_SETUP_MANIFEST_FILE=/dev/null bash ~/.claude/kb-setup/install.sh
+)
 else
-  for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
+  (for f in install.sh flush-session-to-kb.sh kb-session-brief.sh \
            kb-mcp-call.sh notify-complete.sh turn-start.sh \
            kb-hook-dispatch.sh kb-flush-backfill.sh update.sh kb-mail.sh kb-selftest.sh; do
     printf 'ipv4\nheader = "Authorization: Bearer %s"\n' "$KB_ENROL_CODE" |
-      curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f"
-  done
-  bash install.sh
+      curl -fsS -K - "$KB_REST_URL/api/setup/$f" -o "$f" || exit 1
+    [ -s "$f" ] || exit 1
+  done) &&
+  bash ~/.claude/kb-setup/install.sh
 fi
 ```
 
 A new machine needs all of the scripts; `GET /api/setup/manifest.json` has the list with their digests.
+
+**Hooks from before signed updates never update themselves.** The morning message names machines to
+check under `STALE HOOKS`. On one with old hooks and no `~/.claude/kb-trust/allowed_signers`, run
+`bash ~/.claude/hooks/update.sh` once by hand. Look for `updates:  by themselves`.
 
 **After that the machine keeps the scripts up to date by itself.** The KB server signs every release
 of them, and `install.sh` learns its public key, once, into `~/.claude/kb-trust/allowed_signers` (the
 line `updates:` in its output says whether). A starting session looks for a new release once a day and
 installs it when it is a week old, or at once when the owner marked it as stable. It takes only what
 that key has signed, tries the scripts in an empty home folder first, and puts the old ones back if the
-installation does not end well. If anything goes wrong, the next session says so, once;
+installation does not end well. If anything goes wrong, the next attended session says so once.
 `~/.claude/kb-setup/update.log` has the details.
 
 | In `~/.claude/kb-flush.env` | |
@@ -168,9 +188,9 @@ the new one. If you know of no such change, ask the owner of the KB before you d
 **On a machine that is set up already** the same block is for one more project: it adds or
 replaces that project's `KB_TOKEN_<PROJECT>` line in `~/.claude/kb-tokens.env` and nothing
 else; `kb-flush.env` stays. It fetches no scripts there, because what a new machine fetches is not
-signed. It waits for an update that is running, and runs the installer that the last update left in
-`~/.claude/kb-setup`; only when the scripts there are not the installed ones, `update.sh` brings the
-newest signed release first. A machine with older hooks does not know the KB's key yet: it gets the
+signed. It waits up to a minute for a running update, then asks you to try again if it is still running.
+The installer in `~/.claude/kb-setup` can repair `update.sh` itself. If the set is incomplete or the
+other hooks differ, `update.sh` must bring the newest signed release first. A machine with older hooks gets the
 current scripts, and the key with them. The code works where `kb-flush.env` names the same KB over
 REST. In LOCAL, MCP or CONNECTOR mode it is not used. Whenever no token is added, the last lines of
 the output say why, and the exit code is 3.

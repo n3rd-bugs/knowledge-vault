@@ -626,7 +626,7 @@ if [ "$EV" = "UserPromptSubmit" ]; then
 else
   # THE SCRIPTS KEEP THEMSELVES UP TO DATE. update.sh --auto looks for a signed release, at
   # most once in 20 hours. It runs on its own, so no session waits for it. What went wrong is
-  # said here once, by the next start. Without the KB's key (kb-trust) a machine is updated by
+  # said here once, by the next attended start. Without the KB's key a machine is updated by
   # hand, and the check further down says when.
   _upd_auto=0
   _upd_state="$BRK_DIR/.update"
@@ -641,7 +641,8 @@ else
     ok) [ ! -e "$_upd_state.told" ] || rm -f "$_upd_state.told" ;; # the next trouble is a new one
     failed | refused | no-signer)
       _upd_why=$(sed -n 's/^why=//p' "$_upd_state" 2>/dev/null)
-      if [ -n "$_upd_why" ] && [ "$_upd_why" != "$(cat "$_upd_state.told" 2>/dev/null)" ]; then
+      if [ "$_attended" != 0 ] && [ -n "$_upd_why" ] &&
+        [ "$_upd_why" != "$(cat "$_upd_state.told" 2>/dev/null)" ]; then
         printf '%s\n' "$_upd_why" >"$_upd_state.told" 2>/dev/null
         printf '[KB setup] Tell your user: %s Details: ~/.claude/kb-setup/update.log\n\n' "$_upd_why"
       fi

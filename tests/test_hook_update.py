@@ -264,6 +264,28 @@ def test_what_is_not_signed_as_it_should_be_is_refused(machine, shelf, monkeypat
     assert machine.files() == before
 
 
+@pytest.mark.parametrize("fault", ["second probe", "failed digest"])
+def test_a_digest_failure_cannot_let_a_signed_download_go_unchecked(
+    machine, shelf, monkeypatch, fault
+):
+    (shelf / "kb-selftest.sh").write_text('touch "$HOME/tried"\n')
+    made = release(shelf, 8, monkeypatch)
+    before = machine.files()
+    real = shutil.which("sha256sum")
+    if fault == "second probe":
+        with (made.folder / "kb-selftest.sh").open("a") as script:
+            script.write("# different bytes\n")
+        body = """if [ "$1" = "$HOME/.claude/hooks/update.sh" ]; then
+  [ ! -e "$HOME/once" ] || exit 1
+  touch "$HOME/once"
+fi"""
+    else:
+        body = f'case "$1" in */kb-selftest.sh) {real} "$@"; exit 1 ;; esac'
+    machine.program("sha256sum", f'#!/bin/sh\n{body}\nexec {real} "$@"\n')
+    assert machine.auto()["result"] == "refused"
+    assert not (machine.home / "tried").exists() and machine.files() == before
+
+
 def test_an_older_release_does_not_come_back(machine, shelf, monkeypatch):
     """Whoever holds the server but not the key can still replay what was signed once."""
     old = release(shelf, 9, monkeypatch)
@@ -302,12 +324,21 @@ def test_scripts_that_were_taken_back_reach_no_machine(machine, url, shelf, tmp_
     assert (early.stamp(), early.stamp("release")) == (good.version, str(back.released))
 
 
-def test_a_clock_that_is_wrong_lets_no_older_release_in(machine, shelf, monkeypatch):
+@pytest.mark.parametrize("cut_off", [False, True])
+def test_a_clock_that_is_wrong_lets_no_older_release_in(machine, shelf, monkeypatch, cut_off):
     """The time of an installation counts for nothing once the clock says that it is still to
     come. The number of a signed release does."""
     old = release(shelf, 40, monkeypatch)
     new = release(shelf, 9, monkeypatch, kb_mail="# the fix")
+    if cut_off:
+        machine.program(
+            "mv",
+            f'#!/bin/sh\ncase "$1" in */previous) exit 1 ;; esac\nexec {shutil.which("mv")} "$@"\n',
+        )
     machine.auto()
+    if cut_off:
+        (machine.home / "bin" / "mv").unlink()
+        assert (machine.setup / "previous").is_dir()
     assert machine.stamp() == new.version
     assert (machine.pin / "newest").read_text() == f"{new.released}\n"
 
@@ -317,8 +348,32 @@ def test_a_clock_that_is_wrong_lets_no_older_release_in(machine, shelf, monkeypa
         "date", f'#!/bin/sh\n[ "$*" = +%s ] && echo {behind} && exit\nexec {real} "$@"\n'
     )
     monkeypatch.setattr(hook_release, "offered", lambda *_a: old)
-    assert machine.auto()["result"] == "ok" and machine.stamp() == new.version
-    assert "newer. Nothing changed" in machine.update().stdout and machine.stamp() == new.version
+    assert machine.auto()["result"] == "ok" and machine.stamp() != old.version
+    assert "newer. Nothing changed" in machine.update().stdout and machine.stamp() != old.version
+    if cut_off:
+        monkeypatch.setattr(hook_release, "offered", lambda *_a: new)
+        (machine.home / "bin" / "date").unlink()
+        assert machine.auto()["result"] == "ok"
+    assert machine.stamp() == new.version
+
+
+def test_a_failed_write_of_the_release_number_leaves_the_old_copies(machine, shelf, monkeypatch):
+    old = release(shelf, 9, monkeypatch)
+    machine.auto()
+    new = release(shelf, 8, monkeypatch)
+    machine.program(
+        "mv",
+        '#!/bin/sh\ncase "$*" in */kb-trust/newest) exit 1 ;; esac\n'
+        f'exec {shutil.which("mv")} "$@"\n',
+    )
+    state = machine.auto()
+    assert state["result"] == "failed" and "not finished" in state["why"] and not state["bad"]
+    assert (machine.pin / "newest").read_text() == f"{old.released}\n"
+    assert (machine.setup / "previous" / ".setup-version").read_text().strip() == old.version
+    (machine.home / "bin" / "mv").unlink()
+    assert machine.auto(again=False)["result"] == "ok" and machine.stamp() == new.version
+    assert (machine.pin / "newest").read_text() == f"{new.released}\n"
+    assert not (machine.setup / "previous").exists()
 
 
 CURL = """#!/bin/sh
@@ -426,6 +481,40 @@ HOSTILE = {
     "LANGUAGE": "de",
     "XDG_CONFIG_HOME": "/nonexistent",
 }
+
+
+@pytest.mark.parametrize("case", ["broken launch", "no launch", "no signer", "failed update"])
+def test_the_self_test_starts_the_next_update_through_the_brief(tmp_path, case):
+    scripts = tmp_path / "scripts"
+    shutil.copytree(SKILL, scripts)
+    brief = scripts / "kb-session-brief.sh"
+    launch = '$(kb_detach_cmd) "${BASH:-bash}" "$HOOKDIR/update.sh" --auto'
+    assert launch in brief.read_text()
+    if case == "broken launch":
+        brief.write_text(brief.read_text().replace(launch, 'echo "$MISSING_HOOK_DIR"'))
+    elif case == "no launch":
+        brief.write_text(brief.read_text().replace(launch, "true"))
+    elif case == "no signer":
+        (tmp_path / "ssh-keygen").write_text("#!/bin/sh\nexit 1\n")
+        (tmp_path / "ssh-keygen").chmod(0o755)
+    else:
+        (scripts / "update.sh").write_text(
+            'echo result=failed >"$HOME/.claude/hooks/state/.update"\n'
+        )
+
+    done = subprocess.run(
+        ["bash", str(scripts / "kb-selftest.sh")],
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "TMPDIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if case in ("no launch", "no signer"):
+        assert done.returncode == 0 and "not tested" in done.stdout
+        assert done.stdout.endswith("selftest: ok\n")
+    else:
+        assert done.returncode == 1 and "selftest: FAILED" in done.stdout
+        assert ("unbound variable" if case == "broken launch" else "update.sh") in done.stdout
 
 
 def test_the_real_self_test_in_an_awkward_surrounding(machine, shelf, tmp_path):
@@ -560,7 +649,9 @@ for file; do echo "$when ${{file##*/}} $(grep -c '^# new$' "$file")" >>"$HOME/on
     on_disk -= {"after jq 0"}  # the installer puts one beside the hooks, if it finds one
     files = {*machine.files(), ".setup-version", ".setup-release"}
     old = {f"before {name} 0" for name in files | {"names"}}
-    assert on_disk == old | {f"after {name} {int(name == 'turn-start.sh')}" for name in files}
+    assert on_disk == old | {"after newest.new 0"} | {
+        f"after {name} {int(name == 'turn-start.sh')}" for name in files
+    }
 
 
 def test_what_is_put_back_is_there_as_a_whole_or_not_at_all(machine, shelf, monkeypatch):
@@ -761,7 +852,7 @@ def test_a_folder_that_cannot_be_written_is_said(machine, shelf, monkeypatch):
     assert left == {"update.log"}
 
 
-@pytest.mark.parametrize("program", ["ssh-keygen", "sha256sum"])
+@pytest.mark.parametrize("program", ["ssh-keygen", "sha256sum", "always accepts"])
 def test_a_machine_that_cannot_check_signatures(
     url, shelf, machine, monkeypatch, tmp_path, program
 ):
@@ -769,7 +860,10 @@ def test_a_machine_that_cannot_check_signatures(
     before. A signed list says nothing about files that nobody can compare with it."""
     release(shelf, 8, monkeypatch)
     for box in (machine, Machine(tmp_path / "old", url)):
-        box.program(program, "#!/bin/sh\necho 'unknown option' >&2\nexit 1\n")
+        if program == "always accepts":
+            box.program("ssh-keygen", f'#!/bin/sh\n{shutil.which("ssh-keygen")} "$@"\nexit 0\n')
+        else:
+            box.program(program, "#!/bin/sh\necho 'unknown option' >&2\nexit 1\n")
     before = machine.files()
     state = machine.auto()
     assert state["result"] == "no-signer" and "can no longer check signatures" in state["why"]
@@ -815,12 +909,12 @@ def test_the_real_self_test_on_the_way(machine, shelf, monkeypatch):
     assert machine.stamp() == good.version
 
 
-def _start(machine: Machine, source: str = "startup") -> str:
+def _start(machine: Machine, source: str = "startup", **env: str) -> str:
     event = '{"hook_event_name":"SessionStart","source":"%s","cwd":"%s","session_id":"s1"}'
     folder = machine.home / "acme"
     folder.mkdir(exist_ok=True)
     done = machine.run(
-        machine.hooks / "kb-hook-dispatch.sh", "SessionStart", stdin=event % (source, folder)
+        machine.hooks / "kb-hook-dispatch.sh", "SessionStart", stdin=event % (source, folder), **env
     )
     assert done.returncode == 0
     return done.stdout
@@ -841,13 +935,19 @@ def test_a_session_start_updates_and_says_once_what_went_wrong(machine, shelf, m
         assert time.monotonic() < deadline
         time.sleep(0.2)
     state.write_text(f"checked={int(time.time())}\nresult=failed\nbad=1\nwhy=It broke.\n")
-    assert "[KB setup] Tell your user: It broke. Details: " in _start(machine, "resume")
-    assert "It broke" not in _start(machine)
+    assert "It broke" not in _start(machine, CLAUDE_CODE_ENTRYPOINT="sdk-cli")
+    assert not state.with_name(".update.told").exists()
+    attended = _start(machine, "resume", CLAUDE_CODE_ENTRYPOINT="cli")
+    assert "[KB setup] Tell your user: It broke. Details: " in attended
+    assert "It broke" not in _start(machine, CLAUDE_CODE_ENTRYPOINT="cli")
 
     state.write_text(f"checked={int(time.time())}\nresult=ok\nbad=\nwhy=\n")
     assert "It broke" not in _start(machine)
     state.write_text(f"checked={int(time.time())}\nresult=failed\nbad=1\nwhy=It broke.\n")
-    assert "It broke" in _start(machine), "in between it was well: this is another time"
+    assert "It broke" not in _start(machine, CLAUDE_CODE_SESSION_ATTENDED="0")
+    assert "It broke" in _start(
+        machine, CLAUDE_CODE_ENTRYPOINT="sdk-cli", CLAUDE_CODE_SESSION_ATTENDED="1"
+    )
 
     machine.settings("KB_HOOK_AUTO_UPDATE=0\r")  # added on Windows
     release(shelf, 7.5, monkeypatch)

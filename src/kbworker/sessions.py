@@ -106,7 +106,8 @@ def ingest_session(
         chunk = data[:consumed]
         new_offset = offset + consumed
 
-        transcript_text = assemble_transcript(chunk)
+        times = WindowTimes()
+        transcript_text = assemble_transcript(chunk, times=times)
         if not transcript_text.strip():
             if len(chunk) > SILENT_MAX_CHARS and not assemble_transcript(chunk, cut=False).strip():
                 # The words are there, only not where they used to be: do not step over them.
@@ -161,6 +162,7 @@ def ingest_session(
             transcript_text,
             project,
             uri,
+            times=times,
             code_ref=None,  # FIX 6: a session window anchors no FILE (_session_provenance)
             branch=branch,
             extra_detail={"offset_range": f"{offset}-{new_offset}"},
@@ -188,6 +190,7 @@ from kbworker.session_mint import (  # noqa: E402, F401
     gate_quotes,
 )
 from kbworker.session_text import (  # noqa: E402, F401
+    WindowTimes,
     _hard_split,
     _message_text,
     _mostly_jsonl,

@@ -133,6 +133,33 @@ def test_failed_sidecar_marks_fallback(monkeypatch):
     assert rerank.last_top_relevance() is None
 
 
+@pytest.mark.parametrize(
+    ("pairs", "valid"),
+    [
+        ([], False),
+        ([(0, 0.9)], False),
+        ([(0, 0.9), (0, 0.2)], False),
+        ([(0, 0.9), (1, 0.2), (1, 0.3)], False),
+        ([(0, 0.9), (-1, 0.2)], False),
+        ([(0, 0.9), (True, 0.2)], False),
+        ([(0, 0.9), (1, False)], False),
+        ([(0, 0.9), (1, float("nan"))], False),
+        ([(0, float("inf")), (1, 0.2)], False),
+        ([(1, 0), (0, 0.9)], True),
+    ],
+)
+def test_each_document_needs_one_finite_score(monkeypatch, pairs, valid):
+    response = _Resp([])
+    results = [{"index": i, "relevance_score": score} for i, score in pairs]
+    monkeypatch.setattr(response, "json", lambda: {"results": results})
+    monkeypatch.setattr(rerank.httpx, "post", lambda *a, **kw: response)
+    monkeypatch.setattr(settings, "kb_rerank_url", "http://rerank.invalid")
+    assert rerank.rerank_fused(_Conn(), "q", FUSED, top_n=5) == FUSED
+    assert rerank.last_outcome() == ("active" if valid else "fallback")
+    assert rerank.last_scores() == ({1: 0.9, 2: 0} if valid else {})
+    assert rerank.probe()["ok"] is valid
+
+
 def test_nothing_to_rerank_marks_off():
     rerank._note("active", 0.9)  # stale state from a previous search
     assert rerank.rerank_fused(_Conn(), "q", FUSED[:1], top_n=5) == FUSED[:1]

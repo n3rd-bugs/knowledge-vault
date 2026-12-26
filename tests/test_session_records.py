@@ -712,6 +712,36 @@ def _read_them_again() -> None:
         conn.execute("UPDATE ingest_queue SET status = 'pending', processed_at = NULL")
 
 
+@pytest.mark.parametrize("timed", [True, False])
+def test_a_late_extraction_keeps_the_day_of_the_window(kb, notes_of, monkeypatch, timed):
+    from kbcore import badge, items, lasting, recall
+    from tests.test_lasting import _lie_low
+
+    words = "Pump number 1 stops at 30 volts."
+    raw = jsonl(
+        user(words, timestamp="2025-01-01T10:00:00Z"),
+        user("The valve stays open.", timestamp="2025-01-02T12:00:00Z"),
+    )
+    _queue(raw if timed else words)
+    with db.transaction() as conn:
+        conn.execute("UPDATE ingest_queue SET created_at = '2025-01-05T12:00Z'")
+    assert consolidate._drain_ingest_queue() == (1, 1)
+    (note,) = items.timeline("acme")
+    day = "2025-01-02" if timed else "2025-01-05"
+    assert note.meta["said_at"] == f"{day}T12:00:00+00:00" and note.valid_from is None
+    assert day in badge.facts(note)
+    _lie_low([note.item_id])
+    monkeypatch.setattr(settings, "kb_lasting_share", 30)
+    assert lasting.passing([note.item_id]) == {note.item_id}
+    assert lasting.place(note.item_id).why == ""
+    assert day in recall.recall("prompt", words, "acme").text
+    _read_them_again()
+    with db.transaction() as conn:
+        conn.execute("UPDATE ingest_queue SET created_at = now() - interval '1 hour'")
+    assert consolidate._drain_ingest_queue() == (1, 0)
+    assert items.get_item(note.item_id).said_at == note.said_at
+
+
 @pytest.mark.parametrize(("sessions_", "alert"), [(9, False), (10, True)])
 def test_a_night_that_reads_the_same_text_twice_is_an_alert(kb, notes_of, sessions_, alert):
     """2026-12-24: 150 windows and six hours for 7 new notes, and the log had not one error."""

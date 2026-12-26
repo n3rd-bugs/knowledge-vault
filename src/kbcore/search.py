@@ -18,7 +18,7 @@ from datetime import datetime
 
 from kbcore import read_mask, scope, search_expand, search_rank, search_text_only, search_trace
 from kbcore import rerank as rerank_mod
-from kbcore.badge import said_by
+from kbcore.badge import said_at, said_by
 from kbcore.config import settings
 from kbcore.db import connect, transaction
 from kbcore.ingest import _as_utc
@@ -185,8 +185,6 @@ def search(
     for h in hits:  # stamp the collapse map on the kept hit (additive; [] when off)
         h.collapsed = folded.get(h.item_id, [])
     top_id = hits[0].item_id if hits else None
-    if pick is not None:
-        hits = pick(hits)
     if tool is not None:
         # Telemetry chokepoint (review #5 sec-1): scrub ONCE, feed the SAME clean
         # text to BOTH durable sinks — search_misses (empty/thin demand, KB 21332)
@@ -198,6 +196,9 @@ def search(
         if not text_only:  # what only the vectors would have found is no gap in the KB
             legs = (vec_rows, kw_rows, id_rows + rare_rows)
             search_misses.observe(q_clean, project, tool, top_id, legs)
+    if pick is not None:  # recall checks how long the hook will still wait
+        hits = pick(hits)
+    if tool is not None:
         _log_access(hits, tool, q_clean)
     return search_text_only.mark(hits) if text_only else hits
 
@@ -338,6 +339,7 @@ def _to_hits(top: list[tuple[int, float, str]], k: int | None = None) -> list[Se
                 valid_to=valid_to,
                 score=score,
                 said_by=said_by(meta),
+                said_at=said_at(meta),
             )
         )
     # verified >= unverified at equal score, then recency for stability

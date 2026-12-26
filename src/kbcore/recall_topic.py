@@ -46,15 +46,22 @@ _DONE_TO = re.compile(
 )
 #: Whoever asks how or why wants to know something, also with no other word: "how do we deploy".
 ASKING = frozenset({"how", "why"})
+_ASKS_ABOUT = re.compile(
+    rf"\b(?:which|when|who|where)\b.*\b(?:{'|'.join(sorted(DO))}|push|commit|merge|deploy|release"
+    r"|publish|reboot|rebooted|rebooting|restart|restarted|save)\b"
+)
 
-_WORD = re.compile(r"[^\W_]+")  # letters and digits of any script
+# A dot can belong to a file name or separate two numbers in "step 2.5".
+_WORD = re.compile(r"[^\W_]+(?:(?<!\d)[_.-][^\W_]+)*")
 _APOSTROPHES = str.maketrans("", "", "'’")
 
 
 def has_topic(text: str) -> bool:
     """Whether one word of ``text`` can name a thing."""
     text = text.lower().translate(_APOSTROPHES)
-    return any(map(_names, _WORD.findall(text))) or _DONE_TO.search(text) is not None
+    return any(map(_names, _WORD.findall(text))) or bool(
+        _DONE_TO.search(text) or _ASKS_ABOUT.search(text)
+    )
 
 
 def _names(word: str) -> bool:

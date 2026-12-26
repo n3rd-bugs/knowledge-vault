@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import json
 import os
+from bisect import bisect_left, bisect_right
+from datetime import UTC, datetime
+from itertools import accumulate
 from typing import Any
 
 from kbcore.errors import InvalidOperation
-from kbcore.session_records import record_text, records
+from kbcore.session_records import numbered_records, record_text, record_time
 from kbcore.unicode_safe import clean
 
 
@@ -78,7 +81,55 @@ def _message_text(obj: dict[str, Any], *, notices: bool = False, cut: bool | Non
     return record_text(obj, sessions._KEEP_ROLES, notices=notices, cut=cut)
 
 
-def assemble_transcript(data: bytes, *, notices: bool = False, cut: bool | None = None) -> str:
+class WindowTimes:
+    """Record starts in the assembled text. Timestamps in the text itself would change quotes."""
+
+    def __init__(
+        self, rows: list[dict[str, Any]] | None = None, *, fallback: datetime | None = None
+    ) -> None:
+        self.rows = rows or []
+        now = fallback or datetime.now(UTC)
+        self.arrivals = [row.get("created_at") or now for row in self.rows] or [now]
+        self.ends = list(accumulate(r["content"].count("\n") for r in self.rows[:-1]))
+        self.lines: list[int] = []
+        self.starts: dict[int, datetime] = {}
+
+    def add(self, start: int, line: int, stamp: object) -> None:
+        # If a record crosses a piece boundary, it arrived with the end of its line.
+        if self.lines:
+            line = self.lines[line]
+        arrived = self.arrivals[bisect_right(self.ends, line)]
+        self.starts[start] = record_time(stamp, arrived)
+
+    def for_windows(self, text: str, windows: list[str]) -> list[str]:
+        """The last record with words in each window, even when a cut divides a record."""
+        if not self.starts and not self.rows:
+            return []
+        if not self.starts:  # plain text, stripped of leading space
+            start = 0
+            for row, arrived in zip(self.rows, self.arrivals, strict=True):
+                self.starts[start] = arrived
+                start += len(row["content"] if start else row["content"].lstrip())
+        if len(self.starts) == 1:
+            return [self.starts[0].astimezone(UTC).isoformat()] * len(windows)
+        starts = list(self.starts)
+        end = 0
+        out = []
+        for window in windows:
+            # The cut can leave out a window of blank lines. No window goes unread for its date.
+            end = max(end, text.find(window, end)) + len(window)
+            last = starts[bisect_left(starts, end) - 1]
+            out.append(self.starts[last].astimezone(UTC).isoformat())
+        return out
+
+
+def assemble_transcript(
+    data: bytes,
+    *,
+    notices: bool = False,
+    cut: bool | None = None,
+    times: WindowTimes | None = None,
+) -> str:
     """Assemble what was said from a slice of a ``.jsonl`` transcript
     (:mod:`kbcore.session_records`).
 
@@ -89,9 +140,13 @@ def assemble_transcript(data: bytes, *, notices: bool = False, cut: bool | None 
     from kbworker import sessions
 
     out: list[str] = []
-    for obj in records(data):
+    start = 0
+    for number, obj in numbered_records(data):
         text = sessions._message_text(obj, notices=notices, cut=cut)
         if text:
+            if times is not None:
+                times.add(start, number, obj.get("timestamp"))
+                start += len(text) + 2  # the two newlines between records
             out.append(text)
     # json.loads turns an orphaned "\ud83e" escape (a Node.js slice that split a
     # pair; JSON.stringify escapes the orphan) into a lone surrogate no UTF-8
@@ -125,6 +180,7 @@ def assemble_text(
     transcript: bool = False,
     notices: bool = False,
     cut: bool | None = None,
+    times: WindowTimes | None = None,
 ) -> str:
     """Text to extract from, for either a JSONL transcript OR a plain blob.
 
@@ -144,7 +200,7 @@ def assemble_text(
     if kind == "memory" or not sessions._mostly_jsonl(plain):
         return plain
     raw = data.encode("utf-8") if isinstance(data, str) else data
-    assembled = sessions.assemble_transcript(raw, notices=notices, cut=cut)
+    assembled = sessions.assemble_transcript(raw, notices=notices, cut=cut, times=times)
     return assembled if transcript or assembled.strip() else plain
 
 

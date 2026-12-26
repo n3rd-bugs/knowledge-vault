@@ -15,10 +15,11 @@ machine.
 * WHAT SOMEBODY WROTE IS SEARCHED FOR (``KB_PROGRAM_TEXT``, off by default): the sentences that
   Claude Code puts around a prompt are not (:mod:`kbcore.program_text`), and a prompt that names
   no topic (:mod:`kbcore.recall_topic`) brings no notes, only the word about unread mail. A note
-  about those sentences, or about the address of a session, makes room for the next hit.
+  about those sentences, or about the address of a session, makes room unless it is confirmed
+  or an answer of the owner.
 * WHAT WAS OF USE ON ONE DAY MAKES ROOM TOO (``KB_LASTING_SHARE``, off by default), at a prompt
   only: the machine notes that most likely tell the state of a past day (:mod:`kbcore.lasting`).
-  Two lines stay in any case. Tested with real prompts, this rule took away many misleading
+  Two lines may stay. Tested with real prompts, this rule took away many misleading
   lines and few helpful ones; without the two lines more of the help went.
 """
 
@@ -30,6 +31,8 @@ from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
+
+import psycopg
 
 from kbcore import (
     lasting,
@@ -43,8 +46,8 @@ from kbcore import (
     search_text_only,
 )
 from kbcore.config import settings
-from kbcore.db import connect
-from kbcore.errors import InvalidOperation
+from kbcore.db import connect, fail_fast
+from kbcore.errors import DatabaseUnavailable, InvalidOperation
 from kbcore.models import SearchHit
 from kbcore.read_mask import masked
 from kbcore.search import search
@@ -55,7 +58,7 @@ QUERY_CHARS = 240
 #: How many notes one event may bring.
 PLACES = {"prompt": 3, "start": 5}
 #: So many hits are looked at when some make room for what they are: with a floor, with
-#: ``KB_PROGRAM_TEXT``, or at a prompt with ``KB_LASTING_SHARE``. Without a floor a note that was
+#: ``KB_PROGRAM_TEXT``, or at a prompt with ``KB_LASTING_SHARE``. Without scores a note that was
 #: shown before leaves its place empty: the next hits are weaker, and nothing says whether they
 #: answer the prompt at all.
 LOOK_AT = 8
@@ -129,6 +132,7 @@ def recall(
         raise InvalidOperation("recall needs an event (prompt, start or reset) and a text")
 
     query = _query(event, text)
+    deadline = began + PATIENCE[event] - 1  # a second for the way there and back
     places, floor = PLACES[event], settings.kb_recall_min_relevance
     sift = event == "prompt" and settings.kb_lasting_share > 0
     seen = _shown.to(who) if session else frozenset()
@@ -138,22 +142,31 @@ def recall(
 
     def pick(hits: list[SearchHit]) -> list[SearchHit]:
         nonlocal left_out
-        if time.monotonic() - began > PATIENCE[event] - 1:  # a second for the way there and back
+        if time.monotonic() >= deadline:
             return []
-        relevance = rerank.last_scores()  # empty if the reranker did not run: then all may pass
-        bodies = _short_bodies(hits)
+        relevance = rerank.last_scores()
+        judged = floor > 0 and bool(relevance)
+        skip = seen.union(i for i, score in relevance.items() if score < floor)
+        bodies = _short_bodies(hits) if settings.kb_program_text else {}
         fit = _on_a_subject(hits, bodies)
         if sift:
-            fit = _lasting(fit)
-        near = fit if floor > 0 else fit[:places]
-        new = [h for h in near if h.item_id not in seen and relevance.get(h.item_id, 1.0) >= floor]
+            fit = _lasting(fit, skip if judged else frozenset())
+        near = fit if judged else fit[:places]
+        new = [h for h in near if h.item_id not in skip]
         echoes.update(_echoes(new, places))
         new = [h for h in new if h.item_id not in echoes]
-        left_out = len(hits) - len(fit) + len(near) - len(new)
         best = new[:places]
-        found.extend(recall_text.lines(best, bodies))
+        lines = recall_text.lines(best, bodies if settings.kb_program_text else _short_bodies(best))
+        if time.monotonic() >= deadline:
+            return []
+        left_out = len(hits) - len(fit) + len(near) - len(new)
+        found.extend(lines)
         return best[: len(found)]
 
+    parts = []
+    # At the start the hook prints the whole mail note (kbrest.mail_note).
+    if event == "prompt" and mailbox and (waiting := _mail_line(project, mailbox)):
+        parts.append(waiting)
     hits = _search(
         query,
         boost_project=project or None,
@@ -164,10 +177,6 @@ def recall(
     )
     if session and hits:
         _shown.add(who, [*echoes, *(i for h in hits for i in (h.item_id, *h.collapsed))])
-    parts = []
-    # At the start the hook prints the whole mail note (kbrest.mail_note).
-    if event == "prompt" and mailbox and (waiting := _mail_line(project, mailbox)):
-        parts.append(waiting)
     if found:
         parts.append(recall_text.block(event, project, found, search_text_only.note(hits)))
     return Recalled("\n\n".join(parts), [h.item_id for h in hits], left_out)
@@ -187,19 +196,23 @@ def _search(query: str, **options: Any) -> list[SearchHit]:
 
 def _on_a_subject(hits: list[SearchHit], bodies: dict[int, str]) -> list[SearchHit]:
     """Without the notes about the program's own sentences and about the address of a session.
-    An answer of the owner stays, whatever it is about."""
+    A confirmed note and an answer of the owner stay, whatever they are about."""
     if not settings.kb_program_text:
         return hits
     return [
-        h for h in hits if h.said_by or program_text.about(h.title, bodies.get(h.item_id)) is None
+        h
+        for h in hits
+        if h.said_by
+        or h.trust == "verified"
+        or program_text.about(h.title, bodies.get(h.item_id)) is None
     ]
 
 
-def _lasting(hits: list[SearchHit]) -> list[SearchHit]:
-    """Without the notes that most likely were of use on one day only. Where fewer than
-    :data:`STAY` others are left, the best of them fill up, behind the others."""
+def _lasting(hits: list[SearchHit], skip: frozenset[int]) -> list[SearchHit]:
+    """Count only the other notes that can be shown. Cut the low ones in their original
+    order so a line lost to the floor or shown before has no weaker replacement."""
     passing = lasting.passing([h.item_id for h in hits])
-    good = [h for h in hits if h.item_id not in passing]
+    good = [h for h in hits if h.item_id not in passing and h.item_id not in skip]
     low = [h for h in hits if h.item_id in passing]
     return good + low[: max(0, STAY - len(good))]
 
@@ -251,7 +264,8 @@ def _mail_line(project: str, mailbox: str) -> str:
     if settings.kb_mail_hourly_limit <= 0:  # sending is switched off on this server
         return ""
     try:
-        me, new, urgent = mail.unannounced(project or None, "" if mailbox == "-" else mailbox)
-    except InvalidOperation:  # this credential has no mailbox
+        with fail_fast():
+            me, new, urgent = mail.unannounced(project or None, "" if mailbox == "-" else mailbox)
+    except (InvalidOperation, DatabaseUnavailable, psycopg.Error):
         return ""
     return recall_text.mail_line(me, new, urgent) if new else ""

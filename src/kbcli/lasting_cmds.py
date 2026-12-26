@@ -15,8 +15,8 @@ from kbcore.render import one_line
 
 lasting_app = typer.Typer(
     help="Which machine notes last, and which were of use on one day only.\n\n"
-    "A guess from their stored vectors. At a prompt KB_LASTING_SHARE percent of the unconfirmed "
-    "machine notes, those that score lowest, make room for the next ones. It is far from sure: "
+    "A guess from their stored vectors. The floor is set for the lowest KB_LASTING_SHARE "
+    "percent of open machine notes when the line is learned. It is far from sure: "
     "with 30, the recommended share, half of the misleading lines go, and with them about one "
     "helpful line in seventeen. So no note is archived or changed for its score, a search "
     "still finds every one, and it is off by default.\n\n"
@@ -93,12 +93,23 @@ def show_cmd(
             for number, project, made, title in lasting.lowest(lowest):
                 typer.echo(f"{number:>7}  {project}  {made:%Y-%m-%d}  {one_line(title)}")
             return
+        today = lasting.below_today() if item is None and settings.kb_lasting_share else None
     except KBError as e:
         fail(e)
     if item is None:
         when = f" on {now.made_at:%Y-%m-%d} for {settings.kb_embed_model}"
         typer.echo(_figures(now.figures, when))
     typer.echo(_setting())
+    if today:
+        below, total = today
+        group = f"open machine notes older than {lasting.YOUNG.days} days"
+        if total:
+            typer.echo(
+                f"Today {below:,} of {total:,} {group} with a score lie below the floor "
+                f"({below / total:.1%})."
+            )
+        else:
+            typer.echo(f"No {group} have a score today.")
 
 
 def _figures(figures: dict[str, Any], when: str = "") -> str:
@@ -121,7 +132,7 @@ def _figures(figures: dict[str, Any], when: str = "") -> str:
 def _setting() -> str:
     if not (share := settings.kb_lasting_share):
         return "KB_LASTING_SHARE is 0: no note makes room"
-    return f"KB_LASTING_SHARE is {share}: at a prompt the lowest {share} percent make room"
+    return f"KB_LASTING_SHARE is {share} (the lowest {share} percent when learned)"
 
 
 def _nothing_learned() -> str:

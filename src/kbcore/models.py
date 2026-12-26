@@ -131,6 +131,7 @@ class SearchHit(BaseModel):
     search_note: str | None = None
     # 'owner': the owner's own words (kbcore.badge). As JSON it is there for such a note only.
     said_by: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    said_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def provenance_header(self) -> str:
         """SEC-3 wrapper line callers must render above the content."""
@@ -175,6 +176,10 @@ class ItemDetail(BaseModel):
     @property
     def said_by(self) -> str | None:
         return badge.said_by(self.meta)
+
+    @property
+    def said_at(self) -> datetime | None:
+        return badge.said_at(self.meta)
 
 
 class Relation(BaseModel):

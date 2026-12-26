@@ -8,6 +8,7 @@ import json
 import math
 import os
 import struct
+import time
 from collections.abc import Collection
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # on a busy machine many threads take minutes
@@ -636,7 +637,8 @@ def test_one_statement_asks_for_all_notes_and_binds_their_numbers(thirty, asked,
     ids = _plant([_at(-1), _at(-1), _at(1)])
     asked.clear()
     assert lasting.passing(ids) == set(ids[:2])
-    ((query, values),) = asked
+    (timeout, _), (query, values) = asked
+    assert timeout == "SET LOCAL statement_timeout = '1s'"
     assert values["ids"] == ids and values["share"] == 30
     assert "30" not in query and "%(ids)s" in query
 
@@ -748,15 +750,35 @@ def test_the_start_of_a_session_and_no_setting_change_nothing(matching, asked, m
             statements[event, share] = [query for query, _values in asked]
             ((hits, _length),) = [values for query, values in asked if "length(body) <=" in query]
             looked_at[event, share] = len(hits)
-    assert looked_at == {("prompt", 0): 3, ("start", 0): 5, ("prompt", 1): 6, ("start", 1): 5}
+    assert looked_at == {("prompt", 0): 3, ("start", 0): 5, ("prompt", 1): 2, ("start", 1): 5}
     assert answers["prompt", 0].ids == matching[:3] and answers["prompt", 0].left_out == 0
     assert answers["start", 0] == answers["start", 1] and len(answers["start", 0].ids) == 5
     assert statements["start", 0] == statements["start", 1]
 
     assert answers["prompt", 1].ids == matching[:2]
-    more = [query for query in statements["prompt", 1] if "lasting_models" in query]
-    assert len(more) == 1
+    more = [q for q in statements["prompt", 1] if "lasting_models" in q or "statement_timeout" in q]
+    assert len(more) == 2
     assert [q for q in statements["prompt", 1] if q not in more] == statements["prompt", 0]
+
+
+def test_a_prompt_with_only_notes_shown_before_reads_no_bodies(matching, asked):
+    assert recall.recall("prompt", PROMPT, "acme", "s1").ids == matching[:3]
+    asked.clear()
+    assert recall.recall("prompt", PROMPT, "acme", "s1").ids == []
+    assert not any("length(body) <=" in query for query, _ in asked)
+
+
+def test_a_prompt_does_not_wait_for_the_lasting_table(matching, thirty):
+    _lie_low(matching)
+    with db.connect() as other:
+        other.execute("SET LOCAL idle_in_transaction_session_timeout = '10s'")
+        other.execute("LOCK TABLE lasting_models IN ACCESS EXCLUSIVE MODE")
+        began = time.monotonic()
+        assert recall.recall("prompt", PROMPT, "acme").ids == matching[:3]
+        assert time.monotonic() - began < 5
+        other.rollback()
+        other.execute("LOCK TABLE lasting_models IN EXCLUSIVE MODE")
+        assert recall.recall("prompt", PROMPT, "acme").ids == matching[:2]
 
 
 @pytest.mark.parametrize("fault", ["no table", "no floors", "no database"])
@@ -809,10 +831,14 @@ def test_learn_writes_nothing_without_apply(few, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "kb_lasting_share", 30)
     figures = dry.partition("Nothing")[0]
     applied = _kb("learn", "--marks", marks, "--apply")
-    now = "KB_LASTING_SHARE is 30: at a prompt the lowest 30 percent make room\n"
+    now = "KB_LASTING_SHARE is 30 (the lowest 30 percent when learned)\n"
     assert applied == figures + now and _rows() == 1 and everything() == before
     when = f"{lasting.newest().made_at:%Y-%m-%d} for {settings.kb_embed_model}"
-    assert _kb("show") == applied.replace("learned from", f"learned on {when} from")
+    today = (
+        "Today 4 of 12 open machine notes older than 3 days with a score lie below the floor "
+        "(33.3%).\n"
+    )
+    assert _kb("show") == applied.replace("learned from", f"learned on {when} from") + today
     assert _kb("learn") == dry, "the marks of the time before are enough"
 
     marks.write_bytes(b'{"id": 1, "lasting": true}\n\xff')
@@ -842,7 +868,7 @@ def test_learn_says_what_it_could_not_use(few, tmp_path):
     assert _kb("learn").splitlines()[-2] == end[0]
 
 
-def test_show_prints_how_much_of_each_kind_goes():
+def test_show_prints_how_much_of_each_kind_goes(monkeypatch):
     _axis()
     below = [[10, 12, 60], [30, 120, 150]]
     figures = {"area": 0.7912, "lasting": 1200, "others": 300, "batches": 5000, "below": below}
@@ -861,6 +887,13 @@ def test_show_prints_how_much_of_each_kind_goes():
         " 30 % |          120 (10%) |   150 (50%)",
         "KB_LASTING_SHARE is 0: no note makes room",
     ]
+    monkeypatch.setattr(settings, "kb_lasting_share", 30)
+    _plant([_at(-1)], days=2)
+    assert _kb("show").endswith("No open machine notes older than 3 days have a score today.\n")
+    _plant([_at(-1), _at(1)])
+    assert _kb("show").endswith("below the floor (50.0%).\n")
+    _plant([_at(1), _at(1)])
+    assert _kb("show").endswith("below the floor (25.0%).\n")
 
 
 def test_show_says_what_to_do_when_nothing_is_learned_for_the_embedder(monkeypatch):
@@ -900,7 +933,7 @@ def test_show_says_where_a_note_lies_or_why_nowhere(thirty):
     low, high = _plant([_at(-0.215), _at(0.4)])
     (young,) = _plant([_at(-0.9)], days=2.9)
     (young_and_high,) = _plant([_at(0.9)], days=2.9)
-    now = "KB_LASTING_SHARE is 30: at a prompt the lowest 30 percent make room\n"
+    now = "KB_LASTING_SHARE is 30 (the lowest 30 percent when learned)\n"
     said = {
         low: "is among the lowest 29 percent",
         young: "is among the lowest 1 percent, but it stays: it is not 3 days old yet",

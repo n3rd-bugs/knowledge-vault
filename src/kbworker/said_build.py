@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from pathlib import PureWindowsPath
 from typing import NamedTuple
 
@@ -25,7 +25,7 @@ from kbcore.config import settings
 from kbcore.db import connect, fail_fast, lock_is_held
 from kbcore.queue_groups import normalise_source_uri
 from kbcore.scrub import scrub
-from kbcore.session_records import PERSON, PROGRAM, record_text, records, speaker
+from kbcore.session_records import PERSON, PROGRAM, record_text, record_time, records, speaker
 from kbcore.unicode_safe import clean
 from kbworker.consolidate import ADVISORY_KEY
 
@@ -173,7 +173,7 @@ def _said(row: said.Row) -> list[tuple[datetime, str, str]]:
         if text and (who := speaker(record)) != PROGRAM and (text := _storable(text)):
             if who == PERSON:
                 text = typed_login.prompt(text)
-            out.append((_time(record.get("timestamp"), row.created_at), who, text))
+            out.append((record_time(record.get("timestamp"), row.created_at), who, text))
     return out
 
 
@@ -202,18 +202,6 @@ def _without_blocks(text: str) -> str:
             block = text[opening.start() : end]
             out.append(record_text({"type": "user", "content": block}, _ROLES))
     return "".join([*out, text[end:]])
-
-
-def _time(stamp: object, arrived: datetime) -> datetime:
-    """When it was said; when it arrived, where the record has no time or one that cannot be.
-    A message from the future would stand before all others for ever, and one from the edge of
-    the calendar cannot be read back, so every search that finds it would fail."""
-    try:
-        at = datetime.fromisoformat(stamp)  # type: ignore[arg-type]
-        at = at.astimezone(UTC) if at.tzinfo else at.replace(tzinfo=UTC)
-    except (TypeError, ValueError, OverflowError):
-        return arrived
-    return at if at < arrived + timedelta(days=1) else arrived  # a clock may be a little fast
 
 
 def cut(text: str, size: int = SIZE) -> list[str]:

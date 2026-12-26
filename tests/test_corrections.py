@@ -28,6 +28,7 @@ pytestmark = pytest.mark.usefixtures("kb")
 TOKEN = "kbtest-" + "0" * 32
 MACHINE_FLAGS = {
     "quote": "listens on 8080",
+    "said_at": "2026-12-01T12:00:00+00:00",
     "quote_repair": {"ratio": 0.97, "model_quote": "listen on 8080"},
     "unresolved_refs": ["OAUTH_TOKEN"],
 }

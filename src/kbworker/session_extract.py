@@ -16,6 +16,7 @@ from kbcore.config import settings
 
 if TYPE_CHECKING:
     from kbworker.judging import EnsemblePlan
+    from kbworker.session_text import WindowTimes
 
 
 def extract_and_ingest(
@@ -143,7 +144,13 @@ def extract_and_ingest(
 
 
 def read_windows(
-    text: str, project: str, uri: str, *, extra_detail: dict[str, Any] | None = None, **how: Any
+    text: str,
+    project: str,
+    uri: str,
+    *,
+    extra_detail: dict[str, Any] | None = None,
+    times: WindowTimes | None = None,
+    **how: Any,
 ) -> tuple[int, int]:
     """:func:`extract_and_ingest` for a text of any length, one window after the other.
 
@@ -155,10 +162,13 @@ def read_windows(
     from kbworker.windows import _fit_windows
 
     windows = _fit_windows(text)
+    said_at = times.for_windows(text, windows) if times else []
     saved = rejected = 0
     for i, window in enumerate(windows):
         part = {"window": i, "windows": len(windows)} if len(windows) > 1 else {}
         detail = {**(extra_detail or {}), **part}
+        if said_at:
+            how["extra_meta"] = {**(how.get("extra_meta") or {}), "said_at": said_at[i]}
         new, refused = sessions.extract_and_ingest(window, project, uri, extra_detail=detail, **how)
         saved, rejected = saved + new, rejected + refused
     return saved, rejected

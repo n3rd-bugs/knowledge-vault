@@ -94,22 +94,34 @@ _BLANK = re.compile(r"[ \t\r]*(?:\n|\Z)")
 #: A note of this length or less that holds the words below says nothing else.
 SHORT_CHARS = 400
 _TEXT = r"(?:content|text|messages?|material|instructions?|requests?)"
+_MESSAGES = (
+    r"\bcross-session messages?\b"
+    r"|\bmessages? (?:from|of) (?:other|another|peer) (?:\w+ )?(?:sessions?|agents?)\b"
+    r"|\bpeer messages?\b"
+)
 #: What foreign text is called. Not "relayed" alone: a gateway relays frames.
 _FOREIGN = re.compile(
     r"\bartifact(?:'s)?[ -]content\b"
     r"|\bcontent (?:\w+ ){0,3}(?:authored|written) by (?:others|other|someone|people)\b"
     rf"|\brelayed (?:\w+ ){{0,2}}{_TEXT}\b|\b{_TEXT} (?:\w+ ){{0,3}}relayed\b"
-    r"|\bcross-session messages?\b"
-    r"|\bmessages? from (?:other|another|peer) (?:\w+ )?(?:sessions?|agents?)\b"
-    r"|\bpeer (?:messages?|requests?|sessions?|agents?)\b"
+    rf"|{_MESSAGES}"
+    r"|\bpeer (?:requests?|sessions?|agents?)\b"
     r"|\bsystem[- ]reminders?\b|\btask[- ]notifications?\b",
     re.IGNORECASE,
 )
-#: How to treat it. What is sent "as raw data" or "as data frames" is only described.
-_HOW_TO_TREAT = re.compile(
+# A task notification can carry a sensor reading as data.
+_DATA_CONTEXT = re.compile(
+    rf"{_MESSAGES}|\b(?:instructions?|orders?|commands?|untrusted)\b"
+    r"|\bas (?:external|foreign|mere|inert) ",
+    re.IGNORECASE,
+)
+_DATA = re.compile(
     r"\bas (?:(?:untrusted|external|foreign|mere|inert) ){0,2}data\b"
-    r"(?! (?:block|byte|field|file|frame|message|packet|point|row|stream|type)s?\b)"
-    r"|\bnot (?:as )?(?:\w+ )?instructions?\b"
+    r"(?! (?:block|byte|field|file|frame|message|packet|point|row|stream|type)s?\b)",
+    re.IGNORECASE,
+)
+_HOW_TO_TREAT = re.compile(
+    r"\bnot (?:as )?(?:\w+ )?instructions?\b"
     r"|\bnon-instruction(?:al|s)?\b"
     r"|\bnever (?:as )?(?:an? |your |the )?(?:\w+'s )?"
     r"(?:authori[sz]ation|approval|permission|consent)\b",
@@ -149,7 +161,9 @@ def about(title: str, body: str | None) -> Literal["wrapper", "address"] | None:
     ``body``: None for one that is longer than :data:`SHORT_CHARS`."""
     short = body is not None and len(body) <= SHORT_CHARS
     text = f"{title}\n{body}" if short else ""
-    if _FOREIGN.search(text) and _HOW_TO_TREAT.search(text):
+    if _FOREIGN.search(text) and (
+        _HOW_TO_TREAT.search(text) or (_DATA.search(text) and _DATA_CONTEXT.search(text))
+    ):
         return "wrapper"
     return "address" if _SESSION_TITLE.search(title) or _SESSION_ID.search(text) else None
 

@@ -43,10 +43,11 @@ YOUNG = timedelta(days=3)
 
 # An open machine note. An answer of the owner is none.
 _OPEN = "i.status = 'active' AND s.trust = 'unverified' AND NOT (i.meta ? 'said_by')"
+_WHEN = "coalesce((i.meta->>'said_at')::timestamptz, i.created_at)"
 # These notes with the vector of their first chunk.
 _NOTES = f"""
     notes AS (
-      SELECT i.id, i.project, i.title, i.created_at, c.embedding
+      SELECT i.id, i.project, i.title, i.created_at, {_WHEN} AS said_at, c.embedding
       FROM items i
       JOIN sources s ON s.id = i.source_id
       JOIN chunks c ON c.item_id = i.id AND c.ord = 0
@@ -56,6 +57,7 @@ _NEWEST = """
     newest AS (
       SELECT * FROM lasting_models WHERE embed_model = %(model)s ORDER BY id DESC LIMIT 1
     )"""
+_BELOW = "1 - (notes.embedding <=> newest.direction) < newest.floors[%(share)s]"
 
 
 @dataclass(frozen=True)
@@ -273,12 +275,13 @@ def passing(ids: Collection[int]) -> set[int]:
         return set()
     try:
         with fail_fast(), connect() as conn:
+            conn.execute("SET LOCAL statement_timeout = '1s'")
             rows = conn.execute(
                 f"""
                 WITH {_NOTES}, {_NEWEST}
                 SELECT notes.id FROM notes, newest
-                WHERE notes.id = ANY(%(ids)s) AND notes.created_at < now() - %(young)s
-                  AND 1 - (notes.embedding <=> newest.direction) < newest.floors[%(share)s]
+                WHERE notes.id = ANY(%(ids)s) AND notes.said_at < now() - %(young)s
+                  AND {_BELOW}
                 """,  # noqa: S608 — constant fragments; every value is bound
                 {
                     "ids": list(ids),
@@ -295,6 +298,26 @@ def passing(ids: Collection[int]) -> set[int]:
 
 
 # --- looking at it -------------------------------------------------------------
+
+
+def below_today() -> tuple[int, int]:
+    """How many lie below the saved floor, and how many are old enough to make room."""
+    scope.require_owner()
+    wall, values = scope.project_predicate_named("notes.project")
+    with connect() as conn:
+        return conn.execute(
+            f"""
+            WITH {_NOTES}, {_NEWEST}
+            SELECT count(*) FILTER (WHERE {_BELOW}), count(*) FROM notes, newest
+            WHERE notes.said_at < now() - %(young)s AND {wall or "true"}
+            """,  # noqa: S608 — constant fragments
+            {
+                **values,
+                "model": settings.kb_embed_model,
+                "share": settings.kb_lasting_share,
+                "young": YOUNG,
+            },
+        ).fetchone()
 
 
 @masked
@@ -330,7 +353,7 @@ def place(item_id: int) -> Place:
             f"""
             WITH {_NEWEST}
             SELECT i.status, s.trust, i.meta ? 'said_by', c.id IS NOT NULL,
-                   i.created_at < now() - %(young)s,
+                   {_WHEN} < now() - %(young)s,
                    (SELECT min(n) FROM newest, unnest(newest.floors) WITH ORDINALITY AS f(floor, n)
                     WHERE 1 - (c.embedding <=> newest.direction) < floor)
             FROM items i

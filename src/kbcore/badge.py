@@ -15,6 +15,7 @@ Only the mark in ``meta`` counts, which no client can write (what it proves:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -34,9 +35,20 @@ def said_by(meta: Any) -> str | None:
     return OWNER if meta.get("said_by") == OWNER else None
 
 
+def said_at(meta: Any) -> datetime | None:
+    """Older extractions have no record time."""
+    if not isinstance(meta, dict) or not isinstance(stamp := meta.get("said_at"), str):
+        return None
+    try:
+        at = datetime.fromisoformat(stamp)
+        return at.astimezone(UTC) if at.tzinfo else at.replace(tzinfo=UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
 def facts(note: SearchHit | ItemDetail) -> str:
     """What a reader has to know before the text."""
-    whose, day = [], note.created_at
+    whose, day = [], note.said_at or note.created_at
     if note.said_by:
         whose, day = [SAID_BY_OWNER], note.valid_from or day
     known = [note.trust, *whose, note.project, day.date().isoformat(), f"id {note.item_id}"]

@@ -204,7 +204,7 @@ row ids and never a value. A new kind of credential needs a rule here first. The
 3. The optional reranker orders the top results by how well they answer. Between notes that fit about equally well a
    `verified` one (`KB_RERANK_PRIOR_VERIFIED`) and one of the own project (`KB_RERANK_PRIOR_PROJECT`) come first
    (`rerank_prior.py`); both are off by default. What the owner answered in a dialog (§7.2) counts like a `verified`
-   note here. If the reranker does not answer, the fused order stands.
+   note here. Unless the reranker gives one finite score per document, the fused order stands.
 4. Default scope is **all** projects the caller may read. Filters: project, domain, type, tag (`item_filters.py`).
    Over MCP, REST and in the CLI an unknown type is refused with the list of the valid ones. Over MCP and in the CLI a
    filtered search that finds nothing says which filters it had, and nothing about whether such a project exists.
@@ -445,20 +445,26 @@ any machine (`recall.py`, `recall_text.py`):
 - With `KB_PROGRAM_TEXT` (off by default) a prompt is searched for by what somebody wrote, without the sentences that
   Claude Code itself puts around it and without lines marked in the editor (`program_text.py`). One that names no topic,
   such as "continue", brings no notes (`recall_topic.py`), and neither does the notice of a background task or the text
-  after a compaction. A note that only repeats how foreign text is to be treated, or says where a session is reached, is
-  not shown unasked: the next of up to eight hits takes its place, and a search still finds it (`program_text.about`).
+  after a compaction. An identifier like `SESSION_TOKEN` and a question like "When did we last
+  reboot?" name a topic. A note that only repeats how to treat foreign text, or says where a session
+  is reached, makes room for the next of up to eight hits unless it is confirmed or an answer of
+  the owner. "As data" alone says nothing about foreign text (`program_text.about`).
 - With `KB_LASTING_SHARE` above 0 (off by default) the machine notes that most likely were of use on one day only make
-  room at a prompt: the next of up to eight hits takes the place. Two lines stay in any case, if need be the best of
-  these. The start of a session does not change.
+  room at a prompt for the next of up to eight hits. If fewer than two other notes are left, the
+  best of the short-lived notes fill up to two lines. With a relevance floor and scores, only unseen
+  notes that meet the floor count as others. If a short-lived note falls below the floor or was
+  shown before, no weaker one takes its place. The start of a session does not change.
 - One line a note, with its trust, project, date and number, so that the session can open or replace it. A text of at
   most 400 characters is shown whole, of a longer one the passage that matched.
 - A session is shown a note once. After a compaction the hook says so, and it may come again. The server keeps this in
   memory only: 2,000 sessions, 24 hours.
 - Only what is printed is logged as read and counts as shown. An answer that comes after the hook has given up (20 s at
   a start, 26 s at a prompt) does neither. `KB_RECALL_MIN_RELEVANCE` (off by default) leaves out notes that the reranker
-  finds less relevant than that; then up to eight hits are looked at.
+  finds less relevant than that. Only with both a floor and scores can the next of up to eight hits
+  take the place of one shown before. The server checks the time just before logging the notes.
 - One line of numbers tells a session about its unread mail at a prompt, unless its `wait` is running. At a start
   the mail note gives the address, counts, peers and channels, how to read and write mail and where to find help.
+  If the mail cannot be read, the notes still come.
 - After a compaction a session of a project in `KB_SAVE_REQUEST_PROJECTS` is asked to save up to three things that
   will last, at most once in six hours (`save_request.py`). The request is the last paragraph of the start text. The
   hook names the session and the reason for the start. Only that session gets the request after a compaction,
@@ -474,15 +480,19 @@ hook's stop list. The hook skips the same query in the same session and project 
 
 **Which notes last.** Many machine notes tell the state of a past day: a finished step, an old to-do list. No word in
 them says so reliably, but their stored vectors do, a little. A straight line through the vectors, learned from notes
-that readers marked as lasting or not, gives every note a score (`lasting.py`). `KB_LASTING_SHARE` is a share of all open
-machine notes in percent: those of them that score lowest make room. Confirmed notes, answers of the owner and notes of
-the last three days always keep their place.
+that readers marked as lasting or not, gives every note a score (`lasting.py`). `KB_LASTING_SHARE`
+selects the floor below which that percent of the open machine notes with a score lay when the line
+was learned. Confirmed notes, the owner's answers and notes of the last three days keep their place.
+The date shown and the three days go by `meta.said_at` (the last record with words in the window
+in UTC, or the arrival of the piece in the queue for text without times), falling back to the day
+the note was written.
 
 The score is far from sure. A lasting note has a higher one than another note in 79 of 100 cases, where chance has 50.
 With a share of 30, the recommended one, 188 real prompts brought 46 misleading lines instead of 95, but also 131
 helpful ones instead of 139: about one in seventeen goes with the misleading ones. So no note is archived or changed for
-its score, a search still finds every one, and the setting is off by default. If the scores cannot be read, every note
-keeps its place. But a note that makes room does not count as read. When nobody finds it another way either, the night
+its score, a search still finds every one, and the setting is off by default. If the query
+fails or takes over a second, every note stays. A note that makes room does not count as
+read. When nobody finds it another way either, the night
 archives it after `KB_ARCHIVE_AFTER_DAYS` like any other (§7.3), and may carry out a verdict of the local model on it,
 which a reading holds back for 30 days (§7.4; `kb review undo-auto` takes that back).
 
@@ -493,7 +503,9 @@ each, because batches take the most shown notes first: with one centre for all, 
 line which notes are shown, and not which ones last. For the same reason only marks are judged, and 100 of each kind are
 needed. It prints how well the line does on marks that it has not learned from, and stores it only with `--apply`. It
 also says how many marks taught nothing and how many open machine notes have no vector of the present embedder yet, if
-there are any. `kb lasting show` prints the figures again with the setting, `--lowest N` names the notes with the lowest
+there are any. `kb lasting show` prints the figures and setting again. Of the open machine notes
+older than three days with a score, it says what share lies below the floor today.
+`--lowest N` names the notes with the lowest
 score among those that were shown in the last 30 days, and `--item ID` says where one lies. What was learned holds for
 one embedder. After a change of the embedder no note makes room until `kb lasting learn --apply` has run.
 

@@ -45,7 +45,7 @@ from typing import Any
 
 import zstandard
 
-from kbcore import llm, session_noise
+from kbcore import badge, llm, session_noise
 from kbcore.config import settings
 from kbcore.db import connect
 from kbcore.errors import InvalidOperation, NotFound
@@ -143,11 +143,18 @@ def _source_context(source_id: int) -> dict[str, Any]:
     where an item may be filed."""
     with connect() as conn:
         row = conn.execute(
-            "SELECT kind, project, uri, raw_path FROM sources WHERE id = %s", (source_id,)
+            """
+            SELECT s.kind, s.project, s.uri, s.raw_path, i.meta->>'said_at', q.created_at
+            FROM sources s LEFT JOIN items i ON i.source_id = s.id
+            LEFT JOIN review_queue r ON r.item_id = i.id AND r.reason = 'unverified_extraction'
+            LEFT JOIN ingest_queue q ON q.id = (r.detail->>'ingest_queue_id')::bigint
+            WHERE s.id = %s
+            """,
+            (source_id,),
         ).fetchone()
         if row is None:
             raise NotFound(f"source {source_id} does not exist")
-        kind, project, uri, raw_path = row
+        kind, project, uri, raw_path, said_at, arrived = row
         # Same exception as the listing: a submitted document has real
         # un-extracted content behind a card body, unlike as-is git/manual rows.
         if kind != "session" and not str(uri or "").startswith(DOC_URI_PREFIX):
@@ -186,6 +193,7 @@ def _source_context(source_id: int) -> dict[str, Any]:
         "code_ref": code_ref,
         "branch": branch,
         "prev_extractor": prev,
+        "said_at": said_at or (arrived and arrived.astimezone(UTC).isoformat()),
         "submitted_by": senders.pop() if len(senders) == 1 else None,
     }
 
@@ -247,11 +255,12 @@ def reprocess_source(source_id: int, *, shadow: bool) -> dict[str, Any]:
     items land (unverified + review row), each stamped with provenance in both
     the item meta and the review detail. Returns {saved, rejected, source_id}.
     """
-    from kbworker.sessions import assemble_text, read_windows  # lazy (see module doc)
+    from kbworker.sessions import WindowTimes, assemble_text, read_windows
 
     ctx = _source_context(source_id)
     transcript = str(ctx["uri"]).startswith("session:")
-    text = assemble_text(_read_raw(ctx["raw_path"]), kind="session", transcript=transcript)
+    times = WindowTimes(fallback=badge.said_at(ctx))
+    text = assemble_text(_read_raw(ctx["raw_path"]), transcript=transcript, times=times)
     if not text.strip():  # nobody spoke in this piece: its archive is tool output, never mined
         nothing = dict.fromkeys(("would_save", "new", "dedup", "saved", "rejected"), 0)
         return {"source_id": source_id, "shadow": shadow, **nothing}
@@ -273,15 +282,16 @@ def reprocess_source(source_id: int, *, shadow: bool) -> dict[str, Any]:
     }
     if ctx["prev_extractor"]:
         provenance["prev_pipeline"] = ctx["prev_extractor"]
-    sender = {"submitted_by": ctx["submitted_by"]} if ctx["submitted_by"] else {}
+    inherited = {key: ctx[key] for key in ("submitted_by", "said_at") if ctx[key]}
     saved, rejected = read_windows(
         text,
         ctx["project"],
         ctx["uri"],
+        times=times,
         code_ref=ctx["code_ref"],
         branch=ctx["branch"],
         extra_detail=provenance,
-        extra_meta={**provenance, **sender},
+        extra_meta={**provenance, **inherited},
     )
     return {"source_id": source_id, "shadow": False, "saved": saved, "rejected": rejected}
 

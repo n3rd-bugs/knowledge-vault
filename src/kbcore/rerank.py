@@ -135,6 +135,22 @@ _PROBE_DOCS = [
 ]
 
 
+def _read_scores(response: httpx.Response, count: int) -> list[float]:
+    """The sidecar may return the documents in any order. A missing score is no zero."""
+    results = response.json()["results"]
+    if len(results) != count:
+        raise ValueError("wrong number of rerank scores")
+    scores: dict[int, float] = {}
+    for result in results:
+        i, score = result["index"], result["relevance_score"]
+        if type(i) is not int or not 0 <= i < count or i in scores:
+            raise ValueError("invalid rerank index")
+        if type(score) not in (int, float) or not math.isfinite(score):
+            raise ValueError("invalid rerank score")
+        scores[i] = score
+    return [scores[i] for i in range(count)]
+
+
 def probe() -> dict[str, bool | int | None]:
     """One fixed two-document sidecar probe: ``{'ok': bool, 'latency_ms': int|None}``.
 
@@ -158,9 +174,7 @@ def probe() -> dict[str, bool | int | None]:
         )
         latency_ms = int((time.monotonic() - t0) * 1000)
         resp.raise_for_status()
-        scores = [0.0, 0.0]
-        for r in resp.json()["results"]:
-            scores[int(r["index"])] = float(r["relevance_score"])
+        scores = _read_scores(resp, len(_PROBE_DOCS))
         return {"ok": scores[0] > scores[1], "latency_ms": latency_ms}
     except Exception as e:  # noqa: BLE001 — the probe itself must be fail-open
         logger.warning("rerank probe failed (%s: %s)", e.__class__.__name__, e)
@@ -248,11 +262,7 @@ def _scores(query: str, documents: list[str]) -> list[float] | None:
             timeout=settings.kb_rerank_timeout,
         )
         resp.raise_for_status()
-        results = resp.json()["results"]
-        out = [0.0] * len(documents)
-        for r in results:
-            out[int(r["index"])] = float(r["relevance_score"])
-        return out
+        return _read_scores(resp, len(documents))
     except Exception as e:  # noqa: BLE001 — reranking must never fail a search
         # 'fallback' marks the search as measured on the FUSED order (review #5
         # ops-4): the WARNING below lives in <36h journald retention, so the

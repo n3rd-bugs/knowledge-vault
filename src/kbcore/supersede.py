@@ -33,6 +33,7 @@ _ABOUT_THE_TEXT = (
     "unresolved_refs",
     "archived",
     "said_by",
+    "said_at",
     "dialog",
 )
 #: What the nightly notes on a topic summary (consolidation.create_summary).

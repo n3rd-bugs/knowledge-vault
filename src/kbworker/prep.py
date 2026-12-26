@@ -20,6 +20,7 @@ from kbcore.session_records import FEW_WORDS, SILENT_MAX_CHARS
 from kbworker import capacity_stats, sessions
 from kbworker.cohort import _COHORT_STATS, _fail_group
 from kbworker.drainstats import note_transcript
+from kbworker.session_text import WindowTimes
 
 # The budget and the cut live in kbworker.windows; call sites and tests look them up here.
 from kbworker.windows import (  # noqa: F401
@@ -117,9 +118,8 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
     cut by :func:`kbworker.windows._fit_windows`, at a budget derived from num_ctx,
     and each window becomes its own job.
 
-    Every window of a group shares the group's ids, uri, extra_meta and detail —
-    only ``key`` (the cohort key, which must stay unique so a batch cannot hand a
-    job its neighbour's prefetch) and ``detail.window`` differ. The group's rows
+    Every window of a group shares the group's ids and uri. Its cohort key stays
+    unique so a batch cannot hand a job its neighbour's prefetch. The group's rows
     flip status ONCE, after the LAST window lands (``cohort._drain_job``), so a
     group is still all-or-nothing.
 
@@ -153,11 +153,14 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
             uri = group.get("group_uri") or f"queue:{row['kind']}:{row['id']}"
             raw = "".join(r["content"] for r in rows)
             transcript, copied = uri.startswith("session:"), 0
+            times = WindowTimes(rows)
             if transcript:
-                own = session_copies.own_text(raw, uri)
+                own = session_copies.own_text(raw, uri, kept=times.lines)
                 raw, copied = own, len(raw) - len(own)
             cut = _without_program_text(meta)
-            text = whole = sessions.assemble_text(raw, row["kind"], transcript=transcript, cut=cut)
+            text = whole = sessions.assemble_text(
+                raw, row["kind"], transcript=transcript, cut=cut, times=times
+            )
             if cut and len(text) < len(raw) * FEW_WORDS:
                 # Is it silent, or were nearly all of its words the program's own sentences?
                 whole = sessions.assemble_text(raw, row["kind"], transcript=transcript, cut=False)
@@ -174,6 +177,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 ingest_queue.mark_group_extracted(ids, 0, 0, unread=True)
                 continue
             windows = _fit_windows(text)
+            said_at = times.for_windows(text, windows)
             resumed, saved, rejected = _resume_windows(row, windows)
             # ONE state per group, shared by its window jobs: the queue flip and
             # the failure taxonomy are group-wide, the extraction calls are not.
@@ -223,6 +227,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                             **({"window": i, "windows": len(windows)} if len(windows) > 1 else {}),
                         },
                         "extra_meta": {
+                            "said_at": said_at[i],
                             **sessions._session_provenance(meta.get("repo"), meta.get("commit")),
                             **({"submitted_by": sender} if sender else {}),
                         },

@@ -97,8 +97,12 @@ def test_v1_identical_rerun_is_noop(monkeypatch):
     assert _counts() == before, "identical re-run writes zero items/sources/review rows"
 
 
-def test_richer_rerun_lands_one_new_unverified_item(monkeypatch):
-    _seed_v1(monkeypatch)
+def test_richer_rerun_lands_one_new_unverified_item(monkeypatch, tmp_path):
+    _mock_extractor(monkeypatch, V1_ITEMS)
+    transcript = tmp_path / "relay.jsonl"
+    record = {"type": "user", "content": TEXT, "timestamp": "2025-01-02T10:00:00Z"}
+    transcript.write_text(json.dumps(record) + "\n")
+    assert ingest_session(transcript, "proj").saved == len(V1_ITEMS)
     with db.connect() as conn:
         orig = conn.execute("SELECT id FROM items ORDER BY id").fetchall()
     orig_ids = [r[0] for r in orig]
@@ -121,6 +125,7 @@ def test_richer_rerun_lands_one_new_unverified_item(monkeypatch):
     # Provenance survives on the ITEM meta, not just the review detail.
     assert meta["reprocessed_from"] == src_id
     assert meta["prev_pipeline"] == settings.kb_extract_model
+    assert meta["said_at"] == "2025-01-02T10:00:00+00:00"
     assert "reprocessed_at" in meta
     assert meta["quote"] == NEW_ITEM["quote"], "pipeline-owned meta keys are untouched"
 

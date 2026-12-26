@@ -16,15 +16,18 @@ extraction calls.
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
+from datetime import UTC, datetime
 
 import pytest
 
-from kbcore import ingest_queue
+from kbcore import ingest_queue, queue_guard, session_copies
 from kbcore.chunk import count_tokens
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import ExtractionFailed, ExtractorUnavailable
 from kbworker import allocator, cohort, consolidate, drainloop, drainstats, sessions
+from tests.test_session_records import jsonl, tool_result, user
 
 
 def _group(uri: str, text: str, n_rows: int = 1) -> dict:
@@ -92,6 +95,54 @@ def test_the_whole_transcript_survives_the_split():
     jobs = consolidate._assemble_jobs([_group("sess:whole", text)])
     # assemble_text strips the blob's outer whitespace; nothing else may go.
     assert "".join(j["text"] for j in jobs) == text.strip()
+
+
+def test_each_window_has_the_time_of_its_last_spoken_record(monkeypatch):
+    monkeypatch.setattr(settings, "kb_llm_num_ctx", 3000)
+    raw = jsonl(
+        user("The relay is live today.", timestamp="2026-12-01T10:00:00Z"),
+        user("The pump is live too.", timestamp="2026-12-03T01:00:00+03:00"),
+        user("word " * 1200, timestamp="2026-12-04T12:00:00Z"),
+        user("The switch is off.", timestamp="2026-12-05T15:00:00Z"),
+        tool_result("done", timestamp="2026-12-06T16:00:00Z"),
+    )
+    group = _group("session:relay", raw, n_rows=2)
+    for row in group["rows"]:
+        row["created_at"] = datetime(2026, 12, 9, tzinfo=UTC)
+    jobs = consolidate._assemble_jobs([group])
+    assert len(jobs) >= 4
+    first, *middle, last = [job["extra_meta"]["said_at"] for job in jobs]
+    assert first == "2026-12-02T22:00:00+00:00"
+    assert set(middle) == {"2026-12-04T12:00:00+00:00"}
+    assert last == "2026-12-05T15:00:00+00:00"
+
+
+@pytest.mark.parametrize("transcript", [True, False])
+def test_without_times_each_piece_keeps_its_own_arrival(monkeypatch, transcript):
+    monkeypatch.setattr(settings, "kb_llm_num_ctx", 3000)
+    piece = "word " * 600
+    raw = jsonl(user(piece)) if transcript else f"  {piece}\n"
+    group = _group("session:relay", raw * 2, n_rows=2)
+    for day, row in enumerate(group["rows"], 1):
+        row["created_at"] = datetime(2026, 12, day, tzinfo=UTC)
+    jobs = consolidate._assemble_jobs([group])
+    assert jobs[0]["extra_meta"]["said_at"] == "2026-12-01T00:00:00+00:00"
+    assert jobs[-1]["extra_meta"]["said_at"] == "2026-12-02T00:00:00+00:00"
+
+
+def test_leaving_out_a_copy_keeps_the_arrival_of_the_next_piece(monkeypatch):
+    first = datetime(2026, 12, 1, tzinfo=UTC)
+    second = datetime(2026, 12, 2, tzinfo=UTC)
+    monkeypatch.setattr(session_copies, "connect", nullcontext)
+    monkeypatch.setattr(queue_guard, "newest_piece", lambda conn, uri: (1, first))
+    copy = user("Copied.", timestamp=first.isoformat(), forkedFrom={"sessionId": "original"})
+    group = _group("session:fork", "xx", n_rows=2)
+    group["group_uri"] = "session:fork"
+    group["rows"][0].update(content=jsonl(copy, user("One.")), created_at=first)
+    group["rows"][1].update(content=jsonl(user("Two.")), created_at=second)
+    (job,) = consolidate._assemble_jobs([group])
+    assert job["text"] == "One.\n\nTwo."
+    assert job["extra_meta"]["said_at"] == second.isoformat()
 
 
 def test_a_small_group_is_still_exactly_one_job():

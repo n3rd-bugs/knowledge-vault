@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 from kbcore import program_text, typed_login
@@ -62,7 +63,13 @@ def records(data: bytes) -> Iterator[dict[str, Any]]:
     """The records of a piece of a transcript, in their order. A line that does not parse costs
     only itself: one that was cut at the end of the piece or is only half written, one with a
     number of 5,000 digits (ValueError), one that is nested 50,000 deep (RecursionError)."""
-    for line in data.split(b"\n"):
+    for _, obj in numbered_records(data):
+        yield obj
+
+
+def numbered_records(data: bytes) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Keep the line number so the night knows which piece held the record."""
+    for number, line in enumerate(data.split(b"\n")):
         line = line.strip()
         if not line:
             continue
@@ -73,7 +80,17 @@ def records(data: bytes) -> Iterator[dict[str, Any]]:
         except (ValueError, RecursionError):
             continue
         if isinstance(obj, dict):
-            yield obj
+            yield number, obj
+
+
+def record_time(stamp: object, arrived: datetime) -> datetime:
+    """Use arrival for a broken clock. A date far ahead would keep a note young for years."""
+    try:
+        at = datetime.fromisoformat(stamp)  # type: ignore[arg-type]
+        at = at.astimezone(UTC) if at.tzinfo else at.replace(tzinfo=UTC)
+    except (TypeError, ValueError, OverflowError):
+        return arrived
+    return at if at < arrived + timedelta(days=1) else arrived  # a clock may be a little fast
 
 
 def speaker(obj: dict[str, Any]) -> str:

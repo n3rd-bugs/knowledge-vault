@@ -235,7 +235,8 @@ def pending_groups(
                  ORDER BY oldest, project, uri
                  LIMIT %(groups)s::bigint  -- NULL = no group cap
             )
-            SELECT q.id, q.project, q.kind, q.content, q.meta, d.uri, d.suri, c.overdue
+            SELECT q.id, q.project, q.kind, q.content, q.meta, d.uri, d.suri, c.overdue,
+                   q.created_at
               FROM chosen c
               JOIN d ON d.project = c.project AND d.uri = c.uri
               JOIN ingest_queue q ON q.id = d.id
@@ -258,9 +259,16 @@ def pending_groups(
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     source_uris: dict[tuple[str, str], str | None] = {}
     overdue: dict[tuple[str, str], bool] = {}
-    for rid, project, kind, content, meta, uri, suri, late in rows:
+    for rid, project, kind, content, meta, uri, suri, late, arrived in rows:
         groups.setdefault((project, uri), []).append(
-            {"id": rid, "project": project, "kind": kind, "content": content, "meta": meta or {}}
+            {
+                "id": rid,
+                "project": project,
+                "kind": kind,
+                "content": content,
+                "meta": meta or {},
+                "created_at": arrived,
+            }
         )
         source_uris[(project, uri)] = suri
         overdue[(project, uri)] = bool(late)

@@ -34,12 +34,12 @@ _MARK = '"forkedFrom"'  # a cheap look before the JSON is read; inside a message
 _TALK = ("user", "assistant", "attachment")
 
 
-def own_text(text: str, uri: str) -> str:
-    """A piece of the session ``uri`` without what it copied from a session that sends it itself."""
+def own_text(text: str, uri: str, *, kept: list[int] | None = None) -> str:
+    """Leave copies out. If that shifts line numbers, keep the originals for the queue times."""
     if _MARK not in text or not settings.kb_ingest_resend_guard:
         return text
     with connect() as conn:
-        return _split(conn, text, uri)[0]
+        return _split(conn, text, uri, kept)[0]
 
 
 def original_of(conn: psycopg.Connection, text: str, uri: str) -> queue_guard.PriorRow | None:
@@ -52,7 +52,7 @@ def original_of(conn: psycopg.Connection, text: str, uri: str) -> queue_guard.Pr
 
 
 def _split(
-    conn: psycopg.Connection, text: str, uri: str
+    conn: psycopg.Connection, text: str, uri: str, kept: list[int] | None = None
 ) -> tuple[str, queue_guard.PriorRow | None]:
     """The text without the copies, and the row that vouches for the last of them. With them
     goes the bookkeeping that lies between them, which bears no mark of its own."""
@@ -70,8 +70,11 @@ def _split(
     if not copies:
         return text, None
     last = max(copies)
-    before = (lines[i] for i in range(last) if i not in copies)
-    return "\n".join([*(x for x in before if not _says_nothing(x)), *lines[last + 1 :]]), origin
+    own = [i for i in range(last) if i not in copies and not _says_nothing(lines[i])]
+    own.extend(range(last + 1, len(lines)))
+    if kept is not None:
+        kept.extend(own)
+    return "\n".join(lines[i] for i in own), origin
 
 
 def _source(line: str) -> tuple[str, datetime] | None:

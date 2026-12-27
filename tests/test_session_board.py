@@ -304,6 +304,7 @@ def _written(counts: dict) -> tuple[str, dict]:
 
 def test_the_report_names_its_alerts_in_the_words_of_the_morning_push(monkeypatch):
     monkeypatch.setattr(settings, "kb_disk_alert_pct", 80)
+    monkeypatch.setattr(settings, "kb_weekly_day", "never")  # on that day one more alert is due
     counts = dict(NIGHT) | {"eval_regression": True, "eval_hit_at_5": 0.5}
     _body, meta = _written(counts)
     assert meta["alerts"] == [

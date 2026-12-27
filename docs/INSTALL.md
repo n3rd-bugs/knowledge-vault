@@ -120,7 +120,8 @@ Claude Code, and [SHARING.md](../SHARING.md) covers the rest.
 bash scripts/install_systemd.sh
 ```
 
-This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30 and the nightly pass at 00:45. On weekdays `KB_DRAIN_DEADLINE` stops the pass at noon; at the weekend it reads until
+This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30, the nightly pass at 00:45, and a reminder for
+the triage twice a month (below). On weekdays `KB_DRAIN_DEADLINE` stops the pass at noon; at the weekend it reads until
 the queue is empty, at the latest until Sunday 14:00 (`KB_DRAIN_WEEKEND_TAIL_HOURS`: 10 hours before Monday begins).
 The start times are in `systemd/*.timer`.
 Without a graphics card, switch the nightly pass off again:
@@ -152,7 +153,10 @@ prompts bring them back. [DATA_FLOW.md](DATA_FLOW.md) §1 says exactly what is s
 **"Do the triage" (optional).** The notes that your sessions see most wait for you, because the nightly pass leaves
 alone what somebody read lately. With this skill you say "do the triage" in Claude Code on this server whenever you
 have tokens left. A cheaper Claude model then works through all of them in batches: it keeps a note or takes it out,
-you are asked once at the end, and each batch can be taken back ([PLAN.md](../PLAN.md) §7.4). Link the skill once, and it follows every update. Sessions that you open afterwards know it:
+you are asked once at the end, and each batch can be taken back ([PLAN.md](../PLAN.md) §7.4). On the 1st and the 15th
+the server reminds your phone, if at least 200 notes wait and the last triage is ten days old. It uses the channel of
+the morning push (`KB_NOTIFY_URL` and `KB_NOTIFY_TOPIC` in `.env`), and
+`systemctl --user disable --now kb-triage-reminder.timer` switches it off. Link the skill once, and it follows every update. Sessions that you open afterwards know it:
 
 ```bash
 mkdir -p ~/.claude/skills ~/.claude/agents
@@ -267,9 +271,9 @@ make deploy
 ```
 
 `make deploy` refuses while the nightly pass is running, or when something is not ready, and says why. It does not
-install systemd units: when the installed ones differ from the new version, it names them, and
-`bash scripts/install_systemd.sh` installs them. That also switches the nightly pass on again; without a graphics
-card, disable it again as in step 5.
+install systemd units: when the installed ones differ from the new version, or some are new, it names them, and
+`bash scripts/install_systemd.sh` installs them. That also switches the nightly pass and the reminder for the triage on
+again: disable what you do not want once more, as in step 5.
 
 claude.ai does not notice that a version brought new tools: disconnect the connector in its settings and connect it
 again. Claude Code asks for the tools at every start.
@@ -589,7 +593,7 @@ Drop inbox files again.
 3. Make a backup. An older dump has fewer rows than the last backup here, so say once that this is right. It also goes
    to Drive and to the backup disk, if they are on: `bash scripts/backup.sh --accept-fewer`
 4. Start the timers. One that missed its time runs at once, so this comes last.
-   - New machine: `systemctl --user start kb-backup.timer kb-consolidate.timer`. Without a
+   - New machine: `systemctl --user start kb-backup.timer kb-consolidate.timer kb-triage-reminder.timer`. Without a
      graphics card, switch the nightly pass off instead, as in step 5. Then `systemctl --user enable --now` what you had
      enabled by hand: `kb-restore-test.timer`, `kb-ac-restore.timer`, `kb-cloudflared-refresh.timer`.
    - Into this server: `systemctl --user start kb-worker.service`, then

@@ -232,8 +232,11 @@ OLD_IMAGE="$(running_image)"
 note_stale_units() {
   local dir="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user" unit stale=""
   for unit in systemd/*.service systemd/*.timer; do
-    [[ -f "${dir}/${unit##*/}" ]] || continue # not installed here
-    cmp -s "${unit}" "${dir}/${unit##*/}" || stale+=" ${unit##*/}"
+    if [[ -f "${dir}/${unit##*/}" ]]; then
+      cmp -s "${unit}" "${dir}/${unit##*/}" || stale+=" ${unit##*/}"
+    elif [[ -f "${dir}/kb-worker.service" ]]; then
+      stale+=" ${unit##*/} (new)" # the installer copies every unit, so it has not run since
+    fi
   done
   [[ -z "${stale}" ]] && return 0
   say "NOTE: installed units differ from this commit:${stale}. While the nightly and the backup are idle: bash scripts/install_systemd.sh"

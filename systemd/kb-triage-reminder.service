@@ -1,0 +1,17 @@
+# kb-triage-reminder — tells the owner's phone that a triage is due (PLAN.md §7.4)
+# Started only by its timer, so it has no [Install]: enabled, it would write at every start of the machine.
+# Try it by hand: systemctl --user start kb-triage-reminder.service
+# (the journal says "no triage is due" when it stays silent).
+[Unit]
+Description=Knowledge Vault reminder: machine notes wait for a triage
+After=network.target
+OnFailure=kb-notify-fail@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/kb/repo
+EnvironmentFile=%h/kb/repo/.env
+# A day on which the machine was off is caught up at its next start, when the database may not be there yet.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do docker exec kb-db pg_isready -q -U kb 2>/dev/null && exit 0; sleep 5; done; echo "kb-db not ready after 5m" >&2; exit 1'
+ExecStart=%h/kb/repo/.venv/bin/python -m kbworker.triage_reminder
+NoNewPrivileges=true

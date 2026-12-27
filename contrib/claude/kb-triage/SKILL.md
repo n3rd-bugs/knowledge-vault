@@ -74,6 +74,7 @@ this session or a later one. `kb review batches` shows every batch, what it did,
   an hour old: then a plain `kb review batch` goes on with it.
 - What it costs, if the user asks: for a batch of 200 notes the agent reads about 70,000 tokens and writes about
   8,000. Two weeks of work are about ten batches.
+- The KB reminds the user on the 1st and the 15th of the month, if enough notes wait.
 
 ## On another machine
 

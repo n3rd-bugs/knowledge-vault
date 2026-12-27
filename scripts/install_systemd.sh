@@ -5,6 +5,7 @@
 # + kb-backup.{service,timer} (§6d) + kb-consolidate-boot.{timer,service}
 #   (catch-up drain + its boot-path guard: backup runs before the drain)
 # + kb-boot-check.service (fires one ntfy line after an unclean shutdown)
+# + kb-triage-reminder.{service,timer} (§7.4: twice a month, one line when a triage is due)
 # + kb-notify-fail@.service (the OnFailure notifier every unit hands off to).
 #
 # EVERY unit file in systemd/ is installed by the loop below — deliberately, not
@@ -192,6 +193,9 @@ systemctl --user enable kb-consolidate-boot.timer
 # interrupted night produced nothing at all (29 + 30 July have no dump). The
 # local dump needs no configuration; the offsite leg stays opt-in via .env.
 systemctl --user enable --now kb-backup.timer
+# The reminder reads the database and sends at most one message, twice a month. A timer that never
+# ran writes its stamp when it starts, so the first installation sends nothing.
+systemctl --user enable --now kb-triage-reminder.timer
 # kb-boot-check detects an unclean prior shutdown and pushes ONE ntfy line.
 # Enabled WITH --now on purpose (unlike the boot catch-up timer): --now arms the
 # dirty-flag marker immediately, so a clean shutdown TODAY is recorded and the
@@ -227,7 +231,7 @@ systemctl --user --no-pager status kb-mcp.service || true
 systemctl --user --no-pager status kb-worker.service || true
 systemctl --user --no-pager list-timers 'kb-*' || true
 echo "installed: every unit in ${REPO_DIR}/systemd (services + timers)"
-echo "  enabled: kb-worker, kb-consolidate.timer, kb-consolidate-boot.timer, kb-backup.timer, kb-boot-check.service, kb-ollama-bridge (with socat)"
+echo "  enabled: kb-worker, kb-consolidate.timer, kb-consolidate-boot.timer, kb-backup.timer, kb-triage-reminder.timer, kb-boot-check.service, kb-ollama-bridge (with socat)"
 echo "  installed but not enabled: kb-restore-test.timer, kb-cloudflared-refresh.timer"
 echo "  kb-consolidate-boot.service is the boot guard, started only by kb-consolidate-boot.timer"
 echo "  kb-notify-fail@.service is a template invoked via OnFailure= (never enabled directly)"

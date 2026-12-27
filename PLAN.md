@@ -707,6 +707,9 @@ one go: the session lets every batch be judged, asks the owner once with the tot
 that freed. In Claude Code the question also names each note that the yes would confirm or take out by itself, and can
 be answered without confirming any. After it the filter of `kb lasting` learns from the verdicts, if that makes it
 better.
+`kb-triage-reminder.timer` tells the owner's phone on the 1st and the 15th that a triage is due
+(`kbworker/triage_reminder.py`). It stays silent when fewer notes wait than a batch holds, or when a batch was
+carried out in the last ten days.
 
 `kb review batch` writes up to `KB_REVIEW_BATCH_MAX` (200)
 machine notes into a private text, the most shown first, each with its quote and at most two close notes of its
@@ -821,6 +824,7 @@ named, replaced, linked or rejected a note or took a word from it.
 | `kb-consolidate-boot.timer` | after a start | Catches up when a night was cut off |
 | `kb-ac-restore.timer` | every 5 minutes, enabled by hand | Resumes a night that paused on battery up to three times. The count resets after 12 hours without a change. After the weekday deadline the rest waits for the next night |
 | `kb-boot-check`, `kb-notify-fail@` | on an event | Report an unclean shutdown or a failed unit |
+| `kb-triage-reminder.timer` | 1st and 15th, 10:13 | Tells the owner's phone that a triage of the machine notes is due (§7.4) |
 | `kb-restore-test.timer` | monthly, off by default | Restores the newest backup into a throwaway container |
 | `kb-cloudflared-refresh.timer` | monthly, off by default | Updates the tunnel |
 

@@ -320,6 +320,22 @@ def test_a_deploy_names_the_installed_units_that_are_older_than_the_commit(rig):
     assert ": changed.service changed.timer." in note and "scripts/install_systemd.sh" in note
 
 
+def test_a_deploy_names_a_unit_that_is_new_with_the_commit(rig):
+    """The timer of a new version was in no server, and nothing said that it has to be installed."""
+    units, installed = rig["repo"] / "systemd", rig["tmp"] / ".config/systemd/user"
+    units.mkdir()
+    installed.mkdir(parents=True)
+    for name in ("kb-worker.service", "kb-later.timer"):
+        (units / name).write_text(f"[Unit]\nDescription={name}\n")
+    (installed / "kb-worker.service").write_text((units / "kb-worker.service").read_text())
+    _git(rig["repo"], "add", "-A")
+    _git(rig["repo"], "commit", "-q", "-m", "units")
+    told, _ = _run(rig)
+    assert told.returncode == 0
+    (note,) = [ln for ln in told.stdout.splitlines() if "installed units differ" in ln]
+    assert ": kb-later.timer (new). While" in note and "scripts/install_systemd.sh" in note
+
+
 def test_a_deploy_builds_first_then_restarts_and_recreates_all_four_then_verifies(rig):
     proc, calls = _run(rig)
     assert proc.returncode == 0, proc.stderr

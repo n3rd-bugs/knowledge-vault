@@ -1,0 +1,12 @@
+# kb-triage-reminder.timer — twice a month, at an hour when somebody reads a message (PLAN.md §7.4)
+# Switch it off with: systemctl --user disable --now kb-triage-reminder.timer
+[Unit]
+Description=Twice a month: is a triage of the machine notes due?
+
+[Timer]
+OnCalendar=*-*-01,15 10:13
+Persistent=true
+Unit=kb-triage-reminder.service
+
+[Install]
+WantedBy=timers.target

@@ -58,9 +58,30 @@ def plan(project: str | None = None, limit: int | None = None) -> BulkPlan:
 def split(rows: list[Row], noise: set[int], titles: dict[int, tuple[str, str]]) -> BulkPlan:
     """What a run does with each of ``rows``. ``noise`` holds the items that are on their way
     out: no copy is folded into one of them. ``titles`` is only handed through."""
+    return split_runs([rows], noise, titles)[0]
+
+
+def split_runs(
+    runs: list[list[Row]], noise: set[int], titles: dict[int, tuple[str, str]]
+) -> list[BulkPlan]:
+    """The same for several runs, one after the other. The copies are looked at together: each
+    goes into the one note of its cluster that is still there after the last run."""
     dups = review_apply_dups.split_dups(
-        [(r.qid, r.item_id, r.dup_of) for r in rows if r.action == "reject_duplicate"]
+        [(r.qid, r.item_id, r.dup_of) for rows in runs for r in rows if _is_copy(r)]
     )
+    return [_split(rows, noise, titles, dups) for rows in runs]
+
+
+def _is_copy(row: Row) -> bool:
+    return row.action == "reject_duplicate"
+
+
+def _split(
+    rows: list[Row],
+    noise: set[int],
+    titles: dict[int, tuple[str, str]],
+    dups: review_apply_dups.DupSplit,
+) -> BulkPlan:
     reasons = (
         ("the other copy is already gone", dups.dead),
         ("no usable other copy", dups.unresolvable),
@@ -71,7 +92,7 @@ def split(rows: list[Row], noise: set[int], titles: dict[int, tuple[str, str]]) 
     winners: list[Row] = []
     left: Counter[str] = Counter()
     for r in rows:
-        if r.action != "reject_duplicate":
+        if not _is_copy(r):
             retire.append(r)
         elif dups.retarget.get(r.qid) in noise:  # folded into it, both would be gone
             left["the other copy is itself rejected as noise"] += 1

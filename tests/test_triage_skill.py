@@ -15,7 +15,7 @@ import typer
 import yaml
 from fastmcp import Client
 
-from kbcli import batch_cmds
+from kbcli import batch_files
 from kbcli.main import app
 from kbcore import review_batch, review_list
 from kbcore.config import settings
@@ -43,7 +43,8 @@ def _options(command: str) -> set[str]:
 def test_every_command_in_the_skill_can_be_run(path):
     text = path.read_text("utf-8")
     commands = re.findall(r"kb review ([a-z][a-z-]*)([^`\n]*)", text)
-    assert {name for name, _rest in commands} == {
+    single = {"reject"} if path == CLAUDE else set()  # Codex settles no single note
+    assert {name for name, _rest in commands} == single | {
         "batch",
         "verdicts",
         "batches",
@@ -89,12 +90,35 @@ def test_the_skill_is_found_by_the_words_of_the_owner(path):
 
 
 @pytest.mark.parametrize("path", [CLAUDE, CODEX], ids=["claude", "codex"])
-def test_three_batches_then_stop_unless_asked(path):
+def test_all_of_it_is_one_go_with_one_question(path):
+    """The owner, 27 December 2026: "all in one go with one question"."""
     text = path.read_text("utf-8")
-    assert "Ask for every batch" in text and "--apply --check WORD" in text
-    assert "**Stop** after three batches" in text and "1 %" not in text
-    assert "Go on after three only if the user asks" in text
+    assert "\n## All in one go\n" in text and "**Ask the user one question**" in text
+    assert re.search(r"kb review batch( --for codex)? --all`\*\*", text)
+    assert re.search(r"kb review verdicts --all( --for codex)? --by (sonnet|codex)`\*\*", text)
+    assert "cut off, run the very same one again" in text and "no answer that comes later" in text
+    assert "go on without it" in text, "one judge that fails does not stop the others"
+    assert "--apply --check WORD" in text and "`--refuse`" in text
     assert "what share of the places the batches freed" in text
+    assert "three batches" not in text and "every batch, also after" not in text
+
+
+def test_a_yes_confirms_only_the_notes_that_the_question_named():
+    """Only the owner confirms a note (PLAN.md §1). Taking notes out is another matter."""
+    text = " ".join(CLAUDE.read_text("utf-8").split())
+    assert "a yes counts only for what the question names" in text
+    assert "`kb review promote NUMBER` for each note to confirm" in text
+    assert "**Take the notes out, confirm none:**" in text
+    assert "The judge's word is not enough" in text
+
+
+def test_the_filter_is_taught_with_commands_that_exist():
+    lasting = typer.main.get_command(app).commands["lasting"].commands
+    commands = re.findall(r"kb lasting ([a-z]+)([^`\n]*)", CLAUDE.read_text("utf-8"))
+    assert {name for name, _rest in commands} == {"show", "learn"}
+    for name, rest in commands:
+        known = {opt for param in lasting[name].params for opt in param.opts}
+        assert set(re.findall(r"--[a-z]+", rest)) <= known
 
 
 def test_the_judge_may_read_and_write_and_no_more():
@@ -109,7 +133,7 @@ def test_the_judge_can_write_nothing_but_an_answer(tmp_path, monkeypatch):
     (hook,) = guard["hooks"]
     assert guard["matcher"] == "Write" and hook["type"] == "command"
     monkeypatch.setattr(settings, "kb_state_dir", tmp_path)
-    text, answer, refused = batch_cmds._paths(batch_cmds._folder(), "7f3a12")
+    text, answer, refused = batch_files.paths(batch_files.folder(), "7f3a12")
 
     def write(path: Path | str) -> str:
         return json.dumps({"tool_input": {"file_path": str(path), "content": str(answer)}})
@@ -137,7 +161,7 @@ def test_codex_stops_when_the_separate_judge_fails():
     text = CODEX.read_text("utf-8")
     assert "stop and tell the user that the separate judge failed" in text
     assert "Never read the text" in text and "judge the notes yourself" not in text
-    assert "kb review verdicts -" not in text
+    assert not re.search(r"kb review verdicts -(?!-)", text), "no answer typed into the command"
 
 
 def test_the_install_step_links_what_is_there():

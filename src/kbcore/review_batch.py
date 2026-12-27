@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import secrets
 from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from itertools import chain
 from typing import Any, NamedTuple
@@ -112,9 +113,12 @@ def open_batch(
     project: str | None = None,
     order: str = "shown",
     reader: str = CLAUDE,
+    *,
+    shown_only: bool = False,
 ) -> Batch | None:
     """Choose at most ``n`` notes, write the text for ``reader`` and stamp their rows with its
-    code. None when there is nothing to judge."""
+    code. None when there is nothing to judge. ``shown_only`` leaves out what no session was
+    shown in the last 30 days."""
     projects, most = may_see(reader), settings.kb_review_batch_max
     size = most if n is None else min(n, most)
     if size < 1:
@@ -132,7 +136,7 @@ def open_batch(
         # waits here until the first has stamped its rows. This mode stops nobody else: neither
         # who reads the queue nor who writes to it.
         conn.execute("LOCK TABLE review_queue IN SHARE UPDATE EXCLUSIVE MODE")
-        picked = _pick(size - known, projects, order, questions)
+        picked = _pick(size - known, projects, order, questions, shown_only)
         if not picked:
             return None
         known = min(known, -(-len(picked) // (KNOWN_ONE_IN - 1)))  # a short batch gets fewer
@@ -225,19 +229,33 @@ def _closed_at_night() -> set[int]:
     return {r.qid for r in chain(night.eligible, night.cluster_winners, night.dead_dup_targets)}
 
 
-def _pick(n: int, projects: list[str] | None, order: str, questions: Questions) -> list[Waiting]:
+def _pick(
+    n: int, projects: list[str] | None, order: str, questions: Questions, shown_only: bool
+) -> list[Waiting]:
     """The first ``n`` waiting rows whose note may leave the KB, one row for each note."""
     picked: dict[int, Waiting] = {}
-    rows = waiting(projects, order)
+    rows = [row for row in waiting(projects, order) if row.shown or not shown_only]
     for start in range(0, len(rows), n):
-        block = rows[start : start + n]
-        notes = text_of.notes([r.item_id for r in block])
-        for row in block:
-            if not text_of.quotes_the_test(notes[row.item_id], questions):
-                picked.setdefault(row.item_id, row)
+        for row in _may_leave(rows[start : start + n], questions):
+            picked.setdefault(row.item_id, row)
         if len(picked) >= n:
             break
     return list(picked.values())[:n]
+
+
+def _may_leave(rows: list[Waiting], questions: Questions) -> list[Waiting]:
+    notes = text_of.notes([row.item_id for row in rows])
+    return [r for r in rows if not text_of.quotes_the_test(notes[r.item_id], questions)]
+
+
+def shown_waiting(
+    projects: list[str] | None = None, *, until: datetime | None = None
+) -> list[Waiting]:
+    """What a triage would get now: the notes that a session was shown in the last 30 days and
+    that a batch may hold, one row for each note."""
+    rows = [row for row in waiting(projects, until=until) if row.shown]
+    found = {row.item_id: row for row in _may_leave(rows, text_of.private_questions())}
+    return list(found.values())
 
 
 # --- rows with a known answer --------------------------------------------------
@@ -328,13 +346,15 @@ def stamp_rows(conn: psycopg.Connection, code: str, stamps: dict[int, dict[str, 
     )
 
 
-def unfinished(reader: str) -> dict[str, bool]:
+def unfinished(reader: str, *, young: bool = False, project: str | None = None) -> dict[str, bool]:
     """The batches of ``reader`` that nobody finished or took back, the oldest first, and whether
     the text is worth reading again: it is while no verdict is stored and most of its rows are
-    open. Left out is one that was handed out within the last hour, because a session may be at
-    work, and one with a note that ``reader`` may no longer see."""
+    open. Left out is one with a note that ``reader`` may no longer see and, unless ``young``,
+    one that was handed out within the last hour, because a session may be at work. With a
+    ``project`` only batches that ask about nothing else; a known answer may be from elsewhere."""
     allowed, values = visible(may_see(reader))
     now = datetime.now(UTC)
+    newest = now if young else now - AT_WORK
     with connect() as conn:
         rows = conn.execute(
             f"""
@@ -350,11 +370,38 @@ def unfinished(reader: str) -> dict[str, bool]:
                AND NOT bool_or(COALESCE(rq.detail->'auto_resolution' ? 'undone_at'
                                  AND rq.detail->'auto_resolution'->>'batch' = b.key, false))
                AND max((b.value->>'at')::timestamptz) BETWEEN %(oldest)s AND %(newest)s
+               AND (%(only)s::text IS NULL OR bool_and(b.value ? 'expect' OR i.project = %(only)s))
             ORDER BY max(b.value->>'at')
             """,  # noqa: S608 — a constant fragment; every value is bound
-            {**values, "reader": reader, "oldest": now - LIFETIME, "newest": now - AT_WORK},
+            {
+                **values,
+                "reader": reader,
+                "oldest": now - LIFETIME,
+                "newest": newest,
+                "only": project,
+            },
         ).fetchall()
     return dict(rows)
+
+
+def carried_out(codes: Iterable[str]) -> set[str]:
+    """Those of these batches that were carried out to their end."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT b.key FROM review_queue rq, jsonb_each(rq.detail->'batches') b "
+            "WHERE b.key = ANY(%s) AND b.value ? 'done'",
+            (list(codes),),
+        ).fetchall()
+    return {row[0] for row in rows}
+
+
+def last_done() -> datetime | None:
+    """When a batch was carried out for the last time; None: never."""
+    with connect() as conn:
+        return conn.execute(
+            "SELECT max((b.value->>'done')::timestamptz) "
+            "FROM review_queue rq, jsonb_each(rq.detail->'batches') b"
+        ).fetchone()[0]
 
 
 def hand_out_again(code: str) -> None:

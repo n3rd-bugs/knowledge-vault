@@ -10,7 +10,7 @@ from typing import Any
 
 from typer.testing import CliRunner
 
-from kbcore import db, review_triage, review_verdicts
+from kbcore import db, review_answer, review_triage, review_verdicts
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from kbcore.review import queue_review
@@ -123,7 +123,7 @@ def answer(code: str, words: dict[int, str] | None = None, others: str = "keep")
 
 def carried_out(text: str, by: str = "sonnet") -> int:
     """The way of an answer from its text into the notes; how many rows somebody else changed."""
-    todo = review_verdicts.plan(review_verdicts.check(text), by)
+    todo = review_verdicts.plan(review_answer.check(text), by)
     return review_verdicts.apply(todo)
 
 

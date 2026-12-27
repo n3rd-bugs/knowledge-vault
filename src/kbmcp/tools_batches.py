@@ -12,7 +12,7 @@ import logging
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 
-from kbcore import review_batch, review_batch_report, review_verdicts, scope
+from kbcore import review_answer, review_batch, review_batch_report, review_verdicts, scope
 from kbcore.errors import KBError, client_text
 from kbmcp import ANNOTATIONS_WRITE
 
@@ -77,7 +77,7 @@ def register(mcp: FastMCP) -> None:
         client = _client(ctx)
         try:
             scope.require_owner("kb_review_verdicts")
-            said = review_verdicts.check(answer, reader=_reader(client))
+            said = review_answer.check(answer, reader=_reader(client))
             todo = review_verdicts.plan(said, by)
             if not apply:
                 again = f"Send the same answer with apply=true, check='{todo.check}'."

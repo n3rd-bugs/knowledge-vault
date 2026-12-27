@@ -9,7 +9,9 @@ in a chat, it would come back as the best answer to that question.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
+from datetime import UTC, datetime
 from itertools import chain
 from typing import Any, NamedTuple
 
@@ -34,12 +36,13 @@ Answer with the line "batch {code}", then one line for every number from 1 to {l
 keep = useful after its session, or you are not sure.
 noise = helps nobody later: empty, obvious, or only about the work of that moment.
 wrong = the quote q says otherwise, or q tells of one case and the note makes a rule of it. q is only a part of the session: a detail that is missing from q does not make the note wrong.
-old = held for a day, or describes a state that is over.
+old = held for a day, or describes a state that is over. Today is {today}: a plan for a day that is still to come is not old.
 dup a = says what note a says and adds nothing.
 confirm = keep, and one of the five most useful notes of this batch.
 why = at most 12 words, without names or secrets.
 ====="""  # noqa: E501 — the lines are the reader's, not the code's
 
+_TODAY = re.compile(r"(?<=Today is )\d{4}-\d\d-\d\d")
 TITLE, BODY, QUOTE, NEAR = 100, 400, 200, 240  # characters that are shown of each text
 NEAR_MIN, NEAR_MAX, NEAR_LOOK = 0.80, 2, 8
 #: Where notes about the private search test are filed. Without its questions (the containers do
@@ -128,7 +131,7 @@ def write(
     groups: dict[str, list[int]] = {}
     for qid, item_id in rows.items():
         groups.setdefault(texts[item_id].project, []).append(qid)
-    lines = [f"batch {code}", INSTRUCTION.format(code=code, last=len(rows))]
+    lines = [f"batch {code}", INSTRUCTION.format(code=code, last=len(rows), today=_today())]
     shown: dict[int, dict[str, Any]] = {}
     dice = secrets.SystemRandom()
     for project in dice.sample(list(groups), len(groups)):
@@ -148,9 +151,29 @@ def write(
     return "\n".join(lines) + "\n", shown
 
 
+def _today() -> str:
+    return f"{datetime.now(UTC):%Y-%m-%d}"
+
+
+def of_today(text: str) -> str:
+    """A text that waited for its judge, with the date of today in its instructions."""
+    head, line, notes = text.partition("\n=====\n")
+    return _TODAY.sub(_today(), head, count=1) + line + notes
+
+
 def _row(n: int, note: Note) -> list[str]:
-    lines = [f"{n} {note.type} {note.day}", f"n {_cut(note.title, TITLE)}: {_cut(note.body, BODY)}"]
-    return [*lines, f'q "{_cut(note.quote, QUOTE)}"'] if note.quote.strip() else lines
+    lines = [f"{n} {note.type} {note.day}", f"n {said(note)}"]
+    return [*lines, f'q "{quoted(note)}"'] if note.quote.strip() else lines
+
+
+def said(note: Note) -> str:
+    """What a note says, on one line."""
+    return f"{_cut(note.title, TITLE)}: {_cut(note.body, BODY)}"
+
+
+def quoted(note: Note) -> str:
+    """The words of its session that a note stands on, on one line."""
+    return _cut(note.quote, QUOTE)
 
 
 def _cut(text: str, limit: int) -> str:

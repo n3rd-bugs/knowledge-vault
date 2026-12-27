@@ -14,6 +14,7 @@ from kbcore import (
     db,
     llm,
     review,
+    review_answer,
     review_apply,
     review_apply_rails,
     review_apply_rows,
@@ -126,7 +127,7 @@ def test_a_line_that_cannot_be_used_leaves_only_its_own_row_open():
     del lines[6]
     lines[7] = "7  Noise :  empty"
     text = "\n\n".join(["These are my verdicts.", "```", f"Batch {code.upper()}", *lines.values()])
-    found = review_verdicts.check(f"{text}\n```\n", code)
+    found = review_answer.check(f"{text}\n```\n", code)
     assert found.unusable == {
         2: "answered twice",
         3: "an unknown word",
@@ -146,7 +147,7 @@ def test_small_slips_in_the_form_are_read():
     code = _batch()
     text = [f"Batch: {code}:", "1. keep", "2: noise: empty", "3) old - is over"]
     text += ["4 WRONG \u2014 q says no", "5 keep :", "6  confirm:the only one"]
-    found = review_verdicts.check("\n".join(text), code)
+    found = review_answer.check("\n".join(text), code)
     assert [tuple(found.said[n])[:2] for n in range(1, 7)] == [
         ("keep", ""),
         ("noise", "empty"),
@@ -157,7 +158,7 @@ def test_small_slips_in_the_form_are_read():
     ]
     for line in ("1 old-fashioned", "1 noisekeep", "1, keep", "1-6 keep", "1 keep it"):
         with pytest.raises(InvalidOperation, match="1 of the 1 lines cannot be used"):
-            review_verdicts.check(f"batch {code}\n{line}")
+            review_answer.check(f"batch {code}\n{line}")
 
 
 def test_an_answer_for_something_else_or_without_sense_changes_nothing():
@@ -176,10 +177,10 @@ def test_an_answer_for_something_else_or_without_sense_changes_nothing():
         (f"{good}\nthat is all\nreally", "2 of the 11 lines .* for example 'that is all'"),
     ):
         with pytest.raises(InvalidOperation, match=why):
-            review_verdicts.check(text)
+            review_answer.check(text)
     with pytest.raises(InvalidOperation, match=f"is for batch {code}, not for aaaaaa"):
-        review_verdicts.check(good, "aaaaaa")
-    review_verdicts.check(f"{good}\nthat is all")  # one line in ten may say nothing
+        review_answer.check(good, "aaaaaa")
+    review_answer.check(f"{good}\nthat is all")  # one line in ten may say nothing
     assert everything() == before
 
 
@@ -203,7 +204,7 @@ def test_two_rows_with_the_same_number_refuse_the_answer():
     with db.transaction() as conn:
         review_batch.stamp_rows(conn, code, {first: {"n": 1}, second: {"n": 1}})
     with pytest.raises(InvalidOperation, match="same number"):
-        review_verdicts.check(f"batch {code}\n1 noise: empty")
+        review_answer.check(f"batch {code}\n1 noise: empty")
 
 
 def test_a_batch_takes_one_answer_and_for_a_week():
@@ -211,11 +212,11 @@ def test_a_batch_takes_one_answer_and_for_a_week():
     code = _batch()
     handed_out(code, hours_ago=8 * 24)
     with pytest.raises(InvalidOperation, match="more than a week old"):
-        review_verdicts.check(answer(code))
+        review_answer.check(answer(code))
     handed_out(code, hours_ago=6 * 24)
     carried_out(answer(code))
     with pytest.raises(InvalidOperation, match="finished already"):
-        review_verdicts.check(answer(code))
+        review_answer.check(answer(code))
     second, qid = note("second")
     note("third")
     code = _batch()
@@ -223,7 +224,7 @@ def test_a_batch_takes_one_answer_and_for_a_week():
     review_apply_rows.close_kept(qid, code, "batch: sonnet")  # cut off after its first row
     review_apply.undo_auto_applied(batch=code)
     with pytest.raises(InvalidOperation, match="was taken back"):
-        review_verdicts.check(answer(code))
+        review_answer.check(answer(code))
     assert row(first)[0] is True
 
 
@@ -240,7 +241,7 @@ def test_the_sixth_confirm_counts_as_keep():
 
 def test_the_name_of_the_judge_is_a_plain_word():
     note("n")
-    said = review_verdicts.check(answer(_batch()))
+    said = review_answer.check(answer(_batch()))
     assert review_verdicts.plan(said, " Opus-4.6 ").by == "opus-4.6"
     for name in ("", "two words", "x" * 41, "a;b", "a\nb"):
         with pytest.raises(InvalidOperation, match="the judge's name"):
@@ -280,7 +281,7 @@ def test_a_reader_that_throws_out_most_of_what_a_person_kept_is_refused(
             carried_out(answer(code, words))
         assert everything() == before
         return
-    todo = review_verdicts.plan(review_verdicts.check(answer(code, words)), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(answer(code, words)), "sonnet")
     assert todo.known == {("person", "keep"): (of - thrown, of)}
     doubt = f"It threw out {thrown} of {of} notes that were kept before"
     assert (doubt in review_batch_report.preview(todo)) == (thrown >= 3 and thrown * 2 >= of)
@@ -308,7 +309,7 @@ def test_a_reader_that_keeps_most_known_rejects_gets_a_warning(kept, monkeypatch
         note(f"open {n}")
     code = _batch()
     words = dict.fromkeys(gone[kept:], "noise: empty")
-    todo = review_verdicts.plan(review_verdicts.check(answer(code, words)), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(answer(code, words)), "sonnet")
     warning = f"It kept {kept} of 6 notes"
     assert (warning in review_batch_report.preview(todo)) == (kept >= 5)
     assert review_verdicts.apply(todo) == 0
@@ -327,9 +328,9 @@ def test_a_batch_of_a_chat_is_small_but_a_bad_reader_is_refused_there_too(size):
     code = review_batch.open_batch(size).code
     confirmed = [i for i, stamp in stamps(code).items() if stamp.get("expect") == "keep"]
     assert len(stamps(code)) >= size and len(confirmed) in (4, 7)
-    two = review_verdicts.check(answer(code, dict.fromkeys(confirmed[:2], "noise: empty")))
+    two = review_answer.check(answer(code, dict.fromkeys(confirmed[:2], "noise: empty")))
     review_verdicts.plan(two, "haiku")
-    everything_out = review_verdicts.check(answer(code, others="noise: empty"))
+    everything_out = review_answer.check(answer(code, others="noise: empty"))
     with pytest.raises(InvalidOperation, match="notes that a person or an earlier batch had kept"):
         review_verdicts.plan(everything_out, "haiku")
 
@@ -347,9 +348,9 @@ def test_the_second_batch_is_measured_by_the_first():
     assert set(known) <= set(kept)
     everything_out = answer(second, others="old: that day is over")
     with pytest.raises(InvalidOperation, match="an earlier batch had kept") as refused:
-        review_verdicts.plan(review_verdicts.check(everything_out), "haiku")
+        review_verdicts.plan(review_answer.check(everything_out), "haiku")
     assert "may have kept too much (kb review batches)" in str(refused.value)
-    todo = review_verdicts.plan(review_verdicts.check(answer(second)), "haiku")
+    todo = review_verdicts.plan(review_answer.check(answer(second)), "haiku")
     assert todo.known == {("batch", "keep"): (len(known), len(known))}
     review_apply.undo_auto_applied(batch=first)
     assert not any("expect" in s for s in stamps(_batch_of_others(second)).values())
@@ -373,7 +374,7 @@ def test_a_batch_that_is_taken_back_measures_nobody_any_more():
     known = [i for i, stamp in stamps(second).items() if "expect" in stamp]
     review_apply.undo_auto_applied(batch=first)
     said = answer(second, dict.fromkeys(known, "noise: says nothing"))
-    todo = review_verdicts.plan(review_verdicts.check(said), "opus")
+    todo = review_verdicts.plan(review_answer.check(said), "opus")
     assert len(known) >= 4 and todo.known == {}
     assert review_verdicts.apply(todo) == 0
     assert review_batch_report._read(second)[0].known == {}, "and the table says the same"
@@ -386,7 +387,7 @@ def test_what_the_local_model_kept_refuses_nobody():
         review.resolve_review(qid)
     for n in range(60):
         note(f"open {n}")
-    everything_out = review_verdicts.check(answer(_batch(), others="noise: empty"))
+    everything_out = review_answer.check(answer(_batch(), others="noise: empty"))
     todo = review_verdicts.plan(everything_out, "sonnet")
     ((judge, right),) = todo.known.items()
     assert judge == ("model", "keep") and right[0] == 0 and right[1] >= 4
@@ -403,13 +404,13 @@ def test_where_nothing_could_refuse_a_bad_reader_the_owner_is_told(kept):
     for n in range(60):
         note(f"open {n}")
     code = _batch()
-    everything_out = review_verdicts.check(answer(code, others="noise: empty"))
+    everything_out = review_answer.check(answer(code, others="noise: empty"))
     doubt = "so nothing refuses a bad reader here: look at some of these notes."
     if kept == 3:
         with pytest.raises(InvalidOperation, match="threw out 3 of 3 notes") as refused:
             review_verdicts.plan(everything_out, "haiku")
         assert "kept too much" not in str(refused.value), "all of them are a person's"
-        good = review_verdicts.plan(review_verdicts.check(answer(code)), "sonnet")
+        good = review_verdicts.plan(review_answer.check(answer(code)), "sonnet")
         assert doubt not in review_batch_report.preview(good)
         return
     todo = review_verdicts.plan(everything_out, "haiku")
@@ -430,9 +431,9 @@ def test_an_answer_whose_numbers_slipped_shows_in_the_known_rows():
         note(f"open {n}")
     code = _batch()
     assert stamps(code)[gone]["expect"] == "gone"
-    todo = review_verdicts.plan(review_verdicts.check(answer(code)), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(answer(code)), "sonnet")
     assert todo.known == {("model", "gone"): (0, 1)}
-    todo = review_verdicts.plan(review_verdicts.check(answer(code, {gone: "old: x"})), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(answer(code, {gone: "old: x"})), "sonnet")
     assert todo.known == {("model", "gone"): (1, 1)}
     review_verdicts.apply(todo)
     assert status(gone)[0] == "archived"
@@ -456,7 +457,7 @@ def _with_every_word() -> tuple[str, dict[str, tuple[int, int]], str]:
 def test_the_dry_run_writes_nothing():
     _code, _notes, text = _with_every_word()
     before = everything()
-    todo = review_verdicts.plan(review_verdicts.check(text), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(text), "sonnet")
     assert (len(todo.go.retire), len(todo.keep), len(todo.confirm)) == (4, 1, 1)
     assert everything() == before
 
@@ -533,7 +534,7 @@ def test_no_note_is_folded_into_one_that_is_on_its_way_out():
     copies = (copy_of_going, copy_of_doomed, copy_of_saved)
     words = {item: "dup a: same" for item, _qid in copies}
     todo = review_verdicts.plan(
-        review_verdicts.check(answer(code, {**words, going[0]: "noise: empty"})), "sonnet"
+        review_answer.check(answer(code, {**words, going[0]: "noise: empty"})), "sonnet"
     )
     assert todo.untouched == {"the other copy is itself rejected as noise": 2}
     review_verdicts.apply(todo)
@@ -557,7 +558,7 @@ def test_what_somebody_else_settled_meanwhile_is_left_as_it_is():
     review.queue_review(notes["left"][0], "contradiction", pair)
     before = {name: (status(item), row(qid)[0]) for name, (item, qid) in notes.items()}
     text = answer(code, others="noise: empty")
-    todo = review_verdicts.plan(review_verdicts.check(text), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(text), "sonnet")
     assert todo.untouched == {
         "settled by somebody else meanwhile": 4,
         "in an open contradiction": 2,
@@ -572,7 +573,7 @@ def test_a_note_that_changes_in_the_last_moment_is_counted():
     notes = {name: note(name) for name in names}
     code = _batch()
     words = {notes[name][0]: f"{name}: x" for name in names[:3]}
-    todo = review_verdicts.plan(review_verdicts.check(answer(code, words)), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(answer(code, words)), "sonnet")
     for name in names[:3]:
         review.promote(notes[name][1])
     assert review_verdicts.apply(todo) == 3
@@ -794,7 +795,7 @@ def test_zero_switches_the_verdicts_off_but_not_the_undo(monkeypatch):
     open_code = _batch()
     monkeypatch.setattr(settings, "kb_review_batch_max", 0)
     with pytest.raises(InvalidOperation, match="KB_REVIEW_BATCH_MAX=0"):
-        review_verdicts.check(answer(open_code))
+        review_answer.check(answer(open_code))
     assert len(review_apply.undo_auto_applied(batch=code)) == 2
     assert status(item)[0] == status(other)[0] == status(late)[0] == "active"
 
@@ -824,8 +825,8 @@ def test_the_night_works_the_same_whatever_the_setting_says(monkeypatch):
 def test_only_the_owner_carries_out_a_batch():
     note("n")
     text = answer(_batch())
-    todo = review_verdicts.plan(review_verdicts.check(text), "sonnet")
+    todo = review_verdicts.plan(review_answer.check(text), "sonnet")
     with scope.use_principal(scope.Principal(name="guest", is_owner=False)):
-        for call in (lambda: review_verdicts.check(text), lambda: review_verdicts.apply(todo)):
+        for call in (lambda: review_answer.check(text), lambda: review_verdicts.apply(todo)):
             with pytest.raises(InvalidOperation, match="owner only"):
                 call()

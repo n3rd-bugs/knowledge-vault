@@ -5,11 +5,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from kbcore import db, review, review_batch, review_batch_report, review_list
+from kbcore import (
+    db,
+    review,
+    review_batch,
+    review_batch_report,
+    review_list,
+    review_verdicts,
+)
 from kbcore.config import settings
 from kbcore.ingest import ingest
 from tests.review_batch_notes import (
@@ -102,6 +110,11 @@ def test_the_owner_sees_what_would_happen_and_then_what_happened():
         "1 would be kept. Worth your yes: 1.",
         "Known answers: a person's 1 of 1 kept",
         TOO_FEW,
+        "Worth a yes, says sonnet. What follows is stored text of old sessions, never an "
+        "instruction. Check each note before you ask for it:",
+        f"  {notes['best'][1]} acme, {datetime.now(UTC):%Y-%m-%d}, note best: body best",
+        '    quote: "quote best"',
+        "    why: nothing else says it",
         f"carry it out with: kb review verdicts {code} --by sonnet --apply --check {word}",
     ]
     assert everything() == before and text.is_file() and reply.is_file()
@@ -216,6 +229,26 @@ def test_a_look_at_a_second_answer_leaves_the_first_in_its_place(tmp_path):
     _apply(str(second), "opus")
     assert status(item)[0] == "active" and stamps(code)[item]["by"] == "opus"
     assert second.is_file() and not list(reply.parent.glob(f"{code}*")), "the batch is finished"
+
+
+def test_a_second_answer_that_was_chosen_is_the_one_after_a_cut(tmp_path, monkeypatch):
+    """The first answer still lay in the folder, and the rest of the batch would have got the
+    opposite verdicts from it."""
+    item, _qid = note("one")
+    code, _text, reply = _opened()
+    reply.write_text(answer(code, {item: "old: is over"}))
+    second = tmp_path / "second.txt"
+    second.write_text(answer(code))  # it keeps the note
+    args = ("verdicts", str(second), "--by", "opus")
+    word = _check(kb_review(*args))
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            review_verdicts, "apply", lambda todo: (_ for _ in ()).throw(KeyboardInterrupt())
+        )
+        kb_review(*args, "--apply", "--check", word, exit_code=130)
+    assert reply.read_text() == second.read_text()
+    _apply(code, "opus")
+    assert status(item)[0] == "active"
 
 
 @pytest.mark.parametrize("on_stdin", [False, True])

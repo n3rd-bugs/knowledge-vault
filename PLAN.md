@@ -702,8 +702,12 @@ in the last 30 days, so what the sessions see most waits for the owner. When the
 triage" to Claude Code or Codex, whose instructions are the skills `contrib/claude/kb-triage` and
 `contrib/codex/kb-triage`; the KB calls no such model itself. The model that judges can do little else, because a note
 could talk it into something: in Claude Code it is an agent that reads files and writes nothing but the answer, in Codex
-a second Codex without a shell. If that fails, the session stops and says so. It asks the owner after every batch,
-stops after three and says what share of the places they freed. It goes on only if the owner asks.
+a second Codex without a shell. A judge that fails is started once more; then the others go on without it. All of it is
+one go: the session lets every batch be judged, asks the owner once with the totals, and says what share of the places
+that freed. In Claude Code the question also names each note that the yes would confirm or take out by itself, and can
+be answered without confirming any. After it the filter of `kb lasting` learns from the verdicts, if that makes it
+better.
+
 `kb review batch` writes up to `KB_REVIEW_BATCH_MAX` (200)
 machine notes into a private text, the most shown first, each with its quote and at most two close notes of its
 project that are confirmed or older. Left out are the sides of an open contradiction, what the night takes out itself,
@@ -713,12 +717,21 @@ Claude may see every project, Codex only those in `KB_REVIEW_CODEX_PROJECTS` (de
 A batch gets a code that no row carries yet. It changes no note and keeps its rows for a day. In that time the
 night neither rejects nor expires a row that still waits for a verdict. A batch left without an answer is handed
 out again. When the command or the owner (`--refuse`) refuses an answer, the notes are free again after that day.
+The text names the day on which it was written, so that a plan for a day still to come does not count as old. With
+`--all` (`review_batch_all.py`) every note that a session was shown in the last 30 days is handed out at once, in at
+most 40 batches. The batches that were left come first and keep their notes for another day.
 
-`kb review verdicts` takes the answer (`review_verdicts.py`): without `--apply` it only says what would go, how often
+`kb review verdicts` takes the answer (`review_answer.py`, `review_verdicts.py`): without `--apply` it only says what would go, how often
 that was shown, and how the known answers came out. It prints a check word for the batch code, the model and the
 checked verdicts in row order. Use `--apply --check WORD` to carry it out, with the same word after a cut.
 An answer from a file or from stdin is kept beside the text, so that the code is enough from then on. If another
 answer lies there already, that one stays, and the second one is carried out by naming its file again.
+Outside Codex the preview ends with the notes that the reader finds worth a yes, each with its quote. With `--all` it
+takes every batch that has an answer, in the order in which they were handed out, or with `--project` those of one
+project alone: one preview with one check word. Copies are settled over all of them, so none goes into a note that
+another batch takes out. A batch whose answer is refused, or still missing, does not stop the others. The word stands
+for the batches of its preview: an answer that comes later is not carried out with it, and after a cut the same word
+goes on where it stopped. Each stays a batch of its own and is taken back alone.
 *keep* closes the row, and the note stays unverified. *noise*,
 *wrong* and *old* archive the note, *dup* folds it into the close one, with the word and the reason kept on the row.
 *confirm*, at most five times, leaves the row open until the owner settles it (`kb review list --show confirm`). No

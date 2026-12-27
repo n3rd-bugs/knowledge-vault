@@ -178,10 +178,11 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   another one. Each promotion records when and by which sign-in it was made. The morning push counts
   new confirmations by sign-in.
 - When you have tokens left, say "do the triage" to Claude Code or Codex on the server
-  ([INSTALL.md](docs/INSTALL.md) step 5 links the skill). It works through the machine notes in batches, those first
-  that your sessions see most, and keeps a note or takes it out; confirming one is left to you. The commands behind
-  it: `kb review batch` writes the notes into a private text for the model to judge, `kb review verdicts <code>
-  --by <model>` says what its answer would do and does it with `--apply`, `kb review batches` lists all batches, and
+  ([INSTALL.md](docs/INSTALL.md) step 5 links the skill). It works through all machine notes that your sessions were
+  shown in the last 30 days, keeps a note or takes it out, and asks you once at the end; confirming a note is left to
+  you. The commands behind it:
+  `kb review batch --all` writes the notes into private texts for the model to judge, `kb review verdicts --all
+  --by <model>` says what its answers would do and does it with `--apply --check <word>`, `kb review batches` lists all batches, and
   `kb review undo-auto --batch <code>` takes one back. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS` (`*` = all).
   On claude.ai, on the phone and on other machines the same goes with `kb_review_batch` and `kb_review_verdicts`.
 

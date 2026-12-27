@@ -1,9 +1,9 @@
 """kbcore.review_verdicts — what a strong model said about a batch of notes (§7.4).
 
 :mod:`kbcore.review_batch` wrote the text, the owner let Claude Code or Codex read it, and the
-answer comes back here: :func:`check` reads its lines, :func:`plan` says what they would do, and
-:func:`apply` does it with the parts of the owner's bulk run, each change stamped with the code
-of the batch. ``kb review undo-auto --batch CODE`` takes all of it back.
+answer comes back: :mod:`kbcore.review_answer` reads its lines, :func:`plan` says what they would
+do, and :func:`apply` does it with the parts of the owner's bulk run, each change stamped with
+the code of the batch. ``kb review undo-auto --batch CODE`` takes all of it back.
 
 ==================  ==============================================================
 ``keep``            the row closes (``batch_kept``); the note stays unverified
@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -34,18 +33,16 @@ from typing import Any, NamedTuple
 from psycopg.types.json import Jsonb
 
 from kbcore import read_mask, review, review_batch, review_rejects, review_triage, scope
-from kbcore.db import connect, transaction
+from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
-from kbcore.render import one_line
+from kbcore.review_answer import Answer, Asked, Said, judge
 from kbcore.review_apply_rails import APPLIED_STATUS, Row, contested_items
 from kbcore.review_apply_rows import close_kept
-from kbcore.review_bulk_rejects import BulkPlan, split
+from kbcore.review_bulk_rejects import BulkPlan, split_runs
 from kbcore.review_bulk_rejects import apply as carry_out
-from kbcore.scrub import scrub
 
 OUT = ("noise", "wrong", "old")
 CONFIRM_MAX = 5
-WHY_CHARS = 120
 #: An answer is refused when it throws out this share of what a person or an earlier batch had
 #: kept, and at least so many of those notes. What one strong model keeps, another throws out in
 #: 7 to 30 of 100 cases; one that reads nothing does so in 75.
@@ -53,44 +50,21 @@ GATE_SHARE, GATE_MIN = 0.70, 3
 #: Of 14 such notes a reader that reads nothing throws out nine or fewer in one of four batches, so
 #: it is not refused there. From this share on the report asks the owner to look.
 DOUBT_SHARE = 0.50
-#: ... or when more than one line in ten says nothing usable.
-UNUSABLE_ONE_IN = 10
 CHECK_FIRST = "Look at the preview first."
 
-_FIRST = re.compile(r"batch:?\s+([0-9a-f]{6})[.:]?", re.IGNORECASE)
-#: "12. keep" and "12 old - over" are read as well: a refused answer costs a whole batch of tokens.
-_LINE = re.compile(
-    r"[.:)]?\s+(keep|noise|wrong|old|confirm|dup [ab])(?:(?:\s*:|\s+[-\u2013\u2014])\s*(.*))?",
-    re.IGNORECASE,
-)
-_JUDGE = re.compile(r"[a-z0-9._-]{1,40}")
 
+class Sorted(NamedTuple):
+    """The verdicts of an answer by what they ask for, before copies are looked at."""
 
-class Asked(NamedTuple):
-    """One row of a batch as it is now."""
-
-    qid: int
-    item_id: int
-    stamp: dict[str, Any]  # detail.batches.<code>
-    resolved: bool
-    closed_by: dict[str, Any]  # detail.auto_resolution
-    status: str
-    trust: str
-    project: str
-    title: str
-
-
-class Said(NamedTuple):
-    word: str  # keep, noise, wrong, old, dup or confirm
-    why: str = ""
-    same_as: int | None = None  # the item behind the letter of a dup
-
-
-class Answer(NamedTuple):
-    code: str
-    rows: dict[int, Asked]  # by their number in the text
-    said: dict[int, Said]
-    unusable: dict[int, str]  # number -> why its line cannot be used
+    answer: Answer
+    by: str
+    known: review_batch.Known
+    said: dict[int, Said]  # by queue id, the rows with a known answer included
+    go: list[Row]
+    keep: list[int]
+    confirm: list[int]
+    cut_off: list[int]
+    untouched: Counter[str]
 
 
 class Plan(NamedTuple):
@@ -104,124 +78,9 @@ class Plan(NamedTuple):
     cut_off: list[int]  # their note went in an earlier run, which did not get to the row
     untouched: dict[str, int]  # why nothing is done with a row -> how many
     shown: dict[int, int]  # queue id -> places in the 30 days before the batch
+    items: dict[int, int]  # queue id -> its note
     places: int
     known: review_batch.Known
-
-
-# --- reading an answer ---------------------------------------------------------
-
-
-def judge(name: str) -> str:
-    """The name of the model that judged, as the stamps carry it."""
-    if not _JUDGE.fullmatch(name.strip().lower()):
-        raise InvalidOperation("the judge's name has at most 40 characters: a-z 0-9 . _ -")
-    return name.strip().lower()
-
-
-def code_of(text: str) -> str:
-    """The batch that an answer belongs to. What stands before that line is no part of it."""
-    for line in text.splitlines():
-        if first := _FIRST.fullmatch(line.strip()):
-            return first.group(1).lower()
-    raise InvalidOperation('the answer has no line "batch CODE" in front of its verdicts')
-
-
-def rows_of(code: str, reader: str = review_batch.CLAUDE) -> dict[int, Asked]:
-    """The rows of a batch that still takes an answer, by their number in the text. ``reader`` is
-    who will see what the answer does. That names notes, so it must be allowed to see them all."""
-    projects = review_batch.may_see(reader)
-    allowed, values = review_batch.visible(projects)
-    with connect() as conn:
-        found = conn.execute(
-            f"""
-            SELECT {allowed}, rq.id, i.id, rq.detail->'batches'->%(code)s::text, rq.resolved,
-                   COALESCE(rq.detail->'auto_resolution', '{{}}'::jsonb), i.status,
-                   COALESCE(s.trust, 'verified'), i.project, i.title
-            FROM review_queue rq
-            JOIN items i ON i.id = rq.item_id
-            LEFT JOIN sources s ON s.id = i.source_id
-            WHERE rq.detail->'batches' ? %(code)s
-            """,  # noqa: S608 — a constant fragment; every value is bound
-            {**values, "code": code},
-        ).fetchall()
-    if not found:
-        raise InvalidOperation(f"there is no batch {code}")
-    if not all(row[0] for row in found):
-        whom = "this server does not show" if projects is None else "Codex may not see"
-        raise InvalidOperation(f"batch {code} has notes of projects that {whom}")
-    rows = {asked.stamp["n"]: asked for asked in (Asked(*row[1:]) for row in found)}
-    if len(rows) != len(found):
-        raise InvalidOperation(f"two rows of batch {code} have the same number")
-    if any("done" in asked.stamp for asked in rows.values()):
-        raise InvalidOperation(f"batch {code} is finished already")
-    if any(a.closed_by.get("batch") == code and "undone_at" in a.closed_by for a in rows.values()):
-        raise InvalidOperation(f"batch {code} was taken back")
-    handed_out = max(datetime.fromisoformat(asked.stamp["at"]) for asked in rows.values())
-    if datetime.now(UTC) - handed_out > review_batch.LIFETIME:
-        raise InvalidOperation(f"batch {code} is of {handed_out:%Y-%m-%d}, more than a week old")
-    return rows
-
-
-def check(text: str, code: str | None = None, reader: str = review_batch.CLAUDE) -> Answer:
-    """Read an answer, which must be for the batch ``code`` if one is given. A line that cannot
-    be used leaves its row open. The whole answer is refused when a number is not in the batch,
-    or when too many lines cannot be used: then the others are not worth much either.
-    ``reader`` as in :func:`rows_of`."""
-    names = code_of(text)
-    if code and names != code:
-        raise InvalidOperation(f"the answer is for batch {names}, not for {code}")
-    code, rows = names, rows_of(names, reader)
-    lines = [line.strip() for line in text.splitlines()]
-    lines = [line for line in lines if line and not line.startswith("```")]
-    start = next(n for n, line in enumerate(lines) if _FIRST.fullmatch(line))
-    said: dict[int, list[Said | str]] = defaultdict(list)
-    bad = []
-    for line in lines[start + 1 :]:
-        number = re.match(r"\d+", line)
-        if not number:
-            bad.append(line)
-            continue
-        if len(number.group()) > 9:
-            raise InvalidOperation("a row number has more than nine digits")
-        n = int(number.group())
-        if n not in rows:
-            raise InvalidOperation(
-                f"the answer names the number {number.group()}, "
-                f"but batch {code} has the numbers 1 to {len(rows)}"
-            )
-        verdict = _read(line[number.end() :], rows[n])
-        if isinstance(verdict, str):
-            bad.append(line)
-        said[n].append(verdict)
-    total = len(lines) - start - 1
-    if not total:
-        raise InvalidOperation("the answer has no verdicts")
-    unusable = {n: v[0] for n, v in said.items() if len(v) == 1 and isinstance(v[0], str)}
-    twice = {n: "answered twice" for n, v in said.items() if len(v) > 1}
-    usable = {n: v[0] for n, v in said.items() if len(v) == 1 and isinstance(v[0], Said)}
-    lost = total - len(usable)
-    if lost * UNUSABLE_ONE_IN > total:
-        example = f", for example {scrub(bad[0])[0][:60]!r}" if bad else ""
-        raise InvalidOperation(
-            f"{lost} of the {total} lines cannot be used{example}: "
-            "each needs its number once, one of the words, and a reason unless it is keep"
-        )
-    return Answer(code, rows, usable, unusable | twice)
-
-
-def _read(line: str, asked: Asked) -> Said | str:
-    """The verdict in a line, or why it has none."""
-    match = _LINE.fullmatch(line)
-    if match is None:
-        return "an unknown word"
-    word = match.group(1).lower()
-    why = scrub(one_line(match.group(2) or ""))[0][:WHY_CHARS]
-    if word != "keep" and not why:
-        return "no reason given"
-    if not word.startswith("dup"):
-        return Said(word, why)
-    other = asked.stamp["near"].get(word[-1])
-    return Said("dup", why, other) if other else "a letter that its note does not have"
 
 
 # --- what it would do ----------------------------------------------------------
@@ -230,9 +89,12 @@ def _read(line: str, asked: Asked) -> Said | str:
 def plan(answer: Answer, by: str) -> Plan:
     """What the answer of the model ``by`` would do, read-only. Refuses it when the reader threw
     out too much of what was kept before: then the rest is not worth more."""
+    return plan_together([sort_out(answer, by)])[0]
+
+
+def sort_out(answer: Answer, by: str) -> Sorted:
+    """The verdicts of one answer by what they ask for. Refuses it as :func:`plan` does."""
     by, known = judge(by), _known(answer)
-    # A retry after a cut has fewer rows to change but the same checked answer.
-    checked = json.dumps([answer.code, by, sorted(answer.said.items())])
     said: dict[int, Said] = {}
     go: list[Row] = []
     keep: list[int] = []
@@ -263,22 +125,59 @@ def plan(answer: Answer, by: str) -> Plan:
                 action = "reject_noise" if verdict.word in OUT else "reject_duplicate"
                 read = asked.stamp["shown"] > 0
                 go.append(Row(asked.qid, asked.item_id, action, verdict.same_as, None, read))
+    return Sorted(answer, by, known, said, go, keep, confirm, cut_off, untouched)
+
+
+def plan_together(answers: list[Sorted]) -> list[Plan]:
+    """What these answers do, each with its own plan, carried out in this order. Which notes stay
+    is settled over all of them: what one answer takes out is no home for a copy in another, and
+    a row that is in two answers belongs to the first."""
+    seen: set[int] = set()
+    answers = [_without(each, seen) for each in answers]
+    rows = {asked.qid: asked for each in answers for asked in each.answer.rows.values()}
+    going = [row for each in answers for row in each.go]
+    titles = {row.qid: (rows[row.qid].project, rows[row.qid].title) for row in going}
+    stay = {rows[qid].item_id for each in answers for qid in each.keep + each.confirm}
+    split = split_runs([each.go for each in answers], _on_their_way_out(going, stay), titles)
+    return [_plan(each, todo) for each, todo in zip(answers, split, strict=True)]
+
+
+def _without(each: Sorted, seen: set[int]) -> Sorted:
+    """The answer without the rows that an earlier one settles; its own are added to ``seen``."""
+    mine = {row.qid for row in each.go} | {*each.keep, *each.confirm}
+    twice = mine & seen
+    seen |= mine
+    if not twice:
+        return each
+    return each._replace(
+        said={qid: said for qid, said in each.said.items() if qid not in twice},
+        go=[row for row in each.go if row.qid not in twice],
+        keep=[qid for qid in each.keep if qid not in twice],
+        confirm=[qid for qid in each.confirm if qid not in twice],
+        untouched=each.untouched + Counter({"also in an earlier batch": len(twice)}),
+    )
+
+
+def _plan(each: Sorted, todo: BulkPlan) -> Plan:
+    answer, by = each.answer, each.by
     rows = {asked.qid: asked for asked in answer.rows.values()}
-    titles = {row.qid: (rows[row.qid].project, rows[row.qid].title) for row in go}
-    todo = split(go, _on_their_way_out(go, {rows[q].item_id for q in keep + confirm}), titles)
+    mine = {row.qid: todo.titles[row.qid] for row in each.go}
+    # A retry after a cut has fewer rows to change but the same checked answer.
+    checked = json.dumps([answer.code, by, sorted(answer.said.items())])
     return Plan(
         code=answer.code,
         by=by,
         check=hashlib.sha256(checked.encode()).hexdigest()[:8],
-        said=said,
-        go=todo._replace(titles=read_mask.hidden(titles)),
-        keep=keep,
-        confirm=confirm,
-        cut_off=cut_off,
-        untouched=dict(untouched + Counter(todo.left_open)),
+        said=each.said,
+        go=todo._replace(titles=read_mask.hidden(mine)),
+        keep=each.keep,
+        confirm=each.confirm,
+        cut_off=each.cut_off,
+        untouched=dict(each.untouched + Counter(todo.left_open)),
         shown={qid: asked.stamp.get("shown", 0) for qid, asked in rows.items()},
+        items={qid: asked.item_id for qid, asked in rows.items()},
         places=max(asked.stamp["places"] for asked in rows.values()),
-        known=known,
+        known=each.known,
     )
 
 

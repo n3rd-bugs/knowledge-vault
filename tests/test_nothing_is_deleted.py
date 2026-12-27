@@ -34,8 +34,10 @@ ROWS = {
 }
 # Every function that deletes a file. None of them may reach the archive of originals.
 FILES = {
-    ("kbcli/batch_cmds.py", "_folder"),  # texts and answers of review batches, after a week
-    ("kbcli/batch_cmds.py", "review_verdicts_cmd"),  # ... and of the one that is carried out
+    ("kbcli/batch_all_cmds.py", "carry_out"),  # what the last preview showed, once it is done
+    ("kbcli/batch_all_cmds.py", "refuse"),
+    ("kbcli/batch_files.py", "clear"),  # texts and answers of a review batch that is carried out
+    ("kbcli/batch_files.py", "folder"),  # ... and those of any other after a week
     ("kbcore/boot.py", "record_clean_shutdown"),  # the mark of a running server
     ("kbcore/documents.py", "discard_upload"),  # parts of an upload, never the document
     ("kbcore/documents.py", "put_document"),

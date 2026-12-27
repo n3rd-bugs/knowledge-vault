@@ -120,9 +120,9 @@ Claude Code, and [SHARING.md](../SHARING.md) covers the rest.
 bash scripts/install_systemd.sh
 ```
 
-This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30 and the nightly pass at 00:45. On
-weekdays `KB_DRAIN_DEADLINE` stops it at noon; at the weekend it reads until the queue is empty, at the latest until
-Sunday 14:00 (`KB_DRAIN_WEEKEND_TAIL_HOURS`: 10 hours before Monday begins). The start times are in `systemd/*.timer`.
+This installs and starts the watcher for `~/kb/inbox`, a backup at 00:30 and the nightly pass at 00:45. On weekdays `KB_DRAIN_DEADLINE` stops the pass at noon; at the weekend it reads until
+the queue is empty, at the latest until Sunday 14:00 (`KB_DRAIN_WEEKEND_TAIL_HOURS`: 10 hours before Monday begins).
+The start times are in `systemd/*.timer`.
 Without a graphics card, switch the nightly pass off again:
 
 ```bash
@@ -151,9 +151,8 @@ prompts bring them back. [DATA_FLOW.md](DATA_FLOW.md) §1 says exactly what is s
 
 **"Do the triage" (optional).** The notes that your sessions see most wait for you, because the nightly pass leaves
 alone what somebody read lately. With this skill you say "do the triage" in Claude Code on this server whenever you
-have tokens left. A cheaper Claude model then works through them in batches: it keeps a note or takes it out, and each
-batch can be taken back ([PLAN.md](../PLAN.md) §7.4). Link it once, and it follows every update. Sessions that you open
-afterwards know it:
+have tokens left. A cheaper Claude model then works through all of them in batches: it keeps a note or takes it out,
+you are asked once at the end, and each batch can be taken back ([PLAN.md](../PLAN.md) §7.4). Link the skill once, and it follows every update. Sessions that you open afterwards know it:
 
 ```bash
 mkdir -p ~/.claude/skills ~/.claude/agents
@@ -163,7 +162,8 @@ ln -sfn ~/kb/repo/contrib/claude/kb-triage/kb-judge.md ~/.claude/agents/kb-judge
 
 Claude Code asks before it runs a command, and before it touches files outside the folder that you work in. To do
 without these questions, add four lines to `permissions.allow` in `~/.claude/settings.json`. The skill itself still
-shows you what each batch would do, and waits for your yes:
+shows you what it would do, and waits for your yes. For a single note that your yes confirms or takes out, Claude Code
+still asks, on purpose:
 
 ```json
 "Bash(uv run --directory ~/kb/repo kb review batch *)",
@@ -589,9 +589,9 @@ Drop inbox files again.
 3. Make a backup. An older dump has fewer rows than the last backup here, so say once that this is right. It also goes
    to Drive and to the backup disk, if they are on: `bash scripts/backup.sh --accept-fewer`
 4. Start the timers. One that missed its time runs at once, so this comes last.
-   - New machine: `systemctl --user start kb-backup.timer kb-consolidate.timer`. Without a graphics card, switch the
-     nightly pass off instead, as in step 5. Then `systemctl --user enable --now` what you had enabled by hand:
-     `kb-restore-test.timer`, `kb-ac-restore.timer`, `kb-cloudflared-refresh.timer`.
+   - New machine: `systemctl --user start kb-backup.timer kb-consolidate.timer`. Without a
+     graphics card, switch the nightly pass off instead, as in step 5. Then `systemctl --user enable --now` what you had
+     enabled by hand: `kb-restore-test.timer`, `kb-ac-restore.timer`, `kb-cloudflared-refresh.timer`.
    - Into this server: `systemctl --user start kb-worker.service`, then
      `grep -v kb-consolidate-boot ~/restore/timers.txt | xargs systemctl --user start`. The one left out comes back with
      the next start of the machine. Started now, it would begin a whole nightly pass at once.

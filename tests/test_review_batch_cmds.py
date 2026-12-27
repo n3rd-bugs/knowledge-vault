@@ -187,6 +187,37 @@ def test_an_answer_may_come_from_a_file_or_from_the_command_before_it(tmp_path):
     )
 
 
+def test_a_look_at_a_second_answer_leaves_the_first_in_its_place(tmp_path):
+    """The dry run of a second opinion took the place of the answer that the owner was asked
+    about, and the next preview by code showed the other one under the first judge's name."""
+    item, _qid = note("one")
+    code, _text, reply = _opened()
+    first = answer(code, {item: "old: is over"})
+    reply.write_text(first)
+    word = _check(kb_review("verdicts", code, "--by", "sonnet"))
+    second = tmp_path / "second opinion.txt"
+    second.write_text(answer(code))  # it keeps the note
+    args = ("verdicts", str(second), "--by", "opus")
+    out = kb_review(*args)
+    assert f"The first one stays: {reply}" in out
+    assert f"carry it out with: kb review verdicts '{second}' --by opus --apply" in out
+    assert reply.read_text() == first
+    assert _check(kb_review("verdicts", code, "--by", "sonnet")) == word != _check(out)
+
+    assert f"say --refuse {code}" in kb_review(*args, "--refuse", exit_code=1)
+    second.write_text(f"batch {code}\n1 perhaps")
+    assert "cannot be used" in kb_review(*args, exit_code=1)
+    assert reply.read_text() == first and not reply.with_name(f"{code}.refused.txt").exists()
+
+    second.write_text(answer(code))
+    assert "Look at the preview first" in kb_review(
+        *args, "--apply", "--check", word, exit_code=1
+    ), "the word of the first answer does not carry out the second"
+    _apply(str(second), "opus")
+    assert status(item)[0] == "active" and stamps(code)[item]["by"] == "opus"
+    assert second.is_file() and not list(reply.parent.glob(f"{code}*")), "the batch is finished"
+
+
 @pytest.mark.parametrize("on_stdin", [False, True])
 def test_the_text_of_a_batch_in_the_place_of_its_answer_costs_no_answer(on_stdin):
     """The text begins with the line of the batch too, and two hundred verdicts are much work."""

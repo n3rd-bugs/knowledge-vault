@@ -717,6 +717,8 @@ out again. When the command or the owner (`--refuse`) refuses an answer, the not
 `kb review verdicts` takes the answer (`review_verdicts.py`): without `--apply` it only says what would go, how often
 that was shown, and how the known answers came out. It prints a check word for the batch code, the model and the
 checked verdicts in row order. Use `--apply --check WORD` to carry it out, with the same word after a cut.
+An answer from a file or from stdin is kept beside the text, so that the code is enough from then on. If another
+answer lies there already, that one stays, and the second one is carried out by naming its file again.
 *keep* closes the row, and the note stays unverified. *noise*,
 *wrong* and *old* archive the note, *dup* folds it into the close one, with the word and the reason kept on the row.
 *confirm*, at most five times, leaves the row open until the owner settles it (`kb review list --show confirm`). No

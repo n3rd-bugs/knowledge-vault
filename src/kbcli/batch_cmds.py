@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -153,16 +154,21 @@ def review_verdicts_cmd(
         if apply and refuse:
             raise InvalidOperation("say --apply or --refuse, one of the two")
         by, folder = review_verdicts.judge(by), _folder()
-        code = _batch_of(folder, source)
+        code, second = _batch_of(folder, source)
         if refuse:
+            if second is not None:
+                raise InvalidOperation(f"batch {code} has another answer: say --refuse {code}")
             _set_aside(folder, code)
             typer.echo(f"batch {code} is set aside, its open notes come in another after a day")
             return
-        todo = _plan(folder, code, by)
+        todo = _plan(folder, code, by, second)
         if not apply:
             typer.echo(review_batch_report.preview(todo))
+            if second is not None:
+                typer.echo(f"This is a second answer. The first one stays: {_answer(folder, code)}")
+            named = code if second is None else shlex.quote(source)
             typer.echo(
-                f"carry it out with: kb review verdicts {code} --by {by} "
+                f"carry it out with: kb review verdicts {named} --by {by} "
                 f"--apply --check {todo.check}"
             )
             return
@@ -178,13 +184,14 @@ def review_verdicts_cmd(
     typer.echo(review_batch_report.result(code, raced))
 
 
-def _batch_of(folder: Path, source: str) -> str:
-    """The code of the batch. An answer from elsewhere is kept in the folder, so that the code
-    is enough from then on."""
+def _batch_of(folder: Path, source: str) -> tuple[str, str | None]:
+    """The code of the batch, and the text of a second answer. An answer from elsewhere is kept
+    in the folder, so that the code is enough from then on. If another one lies there already,
+    that one stays: who looks at a second opinion has not decided against the first."""
     reader = review_batch.CODEX if _inside_codex() else review_batch.CLAUDE
     if _CODE.fullmatch(source):
         review_verdicts.rows_of(source, reader)  # refuses one that takes no answer any more
-        return source
+        return source, None
     try:
         text = sys.stdin.read() if source == "-" else Path(source).expanduser().read_text("utf-8")
     except (OSError, UnicodeDecodeError) as e:
@@ -196,18 +203,22 @@ def _batch_of(folder: Path, source: str) -> str:
         raise InvalidOperation(
             f"that is the text of batch {code}. Its answer belongs into {answer}"
         )
+    if answer.is_file() and answer.read_text("utf-8", errors="replace") != text:
+        return code, text
     _write_private(answer, text)
-    return code
+    return code, None
 
 
-def _plan(folder: Path, code: str, by: str) -> review_verdicts.Plan:
-    """What the answer in the folder would do."""
-    answer = _answer(folder, code)
+def _plan(folder: Path, code: str, by: str, second: str | None) -> review_verdicts.Plan:
+    """What the answer in the folder would do, or the ``second`` one from elsewhere."""
+    text = second
+    if text is None:
+        text = _answer(folder, code).read_text("utf-8", errors="replace")
     try:
-        said = review_verdicts.check(answer.read_text("utf-8", errors="replace"), code)
-        return review_verdicts.plan(said, by)
+        return review_verdicts.plan(review_verdicts.check(text, code), by)
     except InvalidOperation:
-        _set_aside(folder, code)
+        if second is None:
+            _set_aside(folder, code)
         raise
 
 

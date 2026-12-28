@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from kbcore import db
 from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.items import get_item, parse_instant
@@ -234,6 +235,17 @@ def test_supersede_inferred_close_skips_a_future_dated_fact():
     got = get_item(far)
     assert got.valid_to is None, "bookkeeping never trumps an asserted valid_from"
     assert "valid_time" not in got.meta
+
+
+def test_supersede_refuses_an_earlier_start_before_it_changes_anything():
+    """A caller with a transaction of its own may go on after the refusal. The old item was
+    marked as superseded by then, so it was gone although nothing had taken its place."""
+    old, earlier = _ingest("old", valid_from=SEP), _ingest("earlier", valid_from=MAR)
+    with db.transaction() as conn, pytest.raises(InvalidOperation, match="precedes"):
+        supersede(old, new_item_id=earlier, reason="test", conn=conn)
+    with db.connect() as conn:
+        row = conn.execute("SELECT status, superseded_by FROM items WHERE id = %s", (old,))
+        assert row.fetchone() == ("active", None)
 
 
 def test_supersede_explicit_close_is_asserted_not_inferred():

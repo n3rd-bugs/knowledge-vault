@@ -208,6 +208,21 @@ def supersede(
                 inferred_close = True
         if new_item_id == old_id:
             raise InvalidOperation("an item cannot supersede itself")
+        if close_from is not None:
+            close_from = _as_utc(close_from)
+        if (
+            close_from is not None
+            and old_valid_from is not None
+            and old_valid_to is None
+            and not inferred_close
+            and close_from < old_valid_from
+        ):
+            # Strictly earlier would invert the old interval — the replacement cannot start
+            # BEFORE the fact it supersedes began. Asked before the first change: a caller
+            # with a transaction of its own may go on after the refusal.
+            raise InvalidOperation(
+                "replacement valid_from precedes the superseded item's valid_from"
+            )
 
         conn.execute(
             """
@@ -221,18 +236,10 @@ def supersede(
         # Auto-close the old validity window (world-changed semantics). Only when
         # the old fact was still open; a closed window is left as recorded.
         if close_from is not None and old_valid_to is None:
-            close_from = _as_utc(close_from)
-            if old_valid_from is not None and close_from < old_valid_from:
-                if not inferred_close:
-                    # Strictly earlier would invert the old interval — the replacement
-                    # cannot start BEFORE the fact it supersedes began.
-                    raise InvalidOperation(
-                        "replacement valid_from precedes the superseded item's valid_from"
-                    )
-                # Inferred (transaction-time) close of a FUTURE-DATED fact: closing
-                # now would invert the asserted interval, so leave the window open —
-                # bookkeeping never trumps an asserted valid_from (see docstring).
-            elif old_valid_from is None or close_from > old_valid_from:
+            # An inferred (transaction-time) close of a FUTURE-DATED fact would invert the
+            # asserted interval, so the window stays open — bookkeeping never trumps an
+            # asserted valid_from (see docstring).
+            if old_valid_from is None or close_from > old_valid_from:
                 # A strictly-later start SHRINKS the window: close the old row there.
                 # EQUAL start is a same-window takeover — the window is unchanged, so
                 # skip the close (closing AT the start would collapse it to an empty

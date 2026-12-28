@@ -34,7 +34,7 @@ from kbcore import (
     review_triage,  # noqa: F401 — patch surface: tests patch `consolidate.review_triage.*`
 )
 from kbcore.config import settings
-from kbcore.db import advisory_lock, check_lock, lock_lost
+from kbcore.db import NIGHTLY_KEY, advisory_lock, check_lock, lock_lost
 from kbworker import (
     allocator,
     ensemble,
@@ -133,7 +133,7 @@ from kbworker.tail_ops import (  # noqa: F401
 
 logger = logging.getLogger("kbworker.consolidate")
 
-ADVISORY_KEY = 42
+ADVISORY_KEY = NIGHTLY_KEY
 # DAY-AWARE (review #5 pipe-4, 2026-08-21). The 20 -> 32 raise (review #4 P2)
 # assumed ~110 s/pair; the five post-raise nights MEASURED 129-153 s/pair
 # (mean ~143, call it ~145), so 32 pairs cost 69-82 min a night — 38-46% of

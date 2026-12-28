@@ -19,6 +19,8 @@ import pytest
 
 from kbcore import tool_calls, turn_note
 from kbcore.config import settings
+from kbcore.db import NIGHTLY_KEY, advisory_lock
+from kbworker import consolidate
 
 MESSAGE = (
     "**The backup ran, but the copy to the second disk failed.** It is full: 1,204 of 1,210 GB "
@@ -79,6 +81,7 @@ def ollama(monkeypatch) -> Iterator[Ollama]:
     monkeypatch.setattr(settings, "ollama_url", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setattr(settings, "kb_turn_note_models", "big:12b, spare:14b")
     monkeypatch.setattr(turn_note.tool_calls, "note", lambda *_, **__: None)
+    monkeypatch.setattr(turn_note, "_pass_is_running", lambda: False)
     yield fake
     fake.may_answer.set()
     server.shutdown()
@@ -377,6 +380,33 @@ def test_another_model_at_work_is_not_thrown_off_the_card(ollama):
     ollama.loaded = ["judge:27b"]
     assert turn_note.lines(MESSAGE) == [OPENING]
     assert not ollama.asked
+
+
+def test_a_note_never_asks_for_a_model_between_two_models_of_the_nightly_pass(ollama, monkeypatch):
+    """For some seconds none is on the card then. The note's request stood first in the queue of
+    Ollama, nobody took it out, and the pass waited behind it for 28 and for 52 minutes."""
+    monkeypatch.setattr(turn_note, "_pass_is_running", lambda: True)
+    assert turn_note.lines(MESSAGE) == [OPENING] and not ollama.asked
+    ollama.loaded = ["spare:14b"]
+    assert turn_note.lines(MESSAGE)[0] == RESULT, "with a model of the list there it is no matter"
+
+
+def test_a_note_does_not_keep_a_model_of_somebody_else_on_the_card(ollama):
+    """Each note named a time to stay. That took back the word of the pass that this model may
+    go, so its next model waited for ten minutes after every note."""
+    ollama.loaded = ["spare:14b"]
+    turn_note.lines(MESSAGE)
+    ollama.loaded = []
+    turn_note.lines(MESSAGE)
+    there, new = ollama.asked
+    assert "keep_alive" not in there and new["keep_alive"] == settings.kb_llm_keep_alive
+
+
+def test_the_lock_of_the_nightly_pass_tells_that_it_runs(kb):
+    with advisory_lock(NIGHTLY_KEY) as held:
+        assert held and turn_note._pass_is_running()
+    assert not turn_note._pass_is_running()
+    assert consolidate.ADVISORY_KEY == NIGHTLY_KEY
 
 
 def test_the_embedder_makes_room(ollama, monkeypatch):

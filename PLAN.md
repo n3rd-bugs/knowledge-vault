@@ -536,9 +536,11 @@ says in one line what came out, and in a second one what Claude asks, if it asks
 - A line is plain ASCII. A result that would lose a word or a sign by that gives way to the first sentence, and a
   question to "(see the session)". A locked phone shows the lines too: in place of one with a login in it stands only
   that there is one, by the rules for typed answers (`typed_login.py`).
-- The first model of the list is loaded for it. The others stand in while they are on the card for something else, such
-  as the nightly pass. Beside a model that is not in the list none is asked; only the embedder makes room. A note takes
-  about a second of the card, and 4 seconds more when the model has to be loaded, or 16 from a cold disk.
+- The first model of the list is loaded for it, but not while the nightly pass runs: between two of its models none is
+  on the card, and a note that asks for another one then would hold it up. The others stand in while they are on the card
+  for something else, such as the pass, and go as soon as that needs another one. Beside a model that is not in the list
+  none is asked; only the embedder makes room. A note takes about a second of the card, and 4 seconds more when the model
+  has to be loaded, or 16 from a cold disk.
 - The session does not wait: the push goes on without it. A turn is announced once, whatever becomes of its note, and a
   KB that was not reached is not asked again for five minutes. A run without a person (`claude -p`) gets no note.
   `KB_TURN_NOTE=0` in `notify.env` switches the notes off for one machine.

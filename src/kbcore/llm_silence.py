@@ -32,7 +32,7 @@ from typing import Any
 
 import httpx
 
-from kbcore import llm_caps
+from kbcore import llm_caps, llm_slot
 from kbcore.config import settings
 from kbcore.errors import ExtractorUnavailable
 
@@ -97,14 +97,17 @@ def guard(payload: dict[str, Any]) -> None:
 
 
 def send(payload: dict[str, Any], timeout: httpx.Timeout) -> httpx.Response:
-    """Send one request, and again when the server was away and is back."""
+    """Send one request, and again when the server was away and is back. While it waits, no other
+    model keeps the card (:mod:`kbcore.llm_slot`): that would look like a server that hangs."""
     url = f"{settings.ollama_url}/api/chat"
     try:
-        return httpx.post(url, json=payload, timeout=timeout)
+        with llm_slot.insisting(payload["model"]):
+            return httpx.post(url, json=payload, timeout=timeout)
     except _AWAY:
         if not _comes_back():
             raise
-    return httpx.post(url, json=payload, timeout=timeout)
+    with llm_slot.insisting(payload["model"]):
+        return httpx.post(url, json=payload, timeout=timeout)
 
 
 def unanswered(payload: dict[str, Any], error: httpx.TransportError) -> None:

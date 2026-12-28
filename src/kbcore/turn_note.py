@@ -47,6 +47,7 @@ import httpx
 
 from kbcore import llm_caps, tool_calls, typed_login, unicode_safe
 from kbcore.config import settings
+from kbcore.db import NIGHTLY_KEY, connect, fail_fast, lock_is_held
 from kbcore.scrub import scrub
 
 logger = logging.getLogger("kbcore.turn_note")
@@ -292,40 +293,52 @@ def _of(result: str, text: str) -> bool:
     return sum(w[:5] in known for w in words) >= OWN_WORDS * len(words)
 
 
-def _seat(client: httpx.Client) -> str:
-    """The model to ask: one of the list that is loaded, or else its first."""
+def _seat(client: httpx.Client) -> tuple[str, bool]:
+    """The model to ask, and whether it is loaded: one of the list that is, or else its first."""
     models = settings.turn_note_models
     limit = min(3.0, settings.kb_turn_note_seconds)
     response = client.get(f"{settings.ollama_url}/api/ps", timeout=limit)
     response.raise_for_status()
     loaded = [str(m["name"]) for m in response.json()["models"]]
     if mine := next((m for m in models if m in loaded), ""):
-        return mine
+        return mine, True
     embedder = settings.kb_embed_model.partition(":")[0]
     if others := [m for m in loaded if m.partition(":")[0] != embedder]:
         raise _Busy(f"{others[0]} has the card")
-    return models[0]
+    if _pass_is_running():
+        # Between two of its models none is loaded for some seconds. A request for ours would
+        # then stand first in the queue of Ollama and hold up the pass (kbcore.llm_slot).
+        raise _Busy("the nightly pass is changing its model")
+    return models[0], False
+
+
+def _pass_is_running() -> bool:
+    with fail_fast(), connect() as conn:
+        return lock_is_held(conn, NIGHTLY_KEY)
 
 
 def _ask(text: str, until: float) -> dict[str, Any]:
-    """One question to a model. When the time is over the connection is closed, and with it the
-    request leaves the queue of Ollama."""
+    """One question to a model. When the time is over the connection is closed. The request then
+    leaves the queue of Ollama, but not if it stands first there and waits for another model to
+    go: so :func:`_seat` names one that is not loaded only when nobody else needs the card."""
     talk = [{"role": "system", "content": SYSTEM}]
     for message, result, question in _EXAMPLES:
         answer = json.dumps({"result": result, "question": question})
         talk += [{"role": "user", "content": message}, {"role": "assistant", "content": answer}]
     with httpx.Client(timeout=httpx.Timeout(5.0)) as client:
+        model, loaded = _seat(client)
         payload = {
-            "model": _seat(client),
+            "model": model,
             "messages": [*talk, {"role": "user", "content": text}],
             "stream": False,
             "think": False,
             "format": _SCHEMA,
-            "keep_alive": settings.kb_llm_keep_alive,
             # The window of the pass, and nothing else that is an option of the runner: with
             # another one Ollama would load the same model again.
             "options": llm_caps.options(REPLY_TOKENS, temperature=0),
         }
+        if not loaded:  # else it would stay, even if somebody waits for it to go
+            payload["keep_alive"] = settings.kb_llm_keep_alive
         left = max(1.0, until - time.monotonic())
         response = client.post(f"{settings.ollama_url}/api/chat", json=payload, timeout=left)
         response.raise_for_status()

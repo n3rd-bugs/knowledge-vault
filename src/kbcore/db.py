@@ -213,6 +213,10 @@ def _scoped(key: int) -> int:
     return (key << 16) ^ (zlib.crc32(settings.kb_db_schema.encode()) & 0xFFFF)
 
 
+#: The :func:`advisory_lock` that the nightly pass holds while it runs (kbworker.consolidate).
+NIGHTLY_KEY = 42
+
+
 def lock_is_held(conn: psycopg.Connection, key: int) -> bool:
     """Whether some process holds :func:`advisory_lock` ``key`` now. It looks and takes nothing:
     a probe that held the lock for a moment would make a nightly pass that starts right then

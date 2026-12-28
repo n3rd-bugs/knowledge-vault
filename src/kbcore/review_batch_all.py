@@ -17,6 +17,7 @@ from typing import NamedTuple
 from kbcore import (
     review_answer,
     review_batch,
+    review_expire,
     review_pairs_plan,
     review_verdicts,
 )
@@ -40,6 +41,9 @@ class Together(NamedTuple):
 def draw(reader: str, project: str | None = None, left: int = 0) -> Iterator[review_batch.Batch]:
     """New batches, until each note that was shown in the last 30 days is in one. ``left`` older
     ones still wait for their judge, and count."""
+    # A note can leave the list by its age before the first session is shown it. The night opens
+    # such rows again, so many at a time: on 27 December 2026 a thousand notes were missing here.
+    review_expire.reopen_shown_rows(cap=0)
     for _ in range(MOST - left):
         batch = review_batch.open_batch(project=project, reader=reader, shown_only=True)
         if batch is None:

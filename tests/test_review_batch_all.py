@@ -6,7 +6,7 @@ import os
 import re
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -82,6 +82,20 @@ def test_every_note_that_a_session_was_shown_is_handed_out_and_no_other():
     assert kb_review("batch", "--all", "--project", "globex").startswith(
         "nothing to judge in globex: no machine note waits that a session was shown"
     )
+
+
+def test_a_note_that_left_the_list_by_its_age_is_judged_once_a_session_was_shown_it():
+    seen, unseen = (note(tag) for tag in ("seen", "unseen"))
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE review_queue SET resolved = true, detail = detail || jsonb_build_object("
+            "'auto_resolution', jsonb_build_object('kind', 'quiet_expiry', 'at', now() - %s)) "
+            "WHERE id = ANY(%s)",
+            (timedelta(days=9), [seen[1], unseen[1]]),
+        )
+    shown(seen[0])
+    (code,) = _files(kb_review("batch", "--all"))
+    assert set(stamps(code)) == {seen[0]} and row(unseen[1])[0]
 
 
 def test_one_go_has_an_end(monkeypatch):

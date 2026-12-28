@@ -727,7 +727,8 @@ night neither rejects nor expires a row that still waits for a verdict. A batch 
 out again. When the command or the owner (`--refuse`) refuses an answer, the notes are free again after that day.
 The text names the day on which it was written, so that a plan for a day still to come does not count as old. With
 `--all` (`review_batch_all.py`) every note that a session was shown in the last 30 days is handed out at once, in at
-most 40 batches. The batches that were left come first and keep their notes for another day.
+most 40 batches, also one whose row had been closed by its age (§7.3) before a session was shown it. The batches that
+were left come first and keep their notes for another day.
 
 `kb review verdicts` takes the answer (`review_answer.py`, `review_verdicts.py`): without `--apply` it only says what would go, how often
 that was shown, and how the known answers came out. It prints a check word for the batch code, the model and the

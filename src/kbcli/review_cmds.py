@@ -17,6 +17,7 @@ from kbcore import (
     render,
     review_apply,
     review_list,
+    review_pairs,
     review_restore,
     review_triage,
     review_trust_guard,
@@ -201,7 +202,8 @@ def review_undo_auto(
     stamped at/after --since, every later nightly included.
 
     Items go back to active (only from the status the automation set), rows
-    reopen, and each reversed row is permanently vetoed against re-application.
+    reopen, and each reversed row is permanently vetoed against re-application. The conflicting
+    notes that a review batch settled come back in the same way.
     """
     if bool(since) == bool(batch):
         _fail(KBError("say what to take back: --batch or --since, one of the two"))
@@ -215,6 +217,7 @@ def review_undo_auto(
             _fail(KBError("--since must carry a timezone offset (UTC), e.g. ...T00:00:00+00:00"))
     try:
         qids = review_apply.undo_auto_applied(when, batch=batch or None, dry_run=dry_run)
+        qids += review_pairs.take_back(when, batch=batch or None, dry_run=dry_run)
     except KBError as e:
         _fail(e)
     verb = "would reverse" if dry_run else "reversed"

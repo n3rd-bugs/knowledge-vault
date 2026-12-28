@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter, defaultdict
+from collections.abc import Set
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
@@ -128,17 +129,24 @@ def sort_out(answer: Answer, by: str) -> Sorted:
     return Sorted(answer, by, known, said, go, keep, confirm, cut_off, untouched)
 
 
-def plan_together(answers: list[Sorted]) -> list[Plan]:
+def check_word(answer: Answer, by: str) -> str:
+    """It stands for the answer and not for what is left to do: after a cut that is less."""
+    checked = json.dumps([answer.code, by, sorted(answer.said.items())])
+    return hashlib.sha256(checked.encode()).hexdigest()[:8]
+
+
+def plan_together(answers: list[Sorted], gone: Set[int] = frozenset()) -> list[Plan]:
     """What these answers do, each with its own plan, carried out in this order. Which notes stay
-    is settled over all of them: what one answer takes out is no home for a copy in another, and
-    a row that is in two answers belongs to the first."""
+    is settled over all of them: what one answer takes out is no home for a copy in another, nor
+    is a note in ``gone``, and a row that is in two answers belongs to the first."""
     seen: set[int] = set()
     answers = [_without(each, seen) for each in answers]
     rows = {asked.qid: asked for each in answers for asked in each.answer.rows.values()}
     going = [row for each in answers for row in each.go]
     titles = {row.qid: (rows[row.qid].project, rows[row.qid].title) for row in going}
     stay = {rows[qid].item_id for each in answers for qid in each.keep + each.confirm}
-    split = split_runs([each.go for each in answers], _on_their_way_out(going, stay), titles)
+    out = _on_their_way_out(going, stay) | gone
+    split = split_runs([each.go for each in answers], out, titles)
     return [_plan(each, todo) for each, todo in zip(answers, split, strict=True)]
 
 
@@ -162,12 +170,10 @@ def _plan(each: Sorted, todo: BulkPlan) -> Plan:
     answer, by = each.answer, each.by
     rows = {asked.qid: asked for asked in answer.rows.values()}
     mine = {row.qid: todo.titles[row.qid] for row in each.go}
-    # A retry after a cut has fewer rows to change but the same checked answer.
-    checked = json.dumps([answer.code, by, sorted(answer.said.items())])
     return Plan(
         code=answer.code,
         by=by,
-        check=hashlib.sha256(checked.encode()).hexdigest()[:8],
+        check=check_word(answer, by),
         said=each.said,
         go=todo._replace(titles=read_mask.hidden(mine)),
         keep=each.keep,

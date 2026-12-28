@@ -10,6 +10,7 @@ import pytest
 
 from kbcore import notify, review_batch, review_batch_text
 from kbcore.config import settings
+from kbcore.review import queue_review
 from kbworker import triage_reminder
 from tests.review_batch_notes import answer, carried_out, kb_review, note, shown
 
@@ -49,6 +50,12 @@ def test_the_phone_says_how_much_waits_and_what_to_say(_notes, _phone):
         'When you have tokens left, say to Claude Code on the server: "do the triage".',
     ]
     assert "".join(lines).isascii()
+
+
+def test_it_names_the_conflicts_that_the_same_triage_settles(_notes, _phone):
+    a, b = note("a")[0], note("b")[0]
+    queue_review(a, "contradiction", {"a_id": a, "b_id": b})
+    assert triage_reminder.lines()[1] == "Notes that contradict each other: 1 pair."
 
 
 def test_a_short_list_is_no_reason_for_a_message(_notes, _phone, monkeypatch):

@@ -60,23 +60,29 @@ class Note(NamedTuple):
     body: str
     quote: str
     confirmed: bool
-    day: str
+    day: str  # on which it was said, else on which its text arrived, else on which it was made
 
 
-def notes(ids: list[int]) -> dict[int, Note]:
-    """The texts of these notes with their secrets hidden. They are read a good way past what is
-    shown, so that no cut goes through a secret (kbcore.read_mask)."""
+def notes(ids: list[int], shown: int = BODY) -> dict[int, Note]:
+    """The texts of these notes with their secrets hidden. They are read a good way past the
+    ``shown`` characters, so that no cut goes through a secret (kbcore.read_mask)."""
     with connect() as conn:
         rows = conn.execute(
             """
             SELECT i.id, i.project, i.type, i.title, left(i.body, %(chars)s),
                    left(COALESCE(i.meta->>'quote', ''), %(chars)s),
                    COALESCE(s.trust, 'verified') = 'verified',
-                   to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+                   COALESCE(
+                     substring(i.meta->>'said_at' FROM '^[0-9]{4}-[0-9]{2}-[0-9]{2}'),
+                     to_char(COALESCE(
+                       (SELECT min(q.created_at) FROM review_queue r
+                        JOIN ingest_queue q ON q.id = (r.detail->>'ingest_queue_id')::bigint
+                        WHERE r.item_id = i.id AND r.reason = 'unverified_extraction'),
+                       i.created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD'))
             FROM items i LEFT JOIN sources s ON s.id = i.source_id
             WHERE i.id = ANY(%(ids)s)
             """,
-            {"ids": ids, "chars": BODY + read_mask.MARGIN},
+            {"ids": ids, "chars": shown + read_mask.MARGIN},
         ).fetchall()
     return {row[0]: Note(*row[1:]) for row in read_mask.hidden(rows)}
 
@@ -131,7 +137,7 @@ def write(
     groups: dict[str, list[int]] = {}
     for qid, item_id in rows.items():
         groups.setdefault(texts[item_id].project, []).append(qid)
-    lines = [f"batch {code}", INSTRUCTION.format(code=code, last=len(rows), today=_today())]
+    lines = [f"batch {code}", INSTRUCTION.format(code=code, last=len(rows), today=today())]
     shown: dict[int, dict[str, Any]] = {}
     dice = secrets.SystemRandom()
     for project in dice.sample(list(groups), len(groups)):
@@ -145,20 +151,18 @@ def write(
             for letter, other in letters.items():
                 note = texts[other]
                 trust = "confirmed" if note.confirmed else "not confirmed"
-                lines.append(
-                    f"{letter} {trust}, {_cut(note.title, TITLE)}: {_cut(note.body, NEAR)}"
-                )
+                lines.append(f"{letter} {trust}, {cut(note.title, TITLE)}: {cut(note.body, NEAR)}")
     return "\n".join(lines) + "\n", shown
 
 
-def _today() -> str:
+def today() -> str:
     return f"{datetime.now(UTC):%Y-%m-%d}"
 
 
 def of_today(text: str) -> str:
     """A text that waited for its judge, with the date of today in its instructions."""
     head, line, notes = text.partition("\n=====\n")
-    return _TODAY.sub(_today(), head, count=1) + line + notes
+    return _TODAY.sub(today(), head, count=1) + line + notes
 
 
 def _row(n: int, note: Note) -> list[str]:
@@ -168,15 +172,15 @@ def _row(n: int, note: Note) -> list[str]:
 
 def said(note: Note) -> str:
     """What a note says, on one line."""
-    return f"{_cut(note.title, TITLE)}: {_cut(note.body, BODY)}"
+    return f"{cut(note.title, TITLE)}: {cut(note.body, BODY)}"
 
 
 def quoted(note: Note) -> str:
     """The words of its session that a note stands on, on one line."""
-    return _cut(note.quote, QUOTE)
+    return cut(note.quote, QUOTE)
 
 
-def _cut(text: str, limit: int) -> str:
+def cut(text: str, limit: int) -> str:
     """One line of at most ``limit`` characters, cut at a word."""
     flat = one_line(text)
     return flat if len(flat) <= limit else f"{flat[:limit].rsplit(' ', 1)[0]} …"

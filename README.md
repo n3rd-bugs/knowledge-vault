@@ -179,12 +179,13 @@ curl -H "Authorization: Bearer <your kbg_ token>" -H 'Content-Type: application/
   new confirmations by sign-in.
 - When you have tokens left, say "do the triage" to Claude Code or Codex on the server
   ([INSTALL.md](docs/INSTALL.md) step 5 links the skill). It works through all machine notes that your sessions were
-  shown in the last 30 days, keeps a note or takes it out, and asks you once at the end; confirming a note is left to
-  you. On the 1st and the 15th a message on your phone says when it is due. The commands behind it:
+  shown in the last 30 days, keeps a note or takes it out, settles notes that contradict each other, and asks you once
+  at the end; confirming a note is left to you. On the 1st and the 15th a message on your phone says when it is due. The commands behind it:
   `kb review batch --all` writes the notes into private texts for the model to judge, `kb review verdicts --all
   --by <model>` says what its answers would do and does it with `--apply --check <word>`, `kb review batches` lists all batches, and
   `kb review undo-auto --batch <code>` takes one back. Codex sees only the projects in `KB_REVIEW_CODEX_PROJECTS` (`*` = all).
-  On claude.ai, on the phone and on other machines the same goes with `kb_review_batch` and `kb_review_verdicts`.
+  On claude.ai, on the phone and on other machines the same goes with `kb_review_batch` and `kb_review_verdicts`, but
+  without the conflicts.
 
 ### Claude Code session hooks (both directions)
 

@@ -52,7 +52,8 @@ def register(mcp: FastMCP) -> None:
         """Get the next machine notes to judge ("do the triage"), those first that sessions are
         shown most. The text says how to judge them and what an answer looks like. Judge every
         number yourself, then hand in the answer with kb_review_verdicts. This changes no note,
-        and the same notes are not handed out again for a day.
+        and the same notes are not handed out again for a day. Notes that contradict each other
+        are only settled on the server.
 
         n is at most 100. order is 'shown', 'newest' or 'oldest'; project narrows the choice."""
         client = _client(ctx)

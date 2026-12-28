@@ -12,8 +12,11 @@ is that reverse, OWNER-ONLY and dry-run by default (``kb review restore``):
   supersession that DID happen (``items.status`` is the truth; the relation is
   history). A ``valid_to`` the supersession itself closed is reopened, so the
   restored fact is ``as_of``-visible again — but ONLY the stamped inferred
-  transaction-time close (``meta.valid_time``): a close at the kept item's
-  ``valid_from`` is indistinguishable from an asserted end, so it stands;
+  transaction-time close (``meta.valid_time``), or one that a review batch noted
+  on the pair (``endless``): any other close at the kept item's ``valid_from`` is
+  indistinguishable from an asserted end, so it stands;
+* its own ``unverified_extraction`` row is opened again if the night had closed it
+  because the item was gone, and gets the veto against an old verdict that waits on it;
 * the pair's contradiction row is reopened (or, if none survives, queued) with
   an ``owner_restore`` hold — an unconditional veto, so tonight's evidence pass
   cannot re-retire what the owner just restored — its suggestion moved aside to
@@ -30,8 +33,9 @@ is that reverse, OWNER-ONLY and dry-run by default (``kb review restore``):
   active, pair open and vetoed): never a lost item.
 
 Only supersessions an EVIDENCE suggestion made are reversible here (the nightly
-auto-resolve and the human early-apply of the same suggestion); any other
-supersession was a human correction, and ``kb supersede`` is its path.
+auto-resolve and the human early-apply of the same suggestion), and those of a review
+batch (:mod:`kbcore.review_pairs`); any other supersession was a human correction, and
+``kb supersede`` is its path.
 """
 
 from __future__ import annotations
@@ -57,6 +61,10 @@ logger = logging.getLogger("kbcore.review_restore")
 
 APPLIED_REASON = "review: applied evidence suggestion"  # kbcore.review.apply_suggestion
 EVIDENCE_REASONS = (AUTO_RESOLVE_REASON, APPLIED_REASON)
+#: How the reason of a note begins that a strong model turned down (kbcore.review_pairs), and the
+#: stamp on the pair.
+BATCH_REASON = "review batch"
+BATCH_KIND = "batch_pair"
 SWAP_REASON = "owner: restore swap - the restored item replaces the one evidence kept"
 SWAP_KIND = "owner_restore_swap"
 DEFAULT_NOTE = "owner restore: wrongly retired by evidence auto-resolution"
@@ -87,14 +95,14 @@ def _pair_row(conn: psycopg.Connection, retired: int, kept: int) -> tuple[int, d
         SELECT id, detail FROM review_queue
         WHERE reason = 'contradiction'
           AND ((detail->>'a_id')::bigint, (detail->>'b_id')::bigint) IN ((%s, %s), (%s, %s))
-        ORDER BY (detail->'auto_resolution'->>'kind' = %s
+        ORDER BY (detail->'auto_resolution'->>'kind' = ANY(%s)
                   AND (detail->'auto_resolution'->>'retire')::bigint = %s) IS TRUE DESC,
                  ((detail->'suggested_resolution'->>'retire')::bigint = %s) IS TRUE DESC,
                  id DESC
         LIMIT 1
         FOR UPDATE
         """,
-        (retired, kept, kept, retired, RESOLVED_KIND, retired, retired),
+        (retired, kept, kept, retired, [RESOLVED_KIND, BATCH_KIND], retired, retired),
     ).fetchone()
     return None if row is None else (int(row[0]), row[1] if isinstance(row[1], dict) else {})
 
@@ -102,6 +110,30 @@ def _pair_row(conn: psycopg.Connection, retired: int, kept: int) -> tuple[int, d
 _PAIR_SQL = (
     "((detail->>'a_id')::bigint, (detail->>'b_id')::bigint) IN ((%(r)s, %(k)s), (%(k)s, %(r)s))"
 )
+
+
+def _was_endless(pair: tuple[int, dict] | None) -> bool:
+    """A review batch notes whether the end of the validity is its own doing."""
+    did = pair[1].get("auto_resolution") if pair else None
+    return isinstance(did, dict) and bool(did.get("endless"))
+
+
+def _veto_own_row(conn: psycopg.Connection, item_id: int, at: str) -> None:
+    """The row that asks about the note itself. The night may have closed it because the note was
+    gone (:func:`kbcore.review_auto.close_moot_rows`): it is opened again, or nobody would judge
+    the note any more. And a verdict of the local model from before must not throw out what the
+    owner has just brought back: ``undone_at`` is their word against it."""
+    conn.execute(
+        """
+        UPDATE review_queue SET resolved = false,
+            detail = COALESCE(detail, '{}'::jsonb) || jsonb_build_object('auto_resolution',
+              COALESCE(detail->'auto_resolution', '{}'::jsonb)
+                || jsonb_build_object('undone_at', %s::text))
+        WHERE item_id = %s AND reason = 'unverified_extraction'
+          AND (NOT resolved OR detail->'auto_resolution'->>'kind' = 'item_retired')
+        """,
+        (at, item_id),
+    )
 
 
 def _plan(
@@ -118,7 +150,7 @@ def _plan(
     status, kept, reason, meta, valid_to = row
     if status != "superseded" or kept is None:
         raise InvalidOperation(f"item {retired_id} is {status}, not superseded: nothing to restore")
-    if reason not in EVIDENCE_REASONS:
+    if reason not in EVIDENCE_REASONS and not str(reason).startswith(f"{BATCH_REASON} "):
         raise InvalidOperation(
             f"item {retired_id} was not retired by an evidence resolution "
             f"(reason {reason!r}); a human supersession is corrected with kb supersede"
@@ -142,7 +174,7 @@ def _plan(
         kept_status=kept_status,
         supersede_reason=str(reason),
         queue_id=pair[0] if pair else None,
-        reopen_window=valid_to is not None and inferred,
+        reopen_window=valid_to is not None and (inferred or _was_endless(pair)),
         twin_rows=int(twins),
         swap=swap,
     )
@@ -190,6 +222,7 @@ def restore_auto_resolved(
             """,
             {"reopen": plan.reopen_window, "rec": Jsonb(record), "id": retired_id},
         )
+        _veto_own_row(conn, retired_id, at)
         # BEFORE the twin veto below: a twin the moot sweep closed comes back VETOED.
         reopen_unmooted_in(conn, [retired_id])
         veto: dict[str, Any] = {

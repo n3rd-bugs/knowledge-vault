@@ -153,7 +153,7 @@ prompts bring them back. [DATA_FLOW.md](DATA_FLOW.md) §1 says exactly what is s
 **"Do the triage" (optional).** The notes that your sessions see most wait for you, because the nightly pass leaves
 alone what somebody read lately. With this skill you say "do the triage" in Claude Code on this server whenever you
 have tokens left. A cheaper Claude model then works through all of them in batches: it keeps a note or takes it out,
-you are asked once at the end, and each batch can be taken back ([PLAN.md](../PLAN.md) §7.4). On the 1st and the 15th
+and says which of two conflicting notes holds. You are asked once at the end, and each batch can be taken back ([PLAN.md](../PLAN.md) §7.4). On the 1st and the 15th
 the server reminds your phone, if at least 200 notes wait and the last triage is ten days old. It uses the channel of
 the morning push (`KB_NOTIFY_URL` and `KB_NOTIFY_TOPIC` in `.env`), and
 `systemctl --user disable --now kb-triage-reminder.timer` switches it off. Link the skill once, and it follows every update. Sessions that you open afterwards know it:

@@ -749,6 +749,25 @@ as unusable. It also refuses an answer that throws out 70 % of the known notes t
 had kept, and at least three of them. It warns when there are fewer than three such notes or the reader throws out
 at least three and at least half. It also warns when the reader keeps at least 80 % of six or more notes that
 a person or an earlier batch turned down.
+**Notes that contradict each other** (`review_pairs.py`, `review_pairs_plan.py`). The night settles such a pair only when
+that is clear and neither a newer nor a confirmed note would go (§7.3), and few sessions take one up. So `--all` hands
+out the open pairs too, after the notes, at most 50 in a batch. The text shows both notes with the day on which they
+were said, up to 1,800 characters of each and their quotes, and up to four other notes of their project on the subject.
+The reader says which one holds (*a* or *b*), that there is no conflict (*both*), or that these texts do not settle it
+(*unsure*). The other note is superseded by the one that holds, *both* closes the row, *unsure* leaves it open.
+
+All pairs of a go are settled together, after its batches of notes. A note goes once, however many pairs it stands in,
+and its other pairs close with it. One that holds against an older note and loses against a newer one goes after the
+older one, so that none of the three is left over. Verdicts that lead round in a circle are left alone. Some notes stay
+whatever the reader says, and the preview names them: one that was saved with the owner's key, confirmed or brought
+back, a document of a repository, one that was longer than what its reader saw (1,800 characters), and one that began after the note that
+holds. If that other note goes itself, the pair is asked anew with the one that is there now.
+
+None of these rows has a known answer, so nothing refuses a bad reader; the preview names the twenty pairs whose notes
+were shown most. What was judged and stays open is asked about again after three months, and a note that the owner took
+back not at all. For a note that the reader kept, a stored verdict of the local model no longer counts, and the night
+throws out no note that took the place of another one (§7.3). Over MCP there are no pairs.
+
 `kb review undo-auto --batch CODE` takes a batch back, and `kb review batches` lists them all with what each one
 freed. Both the result and the list count the notes still waiting that were shown in the last 30 days and give their
 share of all places in those days. A batch may be carried out while the nightly pass runs, and each row is

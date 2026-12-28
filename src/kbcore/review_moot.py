@@ -31,7 +31,7 @@ ever re-queue a judged pair, so a close that outlived its premise would lose it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 
 import psycopg
@@ -51,21 +51,26 @@ _MOOT_FROM = """
     WHERE rq.resolved = false AND rq.reason = 'contradiction'
       AND (ia.status <> 'active' OR ib.status <> 'active')
 """
-_NOT_VETOED = "COALESCE(rq.detail->'auto_resolve_hold'->>'kind', '') <> %(veto)s"
+_NOT_VETOED = (
+    "(COALESCE(rq.detail->'auto_resolve_hold'->>'kind', '') <> %(veto)s"
+    " OR rq.id = ANY(%(decided)s))"
+)
 
 
-def close_moot_contradictions() -> int:
+def close_moot_contradictions(decided: Collection[int] = ()) -> int:
     """Close the open contradiction rows with a non-active side, except an owner veto
-    and a question that would end for good (:func:`_unasked_canonical`).
+    and a question that would end for good (:func:`_unasked_canonical`). ``decided`` are
+    rows that the owner has just said yes about: there their older veto has done its work.
 
     One transaction, idempotent (a second run finds nothing more to close). Returns
     the number of rows closed.
     """
     at = datetime.now(UTC).isoformat()
+    values = {"veto": HOLD_RESTORED, "decided": list(decided)}
     with transaction() as conn:
         moot = conn.execute(
             f"SELECT rq.id, ia.id, ia.status, ib.id, ib.status {_MOOT_FROM} AND {_NOT_VETOED}",  # noqa: S608
-            {"veto": HOLD_RESTORED},
+            values,
         ).fetchall()
         kept = {m[0] for m in moot if _unasked_canonical(conn, *m[1:])}
         rows = conn.execute(
@@ -86,7 +91,7 @@ def close_moot_contradictions() -> int:
               AND (ia.status <> 'active' OR ib.status <> 'active')
             RETURNING rq.id
             """,  # noqa: S608 — _NOT_VETOED is constant SQL; values are bound
-            {"veto": HOLD_RESTORED, "at": at, "ids": [m[0] for m in moot if m[0] not in kept]},
+            {**values, "at": at, "ids": [m[0] for m in moot if m[0] not in kept]},
         ).fetchall()
     if rows or kept:
         logger.info(

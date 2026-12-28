@@ -11,15 +11,23 @@ from typing import Any, NamedTuple
 import typer
 
 from kbcli import batch_files
-from kbcore import review_batch, review_batch_all, review_batch_report, review_verdicts
+from kbcore import (
+    review_batch,
+    review_batch_all,
+    review_batch_report,
+    review_pairs,
+    review_pairs_report,
+    review_verdicts,
+)
 from kbcore.errors import InvalidOperation
 
 
 def hand_out(folder: Path, project: str | None, reader: str) -> None:
-    """Every batch that was left, then new ones until no note waits that a session was shown."""
+    """Every batch that was left, then new ones until no note waits that a session was shown, and
+    no pair of conflicting notes."""
     to_judge = judged = 0
-    mine = review_batch.unfinished(reader, young=True, project=project)
-    for code, worth_reading in review_batch.unfinished(reader, young=True).items():
+    mine = review_batch.unfinished(reader, young=True, project=project, pairs=True)
+    for code, worth_reading in review_batch.unfinished(reader, young=True, pairs=True).items():
         text, _answer, refused = batch_files.paths(folder, code)
         ready = batch_files.answer_if_any(folder, code) is not None
         if not ready and not (worth_reading and text.is_file() and not refused.is_file()):
@@ -41,10 +49,18 @@ def hand_out(folder: Path, project: str | None, reader: str) -> None:
         typer.echo(f"batch {batch.code}: {batch.rows} notes")
         batch_files.show(folder, batch.code, reader)
         new, took, places = new + 1, took + batch.shown, batch.places
-    if not judged + to_judge + new:
+    full = to_judge + new >= review_batch_all.MOST
+    pairs = 0
+    for batch in review_pairs.draw(reader, project):
+        batch_files.write_private(folder / f"{batch.code}.txt", batch.text)
+        many = review_pairs_report.pairs(batch.rows)
+        typer.echo(f"batch {batch.code}: {many} of conflicting notes")
+        batch_files.show(folder, batch.code, reader)
+        pairs += 1
+    if not judged + to_judge + new + pairs:
         typer.echo(review_batch_report.nothing(project, reader, shown_only=True))
         return
-    said = f"{to_judge + new} batches to judge, {judged} judged already."
+    said = f"{to_judge + new + pairs} batches to judge, {judged} judged already."
     if new:
         share = f" ({took / places:.0%})" if places else ""
         said += (
@@ -52,7 +68,7 @@ def hand_out(folder: Path, project: str | None, reader: str) -> None:
             f"prompts in the last 30 days{share}"
         )
     typer.echo(said)
-    if to_judge + new >= review_batch_all.MOST:
+    if full:
         typer.echo("That is the most for one go. The other notes wait for the next time.")
     typer.echo(f"then: {_command('MODEL', project, reader)}")
 
@@ -81,12 +97,16 @@ class Go(NamedTuple):
     def preview(self) -> None:
         answers, silent = self._answers()
         todo = self._plan(answers)
-        said = {plan.code: plan.check for plan in todo.plans}
-        shown = {**self._kind(), "check": todo.check, "answers": said}
+        said = {plan.code: plan.check for plan in [*todo.plans, *todo.pairs]}
+        pairs = [qid for plan in todo.pairs for qid in [*(e.qid for e in plan.go), *plan.both]]
+        shown = {**self._kind(), "check": todo.check, "answers": said, "pairs": pairs}
         batch_files.write_private(self.folder / batch_files.SHOWN, json.dumps(shown))
         if silent:
             typer.echo(f"left out, because they have no answer yet: {' '.join(silent)}")
-        typer.echo(review_batch_report.preview(*todo.plans))
+        if todo.plans:
+            typer.echo(review_batch_report.preview(*todo.plans))
+        if todo.pairs:
+            typer.echo(review_pairs_report.preview(*todo.pairs))
         show_worth_a_yes(todo.plans, self.reader)
         command = _command(self.by, self.project, self.reader)
         typer.echo(f"carry it out with: {command} --apply --check {todo.check}")
@@ -109,14 +129,23 @@ class Go(NamedTuple):
         if check != shown["check"]:
             raise InvalidOperation(review_verdicts.CHECK_FIRST)
         agreed: dict[str, str] = shown["answers"]
-        plans = self._rest(agreed)
+        todo = self._rest(agreed, set(shown.get("pairs", [])))
         # Before the first change, so that it is on the screen if the run is cut off.
         typer.echo(f"take one back with {review_batch_report.undo('CODE')}: {' '.join(agreed)}")
         raced = 0
-        for plan in plans:
+        # The notes first. A side of an open pair is left alone there, and after a cut it still is.
+        for plan in todo.plans:
             raced += review_verdicts.apply(plan)
             batch_files.clear(self.folder, plan.code)
-        typer.echo(review_batch_report.results(agreed, raced))
+        raced_pairs = review_pairs.apply(todo.pairs)
+        for plan in todo.pairs:
+            batch_files.clear(self.folder, plan.code)
+        reports = (
+            review_batch_report.results(agreed, raced),
+            review_pairs_report.result(agreed, raced_pairs, self.reader),
+        )
+        typer.echo("\n".join(report for report in reports if report))
+        typer.echo(f"Take one back with {review_batch_report.undo('CODE')}: {' '.join(agreed)}")
         # Last of all: until the owner has seen the figures, the same word asks for them again.
         (self.folder / batch_files.SHOWN).unlink(missing_ok=True)
 
@@ -135,20 +164,21 @@ class Go(NamedTuple):
             return shown
         raise InvalidOperation(review_verdicts.CHECK_FIRST)
 
-    def _rest(self, agreed: dict[str, str]) -> list[review_verdicts.Plan]:
-        """The plans of the batches that are not finished yet. None of the answers may have
+    def _rest(self, agreed: dict[str, str], pairs: set[int]) -> review_batch_all.Together:
+        """What the batches do that are not finished yet. None of the answers may have
         changed since the preview, and none of the batches be gone: they last for a week."""
-        left = review_batch.unfinished(self.reader, young=True)
+        left = review_batch.unfinished(self.reader, young=True, pairs=True)
         texts = {code: batch_files.answer_of(self.folder, code) for code in agreed if code in left}
         if gone := agreed.keys() - texts.keys() - review_batch.carried_out(agreed):
             raise InvalidOperation(
                 f"nothing is changed: {' '.join(sorted(gone))} can no longer be carried out "
                 "(more than a week old, or taken back). Look at a new preview."
             )
-        plans = review_batch_all.plan(texts, self.by, self.reader).plans
-        if {plan.code: plan.check for plan in plans} != {code: agreed[code] for code in texts}:
+        todo = review_batch_all.plan(texts, self.by, self.reader, only=pairs)
+        said = {plan.code: plan.check for plan in [*todo.plans, *todo.pairs]}
+        if said != {code: agreed[code] for code in texts}:
             raise InvalidOperation(review_verdicts.CHECK_FIRST)
-        return plans
+        return todo
 
     def _plan(self, answers: dict[str, str]) -> review_batch_all.Together:
         """What they would do. An answer that is refused is set aside, and the others go on."""
@@ -156,7 +186,7 @@ class Go(NamedTuple):
         for code, why in todo.refused.items():
             batch_files.set_aside(self.folder, code)
             typer.echo(f"batch {code} is left out: {why}")
-        if not todo.plans:
+        if not todo.plans and not todo.pairs:
             raise InvalidOperation("no answer is left")
         return todo
 
@@ -164,7 +194,8 @@ class Go(NamedTuple):
         """The answers that nobody carried out yet, by the code of their batch in the order in
         which the batches were handed out, and the codes of those that still wait for one."""
         answers, silent = {}, []
-        for code in review_batch.unfinished(self.reader, young=True, project=self.project):
+        left = review_batch.unfinished(self.reader, young=True, project=self.project, pairs=True)
+        for code in left:
             text, _answer, refused = batch_files.paths(self.folder, code)
             if said := batch_files.answer_if_any(self.folder, code):
                 answers[code] = said

@@ -72,7 +72,7 @@ Known = dict[tuple[str, str], tuple[int, int]]
 #: the state of a day that is over, and every good reader threw them out.
 KNOWN_YOUNG = timedelta(days=90)
 
-_SEEN = """
+SEEN = """
     SELECT item_id, count(*) AS times FROM access_log
     WHERE ts > %(since)s AND ts <= %(until)s AND tool = ANY(%(places)s) GROUP BY item_id"""
 
@@ -94,8 +94,8 @@ class Batch(NamedTuple):
     places: int  # and those of all notes together
 
 
-def _window(until: datetime) -> dict[str, Any]:
-    """The named values of :data:`_SEEN`: the 30 days before ``until``."""
+def window(until: datetime) -> dict[str, Any]:
+    """The named values of :data:`SEEN`: the 30 days before ``until``."""
     return {"since": until - WINDOW, "until": until, "places": list(PLACES)}
 
 
@@ -103,8 +103,8 @@ def places(until: datetime) -> int:
     """How many places notes took in results and prompts in the 30 days before ``until``."""
     with connect() as conn:
         return conn.execute(
-            f"SELECT COALESCE(sum(times), 0)::bigint FROM ({_SEEN}) seen",  # noqa: S608
-            _window(until),
+            f"SELECT COALESCE(sum(times), 0)::bigint FROM ({SEEN}) seen",  # noqa: S608
+            window(until),
         ).fetchone()[0]
 
 
@@ -119,23 +119,14 @@ def open_batch(
     """Choose at most ``n`` notes, write the text for ``reader`` and stamp their rows with its
     code. None when there is nothing to judge. ``shown_only`` leaves out what no session was
     shown in the last 30 days."""
-    projects, most = may_see(reader), settings.kb_review_batch_max
+    projects, most = asked_for(project, reader), settings.kb_review_batch_max
     size = most if n is None else min(n, most)
     if size < 1:
         raise InvalidOperation("a batch needs at least one note")
-    if project and projects and project not in projects:
-        raise InvalidOperation(
-            f"Codex may not see the project {project}, only {', '.join(projects)} "
-            "(KB_REVIEW_CODEX_PROJECTS)"
-        )
-    projects = [project] if project else projects
     questions = text_of.private_questions()
     known = min(KNOWN_MAX, size // KNOWN_ONE_IN)
     with transaction() as conn:
-        # Two sessions that ask at the same moment must not get the same notes: the second one
-        # waits here until the first has stamped its rows. This mode stops nobody else: neither
-        # who reads the queue nor who writes to it.
-        conn.execute("LOCK TABLE review_queue IN SHARE UPDATE EXCLUSIVE MODE")
+        one_at_a_time(conn)
         picked = _pick(size - known, projects, order, questions, shown_only)
         if not picked:
             return None
@@ -145,19 +136,42 @@ def open_batch(
         here = {row.project for row in picked}
         for qid, item_id, stamp in _known(known, projects, here, questions):
             rows[qid], stamps[qid] = item_id, stamp
-        code = secrets.token_hex(3)
-        while conn.execute(
-            "SELECT 1 FROM review_queue WHERE detail->'batches' ? %s LIMIT 1", (code,)
-        ).fetchone():
-            code = secrets.token_hex(3)
-        now = datetime.now(UTC)
+        code, now = new_code(conn), datetime.now(UTC)
         text, shown = text_of.write(code, rows, questions)
         common = {"at": now.isoformat(), "reader": reader, "places": places(now)}
         stamp_rows(conn, code, {qid: {**stamps[qid], **shown[qid], **common} for qid in rows})
     return Batch(code, text, len(rows), sum(row.shown for row in picked), common["places"])
 
 
+def one_at_a_time(conn: psycopg.Connection) -> None:
+    """Two sessions that ask at the same moment must not get the same rows: the second one waits
+    here until the first has stamped its own. This mode stops nobody else: neither who reads the
+    queue nor who writes to it."""
+    conn.execute("LOCK TABLE review_queue IN SHARE UPDATE EXCLUSIVE MODE")
+
+
+def new_code(conn: psycopg.Connection) -> str:
+    """A code that no row carries yet."""
+    taken = "SELECT 1 FROM review_queue WHERE detail->'batches' ? %s LIMIT 1"
+    code = secrets.token_hex(3)
+    while conn.execute(taken, (code,)).fetchone():
+        code = secrets.token_hex(3)
+    return code
+
+
 # --- who may see what ----------------------------------------------------------
+
+
+def asked_for(project: str | None, reader: str) -> list[str] | None:
+    """The projects of a batch for ``reader``: the one that was asked for, or all that the
+    reader may see (None: every one)."""
+    projects = may_see(reader)
+    if project and projects and project not in projects:
+        raise InvalidOperation(
+            f"Codex may not see the project {project}, only {', '.join(projects)} "
+            "(KB_REVIEW_CODEX_PROJECTS)"
+        )
+    return [project] if project else projects
 
 
 def may_see(reader: str) -> list[str] | None:
@@ -206,14 +220,14 @@ def waiting(
             FROM review_queue rq
             JOIN items i ON i.id = rq.item_id
             LEFT JOIN sources s ON s.id = i.source_id
-            LEFT JOIN ({_SEEN}) seen ON seen.item_id = i.id
+            LEFT JOIN ({SEEN}) seen ON seen.item_id = i.id
             WHERE rq.resolved = false AND rq.reason = 'unverified_extraction'
               AND i.status = 'active' AND COALESCE(s.trust, 'verified') = 'unverified'
               AND {allowed} AND NOT {sql_worth_a_yes()}
               AND NOT {sql_batch_reserved()}
             ORDER BY {ORDERS[order]}
             """,  # noqa: S608 — constant fragments; every value is bound
-            {**_window(now), **values},
+            {**window(now), **values},
         ).fetchall()
     at_night, contested = _closed_at_night(), contested_items()
     found = (Waiting(*row) for row in rows)
@@ -346,15 +360,19 @@ def stamp_rows(conn: psycopg.Connection, code: str, stamps: dict[int, dict[str, 
     )
 
 
-def unfinished(reader: str, *, young: bool = False, project: str | None = None) -> dict[str, bool]:
+def unfinished(
+    reader: str, *, young: bool = False, project: str | None = None, pairs: bool = False
+) -> dict[str, bool]:
     """The batches of ``reader`` that nobody finished or took back, the oldest first, and whether
     the text is worth reading again: it is while no verdict is stored and most of its rows are
     open. Left out is one with a note that ``reader`` may no longer see and, unless ``young``,
     one that was handed out within the last hour, because a session may be at work. With a
-    ``project`` only batches that ask about nothing else; a known answer may be from elsewhere."""
+    ``project`` only batches that ask about nothing else; a known answer may be from elsewhere.
+    ``pairs``: also those of conflicting notes (:mod:`kbcore.review_pairs`)."""
     allowed, values = visible(may_see(reader))
     now = datetime.now(UTC)
-    newest = now if young else now - AT_WORK
+    age = {"oldest": now - LIFETIME, "newest": now if young else now - AT_WORK}
+    asked = {"reader": reader, "only": project, "pairs": pairs}
     with connect() as conn:
         rows = conn.execute(
             f"""
@@ -367,19 +385,14 @@ def unfinished(reader: str, *, young: bool = False, project: str | None = None) 
             WHERE b.value->>'reader' = %(reader)s
             GROUP BY b.key
             HAVING bool_and({allowed}) AND NOT bool_or(b.value ? 'done')
+               AND (%(pairs)s OR NOT bool_or(b.value ? 'pair'))
                AND NOT bool_or(COALESCE(rq.detail->'auto_resolution' ? 'undone_at'
                                  AND rq.detail->'auto_resolution'->>'batch' = b.key, false))
                AND max((b.value->>'at')::timestamptz) BETWEEN %(oldest)s AND %(newest)s
                AND (%(only)s::text IS NULL OR bool_and(b.value ? 'expect' OR i.project = %(only)s))
             ORDER BY max(b.value->>'at')
             """,  # noqa: S608 — a constant fragment; every value is bound
-            {
-                **values,
-                "reader": reader,
-                "oldest": now - LIFETIME,
-                "newest": newest,
-                "only": project,
-            },
+            {**values, **age, **asked},
         ).fetchall()
     return dict(rows)
 

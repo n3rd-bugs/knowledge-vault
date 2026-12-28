@@ -19,7 +19,13 @@ import typer
 
 from kbcli import batch_all_cmds, batch_files
 from kbcli.common import fail
-from kbcore import review_answer, review_batch, review_batch_report, review_verdicts
+from kbcore import (
+    review_answer,
+    review_batch,
+    review_batch_report,
+    review_pairs_report,
+    review_verdicts,
+)
 from kbcore.errors import InvalidOperation, KBError
 
 _CODE = re.compile(r"[0-9a-f]{6}")
@@ -42,7 +48,8 @@ def review_batch_cmd(
 
     Changes no note. Without --n, --project and --order it goes on with a batch that was left
     without an answer: one that is older than an hour, because a younger one may be at work.
-    With --all the batches that were left come first, also the young ones.
+    With --all the batches that were left come first, also the young ones, and the open pairs of
+    notes that contradict each other come last, in batches of their own.
     """
     reader = batch_files.reader(reader)
     try:
@@ -210,6 +217,8 @@ def _plan(folder: Path, code: str, by: str, second: str | None) -> review_verdic
         text = batch_files.answer_of(folder, code)
     try:
         return review_verdicts.plan(review_answer.check(text, code), by)
+    except review_answer.AboutPairs:
+        raise
     except InvalidOperation:
         if second is None:
             batch_files.set_aside(folder, code)
@@ -219,6 +228,6 @@ def _plan(folder: Path, code: str, by: str, second: str | None) -> review_verdic
 def review_batches_cmd() -> None:
     """Every batch: who judged it, what it did and freed, and the known answers."""
     try:
-        typer.echo(review_batch_report.table())
+        typer.echo("\n".join([review_batch_report.table(), *review_pairs_report.table()]))
     except KBError as e:
         fail(e)

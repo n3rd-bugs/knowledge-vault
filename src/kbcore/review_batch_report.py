@@ -138,9 +138,11 @@ def result(code: str, raced: int = 0) -> str:
 
 
 def results(codes: Iterable[str], raced: int = 0) -> str:
-    """What these batches did together, and how to take them back."""
-    named = list(codes)
+    """What those of these batches that were about notes did together. Empty: none was."""
+    named = set(codes)
     batches = [done for done in _read() if done.code in named]
+    if not batches:
+        return ""
     done = _together(batches)
     lines = [f"{len(batches)} batches are done: {done.by} read {done.read} notes."]
     lines.append(_what(done) + ".")
@@ -151,7 +153,6 @@ def results(codes: Iterable[str], raced: int = 0) -> str:
     lines.append(f"The notes turned down {_took(done.freed, done.places)}")
     may_see = None if done.reader == review_batch.CLAUDE else settings.review_codex_projects
     lines.append(_waiting(may_see))
-    lines.append(f"Take one back with {undo('CODE')}: {' '.join(named)}")
     return "\n".join(lines)
 
 
@@ -221,7 +222,7 @@ def _read(code: str | None = None) -> list[Done]:
             SELECT b.key, b.value, rq.resolved, COALESCE(rq.detail->'auto_resolution', '{}'::jsonb),
                    rq.detail->'confirm'->>'batch'
             FROM review_queue rq, jsonb_each(rq.detail->'batches') b
-            WHERE %(code)s::text IS NULL OR b.key = %(code)s
+            WHERE (%(code)s::text IS NULL OR b.key = %(code)s) AND NOT b.value ? 'pair'
             """,
             {"code": code},
         ).fetchall()

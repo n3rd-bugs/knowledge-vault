@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
-from kbcore import notify, review_batch
+from kbcore import notify, review_batch, review_pairs, review_pairs_report
 from kbcore.config import settings
 
 logger = logging.getLogger("kbworker.triage_reminder")
@@ -33,9 +33,11 @@ def lines(now: datetime | None = None) -> list[str]:
     if len(waiting) < settings.kb_review_batch_max:
         return []
     share = sum(row.shown for row in waiting) / max(review_batch.places(now), 1)
+    conflicts = review_pairs_report.pairs(len(review_pairs.ready()))
     return [
         f"{len(waiting):,} notes that your sessions were shown wait for a judge. They took "
         f"{share:.0%} of all places in the last 30 days.",
+        *([f"Notes that contradict each other: {conflicts}."] if conflicts != "0 pairs" else []),
         'When you have tokens left, say to Claude Code on the server: "do the triage".',
     ]
 

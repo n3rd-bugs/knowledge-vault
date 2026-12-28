@@ -28,7 +28,16 @@ _LINE = re.compile(
     r"[.:)]?\s+(keep|noise|wrong|old|confirm|dup [ab])(?:(?:\s*:|\s+[-\u2013\u2014])\s*(.*))?",
     re.IGNORECASE,
 )
+#: The words for two notes that contradict each other (kbcore.review_pairs).
+_PAIR = re.compile(
+    r"[.:)]?\s+(a|b|both|unsure)(?:(?:\s*:|\s+[-\u2013\u2014])\s*(.*))?", re.IGNORECASE
+)
 _JUDGE = re.compile(r"[a-z0-9._-]{1,40}")
+
+
+class AboutPairs(InvalidOperation):
+    """The answer is about pairs of conflicting notes. A note can stand in pairs of many batches,
+    so none of these is settled alone (kbcore.review_pairs)."""
 
 
 class Asked(NamedTuple):
@@ -46,7 +55,7 @@ class Asked(NamedTuple):
 
 
 class Said(NamedTuple):
-    word: str  # keep, noise, wrong, old, dup or confirm
+    word: str  # keep, noise, wrong, old, dup or confirm; of a pair a, b, both or unsure
     why: str = ""
     same_as: int | None = None  # the item behind the letter of a dup
 
@@ -109,15 +118,19 @@ def rows_of(code: str, reader: str = review_batch.CLAUDE) -> dict[int, Asked]:
     return rows
 
 
-def check(text: str, code: str | None = None, reader: str = review_batch.CLAUDE) -> Answer:
+def check(
+    text: str, code: str | None = None, reader: str = review_batch.CLAUDE, *, pairs: bool = False
+) -> Answer:
     """Read an answer, which must be for the batch ``code`` if one is given. A line that cannot
     be used leaves its row open. The whole answer is refused when a number is not in the batch,
     or when too many lines cannot be used: then the others are not worth much either.
-    ``reader`` as in :func:`rows_of`."""
+    ``reader`` as in :func:`rows_of`. An answer about ``pairs`` is only for who can settle them."""
     names = code_of(text)
     if code and names != code:
         raise InvalidOperation(f"the answer is for batch {names}, not for {code}")
     code, rows = names, rows_of(names, reader)
+    if not pairs and any("pair" in asked.stamp for asked in rows.values()):
+        raise AboutPairs(f"batch {code} is about pairs of notes: kb review verdicts --all")
     lines = [line.strip() for line in text.splitlines()]
     lines = [line for line in lines if line and not line.startswith("```")]
     start = next(n for n, line in enumerate(lines) if _FIRST.fullmatch(line))
@@ -151,19 +164,19 @@ def check(text: str, code: str | None = None, reader: str = review_batch.CLAUDE)
         example = f", for example {scrub(bad[0])[0][:60]!r}" if bad else ""
         raise InvalidOperation(
             f"{lost} of the {total} lines cannot be used{example}: "
-            "each needs its number once, one of the words, and a reason unless it is keep"
+            "each needs its number once, one of the words, and a reason unless it changes nothing"
         )
     return Answer(code, rows, usable, unusable | twice)
 
 
 def _read(line: str, asked: Asked) -> Said | str:
     """The verdict in a line, or why it has none."""
-    match = _LINE.fullmatch(line)
+    match = (_PAIR if "pair" in asked.stamp else _LINE).fullmatch(line)
     if match is None:
         return "an unknown word"
     word = match.group(1).lower()
     why = scrub(one_line(match.group(2) or ""))[0][:WHY_CHARS]
-    if word != "keep" and not why:
+    if word not in ("keep", "unsure") and not why:
         return "no reason given"
     if not word.startswith("dup"):
         return Said(word, why)

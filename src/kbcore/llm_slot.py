@@ -13,6 +13,9 @@ model. Its sender soon gave up, but it stood first in the queue, and later ones 
 Nobody is told to go BEFORE the request: only for one that is waiting already does Ollama look
 whether the memory of the old model is free again. Without that look the new one may be loaded
 with a part of it on the processor, and stays so as long as it is used.
+
+It is for the requests to the Ollama of ``OLLAMA_URL``: the chats (:mod:`kbcore.llm_silence`) and
+those embeddings that are not made on another machine (:mod:`kbcore.embed`).
 """
 
 from __future__ import annotations

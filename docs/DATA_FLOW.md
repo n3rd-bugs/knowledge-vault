@@ -284,7 +284,9 @@ have changed since, the conclusions have not):
 GPU rules: **one model slot** (`OLLAMA_MAX_LOADED_MODELS=1`), finite keep-alive
 (600 s — never `-1`), 150 W power cap (UPS), model-major cohorts so each load
 serves ~58 calls. Embeddings live on the second box so the local slot never
-thrashes against a 0.6 B model. Local Ollama is **0.40.11** (2026-10-25, from
+thrashes against a 0.6 B model. A request that has waited 20 s for its model tells the
+one on the card to go, and again every 20 s: Ollama itself says so only once, and forgets
+it when others keep asking for the old one (`kbcore.llm_slot`). Local Ollama is **0.40.11** (2026-10-25, from
 0.31.1; manual tarball install, rollback copy and runbook in
 `deploy/system/README.md`). Ollama truncates only a prompt over `num_ctx-1`, cutting it
 to ~`num_ctx/2` with the system prompt lost — so drain windows, summaries and the pair-judge

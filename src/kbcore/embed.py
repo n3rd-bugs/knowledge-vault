@@ -20,11 +20,12 @@ import hashlib
 import logging
 import threading
 import time
+from contextlib import nullcontext
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from kbcore import llm_meter
+from kbcore import llm_meter, llm_slot
 from kbcore.config import settings
 from kbcore.errors import EmbedderUnavailable, ExtractionFailed
 from kbcore.unicode_safe import clean_obj
@@ -224,8 +225,12 @@ def embed_texts(texts: list[str], *, timeout: httpx.Timeout | None = None) -> li
     for i, host in enumerate(hosts):
         last = i == len(hosts) - 1
         limits = _query_timeout(started, last=last) if query else timeout or _TIMEOUT
+        # The fallback is our own Ollama, which holds one model: a request that waits there
+        # makes room for itself. The models of the other machine are not ours to send away.
+        room = llm_slot.insisting(payload["model"]) if host == fallback else nullcontext()
         try:
-            resp = httpx.post(f"{host}/api/embed", json=payload, timeout=limits)
+            with room:
+                resp = httpx.post(f"{host}/api/embed", json=payload, timeout=limits)
             resp.raise_for_status()
             _mark_up(host)
             _served.host = host  # E2 telemetry: which configured host answered

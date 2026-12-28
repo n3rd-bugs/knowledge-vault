@@ -8,9 +8,11 @@ import time
 import httpx
 import pytest
 
-from kbcore import llm, llm_slot
+from kbcore import embed, llm, llm_slot
+from kbcore.config import settings
 
 OLD, NEW = "old:12b", "new:14b"
+EMBED = embed.embed_texts  # the real one: conftest puts another in its place for every test
 
 
 class _Ollama:
@@ -42,6 +44,8 @@ class _Ollama:
             if self.loaded:
                 assert self.gone.wait(5), "nobody told the other model to go"
             self.loaded.append(json["model"])
+        if what == "embed":
+            return self._reply(url, {"embeddings": [[0.1] * settings.kb_embed_dim]})
         return self._reply(url, {"message": {"content": "yes"}, "done_reason": "stop"})
 
 
@@ -98,3 +102,26 @@ def test_a_server_that_does_not_take_the_word_is_asked_again(monkeypatch):
 
     monkeypatch.setattr(httpx, "get", busy)
     assert _say(NEW) == "yes" and len(look) >= 3
+
+
+def test_the_embedder_insists_on_our_own_card(monkeypatch):
+    server = _Ollama(monkeypatch, [OLD])
+    monkeypatch.setattr(settings, "kb_embed_url", "")
+    assert len(EMBED(["a note"])) == 1
+    assert server.asked == [("embed", settings.kb_embed_model, "2m"), ("generate", OLD, 0)]
+
+
+def test_nobody_is_sent_away_for_an_answer_from_the_other_machine(monkeypatch):
+    """What lies on our card is not in its way, and what lies on its own is not ours."""
+    server = _Ollama(monkeypatch, [OLD])
+    monkeypatch.setattr(settings, "kb_embed_url", "http://10.0.0.254:11434")
+    embed.reset_host_health()
+
+    def slow(url, *, json, timeout):
+        server.asked.append(url)
+        time.sleep(0.2)
+        return server._reply(url, {"embeddings": [[0.1] * settings.kb_embed_dim]})
+
+    monkeypatch.setattr(httpx, "post", slow)
+    assert len(EMBED(["a note"])) == 1
+    assert server.asked == ["http://10.0.0.254:11434/api/embed"]

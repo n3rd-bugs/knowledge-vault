@@ -28,6 +28,7 @@ from kbcore import (
     render_said,
     save_nudge,
     scope,
+    scrub_amounts,
     search_expand,
     search_text_only,
 )
@@ -108,7 +109,8 @@ def kb_save(
         public_only = scope.public_only()
         if duplicate:
             item_id = ingest_mod.find_duplicate(title, body, valid_from=vf, valid_to=vt)
-            log.info("kb_save duplicate project=%s title=%r -> %s", project, title, item_id)
+            known = scrub_amounts.out(project, title)
+            log.info("kb_save duplicate project=%s title=%r -> %s", project, known, item_id)
             if item_id is None:
                 # find_duplicate withheld the id: a genuinely-gone source, or (under
                 # public-only) a match in a project this caller cannot read.
@@ -217,7 +219,8 @@ def kb_search(
             k=k,
             tool="mcp.kb_search",
         )
-        log.info("kb_search q=%r project=%s hits=%d", query, project, len(hits))
+        words = scrub_amounts.logged(query)
+        log.info("kb_search q=%r project=%s hits=%d", words, project, len(hits))
         note = search_text_only.note(hits)
         if hits:
             text = _render_hits_with_folds(hits)

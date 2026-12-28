@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from kbcore import answers, embed
+from kbcore import answers, embed, scrub_amounts
 from kbcore.answers import Answer, Row
 from kbcore.config import settings
 from kbcore.errors import DatabaseUnavailable, EmbedderUnavailable
@@ -291,6 +291,9 @@ def _note(a: Answered) -> dict[str, str]:
 def _key(a: Answered) -> str:
     labels = sorted(_one_line(label).lower() for label in a.labels)
     asked = [_one_line(clean(a.question)).lower(), *labels]
+    if any(scrub_amounts.MARK in words for words in asked):
+        # Perhaps it was about another amount: both stand.
+        asked.append(_one_line(" ".join((a.answer, *a.meanings, a.note))).lower())
     return hashlib.sha256(clean("\n".join(asked)).encode()).hexdigest()
 
 

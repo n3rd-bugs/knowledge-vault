@@ -32,6 +32,9 @@ class FleetSettings(BaseSettings):
     # they stay on the machines that sent them. The limit protects the disk: a piece is a third of
     # a megabyte on average, one at most. 0 = no limit.
     kb_ingest_max_pending: int = Field(default=20_000, ge=0)
+    # Projects whose amounts of money in rupees are not stored, comma separated, or "*" for all
+    # (kbcore.scrub_amounts). Empty = none.
+    kb_amounts_out: str = ""
     # A box with rows in the last 30 days but none in this many hours is named in the
     # digest as FLEET SILENT (evidence-of-work, no heartbeat endpoint).
     kb_fleet_silent_hours: int = 72

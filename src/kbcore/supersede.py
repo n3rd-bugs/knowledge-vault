@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import retired, scope
+from kbcore import retired, scope, scrub_amounts
 from kbcore.db import transaction
 from kbcore.errors import AlreadySuperseded, DuplicateContent, InvalidOperation, NotFound
 from kbcore.ingest import _as_utc, ingest_in
@@ -234,7 +234,7 @@ def supersede(
                 updated_at = now()
             WHERE id = %s
             """,
-            (new_item_id, scrub(reason)[0], old_id),
+            (new_item_id, scrub_amounts.out(project, scrub(reason)[0]), old_id),
         )
         # Auto-close the old validity window (world-changed semantics). Only when
         # the old fact was still open; a closed window is left as recorded.

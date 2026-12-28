@@ -25,7 +25,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from kbcore import extract_hygiene, llm, scope
+from kbcore import extract_hygiene, llm, scope, scrub_amounts
 from kbcore.checkpoints import get_checkpoint, set_checkpoint
 from kbcore.config import settings
 from kbcore.db import transaction
@@ -105,6 +105,7 @@ def ingest_session(
             return SessionSummary(path=str(path), project=project, offset=offset)
         chunk = data[:consumed]
         new_offset = offset + consumed
+        chunk = scrub_amounts.from_bytes(project, chunk)
 
         times = WindowTimes()
         transcript_text = assemble_transcript(chunk, times=times)

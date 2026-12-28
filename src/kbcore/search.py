@@ -16,7 +16,15 @@ import math
 from collections.abc import Callable
 from datetime import datetime
 
-from kbcore import read_mask, scope, search_expand, search_rank, search_text_only, search_trace
+from kbcore import (
+    read_mask,
+    scope,
+    scrub_amounts,
+    search_expand,
+    search_rank,
+    search_text_only,
+    search_trace,
+)
 from kbcore import rerank as rerank_mod
 from kbcore.badge import said_at, said_by
 from kbcore.config import settings
@@ -192,7 +200,7 @@ def search(
         # Lazy import: search's only coupling to the miss module.
         from kbcore import search_misses
 
-        q_clean, _ = scrub(query)
+        q_clean = scrub_amounts.logged(scrub(query)[0])
         if not text_only:  # what only the vectors would have found is no gap in the KB
             legs = (vec_rows, kw_rows, id_rows + rare_rows)
             search_misses.observe(q_clean, project, tool, top_id, legs)

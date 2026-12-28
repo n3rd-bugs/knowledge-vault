@@ -101,6 +101,12 @@ class SettingsViews:
         return None if "*" in named else named
 
     @property
+    def amounts_out(self) -> frozenset[str]:
+        """`KB_AMOUNTS_OUT` parsed, in small letters: the projects whose amounts of money are
+        not stored."""
+        return frozenset(p.strip().lower() for p in self.kb_amounts_out.split(",") if p.strip())
+
+    @property
     def embed_url(self) -> str:
         """The embedder endpoint — its own host when set, else the main one."""
         return (self.kb_embed_url or self.ollama_url).rstrip("/")

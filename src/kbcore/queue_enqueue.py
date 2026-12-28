@@ -32,7 +32,14 @@ from typing import Any, NamedTuple
 import psycopg
 from psycopg.types.json import Jsonb
 
-from kbcore import queue_guard, scope, scrub_previous, session_copies, session_state
+from kbcore import (
+    queue_guard,
+    scope,
+    scrub_amounts,
+    scrub_previous,
+    session_copies,
+    session_state,
+)
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
@@ -116,7 +123,9 @@ def enqueue(
     a full backlog raises :class:`kbcore.ingest_queue.QueueFull` (REST 429).
     The content is SCRUBBED before storage (line by line where it is JSON, so that
     each line still parses: :mod:`kbcore.scrub_lines`) and the dedupe hash is over the
-    scrubbed text, so re-submitting identical content is a no-op. ``allow_reserved``
+    scrubbed text, so re-submitting identical content is a no-op. Some projects also keep
+    no amounts of money (:mod:`kbcore.scrub_amounts`). They go after the hash, so that a
+    chunk is known again whatever that setting says by then. ``allow_reserved``
     is set only by trusted LOCAL callers (the CLI flush); REST/MCP leave it false.
 
     Resubmitting content whose only existing row is TERMINALLY FAILED (status
@@ -182,6 +191,9 @@ def enqueue(
         raise ingest_queue.QueueFull("ingest queue is full; try again after the nightly drain")
     clean, redactions = scrub_lines(content)
     content_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+    amounts = 0
+    if not (uri or "").startswith("doc:"):  # a document that is to be read stays as it is
+        clean, amounts = scrub_amounts.from_lines(project, clean)
     meta: dict[str, Any] = {}
     # Scrub the freeform meta strings too — the durable queue must hold no
     # raw secret, and these values flow into item metadata (review finding).
@@ -200,6 +212,8 @@ def enqueue(
     meta["submitted_by"] = principal
     if redactions:
         meta["redactions"] = redactions
+    if amounts:
+        meta["amounts"] = amounts
     # All hashes the chunk may be stored under (its own, and those from before the scrub rules
     # changed), taken before a connection is held.
     hashes = (content_hash, *scrub_previous.content_hashes(content)) if guarded_uri else ()

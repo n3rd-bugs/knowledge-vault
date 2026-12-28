@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from kbcore import chunk as chunk_mod
 from kbcore import entities as entities_mod
-from kbcore import scope
+from kbcore import scope, scrub_amounts
 from kbcore.config import settings
 from kbcore.db import transaction
 from kbcore.errors import InvalidOperation
@@ -276,6 +276,10 @@ def ingest_in(
     if meta:
         meta = scrub_tree(meta, redactions)  # type: ignore[assignment]
     chash = content_hash(title, body, valid_from, valid_to)
+    in_own_words = kind in ("chat", "manual")  # what a session or a person wrote down itself
+    if in_own_words:
+        title, body = scrub_amounts.out(project, title), scrub_amounts.out(project, body)
+        tags = [scrub_amounts.out(project, tag) for tag in tags or []]
 
     conn.execute("INSERT INTO projects (name) VALUES (%s) ON CONFLICT DO NOTHING", (project,))
 
@@ -312,7 +316,10 @@ def ingest_in(
         # Scrubbed like every other meta leaf. This was assigned AFTER the meta
         # scrub above, making raw_ref the one leaf a secret could ride through
         # (its free-text `note` is caller-supplied) — the hole A11-3 FIX 2 closed.
-        full_meta["raw_ref"] = scrub_tree(_validated_raw_ref(conn, raw_ref), redactions)
+        ref = scrub_tree(_validated_raw_ref(conn, raw_ref), redactions)
+        if in_own_words and "note" in ref:
+            ref["note"] = scrub_amounts.out(project, ref["note"])
+        full_meta["raw_ref"] = ref
 
     item_id = conn.execute(
         """

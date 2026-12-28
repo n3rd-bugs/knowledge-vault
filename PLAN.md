@@ -194,6 +194,14 @@ marker there is `[HIDDEN:label]`; in stored text it is `[REDACTED:label]`. The d
 row ids and never a value. A new kind of credential needs a rule here first. The rules before it move to
 `scrub_previous.py`, so that a chunk stored under them is still recognised when it is sent again.
 
+**Amounts of money** (`scrub_amounts.py`, `amounts_in_text.py`): for the projects in `KB_AMOUNTS_OUT` (default none) the number beside a word
+for rupees becomes `<amount>`: `Rs 5,000`, `3 crore rupees`, `**-1,234** PKR`, `pnl_pkr=-900`. That is done to the
+pieces of a conversation, to the notes that a session saves or corrects itself, and, as soon as one project is named, to
+the words of every logged search. Of the numbers around the word only its own goes: in `SL 4,201 (Rs 2,860)` the price
+stays, and so do points and dates. Documents stay as they are, also when the night reads them, and so does all that was
+stored before with what the night makes of it. Two things it does not reach: a number that stands alone, such as a table
+cell under the head "PKR", and the journal of the servers.
+
 ### 5.4 Search (`search.py`)
 
 1. Three candidate lists: vectors (cosine, current embedding model only), full text (`simple`, so that identifiers and

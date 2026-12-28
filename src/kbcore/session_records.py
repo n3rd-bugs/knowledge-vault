@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
@@ -203,21 +204,25 @@ def answered(result: Any) -> list[Answered]:
     if not isinstance(questions, list) or not isinstance(answers, dict):
         return []
     texts = [asked.get("question") for asked in questions if isinstance(asked, dict)]
+    asked_in_all = Counter(t for t in texts if isinstance(t, str))
     for_a_login = [t for t in texts if isinstance(t, str) and typed_login.asks_for_one(t)]
     for_a_login = for_a_login[:_BESIDE_MAX]
     out = []
     for place, asked in enumerate(questions, 1):
         question = asked.get("question") if isinstance(asked, dict) else None
         answer = answers.get(question) if isinstance(question, str) else None
-        if not isinstance(answer, str) or not answer.strip():
-            continue
+        if not isinstance(answer, str) or not answer.strip() or asked_in_all[question] > 1:
+            continue  # two questions can read the same once their amounts are out
         offered = asked.get("options")
         options = [
             option
             for option in (offered if isinstance(offered, list) else [])
             if isinstance(option, dict) and isinstance(option.get("label"), str)
         ]
+        labels = tuple(o["label"] for o in options)
         chosen, typed = _chosen(answer, options, asked.get("multiSelect") is not False)
+        # Two options can read the same as well. Then nobody knows which one was chosen.
+        chosen = [o for o in chosen if labels.count(o["label"]) == 1]
         meanings = tuple(str(o["description"]) for o in chosen if o.get("description"))
         beside = notes.get(question) if isinstance(notes, dict) else None
         note = str(beside.get("notes") or "") if isinstance(beside, dict) else ""
@@ -230,7 +235,6 @@ def answered(result: Any) -> list[Answered]:
         note = typed_login.without_logins(f"{header}\n{question}\n{answer}", around, note)
         lines = [f"Question: {question}", f"{_ANSWER}{answer}", *(f"({m})" for m in meanings)]
         lines += [f"Note: {note}"] if note else []
-        labels = tuple(o["label"] for o in options)
         text = "\n".join(lines)
         out.append(Answered(place, question, answer, labels, meanings, note, typed, text, around))
     return out

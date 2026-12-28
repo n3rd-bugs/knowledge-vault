@@ -65,6 +65,7 @@ COUNT_KEYS = (
     "cluster_winners_closed",
     "cluster_winner_remaining",
     "skipped_contested",
+    "skipped_heir",
 )
 
 
@@ -84,6 +85,7 @@ class Row(NamedTuple):
     triage_at: datetime | None
     accessed: bool
     prior_dup_of: int | None = None
+    heir: bool = False  # it took the place of another note
 
 
 class RunPlan(NamedTuple):
@@ -120,6 +122,18 @@ def parse_at(text: str | None) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
+#: The notes that stand in the place of another one: what replaced it, and the copy that this was
+#: folded into later (:func:`kbcore.consolidation.mark_duplicate` leaves such an edge).
+HEIRS = """
+WITH RECURSIVE heirs(id) AS (
+    SELECT superseded_by FROM items WHERE status = 'superseded' AND superseded_by IS NOT NULL
+    UNION
+    SELECT r.dst_id FROM heirs h JOIN items f ON f.id = h.id AND f.status = 'duplicate'
+    JOIN relations r ON r.src_kind = 'item' AND r.src_id = f.id
+     AND r.rel = 'derived_from' AND r.dst_kind = 'item'
+)"""
+
+
 def candidates() -> list[Row]:
     """Open reject-suggested rows whose item is still auto-appliable, oldest first.
 
@@ -135,12 +149,14 @@ def candidates() -> list[Row]:
     with connect() as conn:
         rows = conn.execute(
             f"""
+            {HEIRS}
             SELECT rq.id, rq.item_id,
                    {sql_triage_field("action")},
                    {sql_triage_field("dup_of")},
                    {sql_triage_field("at")},
                    {SQL_READ_LATELY},
-                   {sql_triage_prior_field("dup_of")}
+                   {sql_triage_prior_field("dup_of")},
+                   i.id IN (SELECT id FROM heirs)
             FROM review_queue rq
             JOIN items i ON i.id = rq.item_id
             LEFT JOIN sources s ON s.id = i.source_id
@@ -157,7 +173,7 @@ def candidates() -> list[Row]:
             {"win": ACCESS_WINDOW_DAYS, "actions": list(AUTO_APPLY_ACTIONS)},
         ).fetchall()
     out = []
-    for qid, item_id, action, dup_txt, at_txt, accessed, prior_txt in rows:
+    for qid, item_id, action, dup_txt, at_txt, accessed, prior_txt, heir in rows:
         out.append(
             Row(
                 qid,
@@ -167,6 +183,7 @@ def candidates() -> list[Row]:
                 parse_at(at_txt),
                 bool(accessed),
                 _as_id(prior_txt),
+                heir,
             )
         )
     return out
@@ -192,15 +209,19 @@ def contested_items() -> set[int]:
 
 
 def stopping_rail(r: Row, cutoff: datetime, contested: set[int]) -> str | None:
-    """The count key of the first of the rails 1-3 that stops ``r``, whatever its verdict;
-    None when all of them let it pass."""
+    """The count key of the first of the rails 1-4 that stops ``r``; None when all of them let
+    it pass."""
     # Rail 1 COOLING-OFF: the owner must have seen this queued in >= N nightly
     # digests before the machine acts. A missing stamp fails closed.
     if r.triage_at is None or r.triage_at > cutoff:
         return "skipped_cooling"
     if r.accessed:  # Rail 2 ACCESS EXCLUSION
         return "skipped_accessed"
-    return "skipped_contested" if r.item_id in contested else None  # Rail 3
+    if r.item_id in contested:  # Rail 3
+        return "skipped_contested"
+    # Rail 4 HEIR: another note went because this one holds, so nothing would be left of the two.
+    # A copy may still be folded into its original: there the words live on.
+    return "skipped_heir" if r.heir and r.action == "reject_noise" else None
 
 
 def _as_id(text: str | None) -> int | None:
@@ -209,11 +230,11 @@ def _as_id(text: str | None) -> int | None:
 
 
 def plan_run(cooling_days: int, counts: dict[str, int]) -> RunPlan:
-    """Apply rails 1-4 to the candidates; PARTITION them into a :class:`RunPlan`.
+    """Apply rails 1-5 to the candidates; PARTITION them into a :class:`RunPlan`.
 
     A row stopped by a rail is counted under the FIRST rail that stops it, in
-    order (cooling -> accessed -> contested, :func:`stopping_rail`), so the counters
-    PARTITION the candidates and can never double-count one row. At rail 4 each
+    order (cooling -> accessed -> contested -> heir, :func:`stopping_rail`), so the counters
+    PARTITION the candidates and can never double-count one row. At rail 5 each
     surviving ``reject_duplicate`` row splits six ways
     (:func:`kbcore.review_apply_dups.split_dups`, whose docstring holds the reasoning):
 
@@ -250,7 +271,7 @@ def plan_run(cooling_days: int, counts: dict[str, int]) -> RunPlan:
     for r in survivors:
         if r.action != "reject_duplicate":
             eligible.append(r)
-        elif r.qid in split.retarget:  # Rail 4 — retire onto the cluster canonical
+        elif r.qid in split.retarget:  # Rail 5 — retire onto the cluster canonical
             eligible.append(r._replace(dup_of=split.retarget[r.qid]))
         elif r.qid in split.winners:
             counts["skipped_cluster_winner"] += 1

@@ -625,7 +625,9 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    let old rows expire. All of it can be undone. Quiet expiry reopens a row if its note is still active and
    unverified and took a place in a result or prompt after the close. The report counts both sweeps separately,
    each with the same cap. Neither side of an open contradiction is retired this way, nor
-   the copy that one of them was folded into. The suggestions go first to items that the second judge found
+   the copy that one of them was folded into. A note that took the place of another one is not thrown out as noise, and
+   neither is the copy that it was folded into: the other one went because this one holds, and nothing would be left.
+   The suggestions go first to items that the second judge found
    unsupported (at most half of a batch), then to items that a session was shown, the latest first, then to the
    oldest. The model is told about the judge's doubt; nothing is hidden or rejected because of it.
    As possible duplicates it is shown items of the same project only, and no answer of the owner (§7.2).

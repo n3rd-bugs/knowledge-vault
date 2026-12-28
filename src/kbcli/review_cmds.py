@@ -178,7 +178,8 @@ def review_auto_apply(
         f"{counts['skipped_target_gone']} target gone, "
         f"{counts['skipped_unresolvable_target']} unresolvable, "
         f"{counts['skipped_cross_project']} cross-project, "
-        f"{counts['skipped_linked_alternative']} linked"
+        f"{counts['skipped_linked_alternative']} linked, "
+        f"{counts['skipped_heir']} in the place of another note"
     )
     typer.echo(
         f"cluster winners: {counts['skipped_cluster_winner']} "

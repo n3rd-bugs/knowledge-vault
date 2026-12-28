@@ -48,7 +48,7 @@ logger = logging.getLogger("kbcore.review_rejects")
 def _wall_blocked_qids() -> list[int]:
     """Open reject_duplicate rows tonight's run would count ``skipped_cross_project``.
 
-    EXACTLY the nightly plan's partition — ``candidates()`` then rails 1-3
+    EXACTLY the nightly plan's partition — ``candidates()`` then rails 1-4
     (``review_apply_rails.stopping_rail``, as in ``plan_run``) then the
     dup split — so this close and the run's ``skipped_cross_project`` counter
     can never disagree about which rows the wall blocks. A row still cooling

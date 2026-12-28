@@ -40,6 +40,7 @@ from kbcore.errors import InvalidOperation
 from kbcore.ingest import ingest
 from kbcore.items import log_access
 from kbcore.review import queue_review
+from kbcore.supersede import supersede
 
 runner = CliRunner()
 
@@ -250,6 +251,37 @@ def test_the_copy_that_carries_a_folded_side_is_never_retired(kb, action):
     assert counts == {**dict.fromkeys(review_apply_rails.COUNT_KEYS, 0), "skipped_contested": 1}
     assert _status(copy) == "active"
     assert review_moot.close_moot_contradictions() == 0 and _row(contra)[0] is False
+
+
+def test_a_note_that_took_the_place_of_another_one_is_not_thrown_out(kb):
+    """The other one went because this one holds. Nothing would be left of the two. A copy of it
+    may still be folded into its original, where the words live on."""
+    from kbcli.main import app
+
+    old = ingest("p", "note", "the port", "It listens on 8080.", uri="old")
+    heir = _unverified("fix")
+    other = ingest("p", "note", "ports", "An older text about ports.", uri="older")
+    supersede(old, new_item_id=heir[0], reason="changed")
+    _triage(heir[1], "reject_noise")
+    counts = review_apply.auto_apply_rejects()
+    assert counts == {**dict.fromkeys(review_apply_rails.COUNT_KEYS, 0), "skipped_heir": 1}
+    assert _status(heir[0]) == "active" and _row(heir[1])[0] is False
+    out = runner.invoke(app, ["review", "auto-apply", "--dry-run"]).output
+    assert "1 in the place of another note" in out
+
+    _triage(heir[1], "reject_duplicate", dup_of=other)
+    assert review_apply.auto_apply_rejects()["applied_duplicate"] == 1
+
+
+def test_nor_the_copy_that_it_was_folded_into(kb):
+    """Then the words of all three live on in that one."""
+    old = ingest("p", "note", "the port", "The API listens on 8080.", uri="old")
+    fix, copy = _unverified("fix")[0], _unverified("copy")
+    supersede(old, new_item_id=fix, reason="changed")
+    assert consolidation.mark_duplicate(fix, copy[0])
+    _triage(copy[1], "reject_noise")
+    assert review_apply.auto_apply_rejects()["skipped_heir"] == 1
+    assert _status(copy[0]) == "active"
 
 
 def test_the_wall_blocked_close_leaves_a_contested_row_open_too(kb):

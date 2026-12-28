@@ -642,7 +642,8 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
    name the items to ask in turn. One session has one vote per side, and its repeats are asked after all others.
    A contradiction is only resolved without the owner when the evidence is clearly one-sided on two nights in a row.
    A pair that would retire a verified item for an unverified one, or an item for a clearly older one, is held for the
-   owner and not judged again, unless the owner confirms the item to keep. The push counts newly held pairs and
+   owner and not judged again, unless the owner confirms the item to keep. So is every pair that would retire an item
+   that the owner brought back after something had taken it out. The push counts newly held pairs and
    gives the total with them. It names up to five pairs settled since the last report. The scan starts with the
    project after the last one it reached, so that each project gets its turn.
 6. Archive notes that have gone `KB_ARCHIVE_AFTER_DAYS` (180) without a change or a read, confirmed ones too.

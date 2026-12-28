@@ -18,9 +18,11 @@ from kbcore import (
     consolidation,
     db,
     evidence,
+    items,
     llm,
     principals,
     review,
+    review_apply,
     review_recency,
     review_restore,
     review_since,
@@ -31,6 +33,7 @@ from kbcore.config import settings
 from kbcore.consolidation import record_contradiction
 from kbcore.ingest import ingest
 from kbcore.items import get_item
+from kbcore.supersede import supersede
 from kbworker import consolidate, digest, evidence_step
 from kbworker.digest_recency_lines import auto_resolve_held_line
 
@@ -196,6 +199,40 @@ def test_an_item_confirmed_while_the_judge_reads_the_pair_is_kept(night, monkeyp
     assert evidence_step._TRUST_STATS["auto_resolve_verified_held"] == 1
 
 
+@pytest.mark.parametrize("how", ["restore", "archive --undo", "undo-auto"])
+def test_what_the_owner_brought_back_waits_for_them_in_every_pair(night, how):
+    """Their veto was only on the pair that had taken the note out. In another one, or beside the
+    note that took the place of the other, it was gone again two nights later."""
+    old, _new, qid = _pair("back", "unverified", "verified")
+    third = ingest("acme", "note", "third", "use mode 2", uri="z", trust="unverified")
+    if how == "restore":
+        supersede(old, new_item_id=third, reason=review_recency.AUTO_RESOLVE_REASON)
+        review_restore.restore_auto_resolved(old, apply=True)
+    elif how == "archive --undo":
+        items.archive_item(old)
+        items.unarchive_item(old)
+    else:
+        own = review.queue_review(old, "unverified_extraction", {})
+        said = {"action": "reject_noise", "reason": "r", "at": T0.isoformat()}
+        evidence.update_review_detail(own, {"triage": said, "auto_resolution": None})
+        evidence.update_review_detail(qid, {"suggested_resolution": None})
+        with db.transaction() as conn:
+            conn.execute("UPDATE review_queue SET resolved = true WHERE id = %s", (qid,))
+        assert review_apply.auto_apply_rejects()["applied_noise"] == 1
+        review_apply.undo_auto_applied(datetime.now(UTC) - timedelta(minutes=5))
+        review.dismiss(own)  # the last word on that row is another one now
+        with db.transaction() as conn:
+            conn.execute("UPDATE review_queue SET resolved = false WHERE id = %s", (qid,))
+    assert _status(old) == "active"
+    for _ in range(4):  # the other one is verified, so nothing else holds the pair
+        night()
+    assert _status(old) == "active" and _row(qid)[0] is False
+    hold = _row(qid)[1]["auto_resolve_hold"]
+    assert hold["reason"] == review_trust_guard.HOLD_BACK and hold["reason"].isascii()
+    corrected = get_item(supersede(old, new_body="use mode 3", reason="read again"))
+    assert not {"restored", "unarchived"} & corrected.meta.keys(), "another text, never gone"
+
+
 @pytest.mark.parametrize(
     ("old_trust", "retire", "why"),
     [
@@ -263,11 +300,11 @@ def test_the_review_page_says_that_a_pair_waits_for_the_owner(night, monkeypatch
     [
         (
             {"auto_resolve_verified_held_open": 3},
-            "auto-resolve held: 3 (would retire a verified item)",
+            "auto-resolve held: 3 (would retire a verified or restored item)",
         ),
         (
             {"auto_resolve_verified_held_open": 3, "auto_resolve_verified_held": 1},
-            "auto-resolve held: 3 (+1 tonight; would retire a verified item)",
+            "auto-resolve held: 3 (+1 tonight; would retire a verified or restored item)",
         ),
         (
             {
@@ -276,7 +313,8 @@ def test_the_review_page_says_that_a_pair_waits_for_the_owner(night, monkeypatch
                 "auto_resolve_verified_held_open": 3,
                 "auto_resolve_verified_held": 1,
             },
-            "auto-resolve held: 34 (+3 tonight; 31 would retire the newer item, 3 a verified one)",
+            "auto-resolve held: 34 (+3 tonight; 31 would retire the newer item, "
+            "3 a verified or restored one)",
         ),
         ({"auto_resolved_pairs": [[101, 99]]}, "auto-resolved: 1 (kept 101 over 99)"),
         (
@@ -313,7 +351,7 @@ def test_the_nightly_report_and_push_carry_both(whole_pass):
     assert counts["auto_resolved_pairs"] == [[won, lost]] and _status(held_old) == "active"
     assert (
         f"auto-resolved: 1 (kept {won} over {lost}); "
-        "auto-resolve held: 1 (+1 tonight; would retire a verified item)"
+        "auto-resolve held: 1 (+1 tonight; would retire a verified or restored item)"
     ) in digest.digest_lines(counts)
     report = get_item(counts["report_item_id"])
     assert report.meta["auto_resolved_pairs"] == [[won, lost]]

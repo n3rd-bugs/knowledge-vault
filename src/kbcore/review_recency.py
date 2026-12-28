@@ -42,7 +42,8 @@ into the refresh (the knob is the owner's policy, read at call time). An
 ``owner_restore`` hold (``kbcore.review_restore``) is an unconditional veto.
 
 TRUST GUARD (:mod:`kbcore.review_trust_guard`): a verified item is never retired for an
-unverified one; the row is held the same way (kind ``verified_retire``).
+unverified one, nor one that the owner brought back; the row is held the same way (kind
+``verified_retire``).
 
 PRECISION GATE (2026-10-25, :mod:`kbcore.review_judge_gate`): a retire that both guards
 let through is re-judged by the contradiction seat first; "no conflict"

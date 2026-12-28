@@ -85,10 +85,13 @@ def undo_auto_applied(
         expected = APPLIED_STATUS.get(str(prior.get("action")))
         with transaction() as conn:
             if expected is not None:
+                # The note itself says that the owner brought it back, as after `kb archive --undo`:
+                # the stamp of its row is lost when the row is closed another time.
+                back = Jsonb({"unarchived": {"at": at, "was": prior}})
                 conn.execute(
-                    "UPDATE items SET status = 'active', updated_at = now() "
-                    "WHERE id = %s AND status = %s",
-                    (item_id, expected),
+                    "UPDATE items SET status = 'active', updated_at = now(), "
+                    "meta = COALESCE(meta, '{}'::jsonb) || %s WHERE id = %s AND status = %s",
+                    (back, item_id, expected),
                 )
                 reopen_unmooted_in(conn, [item_id])  # its swept contradiction rows too
             conn.execute(

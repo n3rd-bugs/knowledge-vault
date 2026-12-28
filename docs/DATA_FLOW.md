@@ -194,7 +194,7 @@ contradiction pairs are judged (budget-fitted prompts) with a per-pair memory (n
 a verdict; no verdict = re-asked), starting each night behind the project the last scan
 reached; stable suggestions auto-resolve at streak 2 (one session
 = one vote per side, its repeats asked last; a verified item that would lose to an unverified
-one is held for the owner); summaries (what somebody read, or what changed a lot; verified ones stay), evidence, dedupe, doc-refresh
+one, or one that the owner brought back, is held for the owner); summaries (what somebody read, or what changed a lot; verified ones stay), evidence, dedupe, doc-refresh
 supersede, 30-day quiet expiry (capped at 500/night by default, `KB_REVIEW_EXPIRE_CAP`, oldest first; untriaged and
 reject-suggested rows never expire, nor those worth the owner's yes, and the batch is undoable), re-embed, then the eval sentinel
 and a report with all the counts. The **ntfy digest** to the owner is short after a good night.

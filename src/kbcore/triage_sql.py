@@ -135,6 +135,19 @@ def sql_closed_by_hand(detail: str = "rq.detail") -> str:
     )
 
 
+def sql_brought_back(item: str = "i") -> str:
+    """Whether the owner took back that the item had gone: `kb review restore`, `kb archive --undo`
+    or `kb review undo-auto`. The last one left its mark only on the row that asks about the note
+    before 29 December 2026. The undo of a quiet expiry leaves the same mark on another kind of
+    row, and there no note had gone."""
+    return (
+        f"(COALESCE({item}.meta, '{{}}'::jsonb) ?| ARRAY['restored', 'unarchived'] OR EXISTS ("
+        f"SELECT 1 FROM review_queue own WHERE own.item_id = {item}.id "
+        "AND own.reason = 'unverified_extraction' AND own.detail->'auto_resolution' ? 'undone_at' "
+        "AND own.detail->'auto_resolution'->>'kind' = 'auto_applied_reject'))"
+    )
+
+
 def sql_verdict_applied(detail: str = "rq.detail", status: str = "i.status") -> str:
     """Null-safe "the item is in the state that this row's auto-apply stamp leaves behind"
     (``review_apply_rails.APPLIED_STATUS``), and nobody has undone it."""

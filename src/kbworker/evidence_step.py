@@ -140,9 +140,9 @@ def _evidence(
     forever). A stable suggestion kbcore holds tonight counts in
     ``_EVIDENCE_STATS`` instead of ``auto_resolved``.
 
-    TRUST GUARD: a verified item is never retired for an unverified one; such a row is
-    held and skipped the same way (``_TRUST_STATS``), until the owner decides it or
-    confirms the item to keep.
+    TRUST GUARD: a verified item is never retired for an unverified one, nor one that the
+    owner brought back; such a row is held and skipped the same way (``_TRUST_STATS``), until
+    the owner decides it or, in the first case, confirms the item to keep.
 
     PRECISION GATE (2026-10-25): with ``kb_auto_resolve_judge_gate`` on, kbcore
     re-judges each stable suggestion (strict three-state parse) before retiring; a

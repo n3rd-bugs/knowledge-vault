@@ -53,8 +53,9 @@ def replaced_line(counts: Mapping[str, Any]) -> str | None:
 def auto_resolve_held_line(counts: Mapping[str, Any]) -> str | None:
     """``auto-resolve held: N (would retire the newer item)``, with ``+M tonight``
     when this run held new pairs — the open contradiction pairs awaiting the
-    owner because evidence alone would have retired the NEWER observation, or a
-    verified item for an unverified one. The pairs it did resolve lead the line."""
+    owner because evidence alone would have retired the NEWER observation, a verified
+    item for an unverified one, or one that the owner had brought back (counted with the
+    verified ones). The pairs it did resolve lead the line."""
     newer, verified = (
         max(_count(counts, f"{key}_open"), _count(counts, key))
         for key in ("auto_resolve_held", "auto_resolve_verified_held")
@@ -62,9 +63,9 @@ def auto_resolve_held_line(counts: Mapping[str, Any]) -> str | None:
     tonight = _count(counts, "auto_resolve_held") + _count(counts, "auto_resolve_verified_held")
     parts = [_resolved(counts)]
     if newer or verified:
-        what = f"would retire {'a verified' if verified else 'the newer'} item"
+        what = f"would retire {'a verified or restored' if verified else 'the newer'} item"
         if newer and verified:
-            what = f"{newer} would retire the newer item, {verified} a verified one"
+            what = f"{newer} would retire the newer item, {verified} a verified or restored one"
         new = f"+{tonight} tonight; " if tonight else ""
         parts.append(f"auto-resolve held: {newer + verified} ({new}{what})")
     return "; ".join(p for p in parts if p) or None

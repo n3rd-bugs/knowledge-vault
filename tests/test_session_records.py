@@ -21,6 +21,7 @@ from kbcore.session_records import (
     SILENT_MAX_CHARS,
     Answered,
     answered,
+    chars_with_words,
     records,
     speaker,
 )
@@ -561,6 +562,52 @@ def test_one_machine_with_a_new_format_is_an_alert_whatever_else_the_night_read(
         "ALERT: almost no words in 0.2 MB of sessions: has the format of Claude Code's "
         "transcripts changed? (kbcore.session_records)"
     ]
+
+
+def _about_requests(chars: int) -> str:
+    """What Claude Code writes about its own requests, a megabyte of it when a chat is copied."""
+    kinds = ("api-request-blob", "api-request", "api-request-shape", "api-request-route")
+    kinds += ("call-started", "data-flow-records", "cost-state")
+    repeated = {"role": "user", "content": [{"type": "text", "text": "x" * (chars // len(kinds))}]}
+    return jsonl(*[{"type": kind, "message": repeated} for kind in kinds])
+
+
+def test_the_records_about_requests_hold_no_words_that_could_be_missing(kb, reads):
+    """30 December 2026: three pieces with a few words each beside such records were an alert,
+    although every word was found. In a piece without any they must not pass for lost words."""
+    said = jsonl(user("account switched"))
+    _queue(said + _about_requests(900_000), "session:copy")
+    alone = _queue(_about_requests(800_000), "session:no-word")
+    consolidate._drain_ingest_queue()
+    assert reads == ["account switched"] and _row(alone)[0] == "extracted"
+    stats = consolidate._COHORT_STATS
+    assert stats["transcripts"]["silent_chars"] == 0 and stats["transcripts"]["raw_chars"] > 1.6e6
+    assert digest_health_lines.health_alert_lines(stats) == []
+    assert chars_with_words(said + _about_requests(900_000)) < len(said) + 20
+
+
+def test_a_kind_of_record_that_nobody_knows_can_hold_the_words(kb, reads):
+    """Then the reader looks in the wrong place, and only the alert says so."""
+    for n in range(2):
+        text = {"type": "text", "text": f"{n}" * 600_000}
+        moved = {"type": "api-turn", "message": {"content": [text]}}
+        _queue(jsonl(user(f"account switched {n}"), moved), "session:new")
+    consolidate._drain_ingest_queue()
+    (line,) = digest_health_lines.health_alert_lines(consolidate._COHORT_STATS)
+    assert line.startswith("ALERT: almost no words in 1.2 MB")
+
+
+def test_the_beginning_of_a_copied_chat_is_no_alert(kb, reads):
+    """Lists of tools and rules, thinking and the first steps: 70 to 230 KB around two sentences
+    in three real copies, which is under the share that was measured on large pieces."""
+    for n in range(3):
+        lists = {"type": "attachment", "attachment": {"type": "deferred_tools_delta"}}
+        lists["attachment"]["addedLines"] = [f"tool {n} " + "x" * 90] * 1200
+        _queue(jsonl(user(f"account switched {n}"), lists, assistant("Yes.")), f"session:copy-{n}")
+    consolidate._drain_ingest_queue()
+    seen = consolidate._COHORT_STATS["transcripts"]
+    assert seen["text_chars"] < 0.001 * seen["raw_chars"] and seen["silent_chars"] == 0
+    assert digest_health_lines.health_alert_lines(consolidate._COHORT_STATS) == []
 
 
 @pytest.mark.parametrize(

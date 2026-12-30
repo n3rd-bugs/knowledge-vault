@@ -32,7 +32,24 @@ from kbcore.config import settings
 #: weeks, the largest 6 KB). In a larger one the words are there and this module missed them.
 SILENT_MAX_CHARS = 100_000
 #: Of every real piece over 1 MB at least 0.3 percent was words. Under this it counts as silent.
+#: A smaller one only without any word: the copy of a chat begins with 100 to 200 KB of lists,
+#: thinking and first steps around two short sentences.
 FEW_WORDS = 0.001
+FEW_WORDS_FROM = 1_000_000
+#: What Claude Code writes down about its own requests to the model, since December 2026. It
+#: repeats what stands in the records of the talk, and is a quarter of all new text.
+_REQUESTS = re.compile(
+    r'^\{"type":"(?:api-request(?:-[a-z]+)*|call-started|data-flow-records|cost-state)"[^\n]*\n?',
+    re.MULTILINE,
+)
+
+
+def chars_with_words(raw: str) -> int:
+    """How large the part of a transcript is in which words can stand. A copy of a chat (/fork, a
+    switch of accounts) begins with a megabyte about its first request and a few words. Any kind
+    of record that is not known here counts: the words may have moved there."""
+    return len(raw) - sum(m.end() - m.start() for m in _REQUESTS.finditer(raw))
+
 
 #: What arrives while a session works: a message (typed, or from another session) or the report
 #: of a background task. Other modes are commands for the program itself.

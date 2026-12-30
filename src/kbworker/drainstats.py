@@ -15,7 +15,7 @@ from typing import Any
 
 from kbcore import ingest_queue, llm, llm_items
 from kbcore.config import settings
-from kbcore.session_records import FEW_WORDS, SILENT_MAX_CHARS
+from kbcore.session_records import FEW_WORDS, FEW_WORDS_FROM, SILENT_MAX_CHARS
 from kbworker import ensemble
 
 logger = logging.getLogger("kbworker.consolidate")
@@ -113,6 +113,7 @@ def note_transcript(
     whole_chars: int | None = None,
     *,
     copied_chars: int = 0,
+    chars_with_words: int | None = None,
 ) -> None:
     """Add one piece of a session to ``transcripts``: how much of the night's transcripts was
     words, and how much came in pieces with next to none (``silent_chars``; the push warns of
@@ -122,6 +123,8 @@ def note_transcript(
 
     ``whole_chars`` counts the words before the program's own sentences were left out. A piece
     that held only those is not silent: they were found where they always stand.
+    ``chars_with_words`` is the part of the piece in which words can stand
+    (:func:`kbcore.session_records.chars_with_words`), and only that is held against them.
 
     ONE nested value on purpose: a plain number would become a line in the body of the
     report, and that body is searched (kbcore.report_meta).
@@ -134,9 +137,10 @@ def note_transcript(
     seen["text_chars"] += text_chars
     if copied_chars:
         seen["copied_chars"] = seen.get("copied_chars", 0) + copied_chars
-    if said < raw_chars * FEW_WORDS:
-        seen["silent_chars"] += raw_chars
-    if not text_chars and (said or raw_chars <= SILENT_MAX_CHARS):
+    size = raw_chars if chars_with_words is None else chars_with_words
+    if said < size * FEW_WORDS and (not said or size > FEW_WORDS_FROM):
+        seen["silent_chars"] += size
+    if not text_chars and (said or size <= SILENT_MAX_CHARS):
         seen["unread_rows"] += rows
 
 

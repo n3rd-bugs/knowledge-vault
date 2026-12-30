@@ -145,11 +145,13 @@ the session was working: a typed message, an agent's report, a message from anot
 the questions and answers of a dialog. Measured over two weeks: 60 % of the words are summaries
 after a compaction, 13 % messages between sessions, 13 % what Claude answered, 11 % agents'
 reports. Of a task notification only an agent's report is read; a command that ended, or a line
-that a watched command printed, is tool output. A few pieces a week hold no words at all, none over
-6 KB: they are closed without a model and marked (`closed_unread`), so that `requeue_extracted` can
+that a watched command printed, is tool output. A few pieces a week hold no words at all: they are
+closed without a model and marked (`closed_unread`), so that `requeue_extracted` can
 bring back exactly these. The format is Claude Code's own and can change with any update, so a
 piece over 100 KB without a word fails like one that cannot be read, and a night with more than
-0.2 MB in pieces of under 0.1 % words is an ALERT (in three weeks: 35 KB in all).
+0.2 MB in such pieces, or in pieces of over 1 MB with under 0.1 % words, is an ALERT. What Claude
+Code writes down about its own requests (`api-request-blob` and the like, since December 2026 a
+quarter to a third of all new text) is left out of these sizes, because it repeats the talk.
 
 With `KB_PROGRAM_TEXT` (off by default) the models do not read what Claude Code itself puts around
 those words (`kbcore.program_text`): the tags around a message of another session or of an agent,

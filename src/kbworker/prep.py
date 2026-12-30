@@ -16,7 +16,7 @@ from typing import Any
 from kbcore import ingest_queue, session_copies
 from kbcore.config import settings
 from kbcore.errors import InvalidOperation
-from kbcore.session_records import FEW_WORDS, SILENT_MAX_CHARS
+from kbcore.session_records import FEW_WORDS, SILENT_MAX_CHARS, chars_with_words
 from kbworker import capacity_stats, sessions
 from kbworker.cohort import _COHORT_STATS, _fail_group
 from kbworker.drainstats import note_transcript
@@ -114,14 +114,16 @@ def group_windows(
     text = whole = sessions.assemble_text(
         raw, row["kind"], transcript=transcript, cut=cut, times=times
     )
+    size = chars_with_words(raw) if for_drain and transcript else len(raw)
     if for_drain:
-        if cut and len(text) < len(raw) * FEW_WORDS:
+        if cut and len(text) < size * FEW_WORDS:
             # Is it silent, or were nearly all of its words the program's own sentences?
             whole = sessions.assemble_text(raw, row["kind"], transcript=transcript, cut=False)
         if transcript:
-            note_transcript(len(raw), len(text), len(rows), len(whole), copied_chars=copied)
+            of = {"copied_chars": copied, "chars_with_words": size}
+            note_transcript(len(raw), len(text), len(rows), len(whole), **of)
     if not text.strip():
-        if for_drain and len(raw) > SILENT_MAX_CHARS and not whole.strip():
+        if for_drain and size > SILENT_MAX_CHARS and not whole.strip():
             size = len(raw) / 1e6
             raise InvalidOperation(
                 f"no words in {size:.1f} MB of transcript: has its format changed?"

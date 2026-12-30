@@ -38,7 +38,7 @@ from kbcore.quote_modality import is_aspirational
 from kbcore.quote_repair import find_span
 from kbcore.review import queue_review_in
 from kbcore.scrub import scrub
-from kbcore.session_records import SILENT_MAX_CHARS
+from kbcore.session_records import SILENT_MAX_CHARS, chars_with_words
 from kbcore.unicode_safe import clean
 
 if TYPE_CHECKING:  # kbworker.judging imports kbcore only — no runtime cycle either way
@@ -110,7 +110,8 @@ def ingest_session(
         times = WindowTimes()
         transcript_text = assemble_transcript(chunk, times=times)
         if not transcript_text.strip():
-            if len(chunk) > SILENT_MAX_CHARS and not assemble_transcript(chunk, cut=False).strip():
+            size = chars_with_words(chunk.decode("utf-8", "replace"))
+            if size > SILENT_MAX_CHARS and not assemble_transcript(chunk, cut=False).strip():
                 # The words are there, only not where they used to be: do not step over them.
                 size = len(chunk) / 1e6
                 raise InvalidOperation(

@@ -104,9 +104,11 @@ def save_window_checkpoint(
     ``ids`` are all rows of the group. A window that landed starts their ``attempts`` and
     ``deferrals`` again, so both caps count nights in a row WITHOUT a step forward. Otherwise
     three bad replies on three nights, each to another text, give up a session with most of it
-    unread. A text that nobody can read still ends it: what stands before it is banked in this
-    same transaction, so every later night begins with it and lands nothing. A row that was
-    given up stays so.
+    unread. A text that nobody can read still ends it: all the others are read and banked before
+    the group fails, so every later night has only that one and lands nothing. A row that was
+    given up stays so. The others wait again as one group: those that had failed the night
+    before are 'pending' like the ones that joined since, or a run that is cut off here would
+    leave the second run of the same day only the new ones, cut from another place.
 
     ``cut``: the windows were read without the program's own sentences (``KB_PROGRAM_TEXT``),
     and the rest of the group is read in the same form (:mod:`kbworker.prep`).
@@ -132,8 +134,10 @@ def save_window_checkpoint(
             {"patch": Jsonb({CHECKPOINT_KEY: payload}), "id": queue_id},
         )
         conn.execute(
-            "UPDATE ingest_queue SET attempts = 0, deferrals = 0 "
-            "WHERE id = ANY(%s) AND attempts < %s AND (attempts > 0 OR deferrals > 0)",
+            "UPDATE ingest_queue SET attempts = 0, deferrals = 0, "
+            "status = CASE WHEN status = 'failed' THEN 'pending' ELSE status END "
+            "WHERE id = ANY(%s) AND attempts < %s "
+            "AND (attempts > 0 OR deferrals > 0 OR status = 'failed')",
             (list(ids), MAX_ATTEMPTS),
         )
 

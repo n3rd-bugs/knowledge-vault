@@ -259,15 +259,120 @@ def test_a_drained_group_is_not_re_drained(kb, big_row, monkeypatch):
     assert consolidate._drain_ingest_queue() == (0, 0)
 
 
-def test_a_failing_window_fails_the_WHOLE_group_and_skips_the_rest(kb, big_row, monkeypatch):
-    """Group-wide failure semantics survive the split: the next run re-extracts
-    the whole session rather than stitching it together from two nights."""
+def _yesterday(qid: int) -> None:
+    """The calendar turns: a content-failed row is not drainable again until the civil day does
+    (the per-DAY attempt budget, review #4 — pinned in tests/test_drain_refill.py)."""
+    with transaction() as conn:
+        conn.execute(
+            "UPDATE ingest_queue SET processed_at = processed_at - interval '1 day' WHERE id = %s",
+            (qid,),
+        )
+
+
+@pytest.fixture()
+def one_bad_window(kb, monkeypatch):
+    """``one_bad_window(place)`` queues a session of several windows, all with their own text, of
+    which nobody can read the one at ``place``. Returns its row, all windows and what is read."""
+    monkeypatch.setattr(consolidate, "should_stop", lambda: None)
+    monkeypatch.setattr(settings, "kb_tail_reserve_minutes", 0)
+
+    def queue(place: int) -> tuple[int, list[str], list[str]]:
+        text = "".join(f"User: what is step {i}\nAssistant: it opens {i}\n" for i in range(4000))
+        qid = ingest_queue.enqueue("qbad", text, kind="session", source_uri="session:big").id
+        windows = [job["text"] for job in consolidate._assemble_jobs(ingest_queue.pending_groups())]
+        assert len(set(windows)) == len(windows) > 4, "setup: each window has a text of its own"
+        bad, read = windows[place], []
+
+        def extract(text, project, uri, **kw):
+            read.append(text)
+            if text == bad:
+                raise ExtractionFailed("unparseable model output")
+            return 1, 0
+
+        monkeypatch.setattr(sessions, "extract_and_ingest", extract)
+        return qid, windows, read
+
+    return queue
+
+
+@pytest.mark.parametrize("place", [0, 2, -1])
+def test_a_window_that_nobody_can_read_does_not_stop_the_others(one_bad_window, place):
+    """December 2026: the models fell into a loop on one window of a session. It failed the
+    session on three nights before any other window was read, and then 28 of 44 were given up."""
+    from kbworker import digest, digest_short
+
+    qid, windows, read = one_bad_window(place)
+    drained, saved = consolidate._drain_ingest_queue()
+    assert read == windows and (drained, saved) == (0, len(windows) - 1)
+    assert _status(qid)[0] == "failed", "it is not read to its end"
+
+    for _night in range(ingest_queue.MAX_ATTEMPTS - 1):
+        assert consolidate._COHORT_STATS["attempts_cap_retirements"] == 0
+        read.clear()
+        _yesterday(qid)
+        assert consolidate._drain_ingest_queue() == (0, 0)
+        assert read == [windows[place]], "the others are banked"
+    stats = consolidate._COHORT_STATS
+    assert (stats["content_failures"], stats["attempts_cap_retirements"]) == (1, 1)
+    assert stats["cohort_windows_unreadable"] == 1
+    given_up = f"qbad::session:big (1 of {len(windows)} windows not read)"
+    assert f"drain: 1 group(s) retired at attempts cap: {given_up}" in digest.digest_lines(stats)
+    assert (
+        f"Needs you: the KB gave up on 1 session after several tries: {given_up}"
+        in digest_short.short_lines(stats)
+    )
+    _yesterday(qid)
+    assert consolidate._drain_ingest_queue() == (0, 0), "and it is not offered again"
+
+
+def test_a_window_that_can_be_read_after_all_ends_the_session(one_bad_window, monkeypatch):
+    qid, windows, read = one_bad_window(1)
+    consolidate._drain_ingest_queue()
+    _yesterday(qid)
+    monkeypatch.setattr(sessions, "extract_and_ingest", lambda *a, **k: (1, 0))
+    assert consolidate._drain_ingest_queue() == (1, 1)
+    assert _status(qid) == ("extracted", len(windows), 0), "the totals of both nights"
+
+
+def test_without_the_memory_of_windows_the_first_failure_ends_the_night(
+    one_bad_window, monkeypatch
+):
+    """Every other window would be read again on each of the three nights."""
+    monkeypatch.setattr(settings, "kb_drain_window_checkpoint", False)
+    qid, windows, read = one_bad_window(1)
+    consolidate._drain_ingest_queue()
+    assert read == windows[:2] and _status(qid)[0] == "failed"
+
+
+def test_an_outage_behind_a_bad_window_puts_the_session_off(one_bad_window, monkeypatch):
+    """It is waiting then, not failed, and the next night goes on where this one stopped."""
+    qid, windows, read = one_bad_window(0)
+    extract = sessions.extract_and_ingest
+
+    def then_nobody_answers(text, *args, **kw):
+        if text == windows[2]:
+            raise ExtractorUnavailable("ollama restarting")
+        return extract(text, *args, **kw)
+
+    monkeypatch.setattr(sessions, "extract_and_ingest", then_nobody_answers)
+    consolidate._drain_ingest_queue()
+    assert read == windows[:2] and _status(qid)[0] == "pending"
+    stats = consolidate._COHORT_STATS
+    assert (stats["cohort_windows_unreadable"], stats["content_failures"]) == (1, 0)
+    monkeypatch.setattr(sessions, "extract_and_ingest", extract)
+    read.clear()
+    consolidate._drain_ingest_queue()
+    assert read == [windows[0], *windows[2:]] and _status(qid)[0] == "failed"
+
+
+def test_any_other_error_fails_the_whole_group_and_skips_the_rest(kb, big_row, monkeypatch):
+    """Nobody knows what it means for the windows behind it, so they wait for the next night."""
     calls: list[str] = []
 
     def fake(text, project, uri, **kw):
         calls.append(text)
         if len(calls) == 2:
-            raise ExtractionFailed("unparseable model output")
+            raise RuntimeError("the disk is full")
         return 1, 0
 
     monkeypatch.setattr(sessions, "extract_and_ingest", fake)
@@ -275,17 +380,9 @@ def test_a_failing_window_fails_the_WHOLE_group_and_skips_the_rest(kb, big_row, 
 
     assert len(calls) == 2, "windows kept extracting after the group had already failed"
     assert _status(big_row)[0] == "failed", "the whole group was not failed by its bad window"
-    # The calendar turns: a content-failed row is not drainable again until the
-    # civil day does (the per-DAY attempt budget, review #4 — pinned in
-    # tests/test_drain_refill.py). Backdate the failure stamp to assert the
-    # group is retryable TOMORROW, not retired.
-    with transaction() as conn:
-        conn.execute(
-            "UPDATE ingest_queue SET processed_at = processed_at - interval '1 day' WHERE id = %s",
-            (big_row,),
-        )
+    _yesterday(big_row)
     assert any(r["id"] == big_row for g in ingest_queue.pending_groups() for r in g["rows"]), (
-        "one content failure retired the group instead of spending one attempt"
+        "one failure retired the group instead of spending one attempt"
     )
 
 
@@ -320,7 +417,7 @@ def test_the_models_never_read_the_later_cohorts_of_a_failed_group(kb, monkeypat
 
     def fake(text, project, uri, **kw):
         if uri == "session:big":
-            raise ExtractionFailed("unparseable model output")
+            raise RuntimeError("the disk is full")
         return 1, 0
 
     monkeypatch.setattr(sessions, "extract_and_ingest", fake)
@@ -435,7 +532,7 @@ def test_a_session_that_fails_in_its_turn_gets_no_other(three_sessions, monkeypa
     def extract(text, project, uri, **kw):
         read.append(uri.removeprefix("session:"))
         if read[-1] == "long":
-            raise ExtractionFailed("unparseable model output")
+            raise RuntimeError("the disk is full")
         return 1, 0
 
     monkeypatch.setattr(sessions, "extract_and_ingest", extract)
@@ -469,13 +566,17 @@ def test_one_window_alone_is_judged_by_what_the_run_saw_before(monkeypatch):
         return verdict
 
     assert alive({}) is False, "the first window of a run proves nothing"
-    assert alive({primary: []}, {"another": []}) is True
+    looped = cohort.ensemble.Replies({"another": []}, unusable=[primary])
+    assert alive({primary: []}, looped, {"another": []}) is True
     assert alive({}) is True, "it answered a moment ago: this text is the problem"
     assert alive({}, {"another": []}) is False, "several without its reply: it is gone"
+    assert alive({}, looped) is True, "it did answer, and these may be what is left of a session"
+    assert alive({}, looped, {}, looped) is False, "nothing usable for a whole cohort: broken"
     assert alive({}) is False
     assert alive({primary: []}) is True, "and it is back"
-    assert consolidate._COHORT_STATS["cohort_jobs"] == 8
-    assert consolidate._COHORT_STATS["cohort_jobs_read"] == 4, "read by any model at all"
+    assert consolidate._COHORT_STATS["cohort_jobs"] == 15
+    assert consolidate._COHORT_STATS["cohort_jobs_read"] == 8, "read by any model at all"
+    assert consolidate._COHORT_STATS["cohort_jobs_without_primary"] == 2, "not in an outage"
 
 
 def test_only_open_windows_count_as_deferred_and_reach_the_tail_reserve(kb, monkeypatch):
@@ -507,7 +608,7 @@ def test_only_open_windows_count_as_deferred_and_reach_the_tail_reserve(kb, monk
     monkeypatch.setattr(consolidate, "should_stop", lambda: None)
 
     def fake(text, project, uri, **kw):
-        raise ExtractionFailed("unparseable model output")
+        raise RuntimeError("the disk is full")
 
     monkeypatch.setattr(sessions, "extract_and_ingest", fake)
     consolidate._drain_ingest_queue()

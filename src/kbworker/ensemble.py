@@ -45,11 +45,12 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from kbcore import embed, llm
 from kbcore.config import settings
-from kbcore.errors import ExtractionFailed, ExtractorUnavailable
+from kbcore.errors import ExtractionFailed, ExtractorUnavailable, UnusableReply
 from kbworker.judging import EnsemblePlan, Judgement, judge_cohort
 from kbworker.sessions import MAX_GATE_REASONS, gate_quotes
 
@@ -95,6 +96,26 @@ def record_shadow(report: dict[str, Any], v1_saved: int) -> None:
         would,
         v1_saved,
     )
+
+
+class Replies(dict[str, list[dict[str, Any]]]):
+    """What each model found in one text of a cohort.
+
+    ``unusable`` names the models that did answer it with nothing that can be used
+    (:class:`kbcore.errors.UnusableReply`). Waiting for a better reply is no use. A model that
+    was away while it was asked is not in it: that can be over tomorrow.
+    """
+
+    def __init__(self, *args: Any, unusable: Iterable[str] = ()) -> None:
+        super().__init__(*args)
+        self.unusable = set(unusable)
+
+
+def only_others_read(replies: Mapping[str, Any]) -> bool:
+    """Whether the primary could make nothing of a text that another model did read."""
+    primary = settings.kb_extract_model
+    lost = primary not in replies and primary in getattr(replies, "unusable", ())
+    return bool(replies) and lost
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -182,7 +203,7 @@ def _representative(members: list[dict[str, Any]], primary: str) -> dict[str, An
     return min(members, key=key)
 
 
-def prefetch_extractions(texts: list[str]) -> list[dict[str, list[dict[str, Any]]]]:
+def prefetch_extractions(texts: list[str]) -> list[Replies]:
     """Run every configured extractor across a COHORT, model by model.
 
     Returns one ``{model: items}`` per input text, in order. The ordering is the
@@ -195,7 +216,8 @@ def prefetch_extractions(texts: list[str]) -> list[dict[str, list[dict[str, Any]
     recording it never did) — the same "skip the extra, never abort the run" rule
     the per-row path uses per model. The primary is NOT special-cased here;
     :func:`plan_ensemble` classifies a missing primary per text instead: content
-    (ExtractionFailed) when the same prefetch shows the primary alive on another
+    (ExtractionFailed, or the others' output if the primary's reply was unusable) when the
+    same prefetch shows the primary alive on another
     text, outage (ExtractorUnavailable) when it is absent cohort-wide — so one
     bad cohort cannot mask a dead primary (that claim used to be made here and
     was FALSE: a dead primary produced a silently primary-less report with no
@@ -205,13 +227,15 @@ def prefetch_extractions(texts: list[str]) -> list[dict[str, list[dict[str, Any]
     primary = settings.kb_extract_model
     extras = list(dict.fromkeys(m for m in settings.extract_ensemble if m != primary))
     ka = settings.kb_drain_phase_keep_alive
-    out: list[dict[str, list[dict[str, Any]]]] = [{} for _ in texts]
+    out = [Replies() for _ in texts]
     for model in [primary, *extras]:
         for i, text in enumerate(texts):
             try:
                 out[i][model] = llm.extract_items(text, model=model, keep_alive=ka)
             except (ExtractorUnavailable, ExtractionFailed) as e:
                 logger.warning("cohort extractor %s failed on item %d: %s", model, i, e)
+                if isinstance(e, UnusableReply):
+                    out[i].unusable.add(model)
     return out
 
 
@@ -240,6 +264,9 @@ def plan_ensemble(
     :func:`prefetch_extractions`) — and WHICH error it raises is the drain's
     whole defer-vs-fail taxonomy, split by ``primary_alive_elsewhere`` (the
     caller's cohort-wide knowledge this per-text function cannot derive itself).
+    A primary that is alive and gave nothing usable for THIS text is no case for an error
+    while another model read it (:func:`only_others_read`): the report then names it in
+    ``extractor_errors``.
     """
     primary = settings.kb_extract_model
     extras = list(dict.fromkeys(m for m in settings.extract_ensemble if m != primary))
@@ -249,21 +276,23 @@ def plan_ensemble(
     # (prefetch_extractions) instead of once per job. With one model slot on the
     # card every switch is a full load, so that is the difference between ~3
     # extractor loads per row and ~3 per cohort.
-    if pre_extracted is not None and primary not in pre_extracted:
-        if primary_alive_elsewhere:
-            # The SAME prefetch produced primary output for another text, so the
-            # extractor is provably alive and THIS text is what it cannot process
-            # (a per-window ReadTimeout / poison window — exactly what kbcore.llm
-            # already calls ExtractionFailed per row). Raising Unavailable here
-            # laundered that into the drain's CONNECTIVITY branch: the WHOLE
-            # group deferred nightly with no attempts burned — checkpoint pinned,
-            # ~1 GPU-h/night of zero yield — while deferrals ticked toward a
-            # silent terminal escalation (review #3 P1, KB 19663).
-            raise ExtractionFailed(
-                f"cohort prefetch has no output from the primary extractor "
-                f"{primary!r} for this text although it extracted other texts in "
-                f"the same cohort — content-deterministic, attempts-bounded"
-            )
+    lost = pre_extracted is not None and primary not in pre_extracted
+    others = lost and primary_alive_elsewhere and only_others_read(pre_extracted)
+    if lost and primary_alive_elsewhere and not others:
+        # The SAME prefetch produced primary output for another text, so the
+        # extractor is provably alive and THIS text is what it cannot process
+        # (a per-window ReadTimeout / poison window — exactly what kbcore.llm
+        # already calls ExtractionFailed per row). Raising Unavailable here
+        # laundered that into the drain's CONNECTIVITY branch: the WHOLE
+        # group deferred nightly with no attempts burned — checkpoint pinned,
+        # ~1 GPU-h/night of zero yield — while deferrals ticked toward a
+        # silent terminal escalation (review #3 P1, KB 19663).
+        raise ExtractionFailed(
+            f"cohort prefetch has no output from the primary extractor "
+            f"{primary!r} for this text although it extracted other texts in "
+            f"the same cohort — content-deterministic, attempts-bounded"
+        )
+    if lost and not primary_alive_elsewhere:
         # Absent COHORT-WIDE — the primary truly died: without this the job would
         # run on extras only, reporting no extractor errors, no primary items and
         # no corroboration — every extra item becoming a fail-closed singleton
@@ -273,6 +302,11 @@ def plan_ensemble(
             f"cohort prefetch produced no output for the primary extractor {primary!r}"
         )
     per_model, failed = _extract_all(text, primary, extras, pre=pre_extracted)
+    if others:
+        # Their notes count: what two of them found, and what one found if the primary, as its
+        # judge, sees it in the text. A session of 97 MB was given up in December 2026 because
+        # the primary fell into a loop on one window, while the answers of both others lay there.
+        failed.append(primary)
 
     # Quote-gate per model; the union of USABLE items feeds clustering,
     # primary first so its items seed clusters and win ties.

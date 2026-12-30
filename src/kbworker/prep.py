@@ -199,6 +199,7 @@ def _assemble_jobs(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 # restores its yield, so the group still flips exactly once, when
                 # the last OUTSTANDING window lands.
                 "left": len(windows) - len(resumed),
+                "windows": len(windows),
                 "saved": saved,
                 "rejected": rejected,
                 "done": False,

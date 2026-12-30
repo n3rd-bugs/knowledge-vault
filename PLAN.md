@@ -614,9 +614,12 @@ One run at a time (advisory lock). A step that fails does not stop the others; t
 1. Read the queue. The session that has waited longest comes first, counted from its last turn, or from its arrival
    if it had none. A session is read in windows filled to the token limit, at most 30 before every other one had its
    turn. One that is cut off part way keeps its finished windows, by a hash of their text: the next night reads only
-   the others, also when the session grew. After a failed window the session's later windows wait too. After three
-   such nights with no window read in between the session is given up, and the push names it, also when
-   only part of it was given up.
+   the others, also when the session grew. When the main model answers a window with nothing that can be used, the
+   notes of the other models count: what two of them found, and what one found if the main model sees it in the text.
+   When it has nothing better for a whole cohort, it is broken, and the texts wait. A window that cannot be read is
+   left out, the rest of the session is read, and the next night has only that one left. After three
+   nights with no window read in between the session is given up, and the push names it with the number of windows
+   that were not read, also when only part of it was given up.
    When the model server takes requests and answers none, not even one for a single word, reading ends for the night.
    When only an extra model does so, the queue is read without it, and the push names it. A server that is away is
    waited for, ten minutes in all; then reading ends too (`llm_silence.py`).
@@ -917,13 +920,13 @@ reading that fails changes nothing about the backup; the last one stays, with it
 
 A broken night does not look like a quiet one: the morning push goes out as a high-priority `KB ALERT`, with one
 line each, when a step failed, when a model did not answer (windows not read, triage stopped, an extra model left out),
-when ten or more text windows gave hardly a note that was not there before (a session read twice), and when the search
-test did not run, or ran and could not be compared. That line names a mistake in the test file by the number of the
-case, and of any other error only the class, because its text may quote a private test question; a missing test file
-counts only if the test ran in the last 30 days. Triage counts as failed when at least three rows raised an unexpected
-error and no other row got an answer. The steps that gather evidence and replace old document revisions count
-as failed when they tried at least one pair and every pair failed. The weekly push says beside its trend when
-the newest night has no completed search test.
+when only the other models could read ten or more windows, when as many gave hardly a note that was not there before (a
+session read twice), and when the search test did not run, or ran and could not be compared. That line names a mistake
+in the test file by the number of the case, and of any other error only the class, because its text may quote a private
+test question; a missing test file counts only if the test ran in the last 30 days. Triage counts as failed when at
+least three rows raised an unexpected error and no other row got an answer. The steps that gather evidence and replace
+old document revisions count as failed when they tried at least one pair and every pair failed. The weekly push says
+beside its trend when the newest night has no completed search test.
 The alarm puts failures and losses first, then what only the owner can settle, then warnings and counts.
 It stops at 20 lines.
 

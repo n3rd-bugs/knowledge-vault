@@ -56,6 +56,8 @@ def health_alert_lines(counts: Mapping[str, Any]) -> list[str]:
         lines.append(f"ALERT: no answer from {names} (the queue was read with the other models)")
     if silent := _transcripts_line(counts):
         lines.append(silent)
+    if stuck := _main_model_line(counts):
+        lines.append(stuck)
     if again := _read_again_line(counts):
         lines.append(again)
     if lost := eval_lost_reason(counts):
@@ -148,6 +150,21 @@ def _transcripts_line(counts: Mapping[str, Any]) -> str | None:
         f"ALERT: almost no words in {silent / 1e6:.1f} MB of sessions: has the format of "
         "Claude Code's transcripts changed? (kbcore.session_records)"
     )
+
+
+#: The model falls into a loop on one window in a few hundred. Ten in a night are another matter.
+_WITHOUT_MAIN_MODEL = 10
+
+
+def _main_model_line(counts: Mapping[str, Any]) -> str | None:
+    """``ALERT: gemma4:12b could not read 12 windows, only the other models did`` or None. In a
+    small night it is enough that the model read none of them."""
+    windows = counts.get("cohort_jobs_without_primary") or 0
+    all_of_them = windows > 1 and windows == counts.get("cohort_jobs_read")
+    if windows < _WITHOUT_MAIN_MODEL and not all_of_them:
+        return None
+    model = settings.kb_extract_model
+    return f"ALERT: {model} could not read {windows} windows, only the other models did"
 
 
 #: A few such windows are chance (a short session that came twice). Ten are about half an hour

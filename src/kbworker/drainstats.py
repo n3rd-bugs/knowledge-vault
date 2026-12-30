@@ -66,6 +66,12 @@ def reset_cohort_stats(cohort_size: int) -> None:
             # Windows left unread because a model did not answer (ADDED 2026-12-23). Never a
             # content failure: those stay report-only (below).
             "cohort_windows_deferred": 0,
+            # ADDED 2026-12-30: windows that were left out because they cannot be read, and
+            # windows that only the other models could read (ensemble.only_others_read). The
+            # sessions of the first are the content_failures below.
+            "cohort_windows_unreadable": 0,
+            "cohort_jobs_without_primary": 0,
+            "cohort_primary_broken": False,
             # Deferral-cap visibility (ADDED 2026-08-14, review #3 P1 rider):
             # rows mark_deferred ESCALATED to terminal 'failed' this run, and the
             # end-of-drain count of groups sitting near the cap. An escalation
@@ -147,15 +153,30 @@ def note_yield(saved: int, known: int) -> None:
         again["notes"] += known
 
 
+#: What is left of a session, night after night, are the windows that no model can read. They
+#: are often alone in the first cohort of a run, before any model has proved to be alive.
+LEFT_OVER = 3
+
+
 def note_prefetch(replies: list[dict[str, Any]]) -> bool:
     """Count what one cohort's models read, and say whether the primary extractor is alive.
 
     One window alone cannot prove that it is not: then what the run last saw counts, or a
     text that the model cannot read would pass for an outage. Several windows without its
-    reply are one. ``cohort_jobs_read`` counts the windows that at least one model read: what
-    a window costs is counted over these.
+    reply are one. An answer that nobody can use proves it alive as well, but only for a few
+    windows (:data:`LEFT_OVER`): when it has nothing better for a whole cohort, the model is
+    broken, and the texts wait, also those of a small cohort, until it reads one again.
+    ``cohort_jobs_read`` counts the windows that at least one model read: what a window costs
+    is counted over these.
     """
-    here = any(settings.kb_extract_model in reply for reply in replies)
+    primary = settings.kb_extract_model
+    here = any(primary in reply for reply in replies)
+    if here:
+        _COHORT_STATS["cohort_primary_broken"] = False
+    elif any(primary in getattr(reply, "unusable", ()) for reply in replies):
+        if len(replies) > LEFT_OVER:
+            _COHORT_STATS["cohort_primary_broken"] = True
+        here = not _COHORT_STATS.get("cohort_primary_broken")
     if here or len(replies) > 1:
         _COHORT_STATS["cohort_primary_answered"] = here
     read = sum(1 for reply in replies if reply)

@@ -83,6 +83,9 @@ def _cohort_prepare(
     # from the SAME prefetch and must classify identically, or the plan-phase
     # verdict is laundered right back into a connectivity defer.
     primary_alive = note_prefetch(list(pre_by_key.values()))
+    if primary_alive:
+        without = sum(map(ensemble.only_others_read, pre_by_key.values()))
+        _COHORT_STATS["cohort_jobs_without_primary"] += without
     for job in batch:
         job["primary_alive"] = primary_alive
 
@@ -178,6 +181,20 @@ def _fail_group(ids: list[int], error: str, key: str) -> None:
     _COHORT_STATS.setdefault("attempts_cap_names", {}).setdefault(count, []).append(key)
 
 
+def _fail_unread(ids: list[int], name: str, state: dict[str, Any]) -> None:
+    """The end of a session, for tonight, of which nobody could read a part.
+
+    Counted (review #4 P0 rider): such a failure once incremented NOTHING, so a failing
+    group — and its eventual terminal retirement, counted per group in
+    :func:`_fail_group` — was journald-only. The name that the push gives says how much of the
+    session is missing.
+    """
+    _COHORT_STATS["content_failures"] = _COHORT_STATS.get("content_failures", 0) + 1
+    windows = state.get("windows", 1)
+    part = f" ({state['unreadable']} of {windows} windows not read)" if windows > 1 else ""
+    _fail_group(ids, state["error"], name + part)
+
+
 def _drain_job(
     job: dict[str, Any], *, pre_extracted: dict | None, planned: EnsemblePlan | None
 ) -> tuple[int, int]:
@@ -205,6 +222,14 @@ def _drain_job(
     already-stored windows (they deduped to nothing on content_hash) before
     hitting the same failing window and deferring the whole group again: 7.9 h of
     drain, 0 rows drained, 0 items saved. See :mod:`kbcore.queue_checkpoint`.
+
+    AMENDED 2026-12-30: a window that cannot be read (``ExtractionFailed``) fails its
+    group only at the END of it. The other windows are read first and banked, so the next
+    night begins with nothing but the unreadable one. Before, it stopped everything behind
+    it, three nights in a row, and then the session was given up: 28 of 44 windows of one
+    and 56 of 106 of another were never read, each because of a single window. Without the
+    memory of finished windows (``KB_DRAIN_WINDOW_CHECKPOINT``) the old rule holds, or
+    all of them would be read three times.
     """
     state = job["group"]
     ids = state["ids"]
@@ -240,11 +265,15 @@ def _drain_job(
         state["saved"] += saved
         state["rejected"] += rejected
         state["left"] -= 1
+        if state["left"] > 0 or state.get("unreadable"):
+            _record_window(state, job)  # resume memory: this window is banked
         if state["left"] > 0:
             state["done"] = False
-            _record_window(state, job)  # resume memory: this window is banked
             jobs.touch_drain_heartbeat(ids)  # the rows won't flip for a while yet
             return 0, saved  # more windows to come — the rows stay 'pending'
+        if state.get("unreadable"):  # the next nights have only those left
+            _fail_unread(ids, name, state)
+            return 0, saved
         # All-or-nothing: a group extracted once must never leave rows
         # pending for a second, partial extraction of the same session.
         ingest_queue.mark_group_extracted(ids, state["saved"], state["rejected"])
@@ -294,12 +323,16 @@ def _drain_job(
         # per-row read timeout, a 4xx): re-running the 14B on this exact row
         # fails identically, so bound it with the attempts cap instead of
         # retrying every nightly run forever (queue self-heal taxonomy).
-        # Counted (review #4 P0 rider): this branch used to increment NOTHING,
-        # so a failing group — and its eventual terminal retirement, counted
-        # per group in _fail_group — was journald-only.
         logger.warning("group %s extraction failed (content): %s", ids, e)
-        _COHORT_STATS["content_failures"] = _COHORT_STATS.get("content_failures", 0) + 1
-        _fail_group(ids, f"{type(e).__name__}: {e}", name)
+        key = "cohort_windows_unreadable"
+        _COHORT_STATS[key] = _COHORT_STATS.get(key, 0) + 1
+        state["unreadable"] = state.get("unreadable", 0) + 1
+        state["error"] = f"{type(e).__name__}: {e}"
+        state["left"] -= 1
+        if state["left"] > 0 and state.get("checkpoint"):
+            state["done"] = False  # the text is the problem, so the next one may be fine
+        else:
+            _fail_unread(ids, name, state)
     except Exception as e:  # noqa: BLE001 — one bad submission must not abort the drain
         logger.exception("draining ingest_queue group %s failed", ids)
         _fail_group(ids, f"{type(e).__name__}: {e}", name)

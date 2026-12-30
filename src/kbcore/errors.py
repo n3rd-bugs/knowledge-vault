@@ -70,6 +70,13 @@ class ExtractionFailed(KBError):
     """
 
 
+class UnusableReply(ExtractionFailed):
+    """The model did answer, and nothing can be made of the answer: it fell into a loop until
+    the context was full, or gave no JSON. So it is alive, and the same text gets the same reply
+    tomorrow. A timeout is no such case: then something else may have had the card.
+    """
+
+
 #: The errors that mean "a model did not do its part". Their text names hosts and models of this
 #: server, and may quote what a model said.
 MODEL_ERRORS = (EmbedderUnavailable, ExtractorUnavailable, ExtractionFailed)

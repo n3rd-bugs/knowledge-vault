@@ -14,7 +14,7 @@ import pytest
 
 from kbcore import ingest_queue, items, llm, llm_silence, notify
 from kbcore.config import settings
-from kbcore.db import connect
+from kbcore.db import connect, transaction
 from kbcore.errors import ExtractorUnavailable
 from kbworker import consolidate, digest_health_lines
 
@@ -35,8 +35,11 @@ class _Server:
         self.hangs: set[str] = set()
         self.breaks: dict[int, float] = {}  # request number -> how long nobody is there then
         self.kills = lambda model, text: False  # a request that takes the server down
+        self.loops = lambda model, text: False  # a text that the model finds no end for
+        self.slow = lambda model, text: False  # one whose second try runs into the time limit
         self.back_at = 0.0
         self.asked: list[tuple[str, str]] = []
+        self.usual: dict[str, int] = {}  # how long the instructions are, without a repair hint
         monkeypatch.setattr(httpx, "post", self._post)
         monkeypatch.setattr(httpx, "get", self._get)
         monkeypatch.setattr(llm_silence.time, "monotonic", lambda: self.now)
@@ -64,7 +67,10 @@ class _Server:
         elif "supported" in json["messages"][0]["content"]:
             kind = "judge"
         self.asked.append((model, kind))
-        if model in self.hangs:
+        again = kind == "text" and len(json["messages"][0]["content"]) > self.usual.setdefault(
+            model, len(json["messages"][0]["content"])
+        )
+        if model in self.hangs or (again and self.slow(model, text)):
             self.now += timeout.read
             raise httpx.ReadTimeout("nothing came")
         self.now += 1 if kind == "word" else 40
@@ -76,6 +82,9 @@ class _Server:
         note = {"type": "note", "title": f"{model} heard {said}", "body": f"{model}: {said}"}
         reply = {"supported": True} if kind == "judge" else {"items": [{**note, "quote": said}]}
         body = {"message": {"content": js.dumps(reply)}, "done_reason": "stop"}
+        if kind == "text" and self.loops(model, text):
+            body = {"message": {"content": '{"items": [{"quote": "' + "*" * 900}}
+            body["done_reason"] = "length"
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 
     def asked_of(self, model: str) -> list[str]:
@@ -312,3 +321,74 @@ def test_a_text_that_takes_the_server_down_costs_only_its_own_session(server):
     assert _rows() == [("extracted", 0, 0, 11), ("failed", 1, 0, 1)], "to be tried again"
     assert counts["queued_items_saved"] == 3 * 11
     assert digest_health_lines.health_alert_lines(counts) == []
+
+
+# --- a text without an end --------------------------------------------------------------
+
+
+def _next_day() -> None:
+    with transaction() as conn:
+        conn.execute("UPDATE ingest_queue SET processed_at = processed_at - interval '1 day'")
+
+
+@pytest.mark.parametrize("cohort", [4, 1], ids=["beside others", "alone"])
+def test_a_text_that_the_main_model_cannot_read_is_read_by_the_others(server, cohort, monkeypatch):
+    """December 2026: gemma4 fell into a loop on one window of a session, every night again,
+    and with it the session was given up. The other two had read that window without trouble."""
+    with transaction() as conn:
+        first = "DELETE FROM ingest_queue WHERE project <> 'p05'"
+        conn.execute(first if cohort == 1 else "SELECT 1")
+    server.loops = lambda model, text: model == "m1" and text.startswith("User: pump 5 ")
+    counts = _read()
+    sessions = 1 if cohort == 1 else SESSIONS
+    assert _rows() == [("extracted", 0, 0, sessions)]
+    assert counts["queued_items_saved"] == 3 * sessions - 1
+    assert counts["cohort_jobs_without_primary"] == 1
+    assert digest_health_lines.health_alert_lines(counts) == []
+
+
+def test_a_second_try_that_gets_no_answer_leaves_the_text_for_the_next_night(server):
+    """Nearly every second reply is fine, and this one never came. So nothing speaks against
+    the text, and tomorrow the main model may well read it."""
+    texts = []
+
+    def once(model, text):
+        texts.append(model == "m1" and text.startswith("User: pump 5 "))
+        return texts[-1] and sum(texts) == 1
+
+    server.loops = once
+    server.slow = lambda model, text: model == "m1" and text.startswith("User: pump 5 ")
+    _read()
+    assert _rows() == [("extracted", 0, 0, SESSIONS - 1), ("failed", 1, 0, 1)]
+    _next_day()
+    server.slow = lambda model, text: False
+    assert _read()["queued_items_saved"] == 3, "with the note of the main model"
+    assert {status for status, *_counts in _rows()} == {"extracted"}
+
+
+def test_texts_that_nobody_can_read_end_after_three_nights_without_an_alarm(server):
+    """From the second night on they are alone in the first cohort. There they passed for a
+    server that is away: ten nights, with an alarm on each."""
+    server.loops = lambda model, text: text.startswith(("User: pump 5 ", "User: pump 6 "))
+    for night in (1, 2, 3):
+        counts = _read()
+        assert _rows() == [("extracted", 0, 0, SESSIONS - 2), ("failed", night, 0, 2)]
+        assert digest_health_lines.health_alert_lines(counts) == []
+        assert counts["cohort_windows_unreadable"] == counts["content_failures"] == 2
+        _next_day()
+    assert counts["attempts_cap_retirements"] == 2
+    assert _read()["cohort_jobs"] == 0, "and they are not offered again"
+
+
+@pytest.mark.parametrize("cohort", [4, 5], ids=["full cohorts", "a small one at the end"])
+def test_a_main_model_that_is_broken_for_every_text_puts_all_of_them_off(
+    server, cohort, monkeypatch
+):
+    """Two models are no match for three: the texts wait until it is repaired."""
+    monkeypatch.setattr(settings, "kb_drain_cohort", cohort)
+    server.loops = lambda model, text: model == "m1"
+    counts = _read()
+    assert _rows() == [("pending", 0, 1, SESSIONS)]
+    assert digest_health_lines.health_alert_lines(counts) == [
+        "ALERT: a model did not answer: 12 window(s) not read"
+    ]

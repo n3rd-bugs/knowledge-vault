@@ -20,7 +20,7 @@ import pytest
 
 from kbcore import db, embed, llm
 from kbcore.config import settings
-from kbcore.errors import ExtractionFailed, ExtractorUnavailable
+from kbcore.errors import ExtractionFailed, ExtractorUnavailable, UnusableReply
 from kbcore.items import get_item
 from kbworker import consolidate, ensemble
 from kbworker.sessions import extract_and_ingest
@@ -1095,15 +1095,25 @@ def test_a_cohort_prefetch_that_lost_the_primary_defers_instead_of_degrading(mon
     assert plan.partial["candidates"] == {"prime": 1}
 
 
-def test_a_primary_alive_elsewhere_in_the_prefetch_is_a_CONTENT_failure(monkeypatch):
-    """Review #3 P1 (KB 19663). A per-text primary failure inside an otherwise
+@pytest.mark.parametrize(
+    "replies",
+    [
+        ensemble.Replies({}, unusable=["prime", "ex-a"]),
+        ensemble.Replies({"ex-a": [dict(A_ONLY)]}),
+        {"ex-a": []},
+    ],
+    ids=["nobody could read it", "the primary was away", "nothing is known about it"],
+)
+def test_a_text_that_the_primary_did_not_read_is_a_CONTENT_failure(monkeypatch, replies):
+    """Review #3 P1 (KB 19663). A per-text failure inside an otherwise
     healthy prefetch is content-deterministic — kbcore.llm already classifies a
     per-row ReadTimeout as ExtractionFailed — but the prefetch swallowed it into
     absence and the absence re-raised as ExtractorUnavailable, so _drain_job took
     the CONNECTIVITY branch: the whole group deferred nightly with no attempts
     burned, checkpoint pinned, ~1 GPU-h/night of zero yield, deferrals ticking
     toward a SILENT terminal escalation. Provably-alive-elsewhere must take the
-    attempts-bounded content path instead."""
+    attempts-bounded content path instead. A primary that was away for a moment can read the
+    text tomorrow, so the notes of the others do not count alone."""
     monkeypatch.setattr(settings, "kb_extract_ensemble", "ex-a")
     _install_extractors(monkeypatch, {"prime": [P_ONLY], "ex-a": [A_ONLY]})
     _install_judge(monkeypatch)
@@ -1113,9 +1123,33 @@ def test_a_primary_alive_elsewhere_in_the_prefetch_is_a_CONTENT_failure(monkeypa
             TEXT,
             "proj",
             "test://wpb2/poisonwindow",
-            pre_extracted={"ex-a": []},
+            pre_extracted=replies,
             primary_alive_elsewhere=True,
         )
+
+
+def test_an_unusable_reply_of_the_primary_leaves_the_text_to_the_others(monkeypatch):
+    """What two of them found needs no judge; what one found goes to the primary, which can
+    answer a short question about a text that it could not turn into notes."""
+    monkeypatch.setattr(settings, "kb_extract_ensemble", "ex-a,ex-b")
+    calls = _install_extractors(monkeypatch, {"prime": [P_ONLY], "ex-a": [], "ex-b": []})
+    judged = _install_judge(monkeypatch, supported={A_ONLY["title"]})
+    found = {"ex-a": [dict(SHARED), dict(A_ONLY)], "ex-b": [dict(SHARED), dict(B_ONLY)]}
+    pre = ensemble.Replies(found, unusable=["prime"])
+    with pytest.raises(ExtractorUnavailable):  # it may be broken for every text
+        ensemble.plan_ensemble(TEXT, "proj", "test://wpb2/loop", pre_extracted=pre)
+    report = ensemble.run_ensemble(
+        TEXT, "proj", "test://wpb2/loop", pre_extracted=pre, primary_alive_elsewhere=True
+    )
+    assert calls == [], "nobody is asked for the text once more"
+    found = {s["item"]["title"]: s["extraction_pipeline"] for s in report["survivors"]}
+    assert found.keys() == {SHARED["title"], A_ONLY["title"]}
+    assert found[SHARED["title"]]["verified_by"] == "corroboration"
+    assert found[SHARED["title"]]["found_by"] == ["ex-a", "ex-b"]
+    assert {c["title"]: c["judge_model"] for c in judged} == dict.fromkeys(
+        (A_ONLY["title"], B_ONLY["title"]), "prime"
+    )
+    assert report["extractor_errors"] == ["prime"] and "prime" not in report["candidates"]
 
 
 def test_a_primary_dead_cohort_wide_still_defers_as_a_true_outage(monkeypatch):
@@ -1218,13 +1252,17 @@ def test_a_broken_cohort_judge_pass_falls_back_per_job_instead_of_ingesting_unju
     assert all(c["judge_model"] in ("second", "prime") for c in judge_calls)
 
 
-def test_a_poison_text_in_a_live_cohort_burns_an_attempt_instead_of_deferring(monkeypatch):
+@pytest.mark.parametrize("nobody", [True, False], ids=["no model", "only the primary"])
+def test_a_poison_text_in_a_live_cohort_burns_an_attempt_instead_of_deferring(monkeypatch, nobody):
     """End to end through the drain (review #3 P1, KB 19663): the primary
     succeeds on one text of the cohort and fails on the other, so the failing
     group must take the CONTENT path — mark_failed, one attempt burned, zero
     deferrals — while the healthy group extracts. The old classification sent the
     group down the CONNECTIVITY branch instead: pending forever, one deferral per
-    night, no attempts burned, ~1 GPU-h/night of zero yield."""
+    night, no attempts burned, ~1 GPU-h/night of zero yield.
+
+    That is what happens when nobody can read the text. When only the primary cannot, the notes
+    of the others count."""
     from kbcore import ingest_queue
 
     _cohort_env(monkeypatch)
@@ -1235,8 +1273,8 @@ def test_a_poison_text_in_a_live_cohort_burns_an_attempt_instead_of_deferring(mo
     healthy_fake = llm.extract_items  # the fake just installed
 
     def poison(text, *, model=None, keep_alive=None):
-        if model == "prime" and "Job 1 marker" in text:
-            raise ExtractionFailed("read timeout: this window is too heavy (test)")
+        if (nobody or model == "prime") and "Job 1 marker" in text:
+            raise UnusableReply("a loop until the context was full (test)")
         return healthy_fake(text, model=model, keep_alive=keep_alive)
 
     monkeypatch.setattr(llm, "extract_items", poison)
@@ -1249,6 +1287,12 @@ def test_a_poison_text_in_a_live_cohort_burns_an_attempt_instead_of_deferring(mo
 
     drained, saved = consolidate._drain_ingest_queue()
 
+    stats = consolidate._COHORT_STATS
+    if not nobody:
+        assert (drained, saved) == (2, 3), "p0 + a0 of the one, a1 of the other"
+        assert (stats["cohort_jobs_without_primary"], stats["cohort_plan_failures"]) == (1, 0)
+        return
+    assert stats["cohort_jobs_without_primary"] == 0
     assert (drained, saved) == (1, 2), "the healthy group must drain: p0 + a0 ingested"
     with db.connect() as conn:
         rows = {

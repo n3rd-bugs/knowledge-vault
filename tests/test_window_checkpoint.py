@@ -39,7 +39,7 @@ import pytest
 from kbcore import ingest_queue
 from kbcore.config import settings
 from kbcore.db import connect, transaction
-from kbcore.errors import ExtractionFailed, ExtractorUnavailable
+from kbcore.errors import ExtractorUnavailable
 from kbworker import backlog, consolidate, prep, sessions
 from tests.test_program_text import _message
 
@@ -161,7 +161,7 @@ def _big(project: str, uri: str | None = None) -> tuple[int, list[str]]:
 def test_a_group_that_fails_at_window_2_banks_the_windows_that_landed(kb, monkeypatch):
     """The headline: an interrupted group writes down what it finished."""
     qid, wins = _big("cp-bank")
-    ext = _Extractor({}, fail_at=2, exc=ExtractionFailed("unparseable model output"))
+    ext = _Extractor({}, fail_at=2, exc=RuntimeError("the disk is full"))
     _drive(monkeypatch, ext)
 
     assert ext.seen == wins[:3], "the drain did not stop at the failing window"
@@ -185,7 +185,7 @@ def test_a_window_geometry_change_discards_the_checkpoint_wholesale(kb, monkeypa
     flipped 'extracted' with knowledge silently missing. A window is known by its own
     text: same session, different split => other hashes => full re-extract."""
     qid, wins = _big("cp-geometry")
-    first = _Extractor({}, fail_at=2, exc=ExtractionFailed("unparseable model output"))
+    first = _Extractor({}, fail_at=2, exc=RuntimeError("the disk is full"))
     _drive(monkeypatch, first)
     assert _checkpoint(qid)["done"] == _hashes(wins[:2])
 
@@ -430,7 +430,7 @@ def test_the_next_pass_extracts_ONLY_the_outstanding_windows(kb, monkeypatch):
     that dedupe to nothing. The second pass must call the extractor for 2 and 3
     and for nothing else."""
     qid, wins = _big("cp-resume")
-    first = _Extractor({}, fail_at=2, exc=ExtractionFailed("unparseable model output"))
+    first = _Extractor({}, fail_at=2, exc=RuntimeError("the disk is full"))
     _drive(monkeypatch, first)
     assert first.seen == wins[:3]
 
@@ -451,7 +451,7 @@ def test_the_totals_are_the_SUM_across_both_passes(kb, monkeypatch):
     produced — restoring the checkpointed totals is the only way, because the
     windows that produced them are never re-run."""
     qid, _wins = _big("cp-totals")
-    first = _Extractor({0: (2, 1), 1: (3, 0)}, fail_at=2, exc=ExtractionFailed("bad output"))
+    first = _Extractor({0: (2, 1), 1: (3, 0)}, fail_at=2, exc=RuntimeError("the disk is full"))
     _drive(monkeypatch, first)
 
     second = _Extractor({2: (5, 2), 3: (7, 1)})
@@ -479,7 +479,7 @@ def test_the_checkpoint_advances_window_by_window_not_once_at_the_end(kb, monkey
             seen_states.append(list(cp["done"]) if cp else [])
             return super().__call__(text, project, uri, **kw)
 
-    _drive(monkeypatch, _Watching({}, fail_at=3, exc=ExtractionFailed("bad output")))
+    _drive(monkeypatch, _Watching({}, fail_at=3, exc=RuntimeError("the disk is full")))
 
     assert seen_states == [_hashes(wins[:n]) for n in range(4)], (
         f"the checkpoint did not advance window by window: {seen_states}"
@@ -498,7 +498,7 @@ def test_a_group_whose_TEXT_CHANGED_discards_the_checkpoint_and_re_extracts_all(
     body = "".join(f"User: q{i}\nAssistant: a{i}\n" for i in range(120))
     first_id = _enqueue("cp-drift", body, uri)
     _age([first_id])
-    first = _Extractor({}, fail_at=2, exc=ExtractionFailed("bad output"))
+    first = _Extractor({}, fail_at=2, exc=RuntimeError("the disk is full"))
     _drive(monkeypatch, first)
     assert len(_checkpoint(first_id)["done"]) == 2, "setup: no checkpoint to invalidate"
 
@@ -536,7 +536,7 @@ def test_the_kill_switch_restores_the_old_full_re_extract_behaviour(kb, monkeypa
     monkeypatch.setattr(settings, "kb_drain_window_checkpoint", False)
     qid, wins = _big("cp-off")
 
-    first = _Extractor({}, fail_at=2, exc=ExtractionFailed("bad output"))
+    first = _Extractor({}, fail_at=2, exc=RuntimeError("the disk is full"))
     _drive(monkeypatch, first)
     assert first.seen == wins[:3]
     assert _checkpoint(qid) is None, "the kill switch still wrote a checkpoint"
@@ -626,11 +626,13 @@ def _count(qid: int, **columns: int) -> None:
 
 
 def _bad_at(window: int) -> _Extractor:
-    return _Extractor({}, fail_at=window, exc=ExtractionFailed("unparseable model output"))
+    """An error that says nothing about the text, so it ends the session for tonight. A window
+    that no model can read does not (tests/test_drain_windows.py)."""
+    return _Extractor({}, fail_at=window, exc=RuntimeError("the disk is full"))
 
 
-def test_one_bad_reply_a_night_never_gives_up_a_session(kb, monkeypatch):
-    """Every night another text gets a bad reply, and every text is read at the next try. The
+def test_one_error_a_night_never_gives_up_a_session(kb, monkeypatch):
+    """Every night another text meets an error, and every text is read at the next try. The
     three nights were counted together, and the third one ended the session."""
     qid, wins = _big("cp-flaky")
     for bad in (1, 2, 3):
@@ -644,12 +646,12 @@ def test_one_bad_reply_a_night_never_gives_up_a_session(kb, monkeypatch):
     assert _row(qid)[0] == "extracted"
 
 
-def test_a_text_that_nobody_can_read_still_ends_the_session_and_is_named(kb, monkeypatch):
-    """Everything before it is banked, so from the second night on it is the first text."""
+def test_an_error_that_comes_every_night_ends_the_session_and_names_it(kb, monkeypatch):
+    """Everything before that text is banked, so from the second night on it is the first."""
     from kbworker import tail_steps
 
     qid, wins = _big("cp-poison", uri="session:long")
-    _drive(monkeypatch, _bad_at(0))  # one bad reply before anything was read
+    _drive(monkeypatch, _bad_at(0))  # one error before anything was read
     for night in (1, 2, 3):
         ext = _bad_at(2)
         _drive(monkeypatch, ext)
@@ -680,11 +682,12 @@ def test_a_step_forward_counts_for_every_row_and_reopens_none(kb, monkeypatch):
     assert _row(gone)[:2] == ("failed", ingest_queue.MAX_ATTEMPTS)
     everything = [gone, first, second]  # as if it had been given up while the pass was reading
     ingest_queue.save_window_checkpoint(first, done=[], saved=0, rejected=0, ids=everything)
-    assert _row(first)[1] == 0 and _row(gone)[1] == ingest_queue.MAX_ATTEMPTS
+    assert _row(first)[:2] == _row(second)[:2] == ("pending", 0), "one group for any later run"
+    assert _row(gone)[:2] == ("failed", ingest_queue.MAX_ATTEMPTS)
 
 
 def test_a_pass_that_ends_after_a_step_forward_leaves_the_session_on_offer(kb, monkeypatch):
-    """The rows are still 'failed' from the night before, with no attempt counted."""
+    """Also to a second run of the same day, which leaves out what failed today."""
     monkeypatch.setattr(settings, "kb_extract_ensemble", "qwen3:14b")
     monkeypatch.setattr(settings, "kb_ensemble_shadow", False)
     monkeypatch.setattr(settings, "kb_drain_cohort", 2)  # two windows per cohort
@@ -696,7 +699,7 @@ def test_a_pass_that_ends_after_a_step_forward_leaves_the_session_on_offer(kb, m
     monkeypatch.setattr(consolidate, "should_stop", lambda: "deadline" if cut.seen else None)
     _drive(monkeypatch, cut)
     assert cut.seen == wins[1:3]
-    assert _row(qid)[:2] == ("failed", 0)
+    assert _row(qid)[:2] == ("pending", 0)
 
     monkeypatch.setattr(consolidate, "should_stop", lambda: None)
     rest = _Extractor({})

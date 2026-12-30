@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from kbcore.config import settings
-from kbcore.errors import ExtractionFailed
+from kbcore.errors import ExtractionFailed, UnusableReply
 from kbcore.llm_items import NoItems, items_of, looks_like_item, nothing_found
 from kbcore.scrub import scrub
 from kbcore.unicode_safe import clean_obj, clean_result
@@ -254,7 +254,8 @@ def recover_items(
 
     Strict parse → (if ``kb_extract_json_retry`` > 0) ONE re-ask with
     :func:`repair_hint`, parsed + salvaged → salvage of the FIRST reply → raise
-    :class:`ExtractionFailed` with the scrubbed context. A re-ask that parses
+    :class:`UnusableReply` with the scrubbed context (:class:`ExtractionFailed` when the re-ask
+    itself got no answer, which may be another matter tomorrow). A re-ask that parses
     cleanly but yields NO items is inconclusive (the first reply may still salvage)
     and wins only when nothing salvages. Counted in :data:`JSON_COUNTERS`.
 
@@ -267,9 +268,10 @@ def recover_items(
     ctx = describe_json_error(first_content, err)
     logger.warning("extractor %s returned unparseable output (%s): %s", model, _short(err), ctx)
     record_unparseable(model, first_content, err)
-    clean_empty, err2 = False, None
+    clean_empty, err2, answered = False, None, True
     if settings.kb_extract_json_retry > 0:
         second = _re_ask(model, ask_again, err)
+        answered = second is not None
         if second is not None:
             items, err2 = _try_parse(second)
             if err2 is None and items:
@@ -292,4 +294,6 @@ def recover_items(
     if isinstance(err, NoItems) or isinstance(err2, NoItems):
         return nothing_found(model)
     JSON_COUNTERS["failed"] += 1
-    raise ExtractionFailed(f"extractor returned unparseable output: {_short(err)}: {ctx}") from err
+    # Most second replies are fine. One that never came says nothing about this text.
+    failure = UnusableReply if answered else ExtractionFailed
+    raise failure(f"extractor returned unparseable output: {_short(err)}: {ctx}") from err

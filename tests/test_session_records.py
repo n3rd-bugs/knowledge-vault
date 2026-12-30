@@ -563,6 +563,21 @@ def test_one_machine_with_a_new_format_is_an_alert_whatever_else_the_night_read(
     ]
 
 
+@pytest.mark.parametrize(
+    ("windows", "read", "alert"),
+    [
+        (9, 180, []),
+        (12, 180, ["could not read 12 windows"]),
+        (1, 1, []),
+        (3, 3, ["could not read 3 windows"]),
+    ],
+)
+def test_a_main_model_that_fails_often_is_an_alert(windows, read, alert):
+    counts = {"cohort_jobs_without_primary": windows, "cohort_jobs_read": read}
+    lines = digest_health_lines.health_alert_lines(counts)
+    assert [part for part in alert if part in "".join(lines)] == alert and len(lines) == len(alert)
+
+
 def test_pieces_with_ordinary_words_add_up_and_are_no_alert(kb, reads):
     words = "The pump stops at 30 volts."
     raws = [jsonl(user(words)) + _bookkeeping(n) for n in range(2)]

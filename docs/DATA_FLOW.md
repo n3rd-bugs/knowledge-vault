@@ -170,9 +170,11 @@ longest since the last turn, or since the arrival. A long session gets
 filled line by line up to that limit, because each one costs a full round of models; only a
 line above the limit is cut inside. A window also holds at most 43 KB
 (`MAX_BYTES_PER_TOKEN`), which only padding and ruled lines reach: other tokenizers count
-those far higher than `cl100k`. When a window fails, the session's other windows are left
-out of the cohorts that follow. After three such nights with no window read in between the
-session is given up and named in the push. Three extractors run
+those far higher than `cl100k`. When the main model answers a window with nothing that can be
+used, the notes of the others count. One that cannot be read is left out, and the rest of the
+session is read.
+After three nights with no window read in between the session is given up and named in the push,
+with the number of windows that were not read. Three extractors run
 **model-major** (each model loads once per cohort — 0.017 loads/call measured).
 Extracted items must quote the transcript verbatim (fuzzy repair ≥ 0.95) or are
 rejected, also when a repaired quote changes a number or a negation, or when the quote is

@@ -153,7 +153,8 @@ bring back exactly these. The format is Claude Code's own and can change with an
 piece over 100 KB without a word fails like one that cannot be read, and a night with more than
 0.2 MB in such pieces, or in pieces of over 1 MB with under 0.1 % words, is an ALERT. What Claude
 Code writes down about its own requests (`api-request-blob` and the like, since December 2026 a
-quarter to a third of all new text) is left out of these sizes, because it repeats the talk.
+quarter to a third of all new text) is left out of these sizes, because it repeats the talk. So is
+what tools return: a chat that looks at pictures all day has megabytes of them beside its words.
 
 With `KB_PROGRAM_TEXT` (off by default) the models do not read what Claude Code itself puts around
 those words (`kbcore.program_text`): the tags around a message of another session or of an agent,

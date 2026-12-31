@@ -44,11 +44,24 @@ _REQUESTS = re.compile(
 )
 
 
+#: In the record of what a tool returned: a file, a list, a picture.
+_RETURNED = '"type":"tool_result"'
+
+
 def chars_with_words(raw: str) -> int:
     """How large the part of a transcript is in which words can stand. A copy of a chat (/fork, a
-    switch of accounts) begins with a megabyte about its first request and a few words. Any kind
-    of record that is not known here counts: the words may have moved there."""
-    return len(raw) - sum(m.end() - m.start() for m in _REQUESTS.finditer(raw))
+    switch of accounts) begins with a megabyte about its first request and a few words, and one
+    that looked at 200 pictures held 22 MB of them beside 16,000 characters of talk. Any kind of
+    record that is not known here counts: the words may have moved there."""
+    size = len(raw) - sum(m.end() - m.start() for m in _REQUESTS.finditer(raw))
+    at = raw.find(_RETURNED)
+    while at >= 0:
+        start = raw.rfind("\n", 0, at) + 1
+        end = raw.find("\n", at) + 1 or len(raw)
+        if not _REQUESTS.match(raw, start):  # one that repeats the result is gone already
+            size -= end - start
+        at = raw.find(_RETURNED, end)
+    return size
 
 
 #: What arrives while a session works: a message (typed, or from another session) or the report

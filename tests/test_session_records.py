@@ -489,7 +489,8 @@ def _bookkeeping(n: int = 1) -> str:
 
 
 def _large_and_silent(n: int = 0) -> str:
-    return jsonl(*[tool_result(f"{n}" + "x" * 900)] * (SILENT_MAX_CHARS // 900 + 1))
+    """Of a kind that the reader does not know."""
+    return jsonl(*[{"type": "speech", "say": f"{n}" + "x" * 900}] * (SILENT_MAX_CHARS // 900 + 1))
 
 
 def test_a_piece_without_words_is_closed_unread_with_all_its_rows(kb, quiet):
@@ -584,6 +585,27 @@ def test_the_records_about_requests_hold_no_words_that_could_be_missing(kb, read
     assert stats["transcripts"]["silent_chars"] == 0 and stats["transcripts"]["raw_chars"] > 1.6e6
     assert digest_health_lines.health_alert_lines(stats) == []
     assert chars_with_words(said + _about_requests(900_000)) < len(said) + 20
+
+
+def test_pictures_and_other_output_of_tools_are_no_missing_words(kb, reads):
+    """31 December 2026: a chat that had looked at screenshots all day was an alert, with 22 MB of
+    them beside 16,000 characters of talk. A piece with nothing else is closed unread."""
+    said = jsonl(user("Is the button still too low?"), assistant("Yes, by 4 px."))
+
+    def looked(n: int) -> str:
+        shown = tool_result([{"type": "image", "source": {"data": f"{n}" + "iVBOR" * 60_000}}])
+        return jsonl(shown, {"type": "api-request-blob", "message": shown["message"]})
+
+    for n in range(5):  # one row of the queue holds at most 1 MB
+        _queue(said * (n == 0) + looked(n), "session:pictures")
+    alone = _queue(looked(5), "session:only-pictures")
+    consolidate._drain_ingest_queue()
+    assert len(reads) == 1 and _row(alone)[0] == "extracted"
+    seen = consolidate._COHORT_STATS["transcripts"]
+    assert seen["raw_chars"] > 3e6 and (seen["silent_chars"], seen["unread_rows"]) == (0, 1)
+    assert digest_health_lines.health_alert_lines(consolidate._COHORT_STATS) == []
+    assert chars_with_words(said + looked(6)) == len(said)
+    assert chars_with_words(looked(7) + said + looked(8).rstrip("\n")) == len(said)
 
 
 def test_a_kind_of_record_that_nobody_knows_can_hold_the_words(kb, reads):

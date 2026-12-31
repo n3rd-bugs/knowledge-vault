@@ -391,10 +391,11 @@ Tool output is never read, nor are the notices about background commands. With
 (`program_text.py`), and an item that only repeats one is not stored. A piece of a session without words is closed
 unread; one over 100 KB fails, and more than 0.2 MB of them in a night raises an ALERT, because then the transcript
 format has changed. What Claude Code writes down about its own requests (`api-request-blob` and the like, since December
-2026) counts for neither: it repeats the talk. A kind of record that nobody knows does count. A fork begins with a copy
-of all that was said before. Over REST or MCP the hooks send what was said in the fork itself, once its original has
-sent the rest. A marked copy that the KB has from the original is not read again under the fork, and a piece that holds
-nothing else is not stored (`kbcore/session_copies.py`). An item about the KB's own tooling moves to
+2026) counts for neither, because it repeats the talk, nor does what tools return, above all pictures. A kind of record
+that nobody knows does count. A fork begins with a copy of all that was said before. Over REST or MCP the hooks send
+what was said in the fork itself, once its original has sent the rest. A marked copy that the KB has from the
+original is not read again under the fork, and a piece that holds nothing else is not stored
+(`kbcore/session_copies.py`). An item about the KB's own tooling moves to
 `kb-system` only if the owner sent the text, or a machine whose project shares a group with `kb-system` (§10); any
 other stays where it is, marked `meta.kb_tooling`. A session that several senders added to counts as nobody's. Only
 sessions of machines that were set up for it are read.

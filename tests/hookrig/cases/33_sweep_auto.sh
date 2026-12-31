@@ -546,9 +546,9 @@ unpin_sweep_clock
 # checkpoint as unseeded (never a restart from 0), so the sweep must NOT class
 # it `ready` at 0 -- that fired the hook on every --auto, booked its refusal as
 # `failed`/`no-progress` and walked the session into STALLED (a 6 h back-off and
-# a `sweep:STALLED` suffix in notify) for a file only --seed can fix. It is an
+# `1 chat not saved` in the push) for a file only --seed can fix. It is an
 # `unknown` row: listed with the --seed hint, counted in `unknown=` (the
-# `sweep:unknown n` health suffix), never fired by --auto, no .sweep record.
+# push says that it may be missing), never fired by --auto, no .sweep record.
 step "a corrupt checkpoint reads unknown with the --seed hint; --auto never fires it and leaves no stall record"
 mkdir -p "$WORK/corruptproj"
 T_CR=$(mk_session "$(slug_of "$WORK/corruptproj")" s-corrupt 12 "$WORK/corruptproj")
@@ -571,7 +571,7 @@ assert_eq "not-a-number" "$(tr -d '\n' <"$ST/s-corrupt.offset")" "the corrupt ch
 assert_file_missing "$ST/s-corrupt.sweep" "no stall record: an unknown row is never fired, so it can never be booked no-progress"
 assert_eq "0" "$(log_count 'backfill s-corrup')" "no backfill verdict line for it"
 assert_eq "0" "$(log_count 'unseeded: refusing')" "the hook was not fired, so it did not have to refuse"
-assert_ge "$(sweep_last unknown)" "1" ".sweep-last counts it under unknown= (the sweep:unknown health suffix)"
+assert_ge "$(sweep_last unknown)" "1" ".sweep-last counts it under unknown= (what the push says of it: case 39)"
 "$BF" --seed s-corrupt current >"$HOME/seed.out" 2>&1
 assert_eq "seeded s-corrup offset=$SZ_CR (snapped from $SZ_CR)" "$(cat "$HOME/seed.out")" "--seed current replaces the corrupt checkpoint"
 run_bf

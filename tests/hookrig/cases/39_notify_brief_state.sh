@@ -9,13 +9,13 @@
 #     * <okey>.retry     -> ` retry#N` (N = the marker's 2nd field)
 #     * <okey>.unseeded  -> `kb ?/<size> unseeded` (no offset: the hook refused
 #                           a from-0 send for a pre-stamp transcript)
-#     * sweep health     -> ` sweep:never` / ` sweep:<age> stale` /
-#                           ` sweep:STALLED n` / ` sweep:unknown n`, appended
-#                           ONLY when unhealthy; a healthy box stays silent.
+#     * sweep health     -> in plain words what is wrong (never looked, last
+#                           looked <age> ago, n chats not saved, n chats wait
+#                           for a decision), ONLY when unhealthy; a healthy box stays silent.
 #   kb-session-brief.sh at SessionStart:
 #     * one `[KB sweep]` line, only when actionable: `stalled` when .sweep-last
 #       is older than 6 h AND .sweep.trigger is older than the last sweep
-#       (nothing is triggering it), `never ran` when a timer/trigger exists but
+#       (the timer, where there is one, is not triggering it), `never ran` when a timer/trigger exists but
 #       no sweep completed; silent when healthy.
 #     * the flush-failure scanner is SID-AWARE: a failure carrying `sid=X` is
 #       cleared only by a later fully-drained ok line with the SAME sid; lines
@@ -68,7 +68,7 @@ printf '%s' "$((SIZE / 2))" >"$ST/s-part.offset"
 ping s-part
 assert_eq "0" "$RC" "notify exits 0"
 case "$BODY" in *"(kb "*"/$HSIZE)"*) pass "kb <flushed>/<size> shape kept: $BODY" ;; *) fail "progress shape changed: $BODY" ;; esac
-assert_not_contains "$BODY" "sweep:" "no sweep state -> no sweep suffix"
+assert_not_contains "$BODY" "chat" "no sweep state -> no sweep suffix"
 
 step "notify: a drained session reads synced (the offset file is not deleted any more)"
 printf '%s' "$SIZE" >"$ST/s-done.offset"
@@ -118,37 +118,64 @@ step "notify: sweep suffix only when unhealthy"
 NOW=$(date +%s)
 printf 'ts=%s rc=0 ready=0 pushed=0 failed=0 deferred=0 stalled=0 unknown=0 live=1 unflushed=0\n' "$((NOW - 600))" >"$ST/.sweep-last"
 ping s-part
-assert_not_contains "$BODY" "sweep:" "a 10-minute-old healthy sweep is silent"
+assert_not_contains "$BODY" "chat" "a 10-minute-old healthy sweep is silent"
 printf 'ts=%s rc=0 ready=0 pushed=0 failed=0 deferred=0 stalled=0 unknown=0 live=1 unflushed=0\n' "$((NOW - 93600))" >"$ST/.sweep-last"
 ping s-part
-assert_contains "$BODY" " sweep:26h stale)" "older than 3 x KB_SWEEP_INTERVAL -> stale: $BODY"
+assert_contains "$BODY" ", the KB last looked for unsaved chats 26h ago)" "older than 3 x KB_SWEEP_INTERVAL -> stale: $BODY"
+touch "$ST/.sweep.trigger"
+ping s-part
+assert_not_contains "$BODY" "chat" "a run was asked for just now (the first Stop after a night with the machine off): nothing is late"
+printf '%s' "$((NOW - 2200))" >"$ST/.sweep.trigger"
+ping s-part
+assert_contains "$BODY" "26h ago)" "first asked for 37 minutes ago, again just now, and it does not come: $BODY"
+: >"$ST/.sweep.trigger" # as the timer's unit makes it
+touch -d "@$((NOW - 2200))" "$ST/.sweep.trigger"
+ping s-part
+assert_contains "$BODY" "26h ago)" "without a time in it the file's own counts: $BODY"
+rm -f "$ST/.sweep.trigger"
+mv "$CFG" "$CFG.off"
+ping s-part
+assert_not_contains "$BODY" "chat" "the hooks were stopped as SKILL.md says: nothing is late"
+mv "$CFG.off" "$CFG"
+for s in 0 off; do
+  cp "$CFG" "$CFG.keep"
+  printf 'KB_SWEEP_INTERVAL=%s\r\n' "$s" >>"$CFG"
+  ping s-part
+  assert_not_contains "$BODY" "chat" "KB_SWEEP_INTERVAL=$s in kb-flush.env: no sweep, so nothing is late"
+  cp "$ST/.sweep-last" "$ST/.keep"
+  printf 'ts=%s stalled=3 unknown=2 x=0\n' "$NOW" >"$ST/.sweep-last"
+  ping s-part
+  assert_not_contains "$BODY" "chat" "...and its last count is no news any more"
+  mv "$ST/.keep" "$ST/.sweep-last"
+  mv "$CFG.keep" "$CFG"
+done
 printf 'ts=%s rc=1 ready=0 pushed=0 failed=0 deferred=0 stalled=1 unknown=6 live=1 unflushed=0\n' "$((NOW - 600))" >"$ST/.sweep-last"
 ping s-part
-assert_contains "$BODY" " sweep:STALLED 1)" "stalled transcripts are named: $BODY"
+assert_contains "$BODY" ", 1 older chat not saved in the KB)" "stalled transcripts are named: $BODY"
 printf 'ts=%s rc=0 ready=0 pushed=0 failed=0 deferred=0 stalled=0 unknown=6 live=1 unflushed=0\n' "$((NOW - 600))" >"$ST/.sweep-last"
 ping s-part
-assert_contains "$BODY" " sweep:unknown 6)" "unseeded transcripts awaiting --seed are counted: $BODY"
+assert_contains "$BODY" ", 6 chats maybe not in the KB, you decide)" "unseeded transcripts awaiting --seed are counted: $BODY"
 printf 'ts=%s rc=0 ready=0 pushed=0 failed=0 deferred=0 stalled=0 unknown=0 live=1 unflushed=0\n' "$((NOW - 93600))" >"$ST/.sweep-last"
 KB_SWEEP_INTERVAL=0 ping s-part
-assert_not_contains "$BODY" "sweep:" "KB_SWEEP_INTERVAL=0 is the OFF switch: no cadence, so nothing is stale"
+assert_not_contains "$BODY" "chat" "KB_SWEEP_INTERVAL=0 is the OFF switch: no cadence, so nothing is stale"
 rm -f "$ST/.sweep-last"
 touch -d '@'"$((NOW - 86400))" "$ST/.sweep.trigger"
 ping s-part
-assert_not_contains "$BODY" "sweep:" "no timer unit: an old trigger alone is not 'never' (piggyback-only boxes stay silent)"
+assert_not_contains "$BODY" "chat" "no timer unit: an old trigger alone is not 'never' (piggyback-only boxes stay silent)"
 mkdir -p "$HOME/.config/systemd/user"
 touch "$HOME/.config/systemd/user/kb-flush-sweep.timer"
 ping s-part
-assert_contains "$BODY" " sweep:never)" "a rendered timer + a trigger older than 3 x the interval and no completed sweep: $BODY"
+assert_contains "$BODY" ", the KB never looked for unsaved chats)" "a rendered timer + a trigger older than 3 x the interval and no completed sweep: $BODY"
 ascii_ok "$BODY" "sweep body"
 rm -f "$ST/.sweep.trigger"
 ping s-part
-assert_contains "$BODY" " sweep:never)" "a rendered timer + no trigger at all (ExecStartPre never ran): $BODY"
+assert_contains "$BODY" ", the KB never looked for unsaved chats)" "a rendered timer + no trigger at all (ExecStartPre never ran): $BODY"
 touch "$ST/.sweep.trigger"
 ping s-part
-assert_not_contains "$BODY" "sweep:" "a rendered timer + a FRESH trigger: a sweep was asked for and may be running -> silent"
+assert_not_contains "$BODY" "chat" "a rendered timer + a FRESH trigger: a sweep was asked for and may be running -> silent"
 rm -f "$ST/.sweep.trigger"
 KB_SWEEP_INTERVAL=0 ping s-part
-assert_not_contains "$BODY" "sweep:" "KB_SWEEP_INTERVAL=0: never 'never' either"
+assert_not_contains "$BODY" "chat" "KB_SWEEP_INTERVAL=0: never 'never' either"
 rm -rf "$HOME/.config/systemd"
 
 step "brief: [KB sweep] line only when actionable"
@@ -161,6 +188,10 @@ fire "$BRIEF" "$(start_event startup "$WORK")"
 assert_not_contains "$OUT" "[KB sweep]" "healthy 10-minute-old sweep -> silent"
 printf 'ts=%s rc=0 stalled=0 unknown=0\n' "$((NOW - 26000))" >"$ST/.sweep-last"
 touch -d '@'"$((NOW - 30000))" "$ST/.sweep.trigger"
+fire "$BRIEF" "$(start_event startup "$WORK")"
+assert_not_contains "$OUT" "[KB sweep]" "the morning on a machine without the timer: the first answer asks for the next run"
+mkdir -p "$HOME/.config/systemd/user"
+touch "$HOME/.config/systemd/user/kb-flush-sweep.timer"
 fire "$BRIEF" "$(start_event startup "$WORK")"
 assert_eq "1" "$(printf '%s\n' "$OUT" | grep -c '^\[KB sweep\]')" "exactly one [KB sweep] line"
 assert_contains "$OUT" "[KB sweep] last run 7h ago -- stalled" "7 h old and nothing triggered since -> stalled"

@@ -70,7 +70,9 @@ whole text is stored. Before that the server takes out credentials in the forms 
 keeps what it held; that is hidden when the text is shown, and `kb scrub-audit` counts it.
 
 A machine that was not set up sends nothing. Where a token is needed and missing, the next session
-is told how to get one. The transcripts of sub-agents are not sent.
+is told how to get one. The transcripts of sub-agents are not sent. Nor is a conversation that a
+program held (`claude -p`) in a folder that is no project, where the machine needs a token for it
+and has none.
 
 To stop the hooks, move their settings away: `mv ~/.claude/kb-flush.env ~/.claude/kb-flush.env.off`.
 From then on they send nothing and ask for nothing, in open sessions and by the timer too. Once the

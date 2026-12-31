@@ -807,8 +807,9 @@ else
   #   never ran although one is expected (the timer unit exists, or a trigger
   #     fired long ago and nothing completed);
   #   stalled: the last run is older than 6 h AND nothing has triggered a sweep
-  #     since -- the timer is not firing (a trigger NEWER than the last run means
-  #     a sweep was asked for and has not finished: different fix, said so);
+  #     since -- the timer, where there is one, is not firing (a trigger NEWER than
+  #     the last run means a sweep was asked for and has not finished: different fix,
+  #     said so);
   #   N transcripts STALLED (the sweep gave up on them after repeated failures);
   #   N unseeded transcripts awaiting the owner's --seed decision;
   #   N diverged / N behind copies of a resumed session (KB 49064): the sweep's
@@ -835,7 +836,9 @@ else
     _sw_now=$(_kb_now)
     if [ "$_sw_ts" -gt 0 ] && [ "$_sw_now" -gt 0 ] && [ "$((_sw_now - _sw_ts))" -gt 21600 ]; then
       if [ "$_sw_trig" -le "$_sw_ts" ]; then
-        _sw_line="last run $(_sw_age "$_sw_ts") ago -- stalled: nothing has triggered a sweep since (the timer is not firing; check: systemctl --user status kb-flush-sweep.timer)"
+        # Without the timer (Windows) the first answer after a pause asks for the next run.
+        [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kb-flush-sweep.timer" ] ||
+          _sw_line="last run $(_sw_age "$_sw_ts") ago -- stalled: nothing has triggered a sweep since (the timer is not firing; check: systemctl --user status kb-flush-sweep.timer)"
       else
         _sw_line="last run $(_sw_age "$_sw_ts") ago -- a sweep was triggered $(_sw_age "$_sw_trig") ago and has not completed; see ~/.claude/hooks/flush-session.log"
       fi
@@ -1176,8 +1179,20 @@ if [ "$MODE" = "brief" ]; then
     # `flush skip:` lines (a prompt-less session's SessionEnd, KB 51863) are
     # dropped BEFORE the 40-line window: they are neither failure nor success,
     # and a burst of them (a VS Code reload ending many idle panels) must never
-    # push an uncleared failure out of the window.
-    RECENT_FAIL=$(awk '!/ flush skip: /' "$FLOG" | tail -n 40 | awk '
+    # push an uncleared failure out of the window. A conversation that the sweep left out
+    # (`flush skip: a program held`), or that was settled or deleted since (`nothing of it is
+    # left`), is no failure any more, so what was logged about it before goes too: every new
+    # session was told to make a token for the folder of a judge.
+    RECENT_FAIL=$(awk '
+      function sid(line,   f) {
+        if (split(line, f, " ") > 2 && f[2] == "backfill") return f[3]
+        return match(line, /sid=[A-Za-z0-9._-]+/) ? substr(line, RSTART + 4, RLENGTH - 4) : ""
+      }
+      / flush skip: (a program held|nothing of it is left) / { left[sid($0)] = NR }
+      / flush skip: / { next }
+      { line[NR] = $0 }
+      END { for (i = 1; i <= NR; i++) if ((i in line) && i > left[sid(line[i])] + 0) print line[i] }
+    ' "$FLOG" | tail -n 40 | awk '
       function proj(line,   f, n) {
         # <ts> flush|local|connector <proj> ...   or   <ts> backfill <sid8> <proj> ...
         n = split(line, f, " ")

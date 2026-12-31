@@ -6,7 +6,8 @@
 #     the two together walked every transcript again at every turn.
 #   * a closed Stop starts one run; the closed Stops after it start none;
 #   * once .sweep-last is older than the interval, the next Stop starts one again;
-#   * a .sweep-last from the future (a clock that was wrong once) does not hold it back.
+#   * a .sweep-last from the future (a clock that was wrong once) does not hold it back;
+#   * while no run comes, .sweep.trigger keeps the time of the first request.
 . /rig/lib.sh
 
 new_home onesweep
@@ -55,5 +56,18 @@ turn 2 "after the interval"
 turn 2 "right after that"
 touch -d 'tomorrow' "$ST/.sweep-last"
 turn 3 "a record from tomorrow"
+
+step "a request that nobody answers keeps the time of the first one, for the push"
+printf '#!/usr/bin/env bash\nexit 3 # --auto, but another run holds the lock\n' >"$HOOKS/kb-flush-backfill.sh"
+touch -d '31 minutes ago' "$ST/.sweep-last"
+A=$(date +%s)
+fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$T" "$HOME/work" s-turns Stop)"
+FIRST=$(cat "$ST/.sweep.trigger")
+assert_ge "$FIRST" "$A" "the first request writes its time"
+printf '%s' "$((FIRST - 4000))" >"$ST/.sweep.trigger"
+touch -d '31 minutes ago' "$ST/.sweep.trigger"
+fire "$HOOKS/flush-session-to-kb.sh" "$(flush_event "$T" "$HOME/work" s-turns Stop)"
+assert_eq "$((FIRST - 4000))" "$(cat "$ST/.sweep.trigger")" "the next one leaves it"
+if [ -n "$(find "$ST/.sweep.trigger" -mmin -5)" ]; then pass "and the file is new again"; else fail "the second Stop asked for no run"; fi
 
 finish

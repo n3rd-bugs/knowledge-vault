@@ -93,6 +93,11 @@ Put a `.kbproject` into a folder of loose files that has repositories inside: wi
 a session there files under whichever repository its first commands touch (KB 97327). The
 machine needs a token for the project that the file names, like for any other.
 
+The sweep leaves out a conversation that a program held (`claude -p`: a judge that a session sent for, a script) in
+a folder that is no project, if there is no token for it: it stays on the machine, and nobody is asked for one. The
+table shows it as `left-out`, with the call that would change that. With one word of a person in it a token is asked
+for as ever.
+
 ## Updates
 
 They keep themselves current. Each starting session runs `update.sh --auto` in the background; it

@@ -253,7 +253,7 @@ most every 30 minutes, and on Linux also a timer of `systemd --user` that `insta
 says so; `loginctl enable-linger` keeps it going after you log out). `KB_SWEEP_INTERVAL=0` in `kb-flush.env` turns
 it off, `KB_SWEEP_TIMER=0` only the timer; a timer that runs already goes on until the next installation or update,
 or until `systemctl --user disable --now kb-flush-sweep.timer`. When the sweep does not work, the notice on the
-phone and the start of the next session say so (`sweep:never`, `sweep:26h stale`, `sweep:STALLED n`, `[KB sweep]`).
+phone and the start of the next session say so ("2 older chats not saved in the KB", `[KB sweep]`).
 In LOCAL mode, on the KB's own server, whole transcripts go into the queue, and there is nothing to sweep. The
 details are in [REFERENCE.md](contrib/claude/kb-session-flush/REFERENCE.md) of the hooks.
 

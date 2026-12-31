@@ -366,12 +366,14 @@ every word.
 the end of a session, and during a long one once enough has piled up ([docs/DATA_FLOW.md](docs/DATA_FLOW.md) §1). A
 session files under its repository's name, or under its folder's without one; the home folder's name holds only until
 something was sent. What the KB refuses stays in the hook's log in the KB's own words, and the next session is told,
-with the call to make when a token is missing or refused. A machine without `~/.claude/kb-flush.env` sends nothing and
-asks for nothing, so moving that file away stops all of it: a transfer that is running then ends with the piece that
-it sends, a session that waits for mail stops waiting, and an update writes no new file. The text is scrubbed and
-queued at once, without the graphics card. When `KB_INGEST_MAX_PENDING` rows wait (20,000; 0 = no limit), new ones are
-refused with 429 and stay on the machines, whose hooks try again. From 80 % on the morning push warns that a full
-queue refuses new text. A full queue comes first and raises the push to a high-priority `KB ALERT`.
+with the call to make when a token is missing or refused. A conversation that a program held (`claude -p`, for a judge
+that a session sent for) in a folder that is no project stays on its machine if there is no token for it, and nobody
+is asked for one. A machine without `~/.claude/kb-flush.env` sends nothing and asks for nothing, so moving that file
+away stops all of it: a transfer that is running then ends with the piece that it sends, a session that waits for mail
+stops waiting, and an update writes no new file. The text is scrubbed and queued at once, without the graphics card.
+When `KB_INGEST_MAX_PENDING` rows wait (20,000; 0 = no limit), new ones are refused with 429 and stay on the
+machines, whose hooks try again. From 80 % on the morning push warns that a full queue refuses new text. A full queue
+comes first and raises the push to a high-priority `KB ALERT`.
 At night language models extract items with a word-for-word quote. A quote too short to point at one passage is
 refused, and so is a repaired one that differs from the source in a number or a negation. One that ends inside a
 word gets the rest of that word; if it cuts a number, or leaves out a negation just before it, at every place where

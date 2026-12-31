@@ -334,7 +334,7 @@ Notifications show `kb ?/199.0MB unseeded`; the pre-brief's `[KB sweep]` line
 counts them. Two clean exits, both owner decisions:
 
 ```bash
-kb-flush-backfill.sh                          # the table: unseeded / ready / flushed / busy / stalled
+kb-flush-backfill.sh                          # the table: unseeded / ready / flushed / busy / stalled / left-out
 kb-flush-backfill.sh --seed <sid> current     # "everything currently on disk is already in the KB"
 kb-flush-backfill.sh --seed <sid> <bytes>     # "captured up to this byte" (snapped DOWN to a line end)
 KB_FLUSH_ALLOW_UNSEEDED=1                     # or: let it send from 0 deliberately (what went out in pieces is stored again)
@@ -395,10 +395,25 @@ the hook enqueues whole transcripts and writes no offsets, so the sweep has noth
 to account for and is a no-op there. When the hook finds a session's lock held on a
 `Backfill` firing it logs `flush <project> Backfill skipped (lock held) …`, which the
 sweep reports as `busy` (a fact, never a failure). Its health is visible
-without opening a log: notifications append `sweep:never` / `sweep:26h stale` /
-`sweep:STALLED n` / `sweep:unknown n` only when something is wrong, and the
-SessionStart pre-brief prints one `[KB sweep]` line with the action (`stalled`
-means nothing has triggered a sweep for over 6 h — the timer is not firing).
+without opening a log: only when something is wrong the push adds it, as `2 older
+chats not saved in the KB` (stalled), `6 chats maybe not in the KB, you decide`
+(unseeded), `the KB last looked for unsaved chats 26h ago` or `the KB never looked for
+unsaved chats`, and the SessionStart pre-brief prints one `[KB sweep]` line with the action (`stalled`
+means nothing has triggered a sweep for over 6 h — the timer is not firing; a
+machine without the timer is not told that).
+A session counts as stalled after `KB_SWEEP_STALL_RUNS` runs without progress, while it has
+something left to send: not once an event of its own sent something, a `--seed` settled it or its
+transcript is gone. It is tried every `KB_SWEEP_STALL_BACKOFF` seconds, and at once when the hook,
+the settings or the tokens are newer than the last try.
+
+A conversation that a program held in a folder that is no project, and for which there is
+no token, is `left-out` and never counted. The sweep sees who held it
+(`bf_by_program`: Claude Code writes `turnOrigin` with each prompt, `human` or `sdk`; without it
+a prompt counts as a person's) and tells the hook with `KB_FLUSH_PROGRAM=1`; the hook, which
+alone knows the tokens, sends it or answers with one `flush skip:` line. It is asked again when
+the transcript grew, the hook, the settings or the tokens are newer, its folder has become a
+project, and after a week; `--push` asks in any case.
+
 Windows (Git Bash) has the piggyback trigger only; SHARING.md documents an
 optional, manual `schtasks` line.
 

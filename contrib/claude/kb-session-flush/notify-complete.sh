@@ -364,23 +364,29 @@ kb_marker() { # <state> <okey> <ext> -> the marker path when it exists
 # The sweep's health, appended ONLY when unhealthy (ASCII, KB 12885): the ping
 # is the one per-turn channel on a box that lives in resumed sessions and never
 # sees a SessionStart brief. Healthy = silent.
-#   sweep:never       no sweep has ever completed although one is expected
-#                     (the systemd timer is rendered, or a trigger fired long ago)
-#   sweep:26h stale   .sweep-last older than 3 x KB_SWEEP_INTERVAL (timer dead?)
-#   sweep:STALLED 1   transcripts the sweep gave up retrying for now
-#   sweep:unknown 6   unseeded transcripts awaiting an owner --seed decision
-# KB_SWEEP_INTERVAL=0 is the documented OFF switch (hybrid_v1 s2.8): no cadence
-# means no "stale" and no "never" -- there is nothing to be late against.
-kb_sweep_note() { # <state> -> " sweep:<...>" | nothing
-  _swi="${KB_SWEEP_INTERVAL:-1800}"
-  case "$_swi" in '' | *[!0-9]*) _swi=1800 ;; esac
+# In words that say what is wrong: `sweep:STALLED 28` said nothing to its reader (2026-12-31).
+#   the KB never looked for unsaved chats          no sweep has ever completed although one is
+#                                                  expected (the systemd timer is rendered, or a
+#                                                  trigger fired long ago)
+#   the KB last looked for unsaved chats 26h ago   .sweep-last older than 3 x KB_SWEEP_INTERVAL
+#   2 older chats not saved in the KB              transcripts the sweep gave up retrying for now
+#   6 chats maybe not in the KB, you decide        unseeded transcripts awaiting an owner --seed
+# The [KB sweep] line at the next session start names them and the step to take.
+# KB_SWEEP_INTERVAL=0 (any word counts as 0) is the documented OFF switch (hybrid_v1
+# s2.8), and so is a kb-flush.env that was moved away: there is nothing to be late
+# against, and an old count stays as it is. The file is read in a subshell, like the
+# transport below.
+kb_sweep_note() { # <state> -> ", <what is wrong>" | nothing
+  [ -r "$HOME/.claude/kb-flush.env" ] || return 0
+  _swi=$(. "$HOME/.claude/kb-flush.env" >/dev/null 2>&1; printf '%s' "${KB_SWEEP_INTERVAL:-1800}" | tr -d '\r')
+  case "$_swi" in *[!0-9]*) _swi=0 ;; '') _swi=1800 ;; esac
+  [ "$_swi" -gt 0 ] || return 0
   _swf="$1/.sweep-last"
   if [ ! -f "$_swf" ]; then
     # `never` needs BOTH: a rendered timer unit (a sweep is expected on this
     # box) AND no recent ask -- a trigger younger than 3 x the interval means a
     # sweep was requested and may still be running; older, or absent although
     # the timer's ExecStartPre would have touched it, means nothing fires.
-    [ "$_swi" -gt 0 ] || return 0
     [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/kb-flush-sweep.timer" ] || return 0
     if [ -e "$1/.sweep.trigger" ]; then
       _swt=$(kb_mtime "$1/.sweep.trigger")
@@ -390,25 +396,36 @@ kb_sweep_note() { # <state> -> " sweep:<...>" | nothing
         *) [ "$((_swn - _swt))" -gt "$((3 * _swi))" ] || return 0 ;;
       esac
     fi
-    printf ' sweep:never'
+    printf ', the KB never looked for unsaved chats'
     return 0
   fi
+  # After a night with the machine off this very Stop has just asked for a run, and only one that
+  # does not come is late: 35 minutes (the longest that a run may take) after the first request,
+  # whose time stands in the trigger. Read before the line of the last run: a run that ends writes
+  # that first and then takes the trigger away.
+  _swa=$(head -n1 "$1/.sweep.trigger" 2>/dev/null)
+  case "$_swa" in '' | *[!0-9]*) _swa=$(kb_mtime "$1/.sweep.trigger") ;; esac
   _swts=$(sed -n 's/^ts=\([0-9]*\).*/\1/p' "$_swf" 2>/dev/null | head -1)
   [ -n "$_swts" ] || _swts=$(kb_mtime "$_swf")
   _swn=$(date +%s 2>/dev/null || echo 0)
   case "$_swts$_swn" in
     *[!0-9]* | '') ;;
     *)
-      if [ "$_swi" -gt 0 ] && [ "$((_swn - _swts))" -gt "$((3 * _swi))" ]; then
-        printf ' sweep:%s stale' "$(kb_age "$_swts")"
+      if [ "$((_swn - _swts))" -gt "$((3 * _swi))" ] && [ "$((_swn - ${_swa:-0}))" -gt 2100 ]; then
+        printf ', the KB last looked for unsaved chats %s ago' "$(kb_age "$_swts")"
         return 0
       fi
       ;;
   esac
   _swst=$(sed -n 's/.* stalled=\([0-9]*\).*/\1/p' "$_swf" 2>/dev/null | head -1)
   _swun=$(sed -n 's/.* unknown=\([0-9]*\).*/\1/p' "$_swf" 2>/dev/null | head -1)
-  if [ -n "$_swst" ] && [ "$_swst" -gt 0 ]; then printf ' sweep:STALLED %s' "$_swst"
-  elif [ -n "$_swun" ] && [ "$_swun" -gt 0 ]; then printf ' sweep:unknown %s' "$_swun"; fi
+  if [ -n "$_swst" ] && [ "$_swst" -gt 0 ]; then
+    [ "$_swst" -gt 1 ] && _swc=chats || _swc=chat
+    printf ', %s older %s not saved in the KB' "$_swst" "$_swc"
+  elif [ -n "$_swun" ] && [ "$_swun" -gt 0 ]; then
+    [ "$_swun" -gt 1 ] && _swc=chats || _swc=chat
+    printf ', %s %s maybe not in the KB, you decide' "$_swun" "$_swc"
+  fi
 }
 
 kb_progress() { # -> "kb <flushed>/<size>[ retry#N]" | "kb <size> synced" | "kb ?/<size> unseeded|diverged|behind" | nothing

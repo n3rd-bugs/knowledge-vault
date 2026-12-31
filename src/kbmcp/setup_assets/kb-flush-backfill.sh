@@ -100,13 +100,17 @@
 #              file was modified after the checkpoint's last write (a genuine
 #              rewrite): the hook restarts from 0 (logged reason=shrank)
 #   flushed    offset >= SIZE: nothing to send
+#   left-out   the hook left it out: a program held the conversation, in a folder
+#              that is no project, and this machine has no token for it. Asked
+#              again when something changed, or after a week (bf_left_out)
 #   busy       the session lock is held (a drain is running right now)
 #   live       modified within KB_SWEEP_QUIET_SECONDS -- someone is typing
 #   tail-held  the remainder is a single unterminated line the hook would hold
 #   stalled    --auto ONLY: KB_SWEEP_STALL_RUNS consecutive runs without
 #              progress; retried every KB_SWEEP_STALL_BACKOFF seconds, never
 #              abandoned. An explicit --push is the owner's retry: it ignores
-#              the back-off (and, with --no-quiet, the quiet window too).
+#              the back-off (and, with --no-quiet, the quiet window too). It
+#              counts as long as something of the session is left to send
 #   ready      bytes past the checkpoint, fireable -- or NO checkpoint with a
 #              first record newer than the trust stamp (sent from 0, the hook's
 #              own rule; the hook writes the 0 itself, noclobber)
@@ -1282,6 +1286,46 @@ bf_proj_key() { # <slug> -> PROJ_KEY
   printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_'
 }
 
+# Did a program hold this conversation (`claude -p`), without a word of a person? Claude Code notes
+# with every prompt where it came from: `human` is a person, `sdk` a program. `entrypoint` does not
+# tell, because a run that a chat in VS Code starts has the name of that chat. A prompt without the
+# note, from an older Claude Code, counts as a person's; the notice of a task that is done, the
+# summary after a compaction and the results of tools are no prompts. What was typed while Claude
+# worked (`commandMode`), the answers in a dialog, the words with a refusal and what came over Slack
+# or another channel are a person's too, and so may be a `peer`: a message from the phone can have
+# that name. A session with another copy was resumed elsewhere, and counts as a person's as well.
+bf_by_program() { # <transcript> -> 0 = a program sent every prompt
+  LC_ALL=C awk '
+    index($0, "\"turnOrigin\":\"human\"") || index($0, "\"kind\":\"human\"") ||
+      index($0, "\"kind\":\"channel\"") || index($0, "\"kind\":\"slack-ping\"") ||
+      index($0, "\"commandMode\":\"prompt\"") || index($0, "\"answers\":{") ||
+      index($0, "\"userFeedback\":\"") { person = 1; exit }
+    index($0, "\"type\":\"user\"") {
+      if (index($0, "\"turnOrigin\":\"sdk\"")) program = 1
+      else if ($0 !~ /"turnOrigin":"(task_notification|scheduled|system)"|"origin":\{"kind":"task-notification"|"isMeta":true|"isCompactSummary":true|"tool_use_id":"/) { person = 1; exit }
+    }
+    END { exit person || !program }' "$1" 2>/dev/null
+}
+# Something changed since the record of this session was written, so that another try may end
+# otherwise: the hook, the settings or tokens of this machine (only their time is looked at), or its
+# folder has become a project.
+bf_changed() { # <okey> [folder] -> 0 = yes
+  for _bcf in "$BF_HOOK" "$BF_CFG" "$HOME/.claude/kb-tokens.env" ${2:+"$2/.kbproject" "$2/.git"}; do
+    [ "$_bcf" -nt "$STATE/$1.sweep" ] && return 0
+  done
+  return 1
+}
+# The hook left this conversation out when so much of it was unsent, and would say so again until
+# something changed. After a week it is asked in any case. With more or less it is one like any other.
+bf_left_out() { # <okey> <unsent bytes> <folder> -> 0 = still so, 1 = it never was, 2 = ask again
+  [ -f "$STATE/$1.sweep" ] || return 1
+  _blr=""
+  read -r _blr <"$STATE/$1.sweep" || [ -n "$_blr" ] || return 1
+  case "$_blr" in *" verdict=left-out size=$2") ;; *) return 1 ;; esac
+  _bla=$((NOW - $(bf_stall_last "$1")))
+  [ "$_bla" -ge 0 ] && [ "$_bla" -lt 604800 ] && ! bf_changed "$1" "$3" || return 2
+}
+
 # The per-session stall record: state/<okey>.sweep = `fails=<n> last=<epoch> verdict=<w>`
 bf_stall_fails() { # <okey> -> consecutive no-progress runs (0 when none)
   _sf=$(sed -n 's/^fails=\([0-9]*\).*/\1/p' "$STATE/$1.sweep" 2>/dev/null | head -n1)
@@ -1292,6 +1336,40 @@ bf_stall_last() { # <okey> -> epoch of the last recorded run (0 when none)
   _sl=$(sed -n 's/.* last=\([0-9]*\).*/\1/p' "$STATE/$1.sweep" 2>/dev/null | head -n1)
   case "$_sl" in '' | *[!0-9]*) _sl=0 ;; esac
   printf '%s' "$_sl"
+}
+# An event of its own has sent something since the last try of the sweep (a newer checkpoint), or a
+# --seed settled it: the next try is the first of a new count, not the seventh.
+bf_moved_on() { # <okey> -> 0 = yes. A checkpoint of 0 is only the hook's first look at it
+  [ -f "$STATE/$1.sweep" ] && [ "$STATE/$1.offset" -nt "$STATE/$1.sweep" ] && [ "$(bf_offset "$1")" -gt 0 ]
+}
+bf_anew() { printf 'fails=0 last=%s verdict=over\n' "$NOW" 2>/dev/null >"$STATE/$1.sweep"; } # <okey>
+# A stalled session rests for KB_SWEEP_STALL_BACKOFF seconds after a try, unless something changed.
+bf_rests() { # <okey> -> 0 = not now
+  ! bf_moved_on "$1" && ! bf_changed "$1" || return 1
+  _brt=$((NOW - $(bf_stall_last "$1")))
+  [ "$_brt" -ge 0 ] && [ "$_brt" -lt "$BF_STALL_BACKOFF" ]
+}
+# How many sessions are stalled: the count that the push and the brief show. A record counts only
+# while something of its session is left to send and nothing of it went out since. Else, or when the
+# transcript is gone, the record went on counting until the state files were retired: after a run
+# such a one starts anew.
+bf_count_stalled() { # [anew] -> sets N_STALLED
+  N_STALLED=0
+  for _csw in "$STATE"/*.sweep; do
+    [ -e "$_csw" ] || continue
+    _csw=${_csw##*/}
+    _csw=${_csw%.sweep}
+    _csf=$(bf_stall_fails "$_csw")
+    [ "$_csf" -gt 0 ] || continue
+    case "$WAITING" in *" $_csw "*) _csl=1 ;; *) _csl=0 ;; esac
+    if [ "$_csl" = 1 ] && ! bf_moved_on "$_csw"; then
+      [ "$_csf" -lt "$BF_STALL_RUNS" ] || N_STALLED=$((N_STALLED + 1))
+    elif [ -n "${1:-}" ]; then
+      bf_anew "$_csw"
+      # The brief then says no more about what was logged of it.
+      [ "$_csl" = 1 ] || bf_log "$(bf_sid8 "$_csw") flush skip: nothing of it is left to send"
+    fi
+  done
 }
 
 # The sweep lock (box-level, state/.sweep.lock): one run at a time. flock on fd 8
@@ -1560,6 +1638,7 @@ fi
 
 IDX="$BF_TMP/index"
 : >"$IDX"
+WAITING=" " # every session of which something is left to send, for bf_count_stalled
 
 # ---------------------------------------------------------------------- discovery
 shopt -s nullglob
@@ -1734,6 +1813,8 @@ for T in "$BF_PROJECTS"/*/*.jsonl; do
     esac
   fi
 
+  _sort=$MT
+  _was=$STATUS
   # The gates, on FIREABLE rows only (a push-mode probe creates the lock file, so
   # it is not run for rows nothing would fire; dry/status use the read-only one).
   case "$STATUS" in
@@ -1742,7 +1823,14 @@ for T in "$BF_PROJECTS"/*/*.jsonl; do
       [ "$STATUS" = unknown ] && [ "$INCLUDE_UNKNOWN" != 1 ] && _fire=0
       [ "$MODE" = auto ] && [ "$STATUS" = unknown ] && _fire=0
       if [ "$_fire" = 1 ]; then
-        if ! bf_lock_probe "$OKEY"; then
+        bf_left_out "$OKEY" "$REMAIN" "$CWD"
+        _left=$?
+        [ "$_left" != 0 ] || [ "$MODE" != push ] || _left=2 # --push asks in any case
+        [ "$_left" != 2 ] || _sort=$NOW                     # but after all the others
+        if [ "$_left" = 0 ]; then
+          STATUS=left-out
+          REASON="a program held this conversation (claude -p) in a folder that is no project, so it stays on this machine. To send it, make a token of its name: kb_setup(project=\"$PROJ\")"
+        elif ! bf_lock_probe "$OKEY"; then
           STATUS=busy
           REASON="the session lock is held (a drain is running now)"
         elif [ "$NO_QUIET" != 1 ] && [ "$NOW" -gt 0 ] && [ "$((NOW - MT))" -lt "$BF_QUIET" ] && [ "$((NOW - MT))" -ge 0 ]; then
@@ -1752,20 +1840,27 @@ for T in "$BF_PROJECTS"/*/*.jsonl; do
           [ "$(tail -c +"$((BASE + 1))" "$T" 2>/dev/null | tr -cd '\n' | wc -c | tr -d ' ')" = 0 ]; then
           STATUS=tail-held
           REASON="the remainder is one unterminated line: the hook holds it until the record is complete"
-        elif [ "$MODE" != push ] && [ "$(bf_stall_fails "$OKEY")" -ge "$BF_STALL_RUNS" ] && [ "$((NOW - $(bf_stall_last "$OKEY")))" -lt "$BF_STALL_BACKOFF" ]; then
+        elif [ "$MODE" != push ] && [ "$(bf_stall_fails "$OKEY")" -ge "$BF_STALL_RUNS" ]; then
           # The back-off gates --auto (and the table shows it); an explicit
-          # --push is the owner's retry and ignores it (nothing else would lift
-          # it short of deleting <okey>.sweep by hand).
-          STATUS=stalled
-          REASON="$(bf_stall_fails "$OKEY") runs without progress; --auto retries every $((BF_STALL_BACKOFF / 3600))h, --push retries now (state/$OKEY.sweep)"
+          # --push is the owner's retry and ignores it.
+          if bf_rests "$OKEY"; then
+            STATUS=stalled
+            REASON="$(bf_stall_fails "$OKEY") runs without progress; --auto retries every $((BF_STALL_BACKOFF / 3600))h, --push retries now (state/$OKEY.sweep)"
+          else
+            _sort=$((NOW - 1)) # an old failure is tried again after what is new
+          fi
         fi
       fi
       ;;
   esac
 
+  # A branch is fired also without a word of its own, so its record must last like the others.
+  if [ "$STATUS" != left-out ] && { [ "$REMAIN" -gt 0 ] || [ "$_was" = branch ]; }; then
+    WAITING="$WAITING$OKEY "
+  fi
   if [ -n "$ONLY" ] && [ "$PROJ" != "$ONLY" ]; then continue; fi
   printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' \
-    "$MT" "$STATUS" "$PROJ" "$SID" "$SIZE" "$BASE" "$REMAIN" \
+    "$_sort" "$STATUS" "$PROJ" "$SID" "$SIZE" "$BASE" "$REMAIN" \
     "$OKEY" "$CWD" "$T" "$REASON" >>"$IDX"
 done
 shopt -u nullglob
@@ -1792,6 +1887,7 @@ N_OTHER=0
 N_STALE=0
 N_DIVERGED=0
 N_BEHIND=0
+N_LEFT=0
 B_REMAIN=0
 B_UNKNOWN=0
 B_UNFLUSHED=0
@@ -1825,6 +1921,7 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON; 
       N_OTHER=$((N_OTHER + 1))
       B_UNFLUSHED=$((B_UNFLUSHED + REMAIN))
       ;;
+    left-out) N_LEFT=$((N_LEFT + 1)) ;; # nobody waits for it: never unflushed
     stale-copy) N_STALE=$((N_STALE + 1)) ;; # a newer copy holds its bytes: never unflushed
     diverged) # its unique records were never sent: unflushed (REMAIN = the whole file)
       N_DIVERGED=$((N_DIVERGED + 1))
@@ -1842,7 +1939,7 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON; 
 done <"$IDX"
 
 say ""
-say "$N_TOTAL transcript(s): $N_READY with unflushed bytes ($B_REMAIN bytes), $N_FLUSHED flushed, $N_UNKNOWN unknown ($B_UNKNOWN bytes, never swept -- see --seed), $((N_LIVE + N_BUSY + N_STALLED + N_OTHER)) other (live/busy/tail-held/stalled/skipped)$([ "$N_STALE" -gt 0 ] && printf ', %s stale copy(ies) (a newer copy of the session covers them -- never restarted)' "$N_STALE")$([ "$N_DIVERGED" -gt 0 ] && printf ', %s diverged copy(ies) (records past a shared checkpoint were not sent -- never fired; see the reason)' "$N_DIVERGED")$([ "$N_BEHIND" -gt 0 ] && printf ', %s behind the checkpoint (frozen, no copy reaches it -- never restarted; an owner --seed decision)' "$N_BEHIND")"
+say "$N_TOTAL transcript(s): $N_READY with unflushed bytes ($B_REMAIN bytes), $N_FLUSHED flushed, $N_UNKNOWN unknown ($B_UNKNOWN bytes, never swept -- see --seed), $((N_LIVE + N_BUSY + N_STALLED + N_OTHER)) other (live/busy/tail-held/stalled/skipped)$([ "$N_LEFT" -gt 0 ] && printf ', %s left out (a program held them, in folders that are no project)' "$N_LEFT")$([ "$N_STALE" -gt 0 ] && printf ', %s stale copy(ies) (a newer copy of the session covers them -- never restarted)' "$N_STALE")$([ "$N_DIVERGED" -gt 0 ] && printf ', %s diverged copy(ies) (records past a shared checkpoint were not sent -- never fired; see the reason)' "$N_DIVERGED")$([ "$N_BEHIND" -gt 0 ] && printf ', %s behind the checkpoint (frozen, no copy reaches it -- never restarted; an owner --seed decision)' "$N_BEHIND")"
 
 bf_age() { # <epoch> -> 12m | 3h | 2d
   _ba=$((NOW - $1))
@@ -1871,12 +1968,8 @@ if [ "$MODE" = status ]; then
     2) printf '  sweep lock : stale (dead pid in %s; --auto/--push reclaim it in %sm)\n' "$STATE/.sweep.lock.d" "$BF_SWEEP_STALE_IN" ;;
     *) printf '  sweep lock : free\n' ;;
   esac
-  _st=0
-  for _sw in "$STATE"/*.sweep; do
-    [ -e "$_sw" ] || continue
-    [ "$(bf_stall_fails "$(basename "$_sw" .sweep)")" -ge "$BF_STALL_RUNS" ] && _st=$((_st + 1))
-  done
-  printf '  stalled    : %s session(s) at >= %s runs without progress\n' "$_st" "$BF_STALL_RUNS"
+  bf_count_stalled
+  printf '  stalled    : %s session(s) at >= %s runs without progress\n' "$N_STALLED" "$BF_STALL_RUNS"
   printf '  trust stamp: %s\n' "$(head -n1 "$STATE/.checkpoints-trusted-since" 2>/dev/null || echo none)"
   if bf_lineage_ok "$BF_HOOK"; then
     printf '  hook       : %s -- lineage ok (never-delete-offsets v2)\n' "$BF_HOOK"
@@ -1913,7 +2006,7 @@ bf_wait_drain() { # <okey> <sid8> <pre-lines> <size-at-fire> -> sets CUR, TIMED_
   _wfree=0
   while [ "$_wi" -lt "$((BF_TIMEOUT * 4))" ]; do
     SEG=$(bf_log_since "$3")
-    if printf '%s\n' "$SEG" | grep -qE " (ok|partial) bytes=.* sid=$2\$"; then break; fi
+    if printf '%s\n' "$SEG" | grep -qE "( (ok|partial) bytes=|flush skip: a program held ).* sid=$2\$"; then break; fi
     if [ "$_wi" -ge 8 ]; then # 2 s grace: the detached child has long taken its lock by then
       if bf_lock_free "$1"; then
         _wfree=$((_wfree + 1))
@@ -2006,7 +2099,10 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
   # it runs, keeping .sweep.lock HELD after this run exits (the next --auto then
   # exits 3 in silence and --status says HELD). Redirections on the function
   # call apply to everything kb_timeout runs, the perl watchdog path included.
-  KB_FLUSH_MAX="$FIRE_MAX" KB_FLUSH_ALLOW_UNSEEDED="$FIRE_ALLOW" kb_timeout "$BF_TIMEOUT" bash "$BF_HOOK" Backfill <"$EVF" >"$BF_TMP/hook.out" 8>&- 3<&- 2>&1
+  [ "$(bf_stall_fails "$OKEY")" = 0 ] || ! bf_moved_on "$OKEY" || bf_anew "$OKEY"
+  FIRE_PROGRAM=0
+  [ "$BASE" = 0 ] && [ -z "$(kb_session_copies "$SID" "$T" "$BF_PROJECTS")" ] && bf_by_program "$T" && FIRE_PROGRAM=1
+  KB_FLUSH_MAX="$FIRE_MAX" KB_FLUSH_ALLOW_UNSEEDED="$FIRE_ALLOW" KB_FLUSH_PROGRAM="$FIRE_PROGRAM" kb_timeout "$BF_TIMEOUT" bash "$BF_HOOK" Backfill <"$EVF" >"$BF_TMP/hook.out" 8>&- 3<&- 2>&1
   HRC=$?
   FIRED=$((FIRED + 1))
   bf_wait_drain "$OKEY" "$SIDS" "$PRE" "$SIZE"
@@ -2076,6 +2172,9 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
   elif printf '%s\n' "$SEG" | grep -q "skipped (lock held)"; then
     VERDICT=busy
     DETAIL="the hook found the session lock held"
+  elif [ "$FIRE_PROGRAM" = 1 ] && grep -qE "flush skip: a program held .* sid=$SIDS\$" <<<"$SEG"; then
+    VERDICT=left-out
+    DETAIL="a program held it, in a folder that is no project"
   elif printf '%s\n' "$SEG" | grep -q "chunk FAILED"; then
     VERDICT=failed
     DETAIL=$(printf '%s\n' "$SEG" | grep -o "chunk FAILED ([^)]*)" | tail -n1)
@@ -2130,6 +2229,9 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
     :timeout)
       say "timeout ($DETAIL)"
       ;;
+    :left-out)
+      say "left out ($DETAIL)"
+      ;;
     *)
       FAILED=$((FAILED + 1))
       say "FAILED ($VERDICT: $DETAIL)"
@@ -2140,7 +2242,9 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
     BYTES=$((BYTES + SENT))
     SPENT=$((SPENT + SENT))
   fi
-  bf_log "$SIDS $PROJ $VERDICT base=$BASE size=$SIZE sent=$SENT took=${TOOK}s${DETAIL:+ -- $DETAIL}"
+  # The hook's own line says it already. A second one would push a failure out of what the brief reads.
+  [ "$VERDICT" = left-out ] ||
+    bf_log "$SIDS $PROJ $VERDICT base=$BASE size=$SIZE sent=$SENT took=${TOOK}s${DETAIL:+ -- $DETAIL}"
 
   # Stall accounting (state/<okey>.sweep): progress resets, a no-progress run
   # increments, busy/timeout leave it alone. Crossing KB_SWEEP_STALL_RUNS logs
@@ -2150,12 +2254,24 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
   # the row as such and never fires it again.
   case "$KIND:$VERDICT" in
     :pushed | :partial) _fails=0 ;;
+    :left-out)
+      _fails=0
+      VERDICT="left-out size=$REMAIN" # as it was before the look at it (bf_left_out)
+      ;;
     :failed | :refused | :no-progress) _fails=$(($(bf_stall_fails "$OKEY") + 1)) ;;
     *) _fails="" ;;
   esac
   if [ -n "$_fails" ]; then
-    printf 'fails=%s last=%s verdict=%s\n' "$_fails" "$NOW" "$VERDICT" >"$STATE/$OKEY.sweep.t" 2>/dev/null &&
+    # A try before its time, because something had changed, does not put off the next regular one.
+    _last=$(bf_stall_last "$OKEY")
+    if [ "$MODE" != auto ] || [ "$_fails" -le "$BF_STALL_RUNS" ] ||
+      [ "$((NOW - _last))" -lt 0 ] || [ "$((NOW - _last))" -ge "$BF_STALL_BACKOFF" ]; then
+      _last=$NOW
+    fi
+    printf 'fails=%s last=%s verdict=%s\n' "$_fails" "$_last" "$VERDICT" >"$STATE/$OKEY.sweep.t" 2>/dev/null &&
       mv "$STATE/$OKEY.sweep.t" "$STATE/$OKEY.sweep" 2>/dev/null || rm -f "$STATE/$OKEY.sweep.t" 2>/dev/null
+    # As old as the start of this try: what changed while the hook answered counts (bf_changed).
+    touch -r "$EVF" "$STATE/$OKEY.sweep" 2>/dev/null
     if [ "$_fails" -eq "$BF_STALL_RUNS" ]; then
       bf_log "$SIDS $PROJ STALLED after $_fails runs without progress (base=$BASE size=$SIZE) -- retried every $((BF_STALL_BACKOFF / 3600))h; the hook's own lines for sid=$SIDS say why"
       say "$(printf '%-22.22s %-40.40s STALLED after %s runs without progress' "$PROJ" "$SID" "$_fails")"
@@ -2164,11 +2280,7 @@ while IFS="$SEP" read -r MT STATUS PROJ SID SIZE BASE REMAIN OKEY CWD T REASON <
 done 3<"$IDX"
 
 # Stalled sessions AFTER this run's accounting (the count notify/brief show).
-N_STALLED=0
-for _sw in "$STATE"/*.sweep; do
-  [ -e "$_sw" ] || continue
-  [ "$(bf_stall_fails "$(basename "$_sw" .sweep)")" -ge "$BF_STALL_RUNS" ] && N_STALLED=$((N_STALLED + 1))
-done
+bf_count_stalled anew
 
 # The rows that ended behind a shared checkpoint (KB 49064): tabled so, plus
 # the ones the hook refused at fire time (covered between discovery and firing).

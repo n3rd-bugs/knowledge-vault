@@ -1555,10 +1555,13 @@ kb_sweep_trigger() {
     _swa=$(($(kb_now) - _swm))
     [ "$_swa" -lt 0 ] || [ "$_swa" -ge "$KB_SWEEP_INTERVAL" ] || return 0
   fi
+  # What stands in it is the time of the first request that nobody has answered yet (the push).
+  [ -s "$_swt" ] || kb_now >"$_swt" 2>/dev/null
   touch "$_swt" 2>/dev/null || return 0
   _swb="$HOOKDIR/kb-flush-backfill.sh"
   [ -f "$_swb" ] && grep -q -- '--auto' "$_swb" 2>/dev/null || return 0
-  "$DETACH" bash "$_swb" --auto </dev/null >>"$LOG" 2>&1 &
+  # Stop and SessionEnd must not make a token (below), but the firings of the sweep may.
+  KB_FLUSH_NO_MINT="" "$DETACH" bash "$_swb" --auto </dev/null >>"$LOG" 2>&1 &
   # Never a job of THIS shell: under KB_FLUSH_FOREGROUND=1 (DETACH=env) the
   # arms' trailing `wait` would otherwise block on the whole sweep run too.
   disown 2>/dev/null || true
@@ -1936,6 +1939,17 @@ if [ "$MINT_DEFERRED" = 1 ]; then
   # bytes stay pending behind the offset and the next mint-capable firing sends
   # them. One line per firing; an open Stop gate already rate-limits itself.
   echo "$(date +%FT%T%z) flush $PROJECT no token yet: the auto-mint is deferred to the next PreCompact/Backfill firing (never on Stop/SessionEnd) ev=$EV sid=$SIDS" >>"$LOG"
+  exit 0
+fi
+# The sweep says when a program held the conversation (`claude -p`; kb-flush-backfill.sh
+# bf_by_program): a judge that a session sent for, in a folder of its own. In a folder that is no
+# project nobody makes a token for it, and what the judge found stands in the session that sent for
+# it. So it is left out, which is no failure: a `flush skip:` line, which the sweep reads. Its name
+# is not kept: it may come to a repository, its folder may get a .kbproject, a person may go on.
+if [ "$EV" = Backfill ] && [ "${KB_FLUSH_PROGRAM:-0}" = 1 ] && [ "$PROJECT_BY" = firing ] &&
+  [ "${PROJECT_MINTABLE:-0}" != 1 ] && [ -z "${KB_TOKEN:-}${KB_DIR:-}" ] && [ -r "$TOKENS" ]; then
+  echo "$(date +%FT%T%z) flush skip: a program held this conversation in a folder that is no project, and there is no token for $PROJECT ev=$EV sid=$SIDS" >>"$LOG"
+  [ -e "$OFFF" ] || : >"$OFF_PROJECT"
   exit 0
 fi
 if [ -z "${KB_TOKEN:-}" ] && [ "${MINT_ELIGIBLE:-0}" != 1 ] && kb_no_token_notice; then

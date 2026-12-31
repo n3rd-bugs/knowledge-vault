@@ -80,14 +80,16 @@ def _event(transcript: Path, cwd: Path, ev: str) -> dict:
 
 def _counted_sweep(home: Path) -> tuple[Path, Path]:
     """The hook as it is installed, beside a sweep that is the REAL one and only
-    counts its starts first. -> (the hook, the file with one line per start)."""
+    counts its starts first. -> (the hook, the file with one line per start, which also
+    says if the sweep may not make a token)."""
     hooks = home / ".claude" / "hooks"
     hook = hooks / "flush-session-to-kb.sh"
     hook.write_bytes(FLUSH.read_bytes())
     runs = home / "sweep-runs"
     runs.touch()
     (hooks / "kb-flush-backfill.sh").write_text(
-        f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"{runs}" # it understands --auto\n'
+        "#!/usr/bin/env bash\n# it understands --auto\n"
+        f'printf "%s\\n" "$*${{KB_FLUSH_NO_MINT:+ no token}}" >>"{runs}"\n'
         f'exec bash "{BACKFILL}" "$@"\n'
     )
     return hook, runs
@@ -143,7 +145,8 @@ def test_a_finished_sweep_holds_the_next_one_back_for_the_interval(tmp_path: Pat
     trigger.touch()
     os.utime(trigger, (now + 86400, now + 86400))
     assert _closed_stop(hook, home, transcript, runs, 4) == 4, "a future trigger blocks the sweep"
-    assert set(runs.read_text().split()) == {"--auto"}
+    # Stop itself must not make a token. Its sweep took that over, and put it off for good.
+    assert set(runs.read_text().splitlines()) == {"--auto"}
 
 
 @pytest.mark.parametrize(
